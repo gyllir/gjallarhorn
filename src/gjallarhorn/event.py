@@ -85,6 +85,19 @@ class Event(BaseModel):
         "unknown",
     ]
     advice: Advice | Unavailable | None = None
+    denial_explanation: (
+        Literal[
+            "available",
+            "no_text",
+            "disabled",
+            "budget",
+            "timeout",
+            "error",
+            "circuit_open",
+            "uncertain",
+        ]
+        | None
+    ) = None
     judge_delay: Literal["under_1s", "under_3s", "at_least_3s"] | None = None
     action_class: str | None = None
     incident: str | None = None
@@ -146,6 +159,22 @@ class Event(BaseModel):
             ):
                 raise ValueError("Invalid incident envelope")
         judged = self.reason in ("judge_review", "judge_escalation")
+        if self.denial_explanation is not None and (
+            self.verdict != "deny"
+            or not self.revision
+            or self.mode == "observe"
+            or self.source == "kiro_replay"
+            or self.advice
+            or self.reason
+            not in (
+                "matched",
+                "organization_deny",
+                "class_rule",
+                "organization_class",
+                "personal_deny",
+            )
+        ):
+            raise ValueError("Unexpected denial explanation")
         if self.judge_delay is not None and (
             not judged
             or not self.advice

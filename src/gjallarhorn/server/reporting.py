@@ -54,7 +54,7 @@ def metrics(db, scope, public_key):
             SELECT received_at, event->>'source' AS source, event->>'verdict' AS verdict,
                    event->>'response' AS response, event->>'mode' AS mode,
                    event->>'reason' AS reason,event->>'judge_delay' AS judge_delay,
-                   event->'advice'->>'status' AS advice,
+                   event->'advice'->>'status' AS advice,event->>'denial_explanation' AS explanation,
                    event->'confirmation'->>'outcome' AS answer,
                    event->'confirmation'->>'count' AS steps
             FROM audit_events
@@ -81,6 +81,8 @@ def metrics(db, scope, public_key):
                (SELECT jsonb_object_agg(status,total) FROM
                    (SELECT status, count(*) AS total FROM fleet GROUP BY status) counts) AS devices,
                count(*) AS events,
+               count(explanation) AS explanations,
+               count(*) FILTER(WHERE explanation='available') AS explained,
                count(judge_delay) AS measured,
                count(*) FILTER (WHERE judge_delay='at_least_3s') AS slow,
                count(*) FILTER (WHERE advice IN ('ok','cached')) AS assessed,
@@ -120,6 +122,10 @@ def metrics(db, scope, public_key):
             )
         },
         "last_24h": {
+            "denial_explanations": {
+                "requested": row["explanations"],
+                "available": row["explained"],
+            },
             "judge_timing": {"measured": row["measured"], "at_least_3s": row["slow"]},
             "review_activity": {
                 key: row[key]

@@ -165,6 +165,13 @@ def render(team: str, report: dict) -> str:
             )
             + "<p>Escalations include observation. Only explicit human answers count as confirmed or declined.</p></section>"
         )
+    if status := recent.get("denial_explanations"):
+        requested = _count(status["requested"])
+        available = _count(status["available"])
+        if available > requested:
+            raise ValueError("Inconsistent denial explanations")
+        if requested:
+            activity += f"<p>Policy denials · model text available for {available} of {requested} explanation requests in 24 hours.</p>"
     if usage := metrics.get("gateway_today_utc"):
         reservations = []
         for purpose, row in sorted(usage.items()):

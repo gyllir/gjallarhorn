@@ -406,6 +406,7 @@ async function trace(e) {
       "Published at": ts(r.team_published_at),
       "Organization revision": e.baseline_revision,
       Judge: e.advice?.status,
+      "Denial explanation": e.denial_explanation?.replaceAll("_", " "),
       "Model risk": e.advice?.risk,
       "Judge time": ({under_1s:"<1 s",under_3s:"1–<3 s",at_least_3s:"≥3 s"})[e.judge_delay],
       "Human review": e.confirmation?.outcome,
@@ -492,6 +493,7 @@ async function overview() {
     ),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
+    ...(m.denial_explanations?.requested ? [txt("Policy denials · model text available for " + count(m.denial_explanations.available) + " of " + count(m.denial_explanations.requested) + " explanation requests in 24 hours.")] : []),
     ...(m.judge_timing?.measured ? [txt("Unmatched requests · " + count(m.judge_timing.at_least_3s) + " of " + count(m.judge_timing.measured) + " measured assessments took at least 3 seconds.")] : []),
     ...(reviews ? [
       div("stats",

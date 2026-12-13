@@ -98,6 +98,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     action: Action | None = None
     advice = None
     judge_delay = None
+    denial_explanation = None
     model_text = None
     revision = None
     baseline_revision = None
@@ -173,6 +174,10 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             if advice and (words := advice.pop("explanation", None)):
                 model_text = {**words, "recommendation": advice["verdict"]}
             if denied:
+                if advice:
+                    denial_explanation = advice["status"]
+                    if denial_explanation in ("ok", "cached"):
+                        denial_explanation = "available" if model_text else "no_text"
                 advice = None
         if source != "kiro_replay":
             routed = policy.route(decision, high=bool(advice and advice.get("verdict") == "deny"))
@@ -235,6 +240,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         "reason": decision.reason,
         "response": response,
     }
+    if denial_explanation and decision.verdict is Verdict.DENY:
+        event["denial_explanation"] = denial_explanation
     if advice:
         event["advice"] = advice
         if judge_delay and decision.reason in ("judge_review", "judge_escalation"):

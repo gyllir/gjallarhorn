@@ -482,7 +482,14 @@ def create_app(
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
-        for name in ("action_class", "incident", "confirmation", "chain", "judge_delay"):
+        for name in (
+            "action_class",
+            "incident",
+            "confirmation",
+            "chain",
+            "judge_delay",
+            "denial_explanation",
+        ):
             if payload[name] is None:
                 payload.pop(name)
         if event.advice is None:

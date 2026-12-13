@@ -430,6 +430,13 @@ def test_explain_denials_requires_opt_in_and_cannot_grant(tmp_path, stub):
         result = assess(path, raw, source="action_json")
         assert result["response"] == "block" and "advice" not in result
         assert ("model" in result["explanation"]) == (verdict == "deny")
+    receipts = (tmp_path / "events.jsonl").read_text()
+    assert [json.loads(row).get("denial_explanation") for row in receipts.splitlines()] == [
+        None,
+        "error",
+        "available",
+    ]
+    assert "effect" not in receipts and "Prüfe zuerst" not in receipts
     for _, body in stub.requests:
         system, action = body["messages"]
         assert "most consequential effect" in system["content"]

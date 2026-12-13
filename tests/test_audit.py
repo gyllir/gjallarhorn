@@ -135,3 +135,19 @@ def test_adapter_kind_and_no_delegation(source, kind):
         revision=None,
         rule_id=None,
     )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"mode": "observe", "response": "continue"},
+        {"source": "kiro_replay"},
+        {"denial_explanation": "arbitrary prose"},
+        {"verdict": "allow", "response": "continue"},
+        {"reason": "agent_scope", "rule_id": None},
+    ],
+)
+def test_explanation_status_only_for_fixed_denials(changes):
+    assert event(denial_explanation="no_text").denial_explanation == "no_text"
+    with pytest.raises(ValueError):
+        event(**({"denial_explanation": "available"} | changes))

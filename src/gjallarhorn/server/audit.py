@@ -47,20 +47,23 @@ def validate_event(db, scope, event: Event) -> None:
         keys = baseline.reviewer_keys
         if keys is not None and event.confirmation.reviewer not in keys:
             raise HTTPException(422, "Unauthorized reviewer")
-    if event.rule_id or event.advice or event.reason == "no_match":
+    if event.rule_id or event.advice or event.denial_explanation or event.reason == "no_match":
         team = Policy.parse(row["policy"].encode())
         if event.reason in ("judge_review", "judge_escalation", "no_match"):
             enabled = bool(team.judge and team.judge.escalate and event.source != "kiro_replay")
             if enabled != (event.reason != "no_match"):
                 raise HTTPException(422, "Unexpected judge routing")
+        if event.denial_explanation and (not team.judge or team.judge.share == "shape"):
+            raise HTTPException(422, "Unexpected explanation")
         if event.advice and not team.judge:
             raise HTTPException(422, "Unexpected advice")
         if (
             team.judge
-            and team.judge.escalate
             and team.judge.share == "command"
-            and event.advice
-            and event.advice.status != "disabled"
+            and (
+                (event.denial_explanation and event.denial_explanation != "disabled")
+                or (team.judge.escalate and event.advice and event.advice.status != "disabled")
+            )
             and (
                 not baseline
                 or not baseline.command_judge

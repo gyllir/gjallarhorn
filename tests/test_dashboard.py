@@ -173,3 +173,13 @@ def test_gateway_reservations_in_snapshot():
     row["successes"] = 5
     with pytest.raises(ValueError):
         render("Platform", report)
+
+
+def test_denial_explanation_availability():
+    report = sample()
+    stats = {"requested": 3, "available": 1}
+    report["metrics"]["last_24h"]["denial_explanations"] = stats
+    assert "model text available for 1 of 3" in render("Platform", report)
+    stats["available"] = 4
+    with pytest.raises(ValueError):
+        render("Platform", report)

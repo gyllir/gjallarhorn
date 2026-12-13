@@ -274,7 +274,22 @@ commands at least eight characters long. These checks cannot guarantee
 accuracy, plain language or removal of sensitive fragments. An invalid
 risk pair or low confidence leaves the assessment unavailable. The budget and circuit breaker still apply.
 Explanation mode bypasses the verdict cache. Prose is shown locally
-and omitted from receipts. Only review advice contributes audit status.
+and omitted from receipts. Pending reviews use `advice`. A fixed policy
+denial can carry the separate `denial_explanation` status when denial
+explanations are enabled. Upgrade collectors first. Older collectors
+reject unknown receipt fields.
+
+- `available` means locally validated text was available. It cannot
+  establish that a person read it or that the explanation was correct.
+- `no_text` means the risk assessment passed but the prose was absent
+  or failed validation.
+- `disabled`, `budget`, `timeout`, `error`, `circuit_open` and `uncertain`
+  distinguish unavailable explanations. Some require no provider call.
+
+The field is absent on older receipts, in observation, on replays and
+when the device does not request denial explanations. The team overview
+counts requests and available text over 24 hours. An attempt to explain
+a denial cannot change its verdict or count as a model escalation.
 
 ### Local response and context options
 

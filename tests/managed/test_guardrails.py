@@ -437,6 +437,8 @@ def test_command_judge_approval_and_revocation(database, server, tmp_path, monke
         + endpoint.replace("[command_judge]", "[judge]")
         + """
 allow_command=true
+explain=true
+explain_denials=true
 timeout_ms=1000
 max_calls_per_day=2
 cost_per_call_micros=0
@@ -447,6 +449,13 @@ max_cost_per_day_micros=0
 
     def advice(*args, **kwargs):
         calls.append(True)
+        if kwargs.get("denied"):
+            return {
+                "status": "ok",
+                "verdict": "deny",
+                "risk": "high",
+                "explanation": {"effect": "private-model-text"},
+            }
         return {"status": "ok", "verdict": "deny", "risk": "high"}
 
     monkeypatch.setattr("gjallarhorn.judge.advise", advice)
@@ -459,9 +468,28 @@ max_cost_per_day_micros=0
         result = evaluate(team, "git diff")
         assert result["reason"] == ("judge_escalation" if approved else "judge_review")
         assert result["response"] == "block"
-    assert len(calls) == 1
-    assert upload(team.device, team.config) == 3
+        assert evaluate(team, "whoami")["response"] == "block"
+    assert len(calls) == 2
+    assert upload(team.device, team.config) == 5
     rows = team.admin.request("GET", "/v1/teams/A/events")
     event = next(r["event"] for r in rows if r["event"]["reason"] == "judge_escalation")
     forged = dict(event, request_id=str(uuid4()), baseline_revision="org1")
     reject(422, team.device.request, "POST", "/v1/events", forged)
+
+    denied = {
+        r["event"]["baseline_revision"]: r["event"]
+        for r in rows
+        if r["event"]["reason"] == "matched"
+    }
+    assert denied["org0"]["denial_explanation"] == "available"
+    assert denied["org1"]["denial_explanation"] == "disabled"
+    assert "private-model-text" not in json.dumps(rows)
+    metrics = team.admin.request("GET", "/v1/teams/A/metrics")
+    assert metrics["last_24h"]["denial_explanations"] == {"requested": 2, "available": 1}
+    for base, status in [
+        (event, "available"),
+        (denied["org1"], "available"),
+        (denied["org0"], "free text"),
+    ]:
+        forged = dict(base, request_id=str(uuid4()), denial_explanation=status)
+        reject(422, team.device.request, "POST", "/v1/events", forged)
