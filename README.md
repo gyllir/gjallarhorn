@@ -19,4 +19,5 @@ different policies. It covers policy distribution, isolation between teams,
 observation, enforcement and rollback. It requires no model or external AI
 service.
 
-[Read the two-team acceptance scenario](docs/two-team-pilot.md)
+- [Proposed action contract for the local pilot](docs/action-contract.md)
+- [Two-team acceptance scenario](docs/two-team-pilot.md)
