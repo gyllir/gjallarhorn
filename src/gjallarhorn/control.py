@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .local import Config, private_file, read_limited
-from .policy import label
+from .policy import Mode, label
 
 
 def _credential(path: Path) -> str:
@@ -87,6 +87,7 @@ def parser():
         "sync",
         "upload",
         "refresh",
+        "plan",
         "publish",
         "show",
         "events",
@@ -105,8 +106,13 @@ def parser():
             op.add_argument("--team", required=True)
         if cmd == "dashboard":
             op.add_argument("--output", required=True, type=Path)
-        if cmd == "publish":
+        if cmd in ("plan", "publish"):
             op.add_argument("--policy", required=True, type=Path)
+        if cmd == "plan":
+            op.add_argument("--cases", required=True, type=Path)
+            op.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
+            op.add_argument("--apply", metavar="PLAN", help="Publish the reviewed plan")
+        if cmd == "publish":
             op.add_argument("--expected-generation", required=True, type=int)
     return root
 
@@ -214,6 +220,10 @@ def remote(args):
     if args.cmd == "upload":
         return {"acknowledged": upload(client, Config.load(args.config))}
     path = f"/v1/teams/{label(args.team)}"
+    if args.cmd == "plan":
+        from .planning import plan
+
+        return plan(client, args.team, args.policy, args.cases, args.mode, args.apply)
     if args.cmd == "publish":
         return client.request(
             "PUT",
@@ -242,7 +252,10 @@ def main(argv):
         from .client import Rejected
 
         if hasattr(args, "url"):
-            print(json.dumps(remote(args), indent=2))
+            result = remote(args)
+            print(json.dumps(result, indent=2))
+            if args.cmd == "plan" and not result["plan"]:
+                return 1
         else:
             operator(args)
     except ImportError:

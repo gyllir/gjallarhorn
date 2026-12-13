@@ -108,6 +108,50 @@ credential with `control revoke --org pilot --team A --name laptop`.
 That stops subsequent authenticated requests. An already issued snapshot
 can still work offline for up to an hour.
 
+## Review a team update
+
+Use `control plan` as a team admin. For this example start with a test
+team B running [B1](../examples/team-b.toml), no organization denials
+and a private admin token for that team. The preview fetches both policy
+layers and evaluates the candidate locally. No commands run. The server
+receives no case file or proposed policy in the preview.
+
+```sh
+gjallarhorn control plan --team B --token-file "$state/b-lead.token" \
+  --policy examples/team-b-next.toml --cases examples/acceptance.toml
+```
+
+Check the server URL, organization, team, generations, rule changes and
+candidate text. For B2 the five labels should match with one new allow.
+A mismatch or an unlabeled new effective allow returns exit 1 and a null
+`plan`. Review uncovered changes separately, especially removed denials.
+Organization denials can mask team rules that will take effect later.
+Use `--mode` to simulate the target device mode. This option never changes
+a device's configuration.
+
+After review, use the displayed 64-character digest as `$reviewed_plan`.
+Repeat all inputs, including any nondefault mode, URL and CA settings.
+
+```sh
+gjallarhorn control plan --team B --token-file "$state/b-lead.token" \
+  --policy examples/team-b-next.toml --cases examples/acceptance.toml \
+  --apply "$reviewed_plan"
+```
+
+The CLI repeats the preview and binds the plan to the server origin,
+organization, team, current policy layers, candidate bytes, case IDs,
+actions, labels, mode and results. The server checks the state digest again
+under transaction locks. A concurrent change can cause HTTP 409. A lock
+timeout can produce HTTP 503. Check history and prepare a fresh preview
+after any ambiguous result. Update both the server and the operator CLI
+before using this workflow. Older baseline writers use different locking.
+
+This workflow helps prevent accidental changes. A digest conveys no
+authority or reviewer identity. An admin can still publish directly with
+`control publish`. The client checks cases and coverage. The server enforces
+the credential, scope, revision uniqueness and supplied preconditions.
+No server-side two-person approval is implemented.
+
 ## Test HTTPS locally
 
 The server defaults to plain HTTP on 127.0.0.1. Supply a certificate chain

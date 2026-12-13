@@ -113,6 +113,14 @@ def revoke(dsn: str, org: str, team: str, name: str) -> None:
             raise ValueError("Principal not found")
 
 
+def lock_baseline(conn, org: str, *, shared: bool) -> None:
+    # Single bigint keys use a separate namespace from the team writer locks.
+    if shared:
+        conn.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 1))", (org,))
+    else:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))", (org,))
+
+
 def publish_baseline(dsn: str, org: str, raw: bytes, expected: int) -> dict:
     """A trusted operator can replace the full organization deny list."""
     label(org)
@@ -120,6 +128,7 @@ def publish_baseline(dsn: str, org: str, raw: bytes, expected: int) -> dict:
         raise ValueError("Policy too large")
     baseline = Policy.parse(raw, deny_only=True)
     with psycopg.connect(dsn) as conn:
+        lock_baseline(conn, org, shared=False)
         if not conn.execute(
             "SELECT id FROM organizations WHERE id=%s FOR UPDATE", (org,)
         ).fetchone():

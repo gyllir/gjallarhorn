@@ -67,6 +67,9 @@ removed denials. With `--require-allow-coverage` a new allow without a
 labeled case also returns exit code 1. Organization denials and team rule
 precedence still apply. The labels describe the intended pilot policy.
 
+For a team update, [review a plan against both live policy layers](docs/managed-pilot.md#review-a-team-update)
+and apply the reviewed digest.
+
 ## Try the managed pilot
 
 With Docker Compose and a local `postgres:16-alpine` image, run the demo

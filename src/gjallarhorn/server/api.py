@@ -14,17 +14,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
+from ..planning import state_digest
 from ..policy import Policy
 from . import reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .requests import json_body
-from .store import digest, schema_current
+from .store import digest, lock_baseline, schema_current
 
 
 class Publish(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     expected_generation: int = Field(ge=0)
+    expected_state: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     policy: str = Field(max_length=1024 * 1024)
 
 
@@ -140,6 +142,13 @@ def create_app(
     def read_policy(team: str, principal=authenticated, db=connection):
         return current(db, check(principal, team, "admin"))
 
+    def policy_state(db, scope):
+        return {"organization": scope[0], "team": scope[1], **current(db, scope)}
+
+    @app.get("/v1/teams/{team}/policy/context")
+    def read_context(team: str, principal=authenticated, db=connection):
+        return policy_state(db, check(principal, team, "admin"))
+
     publication = Depends(json_body(Publish, 8 * 1024 * 1024))
     report_body = Depends(json_body(Installed, 4096))
     event_body = Depends(json_body(Event, 4096))
@@ -158,10 +167,17 @@ def create_app(
         # A hash collision can only serialize unrelated transactions. All data
         # queries still use both original scope fields.
         db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
-        generation = db.execute(
-            "SELECT coalesce(max(generation),0) AS generation FROM revisions WHERE organization=%s AND team=%s",
-            scope,
-        ).fetchone()["generation"]
+        if body.expected_state is not None:
+            lock_baseline(db, scope[0], shared=True)
+            state = policy_state(db, scope)
+            if state_digest(state) != body.expected_state:
+                raise HTTPException(409, "Policy context changed")
+            generation = state["generation"]
+        else:
+            generation = db.execute(
+                "SELECT coalesce(max(generation),0) AS generation FROM revisions WHERE organization=%s AND team=%s",
+                scope,
+            ).fetchone()["generation"]
         if generation != body.expected_generation:
             raise HTTPException(409, "Stale generation")
         try:
