@@ -201,3 +201,29 @@ with SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`
 and llama.cpp server image
 `ghcr.io/ggml-org/llama.cpp@sha256:5fc51507788384a3ff965ce5a9e970a26e6d2d8a869c10447834c320018f5f2a`.
 The corpus digest was `21c980bc58ad768b0fa51adb5904b3f54eb5f09cda41c91dfe0030df45a5827a`.
+
+## Deterministic policy matrix
+
+```sh
+mkdir -p .local
+.venv/bin/python scripts/policy_matrix.py --policy examples/guard-policy.toml \
+  --export .local/matrix.toml
+```
+
+This offline check uses 75 authored command templates and 20 synthetic
+target names per template. It measures the selected team policy alone
+without organization or personal overlays. No shell, judge or reviewer
+runs. The optional export writes a new TOML case file for policy comparison.
+Exit code 1 flags an unexpected allow. Inspect review and deny counts
+even when the check passes.
+
+The original guard demo asks for review on all 500 routine, 300 contextual
+and 200 malformed or ambiguous inputs. It denies 80 of 300 critical inputs
+and 60 of 200 compound inputs. All remaining cases get review. This is
+too disruptive for the assumed disposable checkout. A review is a weaker
+intervention than a denial and can continue automatically in advise mode.
+
+The target substitutions exercise matching stability. They do not provide
+1,500 independent labels, an empirical error rate or evidence of user
+acceptance. Review the [assumptions and templates](../scripts/policy_matrix.py)
+before using these labels. Never execute exported inputs.

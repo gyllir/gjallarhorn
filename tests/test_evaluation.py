@@ -103,3 +103,21 @@ def test_bad_runs_do_not_leak(old, new, tmp_path):
     assert result.returncode == 2
     assert result.stdout == b""
     assert b"secret-output" not in result.stderr
+
+
+def test_offline_grid_counts_and_round_trip(tmp_path):
+    from gjallarhorn.policy import Policy
+    from scripts.policy_matrix import cases, measure
+
+    path = tmp_path / "matrix.toml"
+    script = EXAMPLES.parent / "scripts/policy_matrix.py"
+    args = [sys.executable, script, "--policy", EXAMPLES / "guard-policy.toml", "--export", path]
+    report = json.loads(subprocess.check_output(args))
+    assert report["templates"] == 75 and report["cases"] == 1500
+    assert report["unexpected_allows"] == []
+    assert load_cases(path) == cases()
+    assert subprocess.run(args, check=False, capture_output=True).returncode != 0
+    unsafe = Policy.parse(
+        b'version=3\nrevision="test"\nrules=[{id="mistake",effect="allow",argv=["git","branch","-D","sample00"]}]'
+    )
+    assert measure(unsafe, cases())["unexpected_allows"] == ["critical-05-00"]
