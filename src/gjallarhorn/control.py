@@ -135,6 +135,8 @@ def operator(args):
 
         federation = Federation.load(args.federation)
     if args.cmd == "bind":
+        if federation is None:
+            raise ValueError("Missing federation configuration")
         store.bind(
             dsn,
             federation.organization,

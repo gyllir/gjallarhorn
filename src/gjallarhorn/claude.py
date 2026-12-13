@@ -29,7 +29,10 @@ def decode(raw: bytes) -> Bash:
         raise ValueError("Invalid timeout")
     if not isinstance(tool.get("description", ""), str):
         raise TypeError("Invalid description")
-    return Bash(tool.get("command"))
+    command = tool.get("command")
+    if not isinstance(command, str):
+        raise TypeError("Expected command text")
+    return Bash(command)
 
 
 def encode(response: Response, reason: str) -> str:

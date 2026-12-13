@@ -65,6 +65,8 @@ class Federation:
         config = tomllib.loads(read_limited(path, 16384).decode())
         pem = path.parent / config.pop("public_key_file")
         key = load_pem_public_key(read_limited(pem, 16384))
+        if not isinstance(key, RSAPublicKey):
+            raise TypeError("Expected RSA verification key")
         return cls(**config, key=key)
 
     def binding(self, subject: str) -> bytes:

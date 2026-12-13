@@ -123,9 +123,12 @@ def publish_baseline(dsn: str, org: str, raw: bytes, expected: int) -> dict:
             "SELECT id FROM organizations WHERE id=%s FOR UPDATE", (org,)
         ).fetchone():
             raise ValueError("Unknown organization")
-        current = conn.execute(
+        row = conn.execute(
             "SELECT coalesce(max(generation),0) FROM baselines WHERE organization=%s", (org,)
-        ).fetchone()[0]
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Missing baseline generation")
+        current = row[0]
         if current != expected:
             raise ValueError("Stale generation")
         conn.execute(

@@ -88,7 +88,7 @@ opens offline in a browser.
 ## Development
 
 Run `scripts/check.sh` from the checkout. It installs the locked server
-and test dependencies, checks formatting and lint, runs tests, builds the
+and test dependencies, checks formatting, lint and types, runs tests, builds the
 package, verifies the migration is in the wheel and validates a standalone
 install without dependencies. On NixOS select an available interpreter
 with `UV_PYTHON=$(command -v python3) scripts/check.sh`.

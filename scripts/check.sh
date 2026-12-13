@@ -12,6 +12,7 @@ if [[ -e /etc/NIXOS && -x "$venv/bin/ruff" ]] && command -v readelf >/dev/null; 
 fi
 "${ruff[@]}" check
 "${ruff[@]}" format --check
+"$venv/bin/mypy" src/gjallarhorn scripts
 "$venv/bin/pytest" -q
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT

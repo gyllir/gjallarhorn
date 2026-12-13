@@ -61,7 +61,7 @@ def measure(size, profile, count):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         prepare(root, size, profile)
-        args = [
+        args: list[str | Path] = [
             Path(sys.executable).with_name("gjallarhorn"),
             "hook",
             "--config",

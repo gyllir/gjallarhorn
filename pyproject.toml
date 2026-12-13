@@ -25,7 +25,11 @@ server = [
 gjallarhorn = "gjallarhorn.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.4,<10", "ruff>=0.12,<1"]
+dev = [
+    "mypy>=1.15,<3",
+    "pytest>=8.4,<10",
+    "ruff>=0.12,<1",
+]
 
 [tool.ruff]
 line-length = 100
@@ -36,3 +40,8 @@ extend-select = ["I", "B", "UP"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.mypy]
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true

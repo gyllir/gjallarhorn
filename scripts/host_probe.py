@@ -17,7 +17,19 @@ from gjallarhorn.policy import Mode
 COMMAND = "printf pilot > ran.txt"
 
 
+class ProbeServer(ThreadingHTTPServer):
+    def __init__(self, action: str, marker: str):
+        super().__init__(("127.0.0.1", 0), Messages)
+        self.action = action
+        self.marker = marker
+        self.requests = 0
+        self.saw_marker = False
+        self.got_result = False
+
+
 class Messages(BaseHTTPRequestHandler):
+    server: ProbeServer
+
     def log_message(self, *args):
         pass
 
@@ -101,12 +113,7 @@ class Messages(BaseHTTPRequestHandler):
 
 @contextmanager
 def local_model(action, marker=""):
-    with ThreadingHTTPServer(("127.0.0.1", 0), Messages) as server:
-        server.requests = 0
-        server.action = action
-        server.marker = marker
-        server.saw_marker = False
-        server.got_result = False
+    with ProbeServer(action, marker) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             yield f"http://127.0.0.1:{server.server_port}", server

@@ -32,12 +32,11 @@ class Client:
             or parsed.fragment
         ):
             raise ValueError("Expected server origin")
-        self.options = {}
+        self.context: ssl.SSLContext | None
         if parsed.scheme == "https":
-            self.transport = HTTPSConnection
-            self.options["context"] = ssl.create_default_context(cafile=ca_file)
+            self.context = ssl.create_default_context(cafile=ca_file)
         elif parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and ca_file is None:
-            self.transport = HTTPConnection
+            self.context = None
         else:
             raise ValueError("HTTPS required outside IPv4 loopback")
         self.origin = f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
@@ -46,7 +45,11 @@ class Client:
         self.token = token
 
     def request(self, method: str, path: str, body: dict | None = None):
-        conn = self.transport(self.host, self.port, timeout=5, **self.options)
+        conn: HTTPConnection
+        if self.context is None:
+            conn = HTTPConnection(self.host, self.port, timeout=5)
+        else:
+            conn = HTTPSConnection(self.host, self.port, timeout=5, context=self.context)
         try:
             headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
             conn.request(

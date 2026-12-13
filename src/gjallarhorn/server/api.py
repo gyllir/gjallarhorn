@@ -86,7 +86,9 @@ def create_app(
         ):
             raise unauthorized
         if "." in key:
-            access = federation.authenticate(key) if federation else None
+            if federation is None:
+                raise unauthorized
+            access = federation.authenticate(key)
             if not access:
                 raise unauthorized
             row = db.execute(
