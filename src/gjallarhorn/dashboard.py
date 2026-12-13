@@ -165,6 +165,13 @@ def render(team: str, report: dict) -> str:
             )
             + "<p>Escalations include observation. Only explicit human answers count as confirmed or declined.</p></section>"
         )
+    if timing := recent.get("judge_timing"):
+        slow = _count(timing["at_least_3s"])
+        measured = _count(timing["measured"])
+        if slow > measured or measured > total:
+            raise ValueError("Inconsistent judge timing")
+        if measured:
+            activity += f"<p>Unmatched requests · {slow} of {measured} measured assessments took at least 3 seconds.</p>"
     return template.substitute(
         style=files(__package__).joinpath("dashboard.css").read_text(encoding="utf-8"),
         activity=activity,

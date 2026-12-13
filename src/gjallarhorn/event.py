@@ -85,6 +85,7 @@ class Event(BaseModel):
         "unknown",
     ]
     advice: Advice | Unavailable | None = None
+    judge_delay: Literal["under_1s", "under_3s", "at_least_3s"] | None = None
     action_class: str | None = None
     incident: str | None = None
     chain: Link | None = None
@@ -144,6 +145,12 @@ class Event(BaseModel):
             ):
                 raise ValueError("Invalid incident envelope")
         judged = self.reason in ("judge_review", "judge_escalation")
+        if self.judge_delay is not None and (
+            not judged
+            or not self.advice
+            or self.advice.status not in ("ok", "timeout", "error", "uncertain")
+        ):
+            raise ValueError("Unexpected judge timing")
         if judged:
             high = isinstance(self.advice, Advice) and self.advice.verdict == "deny"
             if (

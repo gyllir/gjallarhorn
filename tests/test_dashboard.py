@@ -152,3 +152,13 @@ def test_human_review_breakdown():
     assert "High-risk escalations" in html and "Of those, confirmed twice" in html
     assert "hidden-signature" not in html
     assert 'data-label="Human review">confirmed' in html
+
+
+def test_timing_uses_measured_subset():
+    data = sample()
+    window = data["metrics"]["last_24h"]
+    window["judge_timing"] = {"measured": 2, "at_least_3s": 1}
+    assert "1 of 2 measured assessments" in render("Platform", data)
+    window["judge_timing"]["at_least_3s"] = 3
+    with pytest.raises(ValueError):
+        render("Platform", data)

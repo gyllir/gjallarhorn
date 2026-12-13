@@ -380,6 +380,7 @@ async function trace(e) {
       "Organization revision": e.baseline_revision,
       Judge: e.advice?.status,
       "Model risk": e.advice?.risk,
+      "Judge time": ({under_1s:"<1 s",under_3s:"1–<3 s",at_least_3s:"≥3 s"})[e.judge_delay],
       "Human review": e.confirmation?.outcome,
       "Confirmed steps": e.confirmation?.count,
     }),
@@ -460,6 +461,7 @@ async function overview() {
     ),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
+    ...(m.judge_timing?.measured ? [txt("Unmatched requests · " + count(m.judge_timing.at_least_3s) + " of " + count(m.judge_timing.measured) + " measured assessments took at least 3 seconds.")] : []),
     ...(reviews ? [
       div("stats",
         card("Confirmed · 24h", count(reviews.confirmed), count(reviews.exceptions) + " confirmed twice"),

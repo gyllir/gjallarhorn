@@ -1,6 +1,7 @@
 """Shared local policy and audit boundary for action adapters."""
 
 import sys
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -76,6 +77,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
 
     action: Action | None = None
     advice = None
+    judge_delay = None
     model_text = None
     revision = None
     baseline_revision = None
@@ -126,9 +128,20 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             from .judge import advise
 
             denied = decision.verdict is Verdict.DENY
+            started = time.monotonic()
             advice = advise(
                 config, policy.judge, action, f"{revision}/{baseline_revision}", denied=denied
             )
+            if (
+                decision.reason == "no_match"
+                and policy.judge.escalate
+                and advice
+                and advice.get("status") in ("ok", "timeout", "error", "uncertain")
+            ):
+                elapsed = time.monotonic() - started
+                judge_delay = (
+                    "under_1s" if elapsed < 1 else "under_3s" if elapsed < 3 else "at_least_3s"
+                )
             if advice and (words := advice.pop("explanation", None)):
                 model_text = {**words, "recommendation": advice["verdict"]}
             if denied:
@@ -191,6 +204,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     }
     if advice:
         event["advice"] = advice
+        if judge_delay and decision.reason in ("judge_review", "judge_escalation"):
+            event["judge_delay"] = judge_delay
     if baseline_revision:
         event["baseline_revision"] = baseline_revision
     if config.trust:

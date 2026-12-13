@@ -141,6 +141,8 @@ max_cost_per_day_micros=0
     forged = dict(rows[0]["event"], request_id=str(uuid4()), reason="no_match", verdict="review")
     reject(422, team.device.request, "POST", "/v1/events", forged)
     report = team.admin.request("GET", "/v1/teams/A/report")
+    assert report["metrics"]["last_24h"]["judge_timing"]["measured"] == 2
+    assert "of 2 measured assessments" in render("A", report)
     activity = report["metrics"]["last_24h"]["review_activity"]
     assert activity == {
         "assessed": 1,

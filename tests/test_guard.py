@@ -443,7 +443,9 @@ max_cost_per_day_micros=0
         assert len(steps) == len(answers)
     record = json.loads((tmp_path / "events").read_text())
     Event.model_validate(record)
+    assert record["judge_delay"] in ("under_1s", "under_3s", "at_least_3s")
     for change in (
+        {"judge_delay": "under_3s" if record["judge_delay"] != "under_3s" else "under_1s"},
         {"rule_id": "grey"},
         {"reason": "no_match", "verdict": "review"},
         {"advice": {"status": "error"}},

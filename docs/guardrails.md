@@ -315,6 +315,15 @@ model before rollout. The collector checks routing against the historical
 policy and validates signed answers. It cannot independently establish
 what the device sent to the model or whether the model was correct.
 
+For opted-in unmatched actions the client records a coarse `judge_delay`
+bucket on valid, failed, uncertain and timed-out assessments. Values are
+`under_1s`, `under_3s` (one to under three seconds) and `at_least_3s`.
+Timing covers the local advice call including setup and validation.
+Cache hits, disabled profiles, exhausted budgets and open circuits have
+no timing. The reviewer signs this field when answering a challenge.
+It excludes human response time. Team reports count measurements and
+the subset taking at least three seconds over the last 24 hours.
+
 ## Scope a frequent operation
 
 [Protected workspace](../examples/protected-workspace.toml) is an
