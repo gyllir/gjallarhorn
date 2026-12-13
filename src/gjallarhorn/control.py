@@ -30,6 +30,10 @@ def parser():
     root = argparse.ArgumentParser(prog="gjallarhorn control")
     sub = root.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="Apply migrations to GJALLARHORN_DATABASE_URL")
+    inventory = sub.add_parser(
+        "inventory", help="List principals and policy digests for disaster recovery"
+    )
+    inventory.add_argument("--org", required=True)
     baseline = sub.add_parser("baseline", help="Publish organization-wide deny rules")
     baseline.add_argument("--org", required=True)
     baseline.add_argument("--policy", required=True, type=Path)
@@ -89,6 +93,8 @@ def operator(args):
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
     if args.cmd == "migrate":
         store.migrate(dsn)
+    elif args.cmd == "inventory":
+        print(json.dumps(store.inventory(dsn, args.org), indent=2))
     elif args.cmd == "baseline":
         result = store.publish_baseline(
             dsn, args.org, read_limited(args.policy), args.expected_generation

@@ -1,5 +1,6 @@
 """Opt-in acceptance tests against real HTTP, PostgreSQL and the installed hook."""
 
+import hashlib
 import json
 import os
 import secrets
@@ -39,7 +40,7 @@ def docker(*args, **kwargs):
 
 
 @pytest.fixture(scope="module")
-def database():
+def postgres():
     password = secrets.token_urlsafe(32)
     container = docker(
         "run",
@@ -66,9 +67,14 @@ def database():
             pytest.fail("PostgreSQL never became ready")
         migrate(dsn)
         migrate(dsn)
-        yield dsn
+        yield dsn, container
     finally:
         docker("rm", "-f", container)
+
+
+@pytest.fixture(scope="module")
+def database(postgres):
+    return postgres[0]
 
 
 @pytest.fixture(scope="module")
@@ -78,8 +84,8 @@ def server(database):
 
 
 @contextmanager
-def running_server(database):
-    key = Ed25519PrivateKey.generate()
+def running_server(database, key=None):
+    key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -356,6 +362,13 @@ public_key="{public_key}"
         assert json.loads(control("devices", *admin))[0]["status"] == "behind"
         assert json.loads(control("sync", *device))["baseline_generation"] == 1
         control("revoke", *args, "--name", "device")
+        reference = control("inventory", "--org", "cli")
+        assert "git status" not in reference and "token" not in reference
+        assert (tmp_path / "admin.token").read_text() not in reference
+        manifest = json.loads(reference)
+        assert [p["active"] for p in manifest["principals"]] == [True, False]
+        assert manifest["baselines"][0]["revision"] == "org1"
+        assert manifest["revisions"][0]["sha256"] == hashlib.sha256(A.encode()).hexdigest()
         assert json.loads(control("devices", *admin))[0]["status"] == "revoked"
         control("sync", *device, expected=1)
     finally:
@@ -501,3 +514,82 @@ def test_expired_installation_is_visible(database, server, tmp_path):
     a.sync()
     assert status() == "current"
     reject(409, a.device.request, "POST", "/v1/installed", report)
+
+
+def test_restore_to_fresh_database(postgres, tmp_path):
+    """Use pg_dump and pg_restore from the disposable server's exact build."""
+    from gjallarhorn.server.store import inventory, publish_baseline, revoke
+
+    url, container = postgres
+    # Leave unrelated test data out of both the archive and the restored service.
+    source = url.rsplit("/", 1)[0] + "/source"
+    restored = url.rsplit("/", 1)[0] + "/recovery"
+    for db in ("source", "recovery"):
+        docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", db)
+    migrate(source)
+    key = Ed25519PrivateKey.generate()
+    with running_server(source, key) as original:
+        a = Team(source, original, tmp_path, "recover", "A")
+        publish(a.admin, "A", A)
+        publish_baseline(source, "recover", (EXAMPLES / "organization.toml").read_bytes(), 0)
+        disabled = enroll(source, "recover", "A", "disabled", "device")
+        revoke(source, "recover", "A", "disabled")
+        retired = enroll(source, "recover", "A", "later", "device")
+        a.sync()
+        event = a.invoke("A1", "deny", False)
+        assert upload(a.device, a.config) == 1
+        docker(
+            "exec",
+            container,
+            "pg_dump",
+            "-U",
+            "postgres",
+            "-Fc",
+            "-f",
+            "/tmp/gjallarhorn.dump",
+            "source",
+        )
+        backup_state = inventory(source, "recover")
+        # These writes are outside the recovery point.
+        revoke(source, "recover", "A", "later")
+        publish(a.admin, "A", A.replace("A1", "A2"), 1)
+        assert a.sync().generation == 2
+
+    docker(
+        "exec",
+        container,
+        "pg_restore",
+        "-U",
+        "postgres",
+        "--no-owner",
+        "--exit-on-error",
+        "--single-transaction",
+        "-d",
+        "recovery",
+        "/tmp/gjallarhorn.dump",
+    )
+    migrate(restored)
+    assert inventory(restored, "recover") == backup_state
+    assert inventory(source, "recover") != backup_state
+    with running_server(restored, key) as (origin, public_key):
+        assert public_key == original[1]
+        admin = Client(origin, a.admin.token)
+        device = Client(origin, a.device.token)
+        reject(401, Client(origin, disabled).request, "GET", "/v1/assignment")
+        # A restore loses post-backup revocations. Reconcile before reopening access.
+        assert Client(origin, retired).request("GET", "/v1/assignment")
+        revoke(restored, "recover", "A", "later")
+        reject(401, Client(origin, retired).request, "GET", "/v1/assignment")
+        assert upload(device, a.config) == 1
+        events = admin.request("GET", "/v1/teams/A/events")
+        assert len(events) == 1 and events[0]["event"] == event
+        devices = admin.request("GET", "/v1/teams/A/devices")
+        report = next(d for d in devices if d["id"] == "client")
+        assert report["generation"] == 1 and report["baseline_generation"] == 1
+        with pytest.raises(ValueError, match="conflicting"):
+            device.sync(a.config)
+        assert a.config.load_policy().revision == "A2"
+        # Replay the exact missing revision and verify the existing cache can refresh.
+        publish(admin, "A", A.replace("A1", "A2"), 1)
+        assert device.sync(a.config).generation == 2
+        assert inventory(restored, "recover") == inventory(source, "recover")

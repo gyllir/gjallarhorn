@@ -1,0 +1,78 @@
+# Recovery drill
+
+The pilot uses a dedicated PostgreSQL database and a separate signing key.
+Run this exercise on disposable infrastructure. Keep the recovered API
+isolated from clients until credentials and policy generations have been
+reconciled. A backup can contain active credentials that were revoked later.
+
+## Reproduce the drill
+
+Use the [managed test prerequisites](managed-pilot.md#run-the-acceptance-test).
+
+```sh
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_managed.py::test_restore_to_fresh_database
+```
+
+The test creates two empty databases in one disposable PostgreSQL 16
+container. It archives the first, changes a policy and revokes a device,
+then restores the archive into the second. It verifies both the recovery
+point and the differences from the newer state. A client with a newer
+snapshot refuses to install the older assignment. The drill replays the
+missing changes and checks that the original client can sync again.
+
+## Prepare a recovery point
+
+1. Keep the signing key in a separate protected backup. Record the active
+   public key and any pending rotation. Keep the original policy files for
+   each generation, including whitespace. Preserve a record of credential
+   changes separately from the database.
+2. Pause writes for a matching archive and inventory. With the operator
+   connection set to the source, run the commands below for a dedicated
+   database named `source`. Use a private, empty directory. PostgreSQL tools
+   use their normal connection settings. The Gjallarhorn CLI uses
+   `GJALLARHORN_DATABASE_URL`. Verify they point at the same database.
+   Repeat inventory for each organization.
+
+```sh
+umask 077
+gjallarhorn control inventory --org pilot > pilot.json
+pg_dump -Fc -f gjallarhorn.dump source
+```
+
+3. Protect the archive, inventories and source files. The archive contains
+   policy commands, audit events and credential digests. The inventory
+   lists identity status and SHA-256 digests of the exact policy bytes.
+   Save updated inventories after policy or credential changes to identify
+   differences from the recovery point.
+
+## Restore and reconcile
+
+Use the PostgreSQL 16 [archive](https://www.postgresql.org/docs/16/app-pgdump.html)
+and [restore](https://www.postgresql.org/docs/16/app-pgrestore.html) tools
+with a trusted archive and a fresh destination. The pilot uses one owner.
+Database roles and access grants for other deployments need separate review.
+
+```sh
+createdb -T template0 recovery
+pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarhorn.dump
+```
+
+1. Point the operator connection at `recovery`. Run `gjallarhorn control
+   migrate` and compare the output of `control inventory --org pilot` with
+   both the saved inventory and the latest independent reference.
+2. Reapply later revocations before accepting traffic. A credential created
+   after the archive will be absent. Enroll a replacement and distribute
+   it securely. Check for reused names and unexpected active principals.
+   If the current list is unavailable, keep access closed until all active
+   identities have been independently confirmed.
+3. Reconcile both team and organization generations. Replay missing
+   revisions in order with the original bytes and author identities.
+   Changed content under a previously installed generation is rejected.
+   Preserve existing client caches during recovery.
+4. Start the isolated API with the trusted signing key. Verify an existing
+   client, a revoked identity and the last installed generations. Compare
+   inventories again. Reopen access only after discrepancies are resolved.
+5. Check event history separately. Replay retained files with `control
+   upload`. Matching request IDs are idempotent. Local queues may already
+   have removed acknowledged events newer than the backup. Record any
+   gap. This logical backup exercise cannot establish zero data loss.

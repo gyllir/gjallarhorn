@@ -77,3 +77,35 @@ def publish_baseline(dsn: str, org: str, raw: bytes, expected: int) -> dict:
             (org, current + 1, baseline.revision, raw.decode()),
         )
     return {"generation": current + 1, "revision": baseline.revision}
+
+
+def inventory(dsn: str, org: str) -> dict:
+    """A stable recovery reference without credentials, digests of tokens or command text."""
+    from psycopg.rows import dict_row
+
+    label(org)
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        if not conn.execute("SELECT id FROM organizations WHERE id=%s", (org,)).fetchone():
+            raise ValueError("Unknown organization")
+        principals = conn.execute(
+            """SELECT team,id,kind,active FROM principals WHERE organization=%s ORDER BY team,id""",
+            (org,),
+        ).fetchall()
+        revisions = conn.execute(
+            """SELECT team,generation,revision,author,
+                      encode(sha256(convert_to(policy,'UTF8')),'hex') AS sha256
+               FROM revisions WHERE organization=%s ORDER BY team,generation""",
+            (org,),
+        ).fetchall()
+        baselines = conn.execute(
+            """SELECT generation,revision,encode(sha256(convert_to(policy,'UTF8')),'hex') AS sha256
+               FROM baselines WHERE organization=%s ORDER BY generation""",
+            (org,),
+        ).fetchall()
+        return {
+            "organization": org,
+            "principals": principals,
+            "revisions": revisions,
+            "baselines": baselines,
+        }

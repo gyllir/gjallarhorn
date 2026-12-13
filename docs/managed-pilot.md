@@ -270,3 +270,5 @@ replacement. Reserve space and monitor errors separately.
   retention policy, high availability or production ingress configuration. Keep
   untrusted traffic away from this pilot. See the [local contract](action-contract.md)
   for host failure modes and the limits of exact string matching.
+
+See the [PostgreSQL recovery drill](recovery.md) for a tested restore into a fresh database and reconciliation of later changes.
