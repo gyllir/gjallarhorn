@@ -16,8 +16,12 @@ host and toolchain. This checks local repeatability without establishing
 cross-platform reproducibility.
 
 For a Linux installation check, run `uv sync --locked --extra server`
-with the intended Python interpreter to populate the local uv cache, then
-run `.venv/bin/python scripts/package.py --check-install`. The builds and
+with the intended Python interpreter, then run `scripts/prepare-package-cache.sh`
+with registry access. A locked sync can fetch wheels by URL without caching
+the index entries needed for offline resolution. The preparation step uses
+hash-pinned binary packages in temporary directories for both dependency
+profiles. Then run `.venv/bin/python scripts/package.py --check-install`.
+The builds and
 exports use the usual uv settings. The additional installation phase uses
 offline mode and binary packages only. It creates a separate temporary
 environment per profile, installs hash-pinned dependencies and the wheel,
