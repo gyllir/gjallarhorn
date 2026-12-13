@@ -283,3 +283,20 @@ prepares four local cases for the exact command, missing directory,
 subdirectory and a chain. Integrate the example manually, preserve existing
 rules and choose a new revision. Inspect the preview, add independent cases
 and follow the normal approval process. No change is applied by the report.
+
+### Central security console
+
+An operator can add `--security-reader pilot Security analyst` to
+`gjallarhorn control serve` for an existing human membership. Repeat the
+option for each organization, team and principal triple. With Helm use
+`securityReaders: [{organization: pilot, team: Security, id: analyst}]`.
+Use the same settings on all replicas. Remove obsolete entries before
+reusing names. Revoking the membership stops subsequent access.
+
+A designated reader or admin selects the named team and opens
+**Organization**. The aggregate API is
+`GET /v1/teams/{team}/organization-intelligence`. The credential
+determines the organization. The separate grant allows suppressed team
+evidence and organization counts only. It adds no access to individual
+traces, findings, model settings or policy changes. The model demo
+includes this view for the Security lead.

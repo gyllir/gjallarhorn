@@ -19,6 +19,7 @@ const icons = {
   Devices: "M3 4h18v13H3z M12 17v4 M7 21h10",
   Audit: "M2 12h5l3-9 4 18 3-9h5",
   Findings: "M5 21V3h14l-3 5 3 5H5",
+  Organization: "M4 20V4h10v16M14 10h6v10M2 20h20M7 8h4M7 12h4",
   Intelligence: "M3 19h18M5 15v-4M12 15V4M19 15V8",
   Policies: "M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6 M9 17h4",
   Reviews: "M4 13l4 4L20 5 M12 18l3 3 6-7",
@@ -30,6 +31,7 @@ const views = {
   Devices: devices,
   Audit: audit,
   Findings: findings,
+  Organization: () => intelligence(true),
   Intelligence: intelligence,
   Policies: policies,
   Reviews: reviews,
@@ -194,6 +196,7 @@ function nav() {
   const bar = $("nav");
   bar.replaceChildren();
   for (const [name, path] of Object.entries(icons)) {
+    if (name === "Organization" && !member.security_reader) continue;
     if (name === "AI & Models" && !member.model_admin) continue;
     if (!admin() && ["Reviews", "Access", "Intelligence", "Findings"].includes(name)) continue;
     const b = btn(name, () => go(name));
@@ -1521,8 +1524,8 @@ async function models() {
   draw();
 }
 
-async function intelligence() {
-  const data = await rpc("intelligence");
+async function intelligence(organization = false) {
+  const data = await rpc(organization ? "organization-intelligence" : "intelligence");
   const limit = (k) =>
     small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last 30 days");
   const empty = "No qualifying groups. Each row needs three distinct devices.";
@@ -1628,28 +1631,42 @@ async function intelligence() {
   }
   root.append(
     panel(
-      "Policy intelligence",
+      organization ? "Organization · " + member.organization : "Policy intelligence",
       small(ts(data.as_of)),
       txt(
-        "Team receipts from the last 30 days. Each row covers at least " +
+        (organization ? "Organization" : "Team") +
+          " receipts from the last 30 days. Each row covers at least " +
           data.minimum +
           " devices. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts, not users.",
       ),
     ),
-    panel(
-      "Scoped examples",
-      small("Human review required"),
-      table(
-        ["Literal command", "Confirmed", "Possible matches", ""],
-        data.drafts.map((r) => [
-          r.command,
-          count(r.attempts),
-          "0 – " + count(r.attempts),
-          btn("Test scope", () => draft(r)),
-        ]),
-        "No literal commands with unanimous confirmation of unmatched reviews.",
-      ),
-    ),
+    organization
+      ? panel(
+          "Team evidence",
+          limit("teams"),
+          txt(
+            "Each team row must meet the threshold independently. Missing teams may have too few matching devices.",
+          ),
+          table(
+            ["Action class", "Team", "Verdict", "Human response", "Attempts"],
+            data.teams.map((r) => [r.name, r.detail, r.basis, r.outcome, count(r.attempts)]),
+            empty,
+          ),
+        )
+      : panel(
+          "Scoped examples",
+          small("Human review required"),
+          table(
+            ["Literal command", "Confirmed", "Possible matches", ""],
+            data.drafts.map((r) => [
+              r.command,
+              count(r.attempts),
+              "0 – " + count(r.attempts),
+              btn("Test scope", () => draft(r)),
+            ]),
+            "No literal commands with unanimous confirmation of unmatched reviews.",
+          ),
+        ),
     panel(
       "Review signals",
       limit("actions"),
@@ -1666,15 +1683,25 @@ async function intelligence() {
         empty,
       ),
     ),
-    panel(
-      "Rule volume",
-      limit("rules"),
-      table(
-        ["Rule", "Revision", "Reason", "Verdict", "Attempts"],
-        data.rules.map((r) => [r.name, r.detail, r.basis, r.outcome, count(r.attempts)]),
-        empty,
-      ),
-    ),
+    organization
+      ? panel(
+          "Unanimous unmatched reviews",
+          small("Requires team review"),
+          table(
+            ["Class", "Confirmed", "Possible matches"],
+            data.drafts.map((r) => [r.name, count(r.attempts), "0 – " + count(r.attempts)]),
+            empty,
+          ),
+        )
+      : panel(
+          "Rule volume",
+          limit("rules"),
+          table(
+            ["Rule", "Revision", "Reason", "Verdict", "Attempts"],
+            data.rules.map((r) => [r.name, r.detail, r.basis, r.outcome, count(r.attempts)]),
+            empty,
+          ),
+        ),
     panel(
       "Judge and reviewer",
       limit("judge"),

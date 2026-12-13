@@ -60,7 +60,7 @@ def dispatch(client: Client, data: dict):
             f"{root}/rollout/{UUID(data['id'])}",
             {"decision": "promoted" if operation == "promote" else "aborted"},
         )
-    if operation in ("report", "members", "proposals", "intelligence"):
+    if operation in ("report", "members", "proposals", "intelligence", "organization-intelligence"):
         return client.request("GET", root + "/" + operation)
     if operation == "policy":
         state = client.request("GET", root + "/policy/context")

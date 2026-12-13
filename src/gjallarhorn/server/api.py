@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..actions import label
 from ..agent import Agent
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
@@ -56,9 +57,20 @@ def create_app(
     *,
     events_per_minute: int = 0,
     models: Registry | None = None,
+    security_readers: tuple[tuple[str, str, str], ...] = (),
 ) -> FastAPI:
     if type(events_per_minute) is not int or not 0 <= events_per_minute <= 1000000:
         raise ValueError("Invalid receipt rate")
+    central = frozenset(
+        (label(org), label(team), label(name)) for org, team, name in security_readers
+    )
+
+    def security_reader(row):
+        return (
+            row["kind"] in ("reader", "admin")
+            and (row["organization"], row["team"], row["id"]) in central
+        )
+
     public_key = signing_key.public_key().public_bytes_raw().hex()
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -141,7 +153,12 @@ def create_app(
         if rows[0]["kind"] == "device":
             raise HTTPException(403, "Forbidden")
         return [
-            dict(row, model_admin=True) if models and models.manages(row) else row for row in rows
+            {
+                **row,
+                **({"model_admin": True} if models and models.manages(row) else {}),
+                **({"security_reader": True} if security_reader(row) else {}),
+            }
+            for row in rows
         ]
 
     def identity(request: Request, rows=memberships):
@@ -157,6 +174,13 @@ def create_app(
         if principal["kind"] not in roles or team != principal["team"]:
             raise HTTPException(403, "Forbidden")
         return (principal["organization"], team)
+
+    @app.get("/v1/teams/{team}/organization-intelligence")
+    def organization_intelligence(team: str, principal=authenticated, db=connection):
+        org, _ = check(principal, team, "reader", "admin")
+        if not security_reader(principal):
+            raise HTTPException(403, "Organization reporting grant required")
+        return learning.intelligence(db, org)
 
     @app.get("/v1/teams/{team}/intelligence")
     def intelligence(team: str, principal=authenticated, db=connection):

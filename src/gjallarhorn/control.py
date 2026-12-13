@@ -170,6 +170,14 @@ def parser():
     serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument("--key", required=True, type=Path)
     serve.add_argument("--federation", type=Path)
+    serve.add_argument(
+        "--security-reader",
+        nargs=3,
+        metavar=("ORG", "TEAM", "ID"),
+        action="append",
+        default=[],
+        help="Allow one active human membership to read suppressed organization metrics",
+    )
     serve.add_argument("--model-registry", type=Path)
     login = sub.add_parser(
         "login", help="Sign in with a browser and save a short-lived access token"
@@ -493,6 +501,7 @@ def operator(args):
                 key,
                 federation,
                 events_per_minute=args.events_per_minute,
+                security_readers=tuple(tuple(row) for row in args.security_reader),
                 models=Registry.load(args.model_registry) if args.model_registry else None,
             ),
             host=str(args.listen),

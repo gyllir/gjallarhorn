@@ -81,14 +81,18 @@ def database():
 
 
 @contextmanager
-def running_server(database, key=None, federation=None, *, models=None, tls=None):
+def running_server(
+    database, key=None, federation=None, *, models=None, tls=None, security_readers=()
+):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(database, key, federation, models=models),
+                create_app(
+                    database, key, federation, models=models, security_readers=security_readers
+                ),
                 log_level="error",
                 access_log=False,
                 ssl_certfile=str(tls[1]) if tls else None,

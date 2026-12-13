@@ -49,3 +49,26 @@ def test_intelligence_visibility_and_dissent(database, server, tmp_path):
             WHERE organization='demo' AND team='Intelligence' AND device='pilot-2'""")
     archived = team.admin.request("GET", route)
     assert not archived["actions"] and not archived["rules"] and not archived["drafts"]
+
+
+def test_organization_reporting_grant(database, tmp_path):
+    from gjallarhorn.server.store import revoke
+    from scripts.demo import running_server
+
+    grants = (("demo", "Security", "analyst"), ("demo", "Security", "workstation"))
+    with running_server(database, security_readers=grants) as server:
+        team = Team("Security", database, server, tmp_path)
+        seed_reviews(Team("Application", database, server, tmp_path), database)
+        analyst = Client(server[0], enroll(database, "demo", "Security", "analyst", "reader"))
+        foreign = Client(server[0], enroll(database, "elsewhere", "Security", "analyst", "reader"))
+        route = team.base + "/organization-intelligence"
+        for client in (team.admin, team.device, foreign):
+            reject(403, client.request, "GET", route)
+        assert analyst.request("GET", "/v1/memberships")[0]["security_reader"]
+        report = analyst.request("GET", route)
+        assert any(row["detail"] == "Application" for row in report["teams"])
+        assert "pilot-0" not in json.dumps(report)
+        for path in (team.base + "/models", team.base + "/findings", "/v1/teams/Application/audit"):
+            reject(403, analyst.request, "GET", path)
+        revoke(database, "demo", "Security", "analyst")
+        reject(401, analyst.request, "GET", route)

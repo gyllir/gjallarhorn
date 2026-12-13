@@ -134,12 +134,14 @@ def main():
         tempfile.TemporaryDirectory() as work,
         database() as dsn,
         patch("gjallarhorn.server.providers.infer", simulated),
-        running_server(dsn, models=registry) as server,
+        running_server(
+            dsn, models=registry, security_readers=(("demo", "Security", "lead"),)
+        ) as server,
     ):
         team = Team("Security", dsn, server, Path(work))
         seed_reviews(team, dsn)
         for name in ("Payments", "Platform"):
-            Team(name, dsn, server, Path(work))
+            seed_reviews(Team(name, dsn, server, Path(work)), dsn)
         profile = {
             "source": "eu-fixture",
             "model": "demo-fast",

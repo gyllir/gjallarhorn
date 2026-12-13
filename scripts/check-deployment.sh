@@ -18,10 +18,11 @@ for variant in default federated replicated; do
         options=(--set federationConfigMap=pilot-federation --set databaseCaConfigMap=pilot-database-ca --set 'imagePullSecrets[0].name=registry')
     fi
     if [[ "$variant" == replicated ]]; then
-        options+=(--set replicaCount=2 --set modelRegistrySecret=judge-credentials)
+        options+=(--set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
     fi
     rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
     if [[ "$variant" == replicated ]]; then
+        grep -q -- '--security-reader' <<< "$rendered"
         grep -q -- '--model-registry' <<< "$rendered"
         grep -q '/keys/models/models.toml' <<< "$rendered"
         grep -qx '  replicas: 2' <<< "$rendered"

@@ -11,6 +11,8 @@ federationConfigMap: ""
 databaseCaConfigMap: ""
 # Optional existing Secret containing models.toml and named inference credentials.
 modelRegistrySecret: ""
+# Optional active human memberships for aggregate organization reports.
+securityReaders: []
 resources:
   requests:
     cpu: 100m
