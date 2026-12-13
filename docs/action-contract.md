@@ -79,7 +79,9 @@ Read ranges and extra options are outside this first contract. `Edit`,
 shell-mediated file changes and unregistered tools have no file handler.
 Keep OS isolation and host controls in place.
 
-The audit excludes file paths, content, checksums, MCP names and arguments.
+Default receipts exclude file paths, content, checksums, MCP names and arguments.
+[Optional incident capture](audit-learning.md) seals paths, file write
+digests, MCP names and argument digests for two custodians.
 A rule identifier may still reveal the action. The optional local judge
 receives only the action kind for these tools. Team policy files can
 contain sensitive literals. Only include appropriate data in them.
@@ -166,7 +168,9 @@ loopback advice. Every rule has a unique ID, an action and an effect of
 
 Each processed event produces a JSON line with the request ID, time, source,
 action kind, mode, revision, rule ID, verdict, reason, response and optional advice. Use opaque
-identifiers. The command and raw event are excluded. Null revision or rule ID
+identifiers. Receipts omit the raw event. Denials, reviews and errors add
+a fixed action class. Managed incident capture can include the proposed
+command inside the encrypted payload. Null revision or rule ID
 means unavailable. An invalid configuration has no trusted audit destination.
 An audit write failure emits a fixed diagnostic and blocks unless observing.
 
