@@ -71,6 +71,23 @@ class Rule:
     id: str
     action: Action
     effect: Verdict
+    guidance: tuple[tuple[str, str], ...] = ()
+
+
+def guidance(item: dict) -> tuple[tuple[str, str], ...]:
+    result = []
+    for field in ("description", "rationale", "impact", "alternative", "owner"):
+        if field in item:
+            value = item.pop(field)
+            if (
+                not isinstance(value, str)
+                or not value.isprintable()
+                or not value.strip()
+                or len(value) > (80 if field == "owner" else 300)
+            ):
+                raise ValueError("Invalid rule guidance")
+            result.append((field, value.strip()))
+    return tuple(result)
 
 
 def _action(version: int, fields: dict, effect: Verdict) -> Action:
@@ -160,7 +177,8 @@ class Policy:
                 raise ValueError("Invalid rule effect")
             if deny_only and effect is not Verdict.DENY:
                 raise ValueError("Organization policies can only deny")
-            rules.append(Rule(key, _action(version, item, effect), effect))
+            info = guidance(item) if version == 3 else ()
+            rules.append(Rule(key, _action(version, item, effect), effect, info))
         if not rules and not class_rules and not deny_only:
             raise ValueError("Empty policy")
         return cls(
@@ -192,6 +210,9 @@ class Policy:
                 if chain:
                     denied.setdefault(Bash(chain.render()), rule)
         return denied
+
+    def guidance_for(self, rule_id):
+        return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
 
     def check_mode(self, mode: Mode):
         minimum = self.baseline.minimum if self.baseline else None

@@ -76,6 +76,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
 
     action: Action | None = None
     advice = None
+    model_text = None
     revision = None
     baseline_revision = None
     failure = "invalid_event"
@@ -109,14 +110,29 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         failure = "engine_failure"
         decision = policy.evaluate(action)
         if (
-            decision.verdict is Verdict.REVIEW
-            and source != "kiro_replay"
+            source != "kiro_replay"
             and policy.judge
             and config.judge
+            and (
+                decision.verdict is Verdict.REVIEW
+                or (
+                    decision.verdict is Verdict.DENY
+                    and config.judge.explain_denials
+                    and policy.judge.share in ("analysis", "command")
+                    and config.mode is not Mode.OBSERVE
+                )
+            )
         ):
             from .judge import advise
 
-            advice = advise(config, policy.judge, action, f"{revision}/{baseline_revision}")
+            denied = decision.verdict is Verdict.DENY
+            advice = advise(
+                config, policy.judge, action, f"{revision}/{baseline_revision}", denied=denied
+            )
+            if advice and (words := advice.pop("explanation", None)):
+                model_text = {**words, "recommendation": advice["verdict"]}
+            if denied:
+                advice = None
     except MinimumError:
         config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, "minimum_mode")
@@ -142,6 +158,20 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         if action
         else None
     )
+    if description and decision.reason in (
+        "matched",
+        "review_rule",
+        "organization_deny",
+        "personal_deny",
+    ):
+        layer = {"organization_deny": policy.baseline, "personal_deny": policy.personal}.get(
+            decision.reason, policy
+        )
+        if layer and (info := layer.guidance_for(decision.rule_id)):
+            description["guidance"] = info
+            description["revision"] = layer.revision
+    if description and model_text:
+        description["model"] = model_text
     event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
@@ -244,10 +274,79 @@ def format_reason(result: dict) -> str:
     reason += f" ({result['request_id']})"
     if details := result.get("explanation"):
         reason += ". " + explain_text(details)
+        if details.get("model"):
+            de = details.get("language") == "de"
+            if result["response"] == Response.BLOCK:
+                reason += "\n" + ("Entscheidung · Gesperrt." if de else "Decision · Blocked.")
+            else:
+                reason += "\n" + (
+                    "Entscheidung · Das Werkzeug prüft die Ausführung."
+                    if de
+                    else "Decision · Host permissions apply."
+                )
     return reason
 
 
 def explain_text(details: dict) -> str:
+    if model := details.get("model"):
+        de = details.get("language") == "de"
+        labels = (
+            (
+                "Was passiert?",
+                "Warum ist das riskant?",
+                "Kann ich das rückgängig machen?",
+                "Sicherere Alternative",
+            )
+            if de
+            else ("What happens?", "What could go wrong?", "Can I undo it?", "Safer alternative")
+        )
+        choices = (
+            {"allow": "Fortfahren", "review": "Zuerst prüfen", "deny": "Nicht ausführen"}
+            if de
+            else {"allow": "Proceed", "review": "Check first", "deny": "Do not proceed"}
+        )
+        lines = ["KI-Einschätzung" if de else "AI assessment"]
+        lines.extend(
+            f"{label} {model[k]}"
+            for label, k in zip(
+                labels, ("effect", "danger", "recovery", "alternative"), strict=True
+            )
+        )
+        title = "Empfehlung" if de else "Recommendation"
+        lines.append(f"{title} · {choices[model['recommendation']]}. {model['reason']}")
+        if details.get("guidance"):
+            lines.append(_static_text(details))
+        return "\n".join(lines)
+    return _static_text(details)
+
+
+def _static_text(details: dict) -> str:
+    if info := details.get("guidance"):
+        de = details.get("language") == "de"
+        labels = (
+            ("Aktion", "Begründung", "Auswirkung", "Alternative", "Verantwortlich")
+            if de
+            else ("Action", "Reason", "Impact", "Alternative", "Owner")
+        )
+        values = (
+            info.get("description", details["action"]),
+            info.get("rationale"),
+            info.get("impact", details["risk"]),
+            info.get("alternative", details["alternative"]),
+            info.get("owner"),
+        )
+        return "\n".join(
+            [
+                f"Policy {details['revision']}",
+                ("Umkehrbarkeit" if de else "Recovery") + " · " + details["reversible"],
+                *(
+                    f"{label} · {value}"
+                    for label, value in zip(labels, values, strict=True)
+                    if value
+                ),
+            ]
+        )
+
     if details.get("language") == "de":
         return f"{details['action']}. {details['risk']}. Umkehrbarkeit ({details['reversible']}). {details['alternative']}."
     return f"{details['action']}. {details['risk']}. Recovery depends on the action ({details['reversible']}). {details['alternative']}."

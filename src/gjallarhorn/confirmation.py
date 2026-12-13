@@ -155,12 +155,37 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
     if type(count) is not int or count not in (1, 2) or challenge["expires"] <= time.time():
         raise ValueError("Invalid request")
     # JSON escapes terminal control characters and Unicode direction overrides.
-    print(json.dumps(challenge, ensure_ascii=True, indent=2), file=sys.stderr, flush=True)
+    from .hook import explain_text
+
+    details = challenge["details"]
+    de = details.get("language") == "de"
+    print(
+        json.dumps(
+            {"action": challenge["action"], "event": challenge["event"]},
+            ensure_ascii=True,
+            indent=2,
+        ),
+        file=sys.stderr,
+    )
+    text = explain_text(details)
+    if not text.replace("\n", " ").isprintable():
+        raise ValueError("Invalid terminal text")
+    print(text, file=sys.stderr)
+    verdict = challenge["event"]["verdict"]
+    if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
+        raise ValueError("Invalid confirmation count")
+    print(
+        ("Regelurteil" if de else "Policy verdict") + f" · {verdict}", file=sys.stderr, flush=True
+    )
     outcome = "confirmed"
     for index in range(count):
         code = secrets.token_hex(3)
         if (
-            prompt(f"Step {index + 1}/{count}. Type {code} to continue, anything else declines. ")
+            prompt(
+                f"Schritt {index + 1}/{count}. Zum Fortfahren {code} eingeben, sonst ablehnen. "
+                if de
+                else f"Step {index + 1}/{count}. Type {code} to continue, anything else declines. "
+            )
             != code
         ):
             outcome = "declined"

@@ -176,3 +176,32 @@ def search(db, scope, filters, cursor):
             "last_id": last["event"]["request_id"],
         }
     return {"rows": rows[:50], "after": after}
+
+
+def attach_guidance(db, scope, records):
+    """Resolve approved text using historical policy scope, never client-supplied prose."""
+    from ..policy import Policy
+
+    for org in (True, False):
+        grouped: dict = {}
+        for row in records:
+            event = row["event"]
+            if event["reason"] not in (
+                ("organization_deny",) if org else ("matched", "review_rule")
+            ):
+                continue
+            rev = event["baseline_revision" if org else "revision"]
+            grouped.setdefault(rev, []).append(row)
+        if not grouped:
+            continue
+        rows = db.execute(
+            "SELECT revision,policy FROM baselines WHERE organization=%s AND revision=ANY(%s)"
+            if org
+            else "SELECT revision,policy FROM revisions WHERE organization=%s AND team=%s AND revision=ANY(%s)",
+            (scope[0], list(grouped)) if org else (*scope, list(grouped)),
+        )
+        for item in rows:
+            policy = Policy.parse(item["policy"].encode(), deny_only=org)
+            for record in grouped[item["revision"]]:
+                if info := policy.guidance_for(record["event"]["rule_id"]):
+                    record["guidance"] = info

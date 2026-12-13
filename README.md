@@ -29,7 +29,7 @@ A registered hook checks the proposed action against local policy.
 Exact rules can let familiar work proceed. For supported shell syntax,
 Gjallarhorn also checks individual steps and recognizes action classes
 across different spellings. An optional local model can advise on grey
-areas. It cannot grant permission.
+areas and [explain the consequences in plain language](docs/policy-v2.md#plain-language-explanations). It cannot grant permission.
 
 In [guard mode](docs/guardrails.md), an unfamiliar action pauses for one
 confirmation. A team denial takes two deliberate steps. An organization

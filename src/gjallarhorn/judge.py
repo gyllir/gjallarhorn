@@ -70,7 +70,12 @@ def _payload(action: Action, request: JudgeRequest) -> dict:
 
 
 def advise(
-    config: Config, request: JudgeRequest, action: Action, revision: str = ""
+    config: Config,
+    request: JudgeRequest,
+    action: Action,
+    revision: str = "",
+    *,
+    denied: bool = False,
 ) -> dict | None:
     local = config.judge
     if local is None:
@@ -78,12 +83,24 @@ def advise(
     if local.profile != request.profile or (request.share == "command" and not local.allow_command):
         return {"status": "disabled"}
     try:
-        job = {
+        job: dict = {
             "port": local.port,
             "model": local.model,
             "provider": local.provider,
             "action": _payload(action, request),
         }
+        explain = local.explain and request.share in ("analysis", "command")
+        if explain:
+            from .catalog import categories
+
+            if request.share == "command" and isinstance(action, Bash):
+                from .analysis import analyze
+
+                job["action"].update(analyze(action.command).redacted())
+            job["language"] = config.language
+            job["timeout"] = local.timeout_ms / 1000
+            job["action"]["categories"] = list(categories(action))
+            job["action"]["policy"] = "deny" if denied else "review"
         key = None
         if local.cache_seconds or local.breaker_seconds:
             from .judge_state import identity, lookup, update
@@ -125,6 +142,22 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
             check=True,
         )
         answer = decode_json(result.stdout)
+        explanation = {}
+        if "language" in job:
+            if not isinstance(answer, dict):
+                raise ValueError("Expected object")
+            for field in ("effect", "danger", "recovery", "reason", "alternative"):
+                value = answer.pop(field)
+                if (
+                    not isinstance(value, str)
+                    or not value.strip()
+                    or len(value) > 360
+                    or not value.isprintable()
+                ):
+                    raise ValueError("Invalid explanation")
+                explanation[field] = value.strip()
+            if job["action"]["policy"] == "deny" and answer.get("verdict") != "deny":
+                raise ValueError("Conflicting recommendation")
         if "categories" in job["action"]:
             if (
                 set(answer) != {"category", "confidence", "risk", "verdict"}
@@ -143,6 +176,8 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
             or RISK[answer["verdict"]] != answer["risk"]
         ):
             raise ValueError("Inconsistent advice")
+        if explanation:
+            answer["explanation"] = explanation
         return {"status": "ok", **answer}
     except subprocess.TimeoutExpired:
         return {"status": "timeout"}

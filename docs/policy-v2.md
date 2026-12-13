@@ -107,7 +107,7 @@ arbitrary filesystem, HTTP or tool activity on the machine.
 
 ## Optional advisory judge
 
-Only a deterministic `review` can request advice. A recommendation,
+By default only a deterministic `review` requests advice. A recommendation,
 including `allow`, leaves the original verdict and host response intact.
 Without a [reviewer](guardrails.md), enforcement and delegation block a review. Observation continues.
 The Kiro replay, policy comparison and rollout preview never call a judge.
@@ -160,7 +160,7 @@ model name, port, timeout or spending limit on the device.
   `/v1/chat/completions` and `ollama_chat` uses `/api/chat`. No redirects,
   proxy settings, credentials or retry. A local service could itself
   contact external systems. The worker timeout includes Python startup
-  and is capped at two seconds. Local disk work is outside this limit.
+  and is capped at two seconds by default. Local disk work is outside this limit.
 - Responses must complete normally, fit in 64 KiB and contain a single
   JSON recommendation such as `{"verdict":"review","risk":"medium"}`.
   The only pairs are `allow/low`, `review/medium` and `deny/high`.
@@ -205,3 +205,47 @@ See [action tests](../tests/test_actions.py), [loopback fixtures](../tests/test_
 and [managed checks](../tests/managed/test_actions.py). The provider tests
 use synthetic responses. Model quality and compatibility with a particular
 installed model remain unmeasured.
+
+## Plain-language explanations
+
+Choose a matching profile in the team policy and the device configuration.
+The policy selects the input. This example keeps literal values private.
+
+```toml
+[judge]
+profile = "local-review"
+share = "analysis"
+```
+
+Set `language = "de"` or `"en"` at the top level of the device file.
+In the existing device judge table above, replace the timeout and add
+the two explanation options.
+
+```toml
+timeout_ms = 10000
+explain = true
+explain_denials = true
+```
+
+The second switch also sends denied attempts to the configured model,
+including organization and personal denials outside observation. Both
+options default to false. Regenerate hook settings after increasing the
+timeout. Explanation mode accepts up to 15 seconds and requests at most
+512 generated tokens. Try a local model with synthetic data first.
+
+With `analysis`, the model sees action categories and redacted structure.
+It cannot know a hidden target or argument. To explain exact shell
+arguments choose `share = "command"` and explicitly enable
+`allow_command = true` on the device. That sends the entire command,
+potentially including secrets, to the loopback service. The host can
+forward model text. Keep `shape` for the older verdict-only protocol.
+
+The model returns the analysis verdict, risk, category and confidence,
+plus five short strings named `effect`, `danger`, `recovery`, `reason`
+and `alternative`. The client renders the recommendation separately
+from the policy result. An explanation for a denial requires deny/high.
+Model prose can be mistaken or misleading. Review the original action.
+Invalid, missing or low-confidence replies leave the catalog and any
+rule guidance in place. The budget and circuit breaker still apply.
+Explanation mode bypasses the verdict cache. Prose is shown locally
+and omitted from receipts. Only review advice contributes audit status.

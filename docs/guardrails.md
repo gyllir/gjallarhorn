@@ -237,3 +237,27 @@ classes and rule names. Request IDs and timing can still permit correlation.
 A send can partially succeed. Deduplicate by scope and request ID on
 retry. Tests use a real Unix socket and a local HTTPS receiver with a
 test CA. Verify indexing and retention with your deployed collector.
+
+### Explain a team rule
+
+Version 3 accepts five optional single-line fields on individual rules.
+The owner can use up to 80 characters and each other field up to 300.
+Write for developers and team readers. Keep secrets and personal details
+out of this text. The host can forward explanations to a model.
+
+```toml
+[[rules]]
+id = "build"
+effect = "deny"
+argv = ["touch", "build.flag"]
+description = "Create or update a build marker."
+rationale = "Only the Payments CI pipeline may mark a build."
+impact = "A manual marker could trigger downstream automation."
+alternative = "Start a build through the Payments pipeline."
+owner = "Payments"
+```
+
+The signed assignment includes the text. A reviewer sees the guidance
+alongside the action. The decision trace and team snapshot look up the
+historical revision. Changing the wording requires a new revision and
+does not change past explanations. Class rules retain the built-in text.

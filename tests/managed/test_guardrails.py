@@ -303,3 +303,26 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
     assert calls == [2, 1]
     assert upload(team.device, team.config) == 6
+
+
+def test_historical_rule_guidance(database, server, tmp_path):
+    from gjallarhorn.dashboard import render
+    from gjallarhorn.hook import format_reason
+
+    team = Team(database, server, tmp_path, "guidance", "A")
+    policy = POLICY.replace(
+        'id="stop"',
+        'id="stop",description="Inspect identity",rationale="Old <reason>",impact="Exposure",alternative="Ask first",owner="Payments"',
+    )
+    publish(team.admin, "A", policy)
+    team.sync()
+    result = evaluate(team, "whoami")
+    assert "Old <reason>" in format_reason(result)
+    assert "Old" not in team.config.audit.read_text()
+    assert upload(team.device, team.config) == 1
+    publish(team.admin, "A", policy.replace("guard1", "guard2").replace("Old", "New"), 1)
+    report = team.admin.request("GET", "/v1/teams/A/report")
+    trace = team.admin.request("GET", "/v1/teams/A/events/client/" + result["request_id"])
+    assert trace["guidance"] == report["events"][0]["guidance"]
+    assert trace["guidance"]["rationale"] == "Old <reason>"
+    assert "Old &lt;reason&gt;" in render("A", report)

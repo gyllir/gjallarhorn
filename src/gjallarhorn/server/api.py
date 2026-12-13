@@ -302,6 +302,8 @@ def create_app(
     def team_report(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
         devices = reporting.devices(db, scope, public_key)
+        records = reporting.events(db, scope)
+        reporting.attach_guidance(db, scope, records)
         for device in devices:
             device.pop("signer", None)
         return {
@@ -311,7 +313,7 @@ def create_app(
             "integrity": integrity.fleet(db, scope),
             "history": reporting.history(db, scope),
             "rollout": canary.status(db, scope, public_key),
-            "events": reporting.events(db, scope),
+            "events": records,
             "metrics": reporting.metrics(db, scope, public_key),
         }
 
@@ -429,6 +431,7 @@ def create_app(
         found = reporting.trace(db, scope, device, request_id)
         if not found:
             raise HTTPException(404, "Event unavailable")
+        reporting.attach_guidance(db, scope, [found])
         return found
 
     return app
