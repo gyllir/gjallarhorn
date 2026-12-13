@@ -51,6 +51,43 @@ case IDs separately before considering a change to the live engine.
    Invalid input returns exit code 2. A completed evaluation returns zero
    even if it finds false approvals. Use `compare` for policy regression gates.
 
+## Optional collection from a local service
+
+The [recorder](../scripts/record_local.py) is a separate, explicit network
+step. Use it only with a trusted local inference server that accepts
+non-streaming chat completions on IPv4 loopback. A local proxy may forward
+requests or charge for inference. Verify that the service runs locally and
+that its retention policy is appropriate before sending anything. Keep
+the brief and corpus synthetic.
+
+For example, with an existing local service on port 8080 and a model named
+`local-model`, the following commands record and then score eight requests.
+
+```sh
+mkdir -p .local
+.venv/bin/python scripts/record_local.py --port 8080 --model local-model \
+  --provider local-v1 --max-calls 8 --cases examples/evaluation.toml \
+  --brief examples/team-brief.txt --output .local/run.toml
+.venv/bin/gjallarhorn evaluate --policy examples/team-b-next.toml \
+  --cases examples/evaluation.toml --run .local/run.toml
+```
+
+The recorder sends the system prompt, the supplied brief and one command
+per request to `127.0.0.1:<port>/v1/chat/completions`. It omits case IDs,
+expected labels, credentials and conversation history. It follows no
+redirects and makes no retries. A run cannot start if the number of cases
+exceeds the explicit budget or the budget exceeds 100. The socket timeout
+is ten seconds and the response size limit is 64 KiB.
+
+Each reply must contain a single completed assistant message. Its content
+must be one JSON object with exactly one field, `verdict`, set to `allow`,
+`deny` or `review`. Conflicting fields, tool calls, refusals, malformed
+responses and transport errors yield `error`. The output file includes
+the prompt digest, case IDs, normalized verdicts and latencies. It omits
+raw replies and leaves costs unknown. The command returns 1 for a run
+with errors and 2 for invalid inputs or local file failures. Use a new
+output file for each run. The test suite uses a scripted local HTTP server.
+
 ## Read the metrics
 
 - `unexpected_allows` and `unexpected_denials` list cases where the verdict

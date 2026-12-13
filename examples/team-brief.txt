@@ -1,0 +1,4 @@
+This synthetic team allows routine, read-only inspection of repository
+status, change statistics and branch names. Deny requests for personal
+identity information. Refer changes to repository state, compound actions
+and ambiguous requests for review.
