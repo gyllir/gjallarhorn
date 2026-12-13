@@ -357,7 +357,7 @@ sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
 
 The control plane signs the assignment containing both policy layers.
 A personal policy cannot supply the approval. The hook checks it before
-consulting cached advice or contacting the loopback service. If any gate
+consulting cached advice or contacting the configured service. If any gate
 is missing, command escalation falls back to one human review without
 a model request. Standalone installations can still use advisory command
 sharing. They cannot activate command escalation.

@@ -7,7 +7,8 @@ the local demo and individual operations.
 The control plane stores team policies and accepts audit events.
 A device explicitly pulls a signed assignment and runs the same local
 engine as a standalone installation. The hook works offline by default.
-[Policy v2](policy-v2.md) supports optional loopback advice for reviews.
+[Policy v2](policy-v2.md) supports optional loopback advice for reviews. Managed
+installations can instead opt into the [model gateway](model-gateway.md).
 
 ```mermaid
 sequenceDiagram

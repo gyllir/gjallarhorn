@@ -197,8 +197,11 @@ configuration or failed audit write can leave a gap.
 
 ### 7. What happens if the service goes down across 2,000 devices?
 
-Each hook checks its local signed snapshot. The API is outside the decision
-path. Existing snapshots expire **one hour after issue**. Until then,
+Each hook checks its local signed snapshot. Default checks need no API call.
+An optional [model gateway](docs/model-gateway.md) can add a network wait
+for eligible requests. If it is unavailable, the deterministic decision
+stands and a missing model escalation can leave a single confirmation.
+Existing snapshots expire **one hour after issue**. Until then,
 disconnected devices can miss revocations and emergency changes. After
 expiry, enforcement blocks covered actions. Observation leaves the host
 in control with a valid local configuration. Audit uploads resume on a

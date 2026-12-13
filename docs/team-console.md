@@ -70,6 +70,24 @@ To test the Docker variant instead, start a fresh Compose demo and run
 from a second terminal. The test reads the temporary codes from Compose
 logs, changes policies and ends all sessions. Clean up as in step 7.
 
+## Explore administration and security operations
+
+Run `python -m scripts.model_demo` in the development environment with
+local Docker Compose. Use the printed loopback address and session code.
+The disposable Security, Platform and Payments teams each contribute
+signed synthetic decisions. The demo uses simulated model providers.
+
+| View | Try this |
+| --- | --- |
+| Devices | Inspect an [agent registration](agent-identity.md) and its parent. |
+| Audit and Findings | Open a decision trace and [assign an investigation](findings.md). |
+| Intelligence | [Prepare four scoped cases](audit-learning.md#policy-intelligence) from a recurring review. |
+| Organization | Compare aggregate team evidence using a [separate reporting grant](audit-learning.md#central-security-console). |
+| AI & Models | Compare [registered profiles](model-gateway.md), reserve a shadow budget and export ratings. |
+
+Only policy preview cases stay local. Model evaluation samples go to the
+gateway and may be sent to a configured provider. Use synthetic data.
+
 ## Use an existing API
 
 Stop older writers and follow the [upgrade procedure](recovery.md#upgrade-an-existing-pilot).
@@ -114,7 +132,7 @@ issuer access token also requires a fresh process.
   audit view pages through retained records in groups of 50. Filters
   use exact matches. Counts can include observation and synthetic
   replays. A deny in observation mode still leaves the host in charge.
-- A draft loaded from history needs a fresh revision. Test inputs stay
+- A draft loaded from history needs a fresh revision. Policy preview cases stay
   on the operator workstation. Submitted rule text, including any
   embedded paths or command literals, is stored in PostgreSQL. Rejected
   and withdrawn proposals remain in the database. Keep secrets out of

@@ -157,12 +157,13 @@ model name, port, timeout or spending limit on the device.
   syntax gets partial hints or an unknown node. Hints cannot grant access.
   The response must also select an input category and give an integer
   `confidence` from 0 to 100. Below 70 the result is `uncertain`. The
-  model score is uncalibrated. Explanations come from the local catalog.
+  model score is uncalibrated. The local catalog supplies fallback text
+  when model explanations are disabled or unusable.
 - `share = "command"` requires local `allow_command = true` and sends
   the complete shell string up to 4096 UTF-8 bytes. That string can
   contain secrets. Other kinds send just the kind. The adapter omits
   separate cwd, identifiers, conversation, descriptions and tool payloads.
-- A short-lived worker sends one POST to `127.0.0.1`. `openai_chat` uses
+- For direct local profiles a short-lived worker sends one POST to `127.0.0.1`. `openai_chat` uses
   `/v1/chat/completions` and `ollama_chat` uses `/api/chat`. No redirects,
   proxy settings, credentials or retry. A local service could itself
   contact external systems. The worker timeout includes Python startup

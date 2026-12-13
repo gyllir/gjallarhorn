@@ -33,6 +33,11 @@ and operating system isolation remain necessary.
 | Can a second API process continue serving? | [Two-process drill](deployment.md#local-process-failure-drill) checks writer conflicts, receipt replay, revocation and replacement. | Manual endpoint selection and one database. No cluster failover timing. |
 | Has the service been deployed? | [Deployment checks](deployment.md) validate templates and run the local image against PostgreSQL. | No live cluster rollout or public endpoint test. |
 | Can model advice change a decision? | [Loopback tests](../tests/test_judge.py) check advisory isolation, response validation, disclosure, timeouts and budgets. | [A small CPU trial](evaluation.md#development-trial-on-a-cpu) missed all six critical escalations. No field validation. |
+| Does agent delegation widen tool access? | [Agent tests](../tests/managed/test_agent.py) check signed limits, enrollment and revocation. | Tool types cannot constrain the behavior of an allowed program. |
+| What can a central security reader see? | [Aggregation tests](../tests/managed/test_intelligence.py) cover suppression, revocation and membership boundaries. | Repeated measurements and small populations can still reveal changes. |
+| Can a shadow model override the primary answer? | [Gateway tests](../tests/managed/test_model_gateway.py) exercise delayed disagreement, budgets and source restrictions. | Hosted providers use fixtures. [Local Qwen results](evaluation.md#local-gateway-prompt-comparison) do not support live deployment. |
+| Are finding dispositions policy changes? | [Workflow tests](../tests/managed/test_findings.py) cover competing updates and expiry. | The webhook receiver is simulated. Risk acceptance only records a decision. |
+| Can an approved Git plan be reused for another commit? | [Git tests](../tests/managed/test_git_policy.py) exercise commit changes and drift. | The repository and branch controls remain external. |
 
 ## Trust and data flow
 
