@@ -67,7 +67,7 @@ def create_app(
 
     def security_reader(row):
         return (
-            row["kind"] in ("reader", "admin")
+            row["kind"] in ("reader", "admin", "policy")
             and (row["organization"], row["team"], row["id"]) in central
         )
 
@@ -128,13 +128,17 @@ def create_app(
                 raise unauthorized
             rows = db.execute(
                 """SELECT organization,team,id,kind FROM principals
-                   WHERE active AND kind IN ('admin','reader') AND organization=%s
+                   WHERE active AND kind=ANY(%s) AND organization=%s
                      AND external_subject=%s ORDER BY team""",
-                (federation.organization, access.binding),
+                (
+                    [access.specialist] if access.specialist else ["admin", "reader"],
+                    federation.organization,
+                    access.binding,
+                ),
             ).fetchall()
             if not rows:
                 raise HTTPException(403, "Forbidden")
-            if not access.admin:
+            if not access.admin and not access.specialist:
                 for grant in rows:
                     grant["kind"] = "reader"
             return rows
@@ -177,14 +181,14 @@ def create_app(
 
     @app.get("/v1/teams/{team}/organization-intelligence")
     def organization_intelligence(team: str, principal=authenticated, db=connection):
-        org, _ = check(principal, team, "reader", "admin")
+        org, _ = check(principal, team, "reader", "admin", "policy")
         if not security_reader(principal):
             raise HTTPException(403, "Organization reporting grant required")
         return learning.intelligence(db, org)
 
     @app.get("/v1/teams/{team}/intelligence")
     def intelligence(team: str, principal=authenticated, db=connection):
-        return learning.intelligence(db, *check(principal, team, "admin"))
+        return learning.intelligence(db, *check(principal, team, "admin", "policy"))
 
     @app.get("/v1/teams/{team}/findings")
     def cases(
@@ -194,7 +198,7 @@ def create_app(
         principal=authenticated,
         db=connection,
     ):
-        return findings.queue(db, check(principal, team, "admin"), before, view)
+        return findings.queue(db, check(principal, team, "admin", "responder"), before, view)
 
     @app.get("/v1/teams/{team}/findings/{device}/{request_id}")
     def case_history(
@@ -205,7 +209,9 @@ def create_app(
         principal=authenticated,
         db=connection,
     ):
-        return findings.history(db, check(principal, team, "admin"), device, request_id, before)
+        return findings.history(
+            db, check(principal, team, "admin", "responder"), device, request_id, before
+        )
 
     change_body = Depends(json_body(findings.Change, 8192))
 
@@ -219,7 +225,12 @@ def create_app(
         db=connection,
     ):
         return findings.change(
-            db, check(principal, team, "admin"), principal["id"], device, request_id, body
+            db,
+            check(principal, team, "admin", "responder"),
+            principal["id"],
+            device,
+            request_id,
+            body,
         )
 
     def model_access(team, principal):
@@ -304,18 +315,18 @@ def create_app(
         return db.execute(
             """SELECT id,kind,active,
             CASE WHEN external_subject IS NULL THEN 'local' ELSE 'federated' END AS source
-            FROM principals WHERE organization=%s AND team=%s AND kind IN ('reader','admin')
+            FROM principals WHERE organization=%s AND team=%s AND kind IN ('reader','admin','policy','responder')
             ORDER BY id""",
             scope,
         ).fetchall()
 
     @app.get("/v1/teams/{team}/policy")
     def read_policy(team: str, principal=authenticated, db=connection):
-        return current(db, check(principal, team, "admin"))
+        return current(db, check(principal, team, "admin", "policy"))
 
     @app.get("/v1/teams/{team}/policy/context")
     def read_context(team: str, principal=authenticated, db=connection):
-        return policy_state(db, check(principal, team, "admin"))
+        return policy_state(db, check(principal, team, "admin", "policy"))
 
     publication = Depends(json_body(Publish, 8 * 1024 * 1024))
     resolution = Depends(json_body(Resolution, 4096))
@@ -325,25 +336,40 @@ def create_app(
 
     @app.put("/v1/teams/{team}/policy", status_code=201)
     def publish(team: str, body: Publish = publication, principal=authenticated, db=connection):
-        return submit(db, check(principal, team, "admin"), principal["id"], body, propose=False)
+        if principal["kind"] == "policy" and body.canary is not None:
+            raise HTTPException(403, "Device rollout requires separate access")
+        return submit(
+            db, check(principal, team, "admin", "policy"), principal["id"], body, propose=False
+        )
 
     @app.post("/v1/teams/{team}/proposals", status_code=201)
     def propose(team: str, body: Publish = publication, principal=authenticated, db=connection):
-        return submit(db, check(principal, team, "admin"), principal["id"], body, propose=True)
+        if principal["kind"] == "policy" and body.canary is not None:
+            raise HTTPException(403, "Device rollout requires separate access")
+        return submit(
+            db, check(principal, team, "admin", "policy"), principal["id"], body, propose=True
+        )
 
     @app.get("/v1/teams/{team}/proposals")
     def queue(team: str, principal=authenticated, db=connection):
-        return proposals(db, check(principal, team, "admin"))
+        rows = proposals(db, check(principal, team, "admin", "policy"))
+        return [r for r in rows if not r["staged"]] if principal["kind"] == "policy" else rows
 
     @app.get("/v1/teams/{team}/proposals/{key}")
     def detail(team: str, key: UUID, principal=authenticated, db=connection):
-        return proposals(db, check(principal, team, "admin"), key=key)
+        row = proposals(db, check(principal, team, "admin", "policy"), key=key)
+        if principal["kind"] == "policy" and row["staged"]:
+            raise HTTPException(404, "Unknown proposal")
+        return row
 
     @app.post("/v1/teams/{team}/proposals/{key}/decision")
     def review(
         team: str, key: UUID, body: Resolution = resolution, principal=authenticated, db=connection
     ):
-        return resolve(db, check(principal, team, "admin"), key, principal["id"], body)
+        scope = check(principal, team, "admin", "policy")
+        if principal["kind"] == "policy" and proposals(db, scope, key=key)["staged"]:
+            raise HTTPException(404, "Unknown proposal")
+        return resolve(db, scope, key, principal["id"], body)
 
     @app.get("/v1/teams/{team}/history/{generation}")
     def historical_policy(team: str, generation: int, principal=authenticated, db=connection):
@@ -566,14 +592,34 @@ def create_app(
             cursor,
         )
 
+    @app.get("/v1/teams/{team}/incident/{request_id}")
+    def incident_lookup(team: str, request_id: UUID, principal=authenticated, db=connection):
+        scope = check(principal, team, "responder")
+        matches = db.execute(
+            """SELECT device FROM audit_events WHERE organization=%s AND team=%s
+                     AND request_id=%s LIMIT 2""",
+            (*scope, request_id),
+        ).fetchall()
+        if len(matches) != 1:
+            raise HTTPException(404, "No unique decision")
+        return trace(team, matches[0]["device"], request_id, principal, db)
+
     @app.get("/v1/teams/{team}/events/{device}/{request_id}")
     def trace(
         team: str, device: Identifier, request_id: UUID, principal=authenticated, db=connection
     ):
-        scope = check(principal, team, "admin", "reader")
+        scope = check(principal, team, "admin", "reader", "responder")
         found = reporting.trace(db, scope, device, request_id)
-        if not found:
+        if not found or (principal["kind"] == "responder" and found["event"]["verdict"] == "allow"):
             raise HTTPException(404, "Event unavailable")
+        if principal["kind"] == "responder":
+            confirmation = db.execute(
+                """SELECT event->'confirmation' AS proof FROM audit_events
+              WHERE organization=%s AND team=%s AND device=%s AND request_id=%s""",
+                (*scope, device, request_id),
+            ).fetchone()["proof"]
+            if confirmation:
+                found["event"]["confirmation"] = {k: confirmation[k] for k in ("outcome", "count")}
         if agent := registration(db, scope, device):
             found["agent"] = agent
         reporting.attach_guidance(db, scope, [found])

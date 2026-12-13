@@ -164,3 +164,17 @@ def test_cli_review(database, server, tmp_path):
     digest = run(*args, client=peer)["plan"]
     assert run(*args, "--apply", digest, client=peer)["publication"]["status"] == "approved"
     assert run("revision", "--generation", "1", client=peer)["revision"] == "B2"
+
+
+def test_policy_authors_independent_publication(database, server, tmp_path):
+    org = "specialist-review"
+    Team(database, server, tmp_path, org, "A")
+    author = other(database, server, org, "author", "policy")
+    peer = other(database, server, org, "approver", "policy")
+    set_review(database, org, "A", 0, True)
+    row = propose(author)
+    path = ROOT + "/proposals/" + row["id"] + "/decision"
+    approve = {"decision": "approved", "expected_state": row["base_digest"]}
+    reject(403, author.request, "POST", path, approve)
+    peer.request("POST", path, approve)
+    assert peer.request("GET", ROOT + "/policy")["generation"] == 1

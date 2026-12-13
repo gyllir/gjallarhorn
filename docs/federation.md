@@ -22,7 +22,9 @@ made during validation.
   `application/at+jwt`. The optional [Keycloak profile](#keycloak-profile)
   has separate type and client checks. ID tokens are rejected.
 - Verify the exact HTTPS issuer, a single string audience, the client ID
-  and a scope of `gjallarhorn:admin` or `gjallarhorn:read`. Require a nonempty
+  and a scope of `gjallarhorn:admin`, `gjallarhorn:read`, `gjallarhorn:policy`
+  or `gjallarhorn:responder`. Issue either [specialist scope](accountability.md#split-policy-maintenance-from-incident-response)
+  alone, without any other Gjallarhorn scope. Require a nonempty
   subject and token ID. Validate issue time, expiry and any not-before time.
   The maximum lifetime is 15 minutes. Keep clocks synchronized.
 - Resolve the verified issuer and subject to an active grant for the team

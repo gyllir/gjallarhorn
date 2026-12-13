@@ -149,3 +149,55 @@ def test_device_transfer_uses_fresh_scope_and_preserves_history(database, server
     assert upload(b.device, b.config) == 1
     assert a.admin.request("GET", "/v1/teams/A/events")[0]["event"]["revision"] == "A1"
     assert b.admin.request("GET", "/v1/teams/B/events")[0]["event"]["revision"] == "B1"
+
+
+def test_specialist_scopes_do_not_inherit_reader_or_admin(database, server, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, revoke
+
+    config, issue, _ = issuer
+    org = config.organization
+    a = Team(database, server, tmp_path, org, "Specialists")
+    root = "/v1/teams/Specialists"
+    bind(database, org, "Specialists", "author", config.binding("policy-user"), "policy")
+    bind(database, org, "Specialists", "investigator", config.binding("csirt-user"), "responder")
+    with running_server(database, federation=config) as (origin, _):
+
+        def scoped(subject, scope):
+            return Client(origin, issue(sub=subject, scope="gjallarhorn:" + scope))
+
+        author = scoped("policy-user", "policy")
+        csirt = scoped("csirt-user", "responder")
+        assert author.request("GET", "/v1/memberships")[0]["kind"] == "policy"
+        assert csirt.request("GET", "/v1/memberships")[0]["kind"] == "responder"
+        publish(author, "Specialists", A)
+        assert author.request("GET", root + "/policy")["generation"] == 1
+        assert author.request("GET", root + "/intelligence")["days"] == 30
+        assert csirt.request("GET", root + "/findings") is not None
+        reject(403, publish, csirt, "Specialists", B)
+        for suffix in ("policy", "policy/context", "proposals", "intelligence"):
+            reject(403, csirt.request, "GET", root + "/" + suffix)
+        for client in (author, csirt):
+            for suffix in (
+                "members",
+                "devices",
+                "events",
+                "audit",
+                "models",
+                "report",
+                "metrics",
+                "rollout",
+                "history",
+                "integrity",
+                "organization-intelligence",
+            ):
+                reject(403, client.request, "GET", root + "/" + suffix)
+            reject(403, client.request, "GET", "/v1/teams/other/policy")
+        reject(403, author.request, "GET", root + "/findings")
+        for role in ("read", "admin", "responder"):
+            reject(403, scoped("policy-user", role).request, "GET", "/v1/memberships")
+        reject(
+            401, scoped("policy-user", "policy gjallarhorn:read").request, "GET", "/v1/memberships"
+        )
+        revoke(database, org, "Specialists", "author")
+        reject(403, author.request, "GET", root + "/policy")
+        assert a.admin.request("GET", root + "/policy")["generation"] == 1

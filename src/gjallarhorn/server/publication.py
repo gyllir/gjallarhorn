@@ -76,7 +76,7 @@ def _locked(db, scope, actor):
     # A revocation may have committed while this writer waited for the lock.
     if not db.execute(
         """SELECT 1 FROM principals WHERE organization=%s AND team=%s
-                        AND id=%s AND active AND kind='admin'""",
+                        AND id=%s AND active AND kind IN ('admin','policy')""",
         (*scope, actor),
     ).fetchone():
         raise HTTPException(403, "Forbidden")

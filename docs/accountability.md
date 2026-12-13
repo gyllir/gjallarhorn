@@ -29,3 +29,44 @@ transfer, a revoked identity and an attempted cross-team lookup.
 Keep the identity register outside policy administration. Require a case
 and independently controlled keys for disclosure. Specify deletion dates
 and owners for every copy. See [governance](governance.md).
+
+## Split policy maintenance from incident response
+
+Migrate to schema 19 with writers stopped. The new index on team request
+IDs can take time on a large audit table. Back up first and measure the
+migration on a copy. Existing grants remain unchanged. Review and revoke
+broad admin and reader accounts before issuing specialist access. Keep
+the service database credential out of both teams' environments.
+
+| Specialist | Permitted in the assigned team | Excluded |
+| --- | --- | --- |
+| `policy` | Read current policy and suppressed intelligence. Publish or independently review whole-team policy changes under the team review setting. | Device selection, canary proposals, audit searches, findings, membership list and model administration |
+| `responder` | Read the findings queue, inspect a specific non-allow attempt, record dispositions and assign findings | Bulk audit, ordinary allows, policy publication, team membership list, model configuration and automatic access to encrypted records |
+
+Create distinct principals. Use opaque IDs for all accounts, rule owners,
+paths and revisions. The policy itself can contain personal information.
+A policy editor may change future data disclosure within existing limits.
+Require independent publication review and control endpoint configuration.
+
+```sh
+gjallarhorn control bind --team A --name rules01 --kind policy \
+  --subject "$policy_subject" --federation "$issuer_config"
+gjallarhorn control bind --team A --name response01 --kind responder \
+  --subject "$response_subject" --federation "$issuer_config"
+```
+
+Issue exactly one corresponding API scope per specialist token. An admin
+or read token cannot use a specialist grant. For an isolated demo,
+`control enroll` also supports each kind with a separate local credential.
+Keep separate browser sessions. A role change requires revoking the old
+principal and enrolling a new one. Check other team grants and separate
+accounts for the same person. The database enforces one active binding
+per external subject per team. It cannot recognize aliases across providers.
+
+A responder can resolve a [SIEM request ID](siem.md) using
+`GET /v1/teams/{team}/incident/{request_id}`. Ambiguous IDs, allows and
+missing decisions return 404. Treat finding notes and device identifiers
+as sensitive. This team-scoped grant is broader than an individual case.
+Opening [sealed evidence](decision-evidence.md) remains a separate custody
+operation. The legacy admin retains combined permissions. API checks use
+a shared service database role and cannot isolate a compromised service.

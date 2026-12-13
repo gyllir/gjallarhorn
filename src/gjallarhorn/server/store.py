@@ -32,6 +32,7 @@ MIGRATIONS = (
     "016.sql",
     "017.sql",
     "018.sql",
+    "019.sql",
 )
 
 
@@ -140,7 +141,7 @@ def rotate(
 
 
 def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "admin") -> None:
-    """Grant an existing team's admin or reader role without issuing an opaque token."""
+    """Grant an existing team role without issuing an opaque token."""
     with psycopg.connect(dsn) as conn:
         conn.execute(
             """INSERT INTO principals (organization,team,id,kind,external_subject)

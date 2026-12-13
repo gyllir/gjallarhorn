@@ -209,12 +209,12 @@ def parser():
     login.add_argument("--federation", type=Path, required=True)
     login.add_argument("--ca-file", type=Path)
     login.add_argument("--port", type=int, default=0)
-    login.add_argument("--scope", choices=("read", "admin"), default="read")
+    login.add_argument("--scope", choices=("read", "admin", "policy", "responder"), default="read")
     login.add_argument("--output", type=Path, required=True)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
     for option in ("team", "name", "subject"):
         bind.add_argument("--" + option, required=True)
-    bind.add_argument("--kind", choices=["admin", "reader"], required=True)
+    bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
     for cmd in ("enroll", "rotate", "revoke"):
@@ -228,7 +228,11 @@ def parser():
             op.add_argument(
                 "--agent-file", type=Path, help="Immutable agent registration TOML for a new device"
             )
-            op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
+            op.add_argument(
+                "--kind",
+                required=True,
+                choices=["admin", "reader", "policy", "responder", "device"],
+            )
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
     for cmd in ("git-check", "git-plan", "git-drift"):
@@ -290,7 +294,7 @@ def parser():
             auth.add_argument("--federation", type=Path)
             op.add_argument("--login-port", type=int)
             op.add_argument("--issuer-ca-file", type=Path)
-            op.add_argument("--scope", choices=("read", "admin"))
+            op.add_argument("--scope", choices=("read", "admin", "policy", "responder"))
         else:
             op.add_argument("--token-file", type=Path, required=True)
         if cmd in ("sync", "upload", "refresh"):

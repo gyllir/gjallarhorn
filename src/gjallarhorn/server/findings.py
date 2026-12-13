@@ -29,6 +29,12 @@ def change(db, scope, actor, device, request_id: UUID, update: Change):
     ):
         raise HTTPException(422, "Expected rationale and bounded acceptance")
     lock_team(db, scope)
+    if not db.execute(
+        """SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s
+        AND kind IN ('admin','responder') AND active""",
+        (*scope, actor),
+    ).fetchone():
+        raise HTTPException(403, "Forbidden")
     latest = db.execute(
         """SELECT version,state FROM finding_updates
        WHERE organization=%s AND team=%s AND device=%s AND request_id=%s ORDER BY version DESC LIMIT 1""",
@@ -50,10 +56,10 @@ def change(db, scope, actor, device, request_id: UUID, update: Change):
         raise HTTPException(422, "Open the finding first")
     if not db.execute(
         """SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s
-        AND kind='admin' AND active""",
+        AND kind IN ('admin','responder') AND active""",
         (*scope, update.owner),
     ).fetchone():
-        raise HTTPException(422, "Expected an active team administrator")
+        raise HTTPException(422, "Expected an active findings owner")
     return db.execute(
         """INSERT INTO finding_updates
         (organization,team,device,request_id,version,actor,owner,priority,state,note,expires_at)
