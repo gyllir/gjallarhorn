@@ -182,6 +182,25 @@ reporting. The report is a client claim and cannot prove enforcement.
 | `behind` | Team or organization generation is behind target |
 | `current` | Both generations and signing key match, expiry is in the future |
 
+## Monitor one team
+
+```sh
+gjallarhorn control metrics --team A --token-file "$state/reader.token"
+```
+
+The authenticated `GET /v1/teams/A/metrics` response includes database
+time, counts for every rollout status and a rolling 24-hour event summary.
+It omits identity and rule fields. The window uses server receipt times,
+so delayed uploads can cause a spike. Identical retries count once. Counts
+include all receipts in the window, even when the dashboard timeline has
+reached its 100-entry limit. Treat these values as gauges.
+
+Check expired devices, old signers, review volume and errors. A rise in
+denials with few blocks can come from observation. Check
+`observed_denials` and the response breakdown. No recent receipts can
+mean either no activity or failed delivery. Check the client timer,
+remaining disk space and service diagnostics before drawing conclusions.
+
 ## Export a team dashboard
 
 In a client shell, use the reader credential above to create a private HTML file.

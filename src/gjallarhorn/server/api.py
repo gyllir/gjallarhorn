@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
 from ..policy import Policy
+from . import reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .requests import json_body
@@ -207,32 +208,12 @@ def create_app(
     @app.get("/v1/teams/{team}/devices")
     def devices(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
-        return db.execute(
-            """WITH latest AS (
-                   SELECT max(generation) AS target FROM revisions
-                   WHERE organization=%s AND team=%s
-               ), org AS (
-                   SELECT coalesce(max(generation),0) AS baseline_target FROM baselines
-                   WHERE organization=%s
-               )
-               SELECT p.id,p.active,r.generation,r.last_report,v.revision,latest.target,
-                      r.signer,r.expires_at,
-                      coalesce(r.baseline_generation,0) AS baseline_generation,org.baseline_target,
-                      CASE WHEN NOT p.active THEN 'revoked'
-                           WHEN r.generation IS NULL THEN 'unreported'
-                           WHEN r.expires_at<=now() THEN 'expired'
-                           WHEN r.signer IS NULL THEN 'unverified'
-                           WHEN r.signer<>%s THEN 'old_key'
-                           WHEN r.generation<latest.target
-                             OR coalesce(r.baseline_generation,0)<org.baseline_target THEN 'behind'
-                           ELSE 'current' END AS status
-               FROM principals p CROSS JOIN latest CROSS JOIN org
-               LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
-               LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)
-               WHERE p.organization=%s AND p.team=%s AND p.kind='device'
-               ORDER BY p.id""",
-            (*scope, scope[0], public_key, *scope),
-        ).fetchall()
+        return reporting.devices(db, scope, public_key)
+
+    @app.get("/v1/teams/{team}/metrics")
+    def metrics(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin", "reader")
+        return reporting.metrics(db, scope, public_key)
 
     @app.get("/v1/assignment")
     def assignment(principal=authenticated, db=connection):

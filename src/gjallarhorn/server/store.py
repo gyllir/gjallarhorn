@@ -16,7 +16,7 @@ def migrate(dsn: str) -> None:
         installed = conn.execute(
             "SELECT version FROM gjallarhorn_migrations ORDER BY version"
         ).fetchall()
-        migrations = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql")
+        migrations = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql")
         if installed != [(i + 1,) for i in range(len(installed))] or len(installed) > len(
             migrations
         ):

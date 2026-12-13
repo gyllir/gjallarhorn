@@ -315,6 +315,9 @@ public_key="{public_key}"
         assert json.loads(control("events", *admin))[0]["event"]["revision"] == "A1"
         assert json.loads(control("devices", *admin))[0]["status"] == "current"
         assert json.loads(control("history", *admin))[0]["author"] == "admin"
+        metrics = json.loads(control("metrics", *admin))
+        assert metrics["devices"]["current"] == 1
+        assert metrics["last_24h"]["responses"]["continue"] == 1
         report = tmp_path / "dashboard.html"
         control("dashboard", *admin, "--output", report)
         assert report.stat().st_mode & 0o777 == 0o600
@@ -640,7 +643,7 @@ def test_reader_grants_are_team_scoped_and_only_return_metadata(database, server
     with running_server(database, federation=config) as (origin, _):
 
         def read_only(client):
-            for metadata in ("devices", "history", "events"):
+            for metadata in ("devices", "history", "events", "metrics"):
                 result = client.request("GET", f"/v1/teams/Readers/{metadata}")
                 assert "git status" not in json.dumps(result)
                 reject(403, client.request, "GET", f"/v1/teams/Other/{metadata}")
@@ -666,3 +669,45 @@ def test_http_request_limits(database, server, tmp_path):
     reject(422, publish, a.admin, "A", A + "#" + "å" * 524288)
     assert publish(a.admin, "A", A + "#" + "å" * 3000)["generation"] == 1
     assert a.sync().generation == 1
+
+
+def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "metrics", "A")
+    b = Team(database, server, tmp_path, "metrics", "B")
+
+    def counts(team):
+        return team.admin.request("GET", f"/v1/teams/{team.name}/metrics")
+
+    assert counts(a)["devices"]["unreported"] == 1
+    assert counts(a)["last_24h"]["events"] == 0
+    reject(403, a.device.request, "GET", "/v1/teams/A/metrics")
+    reject(403, a.admin.request, "GET", "/v1/teams/B/metrics")
+    publish(a.admin, "A", B)
+    a.sync()
+    a.invoke("B1", "deny", False)
+    a.path.write_text(a.path.read_text().replace("enforce", "observe"))
+    a.invoke("B1", "deny", True)
+    assert upload(a.device, a.config) == 2
+    assert upload(a.device, a.config) == 2
+    report = counts(a)
+    assert report["last_24h"]["events"] == 2
+    assert report["last_24h"]["observed_denials"] == 1
+    assert report["last_24h"]["responses"] == {"block": 1, "continue": 1, "approve": 0}
+    assert report["devices"]["current"] == 1
+    assert "client" not in json.dumps(report)
+    with psycopg.connect(database) as db:
+        # Seed additional receipts to cross the timeline's page boundary.
+        db.execute("""INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
+              SELECT 'metrics','A','client',i.id,jsonb_set(src.event,'{request_id}',to_jsonb(i.id)),
+                     now() - CASE WHEN i.seq=1 THEN interval '25 hours' ELSE interval '1 minute' END
+              FROM (SELECT gen_random_uuid() AS id,seq FROM generate_series(1,101) AS seq) i
+              CROSS JOIN (SELECT event FROM audit_events WHERE organization='metrics'
+                          AND team='A' AND event->>'response'='block' LIMIT 1) src""")
+    publish(a.admin, "A", A, 1)
+    report = counts(a)
+    assert report["devices"]["behind"] == 1
+    assert report["last_24h"]["events"] == 102
+    assert report["last_24h"]["verdicts"]["deny"] == 102
+    assert report["last_24h"]["responses"]["block"] == 101
+    assert counts(b)["last_24h"]["events"] == 0
+    assert len(a.admin.request("GET", "/v1/teams/A/events")) == 100

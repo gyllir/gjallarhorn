@@ -67,6 +67,7 @@ def parser():
         "publish",
         "show",
         "events",
+        "metrics",
         "devices",
         "history",
         "dashboard",
