@@ -45,6 +45,12 @@ def run_hook(config_path: Path, raw: bytes) -> str:
         "reason": decision.reason,
         "response": response,
     }
+    if config.trust:
+        event.update(
+            organization=config.trust.organization,
+            team=config.trust.team,
+            device=config.trust.device,
+        )
     try:
         append_event(config.audit, event)
     except (OSError, ValueError, TypeError, RecursionError):
@@ -58,8 +64,13 @@ def run_hook(config_path: Path, raw: bytes) -> str:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["control"]:
+        from .control import main as control_main
+
+        return control_main(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="gjallarhorn")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("control", help="Manage the optional pilot server and sync clients")
     for name in ("hook", "validate"):
         sub.add_parser(name).add_argument("--config", type=Path, required=True)
     args = parser.parse_args()

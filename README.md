@@ -28,6 +28,13 @@ a copy of the config to `team-b.toml` in the same directory. The hook prints
 a JSON denial and exits zero. **Always inspect the JSON** when implementing
 a host.
 
+## Try the managed pilot
+
+[Run the two-team pilot](docs/managed-pilot.md) to distribute signed policies,
+test conflicting updates and inspect team-scoped audit events. The optional
+server uses FastAPI and PostgreSQL. Install the `managed` extra for a client
+or `server` for both roles. Standalone use needs neither.
+
 ## Development
 
 ```sh

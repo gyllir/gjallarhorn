@@ -85,10 +85,11 @@ mode 0600 and rejects symlinks, multiple links, other owners and access by
 group or others. The log is append-only by convention. A user who controls
 the file or the hook can change or remove it.
 
-The config requires precisely three TOML fields, as shown in
+The standalone config requires precisely three TOML fields, as shown in
 [local.toml](../examples/local.toml). The mode is one of `enforce`, `observe`
 or `delegate`. Use a unique revision for each policy change. A policy requires
-at least one rule. Every rule has a unique ID, a command and an effect of
+at least one rule. The [managed pilot](managed-pilot.md) adds a trust table and a signed cache.
+Every rule has a unique ID, a command and an effect of
 `allow` or `deny`. Inputs and policies are limited to 1 MiB, config to 16 KiB.
 
 Each processed event produces a JSON line with the request ID, time, source,

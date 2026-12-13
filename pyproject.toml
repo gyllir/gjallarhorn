@@ -10,6 +10,10 @@ description = "Local policy checks for AI agent actions"
 readme = "README.md"
 dependencies = []
 
+[project.optional-dependencies]
+managed = ["pydantic>=2.10,<3", "cryptography>=46,<50"]
+server = ["pydantic>=2.10,<3", "cryptography>=46,<50", "fastapi>=0.120,<1", "uvicorn>=0.35,<1", "psycopg[binary]>=3.2,<4"]
+
 [project.scripts]
 gjallarhorn = "gjallarhorn.cli:main"
 

@@ -1,0 +1,120 @@
+# Managed pilot
+
+The control plane stores team policies and accepts audit events.
+A device explicitly pulls a signed assignment and runs the same local
+engine as a standalone installation. The hook makes no network requests.
+
+```mermaid
+sequenceDiagram
+    participant Lead as Team lead
+    participant API as Local API
+    participant DB as PostgreSQL
+    participant Device as Device CLI
+    participant Hook as Bash hook
+    Lead->>API: Publish with expected generation
+    API->>DB: Lock team, check generation, append revision
+    Device->>API: Fetch my assignment
+    API->>DB: Read current revision for authenticated scope
+    API-->>Device: Ed25519 signed snapshot
+    Device->>Device: Verify and replace file atomically
+    Hook->>Hook: Verify cached policy, evaluate, append event
+    Device->>API: Upload validated events
+    API->>DB: Check scope and revision, deduplicate by request ID
+```
+
+## Run the acceptance test
+
+Use a local Docker daemon and a locally available `postgres:16-alpine`
+image. Pull the image first if needed. The test starts its own disposable
+database on an ephemeral loopback port and removes the container afterward.
+It does not use a configured database URL.
+
+```sh
+uv sync --locked --extra server
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_managed.py
+```
+
+[The test](../tests/test_managed.py) starts a real HTTP server, creates
+two teams, drives the installed hook in separate temporary Git repositories
+and checks every step in the [pilot scenario](two-team-pilot.md). Its harness
+plays the host and runs a fixed Git command after Continue. The separate
+[host probe](action-contract.md#host-checks) checks Claude Code itself.
+
+## Run by hand
+
+Use a disposable local PostgreSQL database owned by the pilot operator.
+Supply its connection string in `GJALLARHORN_DATABASE_URL` to the operator
+shell only. Use a fresh private directory for this example and keep it outside
+repositories and agent workspaces. These commands illustrate the roles on
+one test machine. On separate machines distribute credentials individually.
+
+From the checkout, initialize the database and create an Ed25519 signing
+key. The public verification key is the only key meant for clients.
+
+```sh
+export PATH="$PWD/.venv/bin:$PATH"
+umask 077
+state=$(mktemp -d)
+echo "$state"
+gjallarhorn control migrate
+gjallarhorn control keygen --key "$state/signer.key" > "$state/public"
+gjallarhorn control enroll --org pilot --team A --kind admin --name lead --output "$state/lead.token"
+gjallarhorn control enroll --org pilot --team A --kind device --name laptop --output "$state/laptop.token"
+gjallarhorn control serve --key "$state/signer.key"
+```
+
+In a second shell in the checkout, set `state` to the directory printed
+above. The API binds to 127.0.0.1 on port 8765. The client also supports
+HTTPS origins via `--url`. Keep this pilot on loopback.
+
+```sh
+export PATH="$PWD/.venv/bin:$PATH"
+gjallarhorn control publish --team A --token-file "$state/lead.token" \
+  --policy examples/team-a.toml --expected-generation 0
+cat > "$state/device.toml" <<CONFIG
+mode = "enforce"
+policy = "snapshot.json"
+audit = "audit.jsonl"
+[managed]
+organization = "pilot"
+team = "A"
+device = "laptop"
+public_key = "$(cat "$state/public")"
+CONFIG
+gjallarhorn control sync --config "$state/device.toml" --token-file "$state/laptop.token"
+gjallarhorn hook --config "$state/device.toml" < examples/status.json
+gjallarhorn control upload --config "$state/device.toml" --token-file "$state/laptop.token"
+gjallarhorn control events --team A --token-file "$state/lead.token"
+```
+
+For changes, get the current generation with `control show` using the team
+and lead token. Publish a new, unique revision with that expected generation.
+A concurrent update returns HTTP 409. To roll back, publish the earlier rules
+under a fresh revision. Sync each client again. The operator can revoke a
+credential with `control revoke --org pilot --team A --name laptop`.
+That stops subsequent authenticated requests. An already issued snapshot
+can still work offline for up to an hour.
+
+## Trust boundaries and limitations
+
+- The operator controls the signing key, database and enrollment. Each
+  principal has one organization, one team and one role. Reusing an ID in
+  a different organization does not grant access. OIDC and key rotation
+  are still open work.
+- The agent must trust its local clock, mode, verification key, executable
+  and storage. A local administrator can disable the hook. A user who can
+  replace the cache can replay older signed files until expiry. The sync
+  client checks generation against the last installed file on disk.
+- A failed download leaves the existing file intact. The hook verifies
+  signature, expiry, organization, team and device on each invocation.
+  Refresh the file before its one-hour expiry. Expired policies block in
+  enforcement and delegation and produce an error event in observation.
+- Upload is explicit. The pilot replays a private JSONL file and the server
+  accepts identical retries. The last 100 events are visible via the API.
+  Event claims come from the client. The server checks internal consistency
+  but cannot prove execution. It stores policy rules including their exact
+  commands. Use synthetic rules and opaque identifiers.
+- Protect secrets and the audit directory. There is no automatic rotation,
+  disk quota, high availability or production ingress configuration. Keep
+  untrusted traffic away from this pilot. See the [local contract](action-contract.md)
+  for host failure modes and the limits of exact string matching.

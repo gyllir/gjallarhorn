@@ -1,0 +1,322 @@
+"""Opt-in acceptance tests against real HTTP, PostgreSQL and the installed hook."""
+
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("GJALLARHORN_POSTGRES_TEST") != "1",
+    reason="Requires disposable Docker PostgreSQL",
+)
+pytest.importorskip("psycopg")
+import psycopg
+import uvicorn
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gjallarhorn.client import Client, Rejected, activate, upload
+from gjallarhorn.local import Config
+from gjallarhorn.server.api import create_app
+from gjallarhorn.server.store import enroll, migrate
+
+EXAMPLES = Path(__file__).parents[1] / "examples"
+A = (EXAMPLES / "team-a.toml").read_text()
+B = (EXAMPLES / "team-b.toml").read_text()
+EVENT = (EXAMPLES / "status.json").read_bytes()
+
+
+def docker(*args, **kwargs):
+    return subprocess.check_output(["docker", *args], text=True, timeout=30, **kwargs).strip()
+
+
+@pytest.fixture(scope="module")
+def database():
+    password = secrets.token_urlsafe(32)
+    container = docker(
+        "run",
+        "--detach",
+        "--rm",
+        "--pull=never",
+        "-p",
+        "127.0.0.1::5432",
+        "-e",
+        "POSTGRES_PASSWORD",
+        "postgres:16-alpine",
+        env={**os.environ, "POSTGRES_PASSWORD": password},
+    )
+    try:
+        port = int(docker("port", container, "5432/tcp").rsplit(":", 1)[1])
+        dsn = f"postgresql://postgres:{password}@127.0.0.1:{port}/postgres"
+        for _ in range(100):
+            try:
+                with psycopg.connect(dsn, connect_timeout=2):
+                    break
+            except psycopg.OperationalError:
+                time.sleep(0.1)
+        else:
+            pytest.fail("PostgreSQL never became ready")
+        migrate(dsn)
+        migrate(dsn)
+        yield dsn
+    finally:
+        docker("rm", "-f", container)
+
+
+@pytest.fixture(scope="module")
+def server(database):
+    key = Ed25519PrivateKey.generate()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        server = uvicorn.Server(
+            uvicorn.Config(create_app(database, key), log_level="error", access_log=False)
+        )
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(100):
+                if server.started:
+                    break
+                time.sleep(0.02)
+            assert server.started
+            yield url, key.public_key().public_bytes_raw().hex()
+        finally:
+            server.should_exit = True
+            thread.join(5)
+
+
+def publish(admin, team, policy, generation=0):
+    return admin.request(
+        "PUT", f"/v1/teams/{team}/policy", {"expected_generation": generation, "policy": policy}
+    )
+
+
+def reject(status, func, *args):
+    with pytest.raises(Rejected) as exc:
+        func(*args)
+    assert exc.value.status == status
+
+
+class Team:
+    def __init__(self, database, server, tmp_path, org, name):
+        url, key = server
+        self.name = name
+        self.admin = Client(url, enroll(database, org, name, "lead", "admin"))
+        self.device = Client(url, enroll(database, org, name, "client", "device"))
+        self.root = tmp_path / org / name
+        self.root.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.path = self.root / "config.toml"
+        self.path.write_text(f'''mode="enforce"
+policy="snapshot.json"
+audit="audit.jsonl"
+[managed]
+organization="{org}"
+team="{name}"
+device="client"
+public_key="{key}"
+''')
+
+    @property
+    def config(self):
+        return Config.load(self.path)
+
+    def sync(self):
+        return self.device.sync(self.config)
+
+    def invoke(self, revision, verdict, run):
+        result = subprocess.run(
+            [Path(sys.executable).with_name("gjallarhorn"), "hook", "--config", str(self.path)],
+            cwd=self.root,
+            input=EVENT,
+            check=True,
+            capture_output=True,
+        )
+        allowed = not result.stdout
+        if allowed:
+            subprocess.run(["git", "status"], cwd=self.root, check=True, capture_output=True)
+        else:
+            assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert allowed == run
+        event = json.loads(self.config.audit.read_text().splitlines()[-1])
+        assert (event["revision"], event["verdict"]) == (revision, verdict)
+        assert event["response"] == ("continue" if run else "block")
+        return event
+
+
+def test_two_team_pilot(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "pilot", "A")
+    b = Team(database, server, tmp_path, "pilot", "B")
+    reject(404, b.device.request, "GET", "/v1/assignment")
+    publish(a.admin, "A", A)
+    publish(b.admin, "B", B)
+    reject(403, a.admin.request, "GET", "/v1/teams/B/policy")
+    reject(403, publish, a.admin, "B", A, 1)
+    reject(403, a.admin.request, "GET", "/v1/teams/B/events")
+    reject(403, a.device.request, "GET", "/v1/teams/A/policy")
+    reject(403, b.admin.request, "GET", "/v1/assignment")
+    reject(403, publish, a.device, "A", B, 1)
+    reject(401, Client(server[0], "invalid").request, "GET", "/v1/assignment")
+
+    def step(b_revision, b_verdict, b_run):
+        assert a.sync().generation == 1
+        assert b.sync().policy.revision == b_revision
+        a.invoke("A1", "allow", True)
+        b.invoke(b_revision, b_verdict, b_run)
+
+    step("B1", "deny", False)
+    b.path.write_text(b.path.read_text().replace("enforce", "observe"))
+    step("B1", "deny", True)
+    b.path.write_text(b.path.read_text().replace("observe", "enforce"))
+    step("B1", "deny", False)
+    stale = json.loads(b.config.policy.read_text())
+    publish(b.admin, "B", A.replace("A1", "B2"), 1)
+    step("B2", "allow", True)
+    reject(409, publish, b.admin, "B", B, 2)
+    publish(b.admin, "B", B.replace("B1", "B3"), 2)
+    step("B3", "deny", False)
+    with pytest.raises(ValueError, match="Stale"):
+        activate(b.config, stale)
+    with pytest.raises(ValueError, match="scope"):
+        activate(a.config, stale)
+    assert b.config.load_policy().revision == "B3"
+    for team in (a, b):
+        assert upload(team.device, team.config) == 5
+        assert upload(team.device, team.config) == 5
+        rows = team.admin.request("GET", f"/v1/teams/{team.name}/events")
+        assert len(rows) == 5
+        assert "git status" not in json.dumps(rows)
+        local = [json.loads(line) for line in team.config.audit.read_text().splitlines()]
+        assert sorted(row["event"]["request_id"] for row in rows) == sorted(
+            i["request_id"] for i in local
+        )
+        assert all((row["team"], row["device"]) == (team.name, "client") for row in rows)
+        reject(422, team.device.request, "POST", "/v1/events", dict(local[0], command="sensitive"))
+        reject(
+            409,
+            team.device.request,
+            "POST",
+            "/v1/events",
+            dict(local[0], mode="observe", response="continue"),
+        )
+
+
+def test_competing_writers(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "concurrent", "A")
+    reject(422, publish, a.admin, "A", "")
+
+    def submit(policy):
+        try:
+            return publish(a.admin, "A", policy)["generation"]
+        except Rejected as exc:
+            return exc.status
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(submit, [A, B])) == [1, 409]
+    assert a.sync().generation == 1
+
+
+def test_organization_scope_and_tamper(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "one", "A")
+    b = Team(database, server, tmp_path, "two", "A")
+    publish(a.admin, "A", A)
+    publish(b.admin, "A", B)
+    a.sync()
+    b.sync()
+    event = a.invoke("A1", "allow", True)
+    b.invoke("B1", "deny", False)
+    reject(403, b.device.request, "POST", "/v1/events", event)
+    reject(403, upload, b.device, a.config)
+    with pytest.raises(ValueError, match="scope"):
+        activate(a.config, json.loads(b.config.policy.read_text()))
+    bundle = json.loads(a.config.policy.read_text())
+    bundle["payload"]["policy"] = B
+    a.config.policy.write_text(json.dumps(bundle))
+    a.invoke(None, "error", False)
+    with psycopg.connect(database) as db:
+        db.execute("UPDATE principals SET active=false WHERE organization='one' AND kind='device'")
+    reject(401, a.sync)
+
+
+def test_cli_round_trip(database, tmp_path):
+    cli_path = Path(sys.executable).with_name("gjallarhorn")
+    env = {**os.environ, "GJALLARHORN_DATABASE_URL": database}
+
+    def control(*args, expected=0, input_data=None):
+        proc = subprocess.run(
+            [cli_path, "control", *args],
+            env=env,
+            cwd=tmp_path,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=12,
+            input=input_data,
+        )
+        assert proc.returncode == expected, proc.stderr
+        return proc.stdout.strip()
+
+    control("migrate")
+    public_key = control("keygen", "--key", "sign.key")
+    assert len(public_key) == 64
+    control("keygen", "--key", "sign.key", expected=1)
+    args = ["--org", "cli", "--team", "T"]
+    for role in ["admin", "device"]:
+        control("enroll", *args, "--kind", role, "--name", role, "--output", role + ".token")
+        assert (tmp_path / (role + ".token")).stat().st_mode & 0o777 == 0o600
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'''mode="enforce"
+policy="snapshot.json"
+audit="log.jsonl"
+[managed]
+organization="cli"
+team="T"
+device="device"
+public_key="{public_key}"
+''')
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = str(sock.getsockname()[1])
+    url = f"http://127.0.0.1:{port}"
+    admin = ["--url", url, "--token-file", "admin.token", "--team", "T"]
+    device = ["--url", url, "--token-file", "device.token", "--config", cfg]
+    proc = subprocess.Popen(
+        [cli_path, "control", "serve", "--key", "sign.key", "--port", port], cwd=tmp_path, env=env
+    )
+    try:
+        for _ in range(120):
+            try:
+                with socket.create_connection(("127.0.0.1", int(port)), 0.1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("No local API")
+        assert json.loads(control("show", *admin)) == {"generation": 0}
+        control(
+            "publish", *admin, "--policy", EXAMPLES / "team-a.toml", "--expected-generation", "0"
+        )
+        assert json.loads(control("sync", *device))["revision"] == "A1"
+        hook = subprocess.run(
+            [cli_path, "hook", "--config", cfg],
+            input=EVENT,
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+        assert hook.stdout == b""
+        assert json.loads(control("upload", *device)) == {"acknowledged": 1}
+        assert json.loads(control("events", *admin))[0]["event"]["revision"] == "A1"
+        control("revoke", *args, "--name", "device")
+        control("sync", *device, expected=1)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=8)

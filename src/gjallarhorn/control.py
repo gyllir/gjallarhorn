@@ -1,0 +1,142 @@
+"""Management CLI. Operator commands use an explicit database, clients use HTTP."""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from .local import Config, private_file, read_limited
+from .policy import label
+
+
+def _credential(path: Path) -> str:
+    with private_file(path, os.O_RDONLY) as fd:
+        data = os.read(fd, 1025)
+    if not data or len(data) > 1024:
+        raise ValueError("Bad credential")
+    return data.decode("ascii").strip()
+
+
+def _write(path: Path, value: str):
+    with private_file(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as fd:
+        raw = value.encode("ascii")
+        if os.write(fd, raw) != len(raw):
+            raise OSError("Short write")
+        os.fsync(fd)
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="gjallarhorn control")
+    sub = root.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("migrate", help="Apply migrations to GJALLARHORN_DATABASE_URL")
+    gen = sub.add_parser("keygen", help="Create a signing key and display its public key")
+    gen.add_argument("--key", required=True, type=Path)
+    serve = sub.add_parser("serve", help="Serve the API on IPv4 loopback")
+    serve.add_argument("--key", required=True, type=Path)
+    serve.add_argument("--port", default=8765, type=int)
+    for cmd in ("enroll", "revoke"):
+        op = sub.add_parser(cmd)
+        op.add_argument("--org", required=True)
+        op.add_argument("--team", required=True)
+        op.add_argument("--name", required=True)
+        if cmd == "enroll":
+            op.add_argument("--kind", required=True, choices=["admin", "device"])
+            op.add_argument("--output", required=True, type=Path)
+    for cmd in ("sync", "upload", "publish", "show", "events"):
+        op = sub.add_parser(cmd)
+        op.add_argument("--url", default="http://127.0.0.1:8765")
+        op.add_argument("--token-file", type=Path, required=True)
+        if cmd in ("sync", "upload"):
+            op.add_argument("--config", required=True, type=Path)
+        else:
+            op.add_argument("--team", required=True)
+        if cmd == "publish":
+            op.add_argument("--policy", required=True, type=Path)
+            op.add_argument("--expected-generation", required=True, type=int)
+    return root
+
+
+def operator(args):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    if args.cmd == "keygen":
+        key = Ed25519PrivateKey.generate()
+        _write(args.key, key.private_bytes_raw().hex())
+        print(key.public_key().public_bytes_raw().hex())
+        return
+
+    from .server import store
+
+    dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
+    if not dsn:
+        raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    if args.cmd == "migrate":
+        store.migrate(dsn)
+    elif args.cmd == "serve":
+        import uvicorn
+
+        from .server.api import create_app
+
+        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+        uvicorn.run(create_app(dsn, key), host="127.0.0.1", port=args.port, access_log=False)
+    elif args.cmd == "revoke":
+        store.revoke(dsn, args.org, args.team, args.name)
+    elif args.cmd == "enroll":
+        with private_file(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as fd:
+            try:
+                token = store.enroll(dsn, args.org, args.team, args.name, args.kind).encode("ascii")
+                if os.write(fd, token) != len(token):
+                    raise OSError("Short write")
+                os.fsync(fd)
+            except Exception:
+                args.output.unlink(missing_ok=True)
+                raise
+
+
+def remote(args):
+    from .client import Client, upload
+
+    client = Client(args.url, _credential(args.token_file))
+    if args.cmd == "sync":
+        snapshot = client.sync(Config.load(args.config))
+        return {
+            "revision": snapshot.policy.revision,
+            "generation": snapshot.generation,
+            "expires": snapshot.expires,
+        }
+    if args.cmd == "upload":
+        return {"acknowledged": upload(client, Config.load(args.config))}
+    path = f"/v1/teams/{label(args.team)}"
+    if args.cmd == "publish":
+        return client.request(
+            "PUT",
+            path + "/policy",
+            {
+                "expected_generation": args.expected_generation,
+                "policy": read_limited(args.policy).decode("utf-8"),
+            },
+        )
+    return client.request("GET", path + ("/events" if args.cmd == "events" else "/policy"))
+
+
+def main(argv):
+    args = parser().parse_args(argv)
+    try:
+        from .client import Rejected
+
+        if hasattr(args, "url"):
+            print(json.dumps(remote(args), indent=2))
+        else:
+            operator(args)
+    except ImportError:
+        print("Install the managed or server extra", file=sys.stderr)
+        return 1
+    except Rejected as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary
+        # Database exceptions and validation errors can contain credentials or raw input.
+        print(f"{args.cmd} failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    return 0

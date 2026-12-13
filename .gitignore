@@ -11,3 +11,7 @@ build/
 .env.*
 .coverage*
 .local/
+*.token
+*.key
+snapshot.json
+snapshot.json.lock
