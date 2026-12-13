@@ -305,3 +305,73 @@ def test_batch_respects_refresh_limit_and_compacts_only_confirmed_prefix(queue, 
     assert ids(config) == original[100:]
     assert upload(client, config, incremental=True, batch_size=7) == 10
     assert [uid for batch in groups for uid in batch] == original
+
+
+def test_bounded_short_write_preserves_existing_records(queue, monkeypatch):
+    import os
+
+    path, config, client = queue
+    assert run_hook(path, EVENT) == ""
+    original = config.audit.read_bytes()
+    write = os.write
+
+    def partial(fd, raw):
+        if os.path.samestat(config.audit.stat(), os.fstat(fd)):
+            return write(fd, raw[:23])
+        return write(fd, raw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", partial)
+        assert "audit_unavailable" in run_hook(path, EVENT)
+    assert config.audit.read_bytes() == original
+    assert run_hook(path, EVENT) == ""
+    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    assert upload(client, config, incremental=True) == 2
+
+
+@pytest.mark.parametrize("field", ["organization", "team", "device"])
+def test_foreign_line_is_rejected_before_upload(queue, monkeypatch, field):
+    path, config, client = queue
+    run_hook(path, EVENT)
+    record = json.loads(config.audit.read_text())
+    record[field] = "elsewhere"
+    with config.audit.open("a") as out:
+        out.write(json.dumps(record) + "\n")
+    monkeypatch.setattr(client, "request", lambda *a: pytest.fail("Unexpected upload"))
+    with pytest.raises(ValueError, match="scope"):
+        upload(client, config, incremental=True, batch_size=2)
+    assert not config.audit.with_name(config.audit.name + ".cursor").exists()
+
+
+def test_broken_cursor_replays_without_losing_records(queue, monkeypatch):
+    path, config, client = queue
+    run_hook(path, EVENT)
+    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    assert upload(client, config, incremental=True) == 1
+    cursor = config.audit.with_name(config.audit.name + ".cursor")
+    cursor.write_bytes(b'{"offset":')
+    run_hook(path, EVENT)
+    assert upload(client, config, incremental=True) == 2
+
+
+def test_short_write_never_truncates_a_concurrent_change(queue, monkeypatch):
+    import os
+
+    path, config, _ = queue
+    run_hook(path, EVENT)
+    original = config.audit.read_bytes()
+    write = os.write
+
+    def unexpected_append(fd, raw):
+        if not os.path.samestat(config.audit.stat(), os.fstat(fd)):
+            return write(fd, raw)
+        written = write(fd, raw[:10])
+        with config.audit.open("ab") as out:
+            out.write(b"other writer\n")
+        return written
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", unexpected_append)
+        assert "audit_unavailable" in run_hook(path, EVENT)
+    after = config.audit.read_bytes()
+    assert after.startswith(original) and after.endswith(b"other writer\n")

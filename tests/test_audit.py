@@ -68,3 +68,30 @@ effect="deny"''',
 def test_failure_stage_matches_available_revision(reason, revision):
     with pytest.raises(ValueError):
         event(reason=reason, revision=revision, rule_id=None, verdict="error")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"request_id": "00000000-0000-0000-0000-000000000000"},
+        {"timestamp": "2026-01-01T00:00:00"},
+        {"source": "kiro_replay", "mode": "delegate", "reason": "unsupported_mode"},
+        {"response": "approve"},
+        {"revision": None, "baseline_revision": "org"},
+        {"revision": None},
+        {"rule_id": None},
+        {"verdict": "review", "reason": "no_match"},
+        {"verdict": "error", "revision": None, "reason": "invalid_event"},
+    ],
+)
+def test_inconsistent_receipts_fail_before_storage(changes):
+    with pytest.raises(ValueError):
+        event(**changes)
+
+
+@pytest.mark.parametrize(
+    "mode,response", [("enforce", "block"), ("delegate", "block"), ("observe", "continue")]
+)
+def test_review_has_no_matching_rule(mode, response):
+    record = event(mode=mode, response=response, rule_id=None, verdict="review", reason="no_match")
+    assert record.response == response

@@ -537,6 +537,14 @@ so an event can be missed. Restore connectivity and repeat `refresh` to
 drain the backlog. A full filesystem can prevent cursor writes or file
 replacement. Reserve space and monitor errors separately.
 
+If the OS reports a partial append on the bounded queue, the hook attempts
+to remove its own incomplete suffix under the writer lock. It reports an
+audit failure even when cleanup succeeds. Unexpected file growth, process
+termination or a failed cleanup can leave an incomplete line. The default
+unbounded log has no shared writer guard and does not attempt truncation.
+Preserve any damaged log and stop its writers before investigating. Check
+the local queue after recovery and reconcile with server receipts.
+
 ## Retire older server event payloads
 
 The server keeps events until the operator explicitly applies a retention

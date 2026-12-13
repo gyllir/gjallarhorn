@@ -113,9 +113,16 @@ def append_event(config: Config, event: dict) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     with config.guard_queue(), private_file(config.audit, flags) as fd:
         limit = config.audit_queue_bytes
-        if limit is not None and os.fstat(fd).st_size + len(line) > limit:
+        size = os.fstat(fd).st_size if limit is not None else 0
+        if limit is not None and size + len(line) > limit:
             raise OSError("Audit queue full")
-        if os.write(fd, line) != len(line):
+        written = os.write(fd, line)
+        if written != len(line):
+            # Only a bounded queue holds the writer guard. Undo exactly our
+            # incomplete suffix while no other cooperating writer can append.
+            if limit is not None and written and os.fstat(fd).st_size == size + written:
+                os.ftruncate(fd, size)
+                os.fdatasync(fd)
             raise OSError("Short audit write")
         if limit is not None:
             os.fdatasync(fd)
