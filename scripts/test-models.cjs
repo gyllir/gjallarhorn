@@ -1,7 +1,7 @@
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
-const { origin, code, output } = JSON.parse(fs.readFileSync(0, "utf8"));
+const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8"));
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   try {
@@ -77,8 +77,30 @@ const { origin, code, output } = JSON.parse(fs.readFileSync(0, "utf8"));
     await modal.getByText("Payments · routing or budget changed").click();
     await modal.getByText(/Shadow · critical · demo-reasoning/).waitFor();
     await shot("impact");
-    await click("Publish revision 2");
-    await p.getByText("Model configuration published.").waitFor();
+    await click("Submit for review");
+    await click("Review proposal");
+    assert.equal(await button("Approve revision 2").count(), 0);
+    await button("Withdraw proposal").waitFor();
+    await click("Close dialog");
+    const q = await browser.newPage({ viewport: { width: 1380, height: 940 } });
+    q.setDefaultTimeout(5000);
+    await q.route("**/*", (route) =>
+      new URL(route.request().url()).origin === reviewer.origin ? route.continue() : route.abort(),
+    );
+    await q.goto(reviewer.origin);
+    await q.fill("#code", reviewer.code);
+    const peerClick = (name) => q.getByRole("button", { name, exact: true }).first().click();
+    await peerClick("Open console →");
+    await peerClick("AI & Models");
+    await peerClick("Review proposal");
+    await q.locator("dialog").getByText("Payments · routing or budget changed").click();
+    if (output) await q.screenshot({ path: output + "/review.png" });
+    await peerClick("Approve revision 2");
+    await q.getByText("Proposal approved.").waitFor();
+    await q.close();
+    await click("Audit");
+    await click("AI & Models");
+    await p.getByText("approved", { exact: true }).waitFor();
     await p.getByLabel("Compare with").selectOption("standard");
     await p.getByLabel("First profile").selectOption("critical");
     await click("Evaluate saved profiles");

@@ -1,8 +1,11 @@
 """Versioned organization settings and pre-paid, bounded judge routing."""
 
+import hashlib
+import json
 import threading
 import time
 from typing import Literal
+from uuid import uuid4
 
 import psycopg
 from fastapi import HTTPException
@@ -20,7 +23,7 @@ from ..policy import Policy
 from . import providers
 from .providers import Profile, Registry, Strict
 from .publication import current
-from .store import registration
+from .store import lock_team, registration
 
 
 class Assignment(Strict):
@@ -137,6 +140,43 @@ def _teams(db, org):
     ]
 
 
+class Decision(Strict):
+    decision: Literal["approved", "rejected", "withdrawn"]
+
+
+def _digest(registry):
+    return hashlib.sha256(
+        json.dumps(registry.model_dump(mode="json"), sort_keys=True).encode()
+    ).hexdigest()
+
+
+def _pending(db, registry, principal, generation):
+    row = db.execute(
+        """SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
+        p.registry_digest,a.active,a.external_subject IS NOT NULL AND a.external_subject=b.external_subject AS same_subject
+        FROM model_proposals p
+        JOIN principals a ON (a.organization,a.team,a.id)=(p.organization,p.team,p.author)
+        JOIN principals b ON (b.organization,b.team,b.id)=(p.organization,%s,%s)
+        LEFT JOIN model_decisions d ON (d.organization,d.id)=(p.organization,p.id)
+        WHERE p.organization=%s AND d.id IS NULL ORDER BY p.created_at DESC LIMIT 1""",
+        (principal["team"], principal["id"], registry.organization),
+    ).fetchone()
+    if not row:
+        return None
+    digest = row.pop("registry_digest")
+    active = row.pop("active")
+    same = row.pop("same_subject")
+    row["own"] = (row["team"], row["author"]) == (principal["team"], principal["id"])
+    row["independent"] = not same and row["author"] != principal["id"]
+    row["stale"] = (
+        not active
+        or not registry.independent_review
+        or generation != row["base_generation"]
+        or digest != _digest(registry)
+    )
+    return row
+
+
 def view(db, registry, principal, generation=None):
     if not registry or not registry.manages(principal):
         return {"managed": False}
@@ -164,6 +204,14 @@ def view(db, registry, principal, generation=None):
     ).fetchall()
     return {
         "managed": True,
+        "independent_review": registry.independent_review,
+        "pending": _pending(db, registry, principal, record["generation"] if record else 0),
+        "decisions": db.execute(
+            """SELECT p.id,p.team,p.author,p.base_generation,d.reviewer_team,d.reviewer,d.decision,d.generation,d.decided_at
+        FROM model_proposals p JOIN model_decisions d USING(organization,id)
+        WHERE p.organization=%s ORDER BY d.decided_at DESC LIMIT 50""",
+            (org,),
+        ).fetchall(),
         "teams": _teams(db, org),
         "generation": record["generation"] if record else 0,
         "config": selected["config"] if selected else None,
@@ -184,7 +232,7 @@ def view(db, registry, principal, generation=None):
     }
 
 
-def save(db, registry: Registry, principal, update: Update):
+def _validate(db, registry: Registry, update: Update):
     org = registry.organization
     _lock(db, org)
     record = _head(db, org)
@@ -206,6 +254,72 @@ def save(db, registry: Registry, principal, update: Update):
     }
     if any((t, d) not in devices for t, a in update.config.teams.items() for d in a.devices):
         raise HTTPException(422, "Unknown canary device")
+    return gen
+
+
+def save(db, registry, principal, update, *, propose=False):
+    if propose != registry.independent_review:
+        raise HTTPException(409, "Reload model review requirements")
+    org = registry.organization
+    gen = _validate(db, registry, update)
+    if not propose:
+        return _publish(db, org, principal, update, gen)
+    if _pending(db, registry, principal, gen):
+        raise HTTPException(409, "Resolve the open proposal first")
+    proposal = uuid4()
+    db.execute(
+        """INSERT INTO model_proposals(organization,id,base_generation,team,author,config,registry_digest)
+        VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            org,
+            proposal,
+            gen,
+            principal["team"],
+            principal["id"],
+            Jsonb(update.config.model_dump()),
+            _digest(registry),
+        ),
+    )
+    return {"proposal": str(proposal), "status": "pending"}
+
+
+def decide(db, registry, principal, proposal, decision):
+    org = registry.organization
+    _lock(db, org)
+    record = _head(db, org)
+    gen = record["generation"] if record else 0
+    row = _pending(db, registry, principal, gen)
+    if not row or row["id"] != proposal:
+        raise HTTPException(409, "Proposal closed or unavailable")
+    if not (row["own"] if decision == "withdrawn" else row["independent"]):
+        raise HTTPException(403, "Independent model reviewer required")
+    generation = None
+    if decision == "approved":
+        if row["stale"]:
+            raise HTTPException(409, "Proposal needs resubmission")
+        update = Update(expected_generation=gen, config=row["config"])
+        for team in sorted(
+            {principal["team"], row["team"]}
+            | {t for t, a in update.config.teams.items() if a.devices}
+        ):
+            lock_team(db, (org, team))
+        for team, name in [(principal["team"], principal["id"]), (row["team"], row["author"])]:
+            if not db.execute(
+                "SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s AND active AND kind='admin'",
+                (org, team, name),
+            ).fetchone():
+                raise HTTPException(409, "Model administrator revoked")
+        _validate(db, registry, update)
+        generation = _publish(db, org, principal, update, gen)["generation"]
+    db.execute(
+        """INSERT INTO model_decisions(organization,id,reviewer_team,reviewer,decision,generation)
+        VALUES (%s,%s,%s,%s,%s,%s)""",
+        (org, proposal, principal["team"], principal["id"], decision, generation),
+    )
+    return {"status": decision, "generation": generation}
+
+
+def _publish(db, org, principal, update, gen):
     db.execute(
         "INSERT INTO judge_catalogs(organization,generation,team,actor,config) VALUES(%s,%s,%s,%s,%s)",
         (org, gen + 1, principal["team"], principal["id"], Jsonb(update.config.model_dump())),

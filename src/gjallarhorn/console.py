@@ -50,6 +50,14 @@ def dispatch(client: Client, data: dict):
         return client.request(
             "GET", root + "/models" + (f"?generation={generation}" if generation else "")
         )
+    if operation == "proposeModels":
+        return client.request("POST", root + "/models/proposals", data["update"])
+    if operation == "decideModels":
+        return client.request(
+            "POST",
+            root + f"/models/proposals/{UUID(data['proposal'])}/decision",
+            {"decision": data["decision"]},
+        )
     if operation == "saveModels":
         return client.request("PUT", root + "/models", data["update"])
     if operation == "evaluateModel":

@@ -348,3 +348,105 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
         assert result["micros"] == 10 and result["latency_ms"] >= 0
         assert "sensitive" not in json.dumps(result)
         assert team.admin.request("GET", ROOT)["usage"][0]["successes"] == 0
+
+
+def test_independent_model_review(database, tmp_path):
+    org = "ai-review"
+    data = registry(org).model_dump()
+    data["independent_review"] = True
+    with pytest.raises(ValueError):
+        Registry.model_validate(data)
+    data["admins"].append({"team": "A", "id": "peer"})
+    models = Registry.model_validate(data)
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        peer = Client(server[0], enroll(database, org, "A", "peer", "admin"))
+        update = {"expected_generation": 0, "config": CONFIG}
+        path = ROOT + "/proposals"
+        reject(409, team.admin.request, "PUT", ROOT, update)
+
+        def submit():
+            return path + "/" + team.admin.request("POST", path, update)["proposal"] + "/decision"
+
+        url = submit()
+        reject(409, team.admin.request, "POST", path, update)
+        approve = {"decision": "approved"}
+        reject(403, team.admin.request, "POST", url, approve)
+        reject(403, peer.request, "POST", url, {"decision": "withdrawn"})
+        team.admin.request("POST", url, {"decision": "withdrawn"})
+        reject(409, peer.request, "POST", url, approve)
+        url = submit()
+        models.sources["east"].region = "other"
+        state = peer.request("GET", ROOT)
+        assert state["pending"]["stale"] and state["generation"] == 0
+        assert "/private" not in json.dumps(state)
+        reject(409, peer.request, "POST", url, approve)
+        peer.request("POST", url, {"decision": "rejected"})
+        url = submit()
+        assert peer.request("GET", ROOT)["pending"]["independent"]
+
+        def vote(_):
+            try:
+                return peer.request("POST", url, approve)["generation"]
+            except Rejected as e:
+                return e.status
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(vote, range(2))) == [1, 409]
+        state = team.admin.request("GET", ROOT)
+        assert not state["pending"] and state["generation"] == 1
+        assert [d["decision"] for d in state["decisions"]] == ["approved", "rejected", "withdrawn"]
+        assert state["decisions"][0]["reviewer"] == "peer"
+
+
+def test_model_review_separates_people_across_teams(database, tmp_path):
+    import psycopg
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import gateway
+    from gjallarhorn.server.store import bind, revoke
+
+    org = "ai-identities"
+    admins = [
+        {"team": "A", "id": "owner"},
+        {"team": "B", "id": "alias"},
+        {"team": "B", "id": "peer"},
+    ]
+    models = Registry.model_validate(
+        dict(registry(org).model_dump(), admins=admins, independent_review=True)
+    )
+    with running_server(database, models=models) as server:
+        for name in ("A", "B"):
+            Team(database, server, tmp_path, org, name)
+        for admin in admins:
+            bind(
+                database,
+                org,
+                admin["team"],
+                admin["id"],
+                (b"x" if admin["id"] == "peer" else b"a") * 32,
+            )
+        owner, alias, peer = [dict(a, organization=org, kind="admin") for a in admins]
+        with psycopg.connect(database, row_factory=dict_row, autocommit=True) as db:
+            with db.transaction():
+                gateway.save(
+                    db,
+                    models,
+                    owner,
+                    gateway.Update(expected_generation=0, config=CONFIG),
+                    propose=True,
+                )
+            pending = gateway.view(db, models, alias)["pending"]
+            assert not pending["independent"] and not pending["own"]
+            with pytest.raises(HTTPException) as exc, db.transaction():
+                gateway.decide(db, models, alias, pending["id"], "approved")
+            assert exc.value.status_code == 403
+            assert gateway.view(db, models, peer)["pending"]["independent"]
+            revoke(database, org, "A", "owner")
+            with pytest.raises(HTTPException) as exc, db.transaction():
+                gateway.decide(db, models, peer, pending["id"], "approved")
+            assert exc.value.status_code == 409
+            with db.transaction():
+                gateway.decide(db, models, peer, pending["id"], "rejected")
+            assert gateway.view(db, models, peer)["generation"] == 0

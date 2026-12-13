@@ -65,6 +65,14 @@ class Operator(Strict):
 
 
 class Registry(Strict):
+    independent_review: bool = False
+
+    @model_validator(mode="after")
+    def reviewers(self):
+        if self.independent_review and len({a.id for a in self.admins}) < 2:
+            raise ValueError("Independent review requires two distinct administrator IDs")
+        return self
+
     organization: Identifier
     admins: list[Operator] = Field(min_length=1)
     sources: dict[Identifier, Source] = Field(min_length=1, max_length=64)

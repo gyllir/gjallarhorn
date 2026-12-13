@@ -42,7 +42,9 @@ the hook blocks requests that need confirmation.
 
 [AI & Models](docs/model-gateway.md) lets an organization compare judge models,
 set reasoning effort and spending limits, and try a new profile on selected
-devices before rolling it out to a team.
+devices before rolling it out to a team. Operators can require a
+[second administrator](docs/model-gateway.md#require-independent-review)
+to review provider destinations and data disclosure before publication.
 
 ### Learn from the interruptions
 

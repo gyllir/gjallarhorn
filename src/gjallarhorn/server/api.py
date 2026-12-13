@@ -239,6 +239,24 @@ def create_app(
     ):
         return gateway.save(db, model_access(team, principal), principal, body)
 
+    @app.post("/v1/teams/{team}/models/proposals", status_code=201)
+    def propose_models(
+        team: str, body: gateway.Update = model_body, principal=authenticated, db=connection
+    ):
+        return gateway.save(db, model_access(team, principal), principal, body, propose=True)
+
+    decision_body = Depends(json_body(gateway.Decision, 1024))
+
+    @app.post("/v1/teams/{team}/models/proposals/{proposal}/decision", status_code=201)
+    def decide_models(
+        team: str,
+        proposal: UUID,
+        body: gateway.Decision = decision_body,
+        principal=authenticated,
+        db=connection,
+    ):
+        return gateway.decide(db, model_access(team, principal), principal, proposal, body.decision)
+
     eval_body = Depends(json_body(gateway.TestCase, 32768))
 
     @app.post("/v1/teams/{team}/models/evaluate")

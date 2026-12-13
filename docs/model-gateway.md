@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 17. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 18. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    deployment-controlled location. Set one organization per registry and
@@ -50,6 +50,47 @@ synthetic cases first. List only OpenAI or Azure models that accept
 low, medium and high reasoning effort in `effort_models`. Temperature is
 disabled for these entries. The API rejects unlisted models and unsupported
 effort selections. Keys and key paths stay outside the catalog and console.
+
+## Require independent review
+
+A model change can redirect analysis or eligible command text to another
+provider. To require a second administrator for every catalog publication,
+including the first revision and restores, set these **top-level** registry
+fields before the source tables.
+
+```toml
+organization = "demo"
+independent_review = true
+admins = [{ team = "Security", id = "lead" }, { team = "Security", id = "peer" }]
+```
+
+Use separate personal accounts and credentials. Administrators must have
+different IDs. The server also compares federated subject bindings across
+teams. It cannot tell whether one person controls two independent accounts.
+The operator still controls the registry, credentials and network. Protect
+those separately. Stop old writers before changing the review requirement.
+A replica with direct publishing enabled can still publish.
+
+1. In **AI & Models**, choose **Review changes** and **Submit for review**.
+   Only one proposal can be open per organization. Routing stays unchanged.
+2. A second administrator opens **Review proposal**, checks the destinations,
+   disclosure, prompts, fallback, trial devices, shadow routing and budgets
+   in the complete configuration and approves or rejects. The author can
+   withdraw. Approval publishes immediately.
+3. After a registry or revision change or author revocation, reject or
+   withdraw the stale proposal and resubmit. Approval checks devices again.
+   The registry fingerprint covers settings and credential paths. It does
+   not cover the contents of credential files or remote model versions.
+
+With review enabled, PUT returns 409. POST the same update to
+`/v1/teams/{team}/models/proposals`. GET the catalog for the pending
+configuration and the last 50 decisions. POST a single `decision` field
+(`approved`, `rejected` or `withdrawn`) to
+`/v1/teams/{team}/models/proposals/{proposal}/decision`. Decisions bind to
+the stored proposal UUID. No replacement configuration is accepted.
+
+Try `python -m scripts.model_demo --review` to open two local sessions with
+separate temporary codes. The demo seeds revision 1 before enabling review.
 
 ## Publish and compare
 
@@ -139,7 +180,7 @@ proxy logs. A fallback must use the same disclosure and language.
 
 ## API
 
-The console reads and publishes `/v1/teams/{team}/models` with GET and PUT.
+In direct mode the console reads and publishes `/v1/teams/{team}/models` with GET and PUT.
 The team identifies the administrator's membership. PUT takes
 `expected_generation` and the complete `config`. GET accepts an optional
 `generation` for inspection. POST to the same path plus `/evaluate` with

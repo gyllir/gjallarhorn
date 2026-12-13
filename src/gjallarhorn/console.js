@@ -1508,6 +1508,76 @@ async function models() {
       ),
     );
   }
+  function reviews() {
+    const r = state.pending;
+    if (!r && !state.independent_review && !state.decisions?.length) return [];
+    function vote(label, decision) {
+      return btn(
+        label,
+        async () => {
+          if (!canLeave()) return;
+          await rpc("decideModels", { proposal: r.id, decision });
+          dialog.close();
+          dirty = false;
+          await go("AI & Models", true);
+          notice("Proposal " + decision + ".");
+        },
+        decision === "approved" ? "primary" : "",
+      );
+    }
+    function inspect() {
+      const actions = [];
+      if (r.own) actions.push(vote("Withdraw proposal", "withdrawn"));
+      if (r.independent) {
+        actions.push(vote("Reject proposal", "rejected"));
+        if (!r.stale) actions.push(vote("Approve revision " + (generation + 1), "approved"));
+      }
+      modal(
+        "Review model proposal",
+        txt(
+          r.team +
+            " / " +
+            r.author +
+            " · Based on revision " +
+            r.base_generation +
+            " · " +
+            ts(r.created_at),
+        ),
+        txt(
+          r.stale
+            ? "This proposal is stale. Reject or withdraw it and submit again."
+            : "Approval publishes this exact configuration immediately.",
+        ),
+        impact(state.config, r.config),
+        el("pre", "", JSON.stringify(r.config, null, 2)),
+        div("tools", ...actions),
+      );
+    }
+    return [
+      panel(
+        "Independent review",
+        r ? btn("Review proposal", inspect) : "",
+        txt(
+          r
+            ? "Awaiting decision · " + r.team + " / " + r.author + (r.stale ? " · Stale" : "")
+            : state.independent_review
+              ? "A second model administrator must approve each change."
+              : "Direct publishing enabled.",
+        ),
+        table(
+          ["Decided", "Author", "Reviewer", "Decision", "Revision"],
+          state.decisions.map((d) => [
+            ts(d.decided_at),
+            d.team + " / " + d.author,
+            d.reviewer_team + " / " + d.reviewer,
+            badge(d.decision),
+            d.generation ?? "—",
+          ]),
+          "No decisions yet.",
+        ),
+      ),
+    ];
+  }
   function draw() {
     const cap = amount(draft.daily_micros),
       route = input(draft.route),
@@ -1515,24 +1585,32 @@ async function models() {
     const save = btn(
       "Review changes",
       () => {
+        if (state.independent_review && state.pending)
+          throw Error("Resolve the current proposal first.");
         if (!dirty) throw Error("There are no pending edits.");
         modal(
-          "Publish organization settings",
+          state.independent_review
+            ? "Propose organization settings"
+            : "Publish organization settings",
           txt(
             "This changes routing for all assigned teams. Confirm the full configuration, including provider selection and disclosure.",
           ),
           impact(state.config, draft),
           el("pre", "", JSON.stringify(draft, null, 2)),
           btn(
-            "Publish revision " + (generation + 1),
+            state.independent_review ? "Submit for review" : "Publish revision " + (generation + 1),
             async () => {
-              await rpc("saveModels", {
+              await rpc(state.independent_review ? "proposeModels" : "saveModels", {
                 update: { expected_generation: generation, config: draft },
               });
               dialog.close();
               dirty = false;
               await go("AI & Models", true);
-              notice("Model configuration published.");
+              notice(
+                state.independent_review
+                  ? "Submitted for independent review."
+                  : "Model configuration published.",
+              );
             },
             "primary",
           ),
@@ -1571,6 +1649,7 @@ async function models() {
           "The route must match the signed device configuration. Only assigned teams can use the gateway.",
         ),
       ),
+      ...reviews(),
       panel(
         "Model profiles",
         btn("Add profile", () => editProfile(null)),

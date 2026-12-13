@@ -31,6 +31,7 @@ MIGRATIONS = (
     "015.sql",
     "016.sql",
     "017.sql",
+    "018.sql",
 )
 
 
@@ -252,6 +253,8 @@ def _recovery_digests(conn, org):
     tables = {
         "agent_registrations": ("team", "device"),
         "judge_catalogs": ("generation",),
+        "model_proposals": ("id",),
+        "model_decisions": ("id",),
         "judge_usage": ("day", "team", "generation", "profile", "purpose"),
         "judge_comparisons": (
             "day",

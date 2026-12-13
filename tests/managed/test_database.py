@@ -28,10 +28,14 @@ def test_restore_to_fresh_database(postgres, tmp_path):
     migrate(source)
     key = Ed25519PrivateKey.generate()
     from gjallarhorn.agent import Agent
+    from gjallarhorn.server.providers import Operator
 
     from .test_model_gateway import CONFIG, registry
 
-    with running_server(source, key, models=registry("recover")) as original:
+    models = registry("recover")
+    models.admins.append(Operator(team="A", id="peer"))
+    models.independent_review = True
+    with running_server(source, key, models=models) as original:
         a = Team(source, original, tmp_path, "recover", "A")
         publish(a.admin, "A", A)
         publish_baseline(source, "recover", (EXAMPLES / "organization.toml").read_bytes(), 0)
@@ -49,7 +53,12 @@ def test_restore_to_fresh_database(postgres, tmp_path):
             "device",
             agent=Agent("codex", "model", "repo", "task", ("file.read",)),
         )
-        a.admin.request("PUT", "/v1/teams/A/models", {"expected_generation": 0, "config": CONFIG})
+        peer = Client(original[0], enroll(source, "recover", "A", "peer", "admin"))
+        path = "/v1/teams/A/models/proposals"
+        proposal = a.admin.request("POST", path, {"expected_generation": 0, "config": CONFIG})
+        peer.request(
+            "POST", path + "/" + proposal["proposal"] + "/decision", {"decision": "approved"}
+        )
         case = "/v1/teams/A/findings/client/" + event["request_id"]
         a.admin.request(
             "POST",
@@ -74,7 +83,13 @@ def test_restore_to_fresh_database(postgres, tmp_path):
             "source",
         )
         backup_state = inventory(source, "recover")
-        for table in ("agent_registrations", "judge_catalogs", "finding_updates"):
+        for table in (
+            "agent_registrations",
+            "judge_catalogs",
+            "model_proposals",
+            "model_decisions",
+            "finding_updates",
+        ):
             assert backup_state["recovery_digests"][table]["rows"] == 1
         assert "Internal rationale." not in json.dumps(backup_state)
         # These writes are outside the recovery point.
@@ -281,6 +296,8 @@ def test_restricted_database_login(postgres, tmp_path):
         "UPDATE organizations SET id='other' WHERE false",
         "UPDATE judge_catalogs SET config='{}' WHERE false",
         "DELETE FROM agent_registrations WHERE false",
+        "UPDATE model_proposals SET config='{}' WHERE false",
+        "DELETE FROM model_decisions WHERE false",
         "UPDATE policy_proposals SET revision='other' WHERE false",
         "DELETE FROM policy_reviews WHERE false",
         "DELETE FROM canary_decisions WHERE false",

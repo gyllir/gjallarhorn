@@ -10,6 +10,7 @@ GRANT SELECT ON
     public.teams,
     public.agent_registrations,
     public.judge_catalogs,
+    public.model_proposals, public.model_decisions,
     public.judge_usage,
     public.judge_comparisons,
     public.review_settings,
@@ -36,4 +37,5 @@ GRANT INSERT ON public.judge_catalogs, public.judge_usage, public.judge_comparis
 GRANT UPDATE (calls, units, successes, elapsed_ms) ON public.judge_usage TO :"runtime_role";
 GRANT UPDATE (attempts) ON public.judge_comparisons TO :"runtime_role";
 GRANT SELECT, INSERT ON public.finding_updates TO :"runtime_role";
+GRANT INSERT ON public.model_proposals, public.model_decisions TO :"runtime_role";
 COMMIT;

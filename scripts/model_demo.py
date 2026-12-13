@@ -8,8 +8,10 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 
+from gjallarhorn.client import Client
 from gjallarhorn.console import Console
 from gjallarhorn.server.providers import Registry
+from gjallarhorn.server.store import enroll
 from scripts.demo import ROOT, Team, database, running_server
 
 
@@ -36,11 +38,10 @@ def seed_reviews(team, dsn):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from gjallarhorn.agent import Agent
-    from gjallarhorn.client import Client, upload
+    from gjallarhorn.client import upload
     from gjallarhorn.confirmation import Reviewer, statement
     from gjallarhorn.hook import assess
     from gjallarhorn.local import Config
-    from gjallarhorn.server.store import enroll
 
     team.publish("guard-policy.toml")
     for number in range(3):
@@ -103,12 +104,13 @@ public_key="{key.public_key().public_bytes_raw().hex()}"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser-test", action="store_true")
+    parser.add_argument("--review", action="store_true")
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     registry = Registry.model_validate(
         {
             "organization": "demo",
-            "admins": [{"team": "Security", "id": "lead"}],
+            "admins": [{"team": "Security", "id": "lead"}, {"team": "Security", "id": "peer"}],
             "sources": {
                 "eu-fixture": {
                     "origin": "https://eu.example.invalid",
@@ -168,9 +170,13 @@ def main():
         team.admin.request(
             "PUT", team.base + "/models", {"expected_generation": 0, "config": config}
         )
-        with Console(team.admin) as console:
+        peer = Client(team.admin.origin, enroll(dsn, "demo", "Security", "peer", "admin"))
+        registry.independent_review = args.browser_test or args.review
+        with Console(team.admin) as console, Console(peer) as reviewer:
             thread = Thread(target=console.serve_forever, daemon=True)
             thread.start()
+            peer_thread = Thread(target=reviewer.serve_forever, daemon=True)
+            peer_thread.start()
             try:
                 if args.browser_test:
                     subprocess.run(
@@ -178,6 +184,7 @@ def main():
                         input=json.dumps(
                             {
                                 "origin": console.origin,
+                                "reviewer": {"origin": reviewer.origin, "code": reviewer.key},
                                 "code": console.key,
                                 "output": str(args.screenshots.resolve())
                                 if args.screenshots
@@ -191,8 +198,12 @@ def main():
                 else:
                     print("Simulated models only. Choose AI & Models.", flush=True)
                     print(console.origin, console.key, flush=True)
+                    if args.review:
+                        print("Reviewer", reviewer.origin, reviewer.key, flush=True)
                     input("Press Enter to dispose of the demo. ")
             finally:
+                reviewer.shutdown()
+                peer_thread.join(2)
                 console.shutdown()
                 thread.join(2)
 

@@ -1,5 +1,7 @@
 # Replace the organization, admin identity, origins and model IDs before use.
 organization = "demo"
+# Set true and list two different personal admin IDs to require a second reviewer.
+independent_review = false
 admins = [{ team = "Security", id = "lead" }]
 
 [sources.private]
