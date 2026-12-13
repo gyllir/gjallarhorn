@@ -37,8 +37,18 @@ GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_managed.py
 [The test](../tests/test_managed.py) starts a real HTTP server, creates
 two teams, drives the installed hook in separate temporary Git repositories
 and checks every step in the [pilot scenario](two-team-pilot.md). Its harness
-plays the host and runs a fixed Git command after Continue. The separate
-[host probe](action-contract.md#host-checks) checks Claude Code itself.
+plays the host and runs a fixed Git command after Continue. To run those same steps through the installed Claude Code CLI, enable
+the optional host integration as well.
+
+```sh
+GJALLARHORN_HOST_TEST=1 GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_managed.py
+```
+
+This uses the [host probe](action-contract.md#host-checks) with a loopback
+model. Each attempt creates a random untracked file in the temporary repo.
+Only the successful tool result with the matching tool-use ID counts as
+evidence of `git status` output. The initial prompt can contain Git context,
+so searching the entire transcript would produce false positives.
 
 ## Run by hand
 

@@ -113,7 +113,9 @@ class Team:
         self.device = Client(url, enroll(database, org, name, "client", "device"))
         self.root = tmp_path / org / name
         self.root.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.work = self.root / "repo"
+        self.work.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=self.work, check=True)
         self.path = self.root / "config.toml"
         self.path.write_text(f'''mode="enforce"
 policy="snapshot.json"
@@ -133,18 +135,25 @@ public_key="{key}"
         return self.device.sync(self.config)
 
     def invoke(self, revision, verdict, run):
-        result = subprocess.run(
-            [Path(sys.executable).with_name("gjallarhorn"), "hook", "--config", str(self.path)],
-            cwd=self.root,
-            input=EVENT,
-            check=True,
-            capture_output=True,
-        )
-        allowed = not result.stdout
-        if allowed:
-            subprocess.run(["git", "status"], cwd=self.root, check=True, capture_output=True)
+        if os.getenv("GJALLARHORN_HOST_TEST") == "1":
+            from scripts.host_probe import managed_status
+
+            allowed = managed_status(self.work, self.path, self.config.mode)
         else:
-            assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+            result = subprocess.run(
+                [Path(sys.executable).with_name("gjallarhorn"), "hook", "--config", str(self.path)],
+                cwd=self.work,
+                input=EVENT,
+                check=True,
+                capture_output=True,
+            )
+            allowed = not result.stdout
+            if allowed:
+                subprocess.run(["git", "status"], cwd=self.work, check=True, capture_output=True)
+            else:
+                assert (
+                    json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+                )
         assert allowed == run
         event = json.loads(self.config.audit.read_text().splitlines()[-1])
         assert (event["revision"], event["verdict"]) == (revision, verdict)
