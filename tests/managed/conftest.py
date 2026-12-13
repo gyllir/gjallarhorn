@@ -33,14 +33,20 @@ def postgres():
     try:
         port = int(docker("port", container, "5432/tcp").rsplit(":", 1)[1])
         dsn = f"postgresql://postgres:{password}@127.0.0.1:{port}/postgres"
-        for _ in range(100):
+        # Match the Compose demo's startup budget. A fixed number of fast
+        # connection refusals can expire before Docker finishes initdb.
+        deadline = time.monotonic() + 45
+        while True:
             try:
                 with psycopg.connect(dsn, connect_timeout=2):
                     break
             except psycopg.OperationalError:
-                time.sleep(0.1)
-        else:
-            pytest.fail("PostgreSQL never became ready")
+                if time.monotonic() >= deadline:
+                    pytest.fail(
+                        "Disposable PostgreSQL did not accept connections within 45 seconds",
+                        pytrace=False,
+                    )
+                time.sleep(0.2)
         migrate(dsn)
         migrate(dsn)
         yield dsn, container
