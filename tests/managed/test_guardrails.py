@@ -253,6 +253,15 @@ def test_rate_counts_only_committed_receipts(database, server, tmp_path):
     with psycopg.connect(database) as db:
         with pytest.raises(HTTPException) as limited, db.transaction():
             reserve_event(db, scope, 1)
+            first = db.execute(
+                "SELECT minute FROM audit_rates WHERE organization='quota'"
+            ).fetchone()[0]
+            reserve_event(db, scope, 1)
+            # Two statements can legitimately straddle a UTC minute boundary.
+            minute, accepted = db.execute(
+                "SELECT minute,accepted FROM audit_rates WHERE organization='quota'"
+            ).fetchone()
+            assert minute > first and accepted == 1
             reserve_event(db, scope, 1)
         assert limited.value.status_code == 429
         reserve_event(db, scope, 1)
