@@ -109,3 +109,44 @@ database transaction and one durable cursor update. Each event still
 undergoes policy validation. An invalid event now holds up its group.
 [Delivery options](managed-pilot.md#deliver-a-group-of-audit-events)
 remain opt-in for compatibility with existing pilot installations.
+
+## Stage a revision on a synthetic fleet
+
+Use `--per-team` to choose 1–500 devices per team. With a canary, choose
+1–100 test devices in B and leave at least one device outside the group.
+The script checks every device's signed revision and baseline generation,
+each hook response, upload counts, target status and per-team counters.
+Before promotion it checks the exact set of confirmed test devices.
+
+```sh
+.venv/bin/python -m scripts.fleet_benchmark --batch-size 5 \
+  --per-team 500 --canary-size 100 > fleet.json
+```
+
+One local run used 1,000 synthetic devices, eight worker threads, Python
+3.14.10 and PostgreSQL 16. The values below are **per wave**. The JSON
+report uses cumulative counts. Other test suites were running on the
+same machine during part of this exercise. Treat the times as observations
+of that run only.
+
+| Assignment | A blocks / 2,500 | B blocks / 2,500 | Wave duration |
+| --- | ---: | ---: | ---: |
+| A1 and B1 | 0 | 2,500 | 59.58 s |
+| 100 devices on B2, 400 on B1 | 0 | 2,000 | 43.20 s |
+| All of B on B2 | 0 | 0 | 37.60 s |
+| Shared denial | 2,500 | 2,500 | 36.69 s |
+
+All 4,000 cycles completed. Central counters recorded 20,000 events.
+A cycle included sync, five in-process decisions and a single batch
+upload. Its median was 313.51 ms and p95 was 606.58 ms. The exercise
+uses loopback HTTP, synthetic credentials and individual local files.
+A real fleet will have different concurrency, network and host costs.
+
+To exercise the other decision, run a small trial with `--abort`. Team B
+should return to B1's denials under revision B3. For the example below,
+B blocks 20, 10, 20 and 20 requests in the four waves.
+
+```sh
+.venv/bin/python -m scripts.fleet_benchmark --batch-size 5 \
+  --per-team 4 --canary-size 2 --abort
+```

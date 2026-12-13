@@ -69,7 +69,7 @@ def database():
             env=env,
         ).strip()
 
-    print(f"Starting disposable Compose project {project}", flush=True)
+    print(f"Starting disposable Compose project {project}", file=sys.stderr, flush=True)
     try:
         compose("up", "--wait", "--wait-timeout", "45", "--pull", "never")
         port = int(compose("port", "database", "5432").rsplit(":", 1)[1])
