@@ -113,3 +113,4 @@ for the reference version and limitations.
 - [Offline model evaluation](docs/evaluation.md)
 - [Hook latency benchmark](docs/performance.md)
 - [Container and Helm checks](docs/deployment.md)
+- [Private review packages](docs/packages.md)
