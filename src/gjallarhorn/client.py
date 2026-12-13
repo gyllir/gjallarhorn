@@ -3,6 +3,7 @@
 import fcntl
 import hashlib
 import os
+import ssl
 import tempfile
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
@@ -20,20 +21,22 @@ class Rejected(Exception):
 
 
 class Client:
-    def __init__(self, url: str, token: str):
+    def __init__(self, url: str, token: str, *, ca_file: Path | None = None):
         parsed = urlsplit(url)
         if (
             not parsed.hostname
-            or parsed.username
+            or parsed.username is not None
             or parsed.password
             or parsed.path not in ("", "/")
             or parsed.query
             or parsed.fragment
         ):
             raise ValueError("Expected server origin")
+        self.options = {}
         if parsed.scheme == "https":
             self.transport = HTTPSConnection
-        elif parsed.scheme == "http" and parsed.hostname == "127.0.0.1":
+            self.options["context"] = ssl.create_default_context(cafile=ca_file)
+        elif parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and ca_file is None:
             self.transport = HTTPConnection
         else:
             raise ValueError("HTTPS required outside IPv4 loopback")
@@ -43,7 +46,7 @@ class Client:
         self.token = token
 
     def request(self, method: str, path: str, body: dict | None = None):
-        conn = self.transport(self.host, self.port, timeout=5)
+        conn = self.transport(self.host, self.port, timeout=5, **self.options)
         try:
             headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
             conn.request(

@@ -1,6 +1,7 @@
 """Management CLI. Operator commands use an explicit database, clients use HTTP."""
 
 import argparse
+import ipaddress
 import json
 import os
 import sys
@@ -53,7 +54,10 @@ def parser():
     baseline.add_argument("--expected-generation", required=True, type=int)
     gen = sub.add_parser("keygen", help="Create a signing key and display its public key")
     gen.add_argument("--key", required=True, type=Path)
-    serve = sub.add_parser("serve", help="Serve the API on IPv4 loopback")
+    serve = sub.add_parser("serve", help="Serve the API, using IPv4 loopback by default")
+    serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
+    serve.add_argument("--tls-cert", type=Path)
+    serve.add_argument("--tls-key", type=Path)
     serve.add_argument("--key", required=True, type=Path)
     serve.add_argument("--federation", type=Path)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
@@ -87,6 +91,7 @@ def parser():
     ):
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
+        op.add_argument("--ca-file", type=Path)
         op.add_argument("--token-file", type=Path, required=True)
         if cmd in ("sync", "upload", "refresh"):
             op.add_argument("--config", required=True, type=Path)
@@ -98,6 +103,16 @@ def parser():
             op.add_argument("--policy", required=True, type=Path)
             op.add_argument("--expected-generation", required=True, type=int)
     return root
+
+
+def tls_options(listen: ipaddress.IPv4Address, cert: Path | None, key: Path | None):
+    if cert is None and key is None and listen == ipaddress.IPv4Address("127.0.0.1"):
+        return {}
+    if cert is None or key is None:
+        raise ValueError("A TLS certificate and private key are required")
+    with private_file(key, os.O_RDONLY):
+        pass
+    return {"ssl_certfile": str(cert), "ssl_keyfile": str(key)}
 
 
 def operator(args):
@@ -142,9 +157,15 @@ def operator(args):
 
         from .server.api import create_app
 
+        options = tls_options(args.listen, args.tls_cert, args.tls_key)
         key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
         uvicorn.run(
-            create_app(dsn, key, federation), host="127.0.0.1", port=args.port, access_log=False
+            create_app(dsn, key, federation),
+            host=str(args.listen),
+            port=args.port,
+            access_log=False,
+            proxy_headers=False,
+            **options,
         )
     elif args.cmd == "revoke":
         store.revoke(dsn, args.org, args.team, args.name)
@@ -162,7 +183,7 @@ def operator(args):
 def remote(args):
     from .client import Client, upload
 
-    client = Client(args.url, _credential(args.token_file))
+    client = Client(args.url, _credential(args.token_file), ca_file=args.ca_file)
     if args.cmd in ("sync", "refresh"):
         config = Config.load(args.config)
         snapshot = client.sync(config)

@@ -52,3 +52,77 @@ public_key_file="issuer.pem"
         )
 
     return config, issue, path
+
+
+@pytest.fixture
+def tls_files(tmp_path):
+    from datetime import UTC, datetime, timedelta
+    from ipaddress import IPv4Address
+
+    pytest.importorskip("cryptography")
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    root = ec.generate_private_key(ec.SECP256R1())
+    key = ec.generate_private_key(ec.SECP256R1())
+    ca = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Ephemeral test root")])
+    now = datetime.now(UTC)
+
+    def certificate(name, public, is_ca):
+        builder = (
+            x509.CertificateBuilder()
+            .issuer_name(ca)
+            .subject_name(name)
+            .public_key(public)
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=1))
+            .not_valid_after(now + timedelta(hours=1))
+            .add_extension(x509.BasicConstraints(ca=is_ca, path_length=None), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(public), critical=False)
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(root.public_key()),
+                critical=False,
+            )
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=not is_ca,
+                    content_commitment=False,
+                    key_encipherment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=is_ca,
+                    crl_sign=is_ca,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            )
+        )
+        if not is_ca:
+            builder = builder.add_extension(
+                x509.SubjectAlternativeName([x509.IPAddress(IPv4Address("127.0.0.1"))]),
+                critical=False,
+            )
+        return builder.sign(root, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+    root_file = tmp_path / "ca.pem"
+    cert_file = tmp_path / "api.pem"
+    key_file = tmp_path / "api.key"
+    root_file.write_bytes(certificate(ca, root.public_key(), True))
+    cert_file.write_bytes(
+        certificate(
+            x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "local service")]),
+            key.public_key(),
+            False,
+        )
+    )
+    key_file.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    key_file.chmod(0o600)
+    return root_file, cert_file, key_file

@@ -210,3 +210,27 @@ def test_duplicate_or_invalid_secondary_pin_rejected(signed):
     for bad in (config.trust.public_key, "", "abc", False):
         with pytest.raises(ValueError):
             replace(config.trust, next_public_key=bad)
+
+
+def test_tls_configuration_requires_both_files_and_private_key(tls_files):
+    from ipaddress import IPv4Address
+
+    from gjallarhorn.control import tls_options
+
+    root, cert, key = tls_files
+    local = IPv4Address("127.0.0.1")
+    other = IPv4Address("192.0.2.1")
+    assert tls_options(local, None, None) == {}
+    assert tls_options(other, cert, key)["ssl_certfile"] == str(cert)
+    for address, certificate, private in (
+        (other, None, None),
+        (local, cert, None),
+        (local, None, key),
+    ):
+        with pytest.raises(ValueError):
+            tls_options(address, certificate, private)
+    key.chmod(0o644)
+    with pytest.raises(PermissionError):
+        tls_options(other, cert, key)
+    with pytest.raises(ValueError):
+        Client("http://127.0.0.1", "unused", ca_file=root)

@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -242,7 +243,8 @@ def test_organization_scope_and_tamper(database, server, tmp_path):
     reject(401, a.sync)
 
 
-def test_cli_round_trip(database, tmp_path):
+def test_cli_round_trip(database, tmp_path, tls_files):
+    root, cert, key = tls_files
     cli_path = Path(sys.executable).with_name("gjallarhorn")
     env = {**os.environ, "GJALLARHORN_DATABASE_URL": database}
 
@@ -281,11 +283,25 @@ public_key="{public_key}"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
-    url = f"http://127.0.0.1:{port}"
-    admin = ["--url", url, "--token-file", "admin.token", "--team", "T"]
-    device = ["--url", url, "--token-file", "device.token", "--config", cfg]
+    url = f"https://127.0.0.1:{port}"
+    admin = ["--url", url, "--ca-file", root, "--token-file", "admin.token", "--team", "T"]
+    device = ["--url", url, "--ca-file", root, "--token-file", "device.token", "--config", cfg]
     proc = subprocess.Popen(
-        [cli_path, "control", "serve", "--key", "sign.key", "--port", port], cwd=tmp_path, env=env
+        [
+            cli_path,
+            "control",
+            "serve",
+            "--key",
+            "sign.key",
+            "--port",
+            port,
+            "--tls-cert",
+            cert,
+            "--tls-key",
+            key,
+        ],
+        cwd=tmp_path,
+        env=env,
     )
     try:
         for _ in range(120):
@@ -296,6 +312,12 @@ public_key="{public_key}"
                 time.sleep(0.05)
         else:
             pytest.fail("No local API")
+        with pytest.raises(ssl.SSLCertVerificationError):
+            Client(url, "unused").request("GET", "/health/ready")
+        with pytest.raises(ssl.SSLCertVerificationError):
+            Client(f"https://localhost:{port}", "unused", ca_file=root).request(
+                "GET", "/health/ready"
+            )
         assert json.loads(control("show", *admin)) == {"generation": 0}
         control(
             "publish", *admin, "--policy", EXAMPLES / "team-a.toml", "--expected-generation", "0"

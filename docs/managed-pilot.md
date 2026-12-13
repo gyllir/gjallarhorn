@@ -108,6 +108,33 @@ credential with `control revoke --org pilot --team A --name laptop`.
 That stops subsequent authenticated requests. An already issued snapshot
 can still work offline for up to an hour.
 
+## Test HTTPS locally
+
+The server defaults to plain HTTP on 127.0.0.1. Supply a certificate chain
+and private TLS key together to enable HTTPS. The TLS key must be a private
+regular file owned by the service account. Keep the policy signing key
+separate. Use an unencrypted PEM key protected by filesystem permissions
+and a certificate covering the hostname or IP address in the client URL.
+
+```sh
+gjallarhorn control serve --key "$state/signer.key" --tls-cert "$state/api.pem" --tls-key "$state/api.key"
+```
+
+In a separate shell, use a trusted CA file for a private certificate chain.
+For a chain trusted by the operating system, omit `--ca-file`.
+
+```sh
+gjallarhorn control devices --team A --url https://127.0.0.1:8765   --ca-file "$state/ca.pem" --token-file "$state/lead.token"
+```
+
+All remote CLI commands accept the same URL and CA arguments. Clients
+check certificate trust and the server name. Credentials are still
+required. Restart the API after replacing its certificate or key.
+
+The optional `--listen` flag takes an IPv4 address. The CLI requires TLS
+for every address except 127.0.0.1. Keep test instances isolated. This
+setting does not configure a firewall, rate limiting or public ingress.
+
 ## Separate the database roles
 
 For a pilot that lasts beyond the demo, use a dedicated database and a
