@@ -80,3 +80,65 @@ def proposals(dsn: str, org: str) -> dict:
         "requires_review": True,
         "proposals": candidates,
     }
+
+
+def overview(dsn: str, org: str) -> dict:
+    """One UTC snapshot. Suppress every small cell independently, including trends."""
+    with psycopg.connect(dsn) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        row = db.execute(
+            "SELECT transaction_timestamp() FROM organizations WHERE id=%s", (label(org),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Unknown organization")
+        rows = db.execute(
+            """WITH recent AS (
+            SELECT (received_at AT TIME ZONE 'UTC')::date AS day,team,device,
+                event->>'action_class' AS class,event->>'verdict' AS verdict,
+                event->>'response' AS response,event->'confirmation'->>'outcome' AS answer,
+                event->>'reason' AS reason
+            FROM audit_events WHERE organization=%s
+            AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '144 hours'
+            AND received_at <= transaction_timestamp()
+            AND event->>'source'<>'kiro_replay'
+            AND event->>'mode'<>'observe'
+            AND event->>'verdict' IN ('review','deny','error')
+            ), visible AS (
+                SELECT class,verdict,response FROM recent
+                GROUP BY class,verdict,response
+                HAVING count(DISTINCT (team,device)) >= %s
+            )
+            SELECT day,class,verdict,response,answer,reason='judge_escalation' AS escalated,
+                   count(*) AS attempts
+            FROM recent JOIN visible USING(class,verdict,response)
+            GROUP BY GROUPING SETS ((day,response),(class,verdict,response),(class,answer),(reason='judge_escalation'))
+            HAVING count(DISTINCT (team,device)) >= %s
+            ORDER BY day DESC NULLS LAST,attempts DESC,class,verdict,response,answer""",
+            (org, MIN_DEVICES, MIN_DEVICES),
+        )
+        known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
+        decisions = []
+        answers = []
+        days = []
+        escalations = None
+        for day, name, verdict, response, answer, escalated, total in rows:
+            if day and response in ("block", "continue"):
+                days.append((day.isoformat(), response, total))
+            elif (
+                name in known
+                and verdict in ("review", "deny", "error")
+                and response in ("block", "continue")
+            ):
+                decisions.append((name, verdict, response, total))
+            elif name in known and answer in ("confirmed", "declined", "unavailable"):
+                answers.append((name, answer, total))
+            elif escalated is True:
+                escalations = total
+        return {
+            "as_of": row[0].isoformat(),
+            "days": days,
+            "decisions": decisions,
+            "answers": answers,
+            "escalations": escalations,
+            "minimum": MIN_DEVICES,
+        }

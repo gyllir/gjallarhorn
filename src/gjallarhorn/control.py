@@ -49,7 +49,11 @@ def parser():
         "policy-learning", help="Aggregate action classes across an organization"
     )
     learning.add_argument("--org", required=True)
-    learning.add_argument("--suggest", action="store_true")
+    output = learning.add_mutually_exclusive_group()
+    output.add_argument("--suggest", action="store_true")
+    output.add_argument(
+        "--dashboard", type=Path, help="Write a private seven-day organization report"
+    )
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
     for key in ("org", "team", "sha256"):
         siem.add_argument("--" + key, required=True)
@@ -341,6 +345,13 @@ def operator(args):
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
     elif args.cmd == "policy-learning":
+        if args.dashboard:
+            from .dashboard import organization_report
+            from .server.learning import overview
+
+            _write(args.dashboard, organization_report(args.org, overview(dsn, args.org)))
+            print(json.dumps({"organization": args.org, "output": str(args.dashboard)}))
+            return
         from .server.learning import proposals as suggestions
         from .server.learning import report as learning_report
 

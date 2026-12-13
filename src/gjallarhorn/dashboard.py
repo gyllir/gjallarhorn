@@ -166,6 +166,7 @@ def render(team: str, report: dict) -> str:
             + "<p>Escalations include observation. Only explicit human answers count as confirmed or declined.</p></section>"
         )
     return template.substitute(
+        style=files(__package__).joinpath("dashboard.css").read_text(encoding="utf-8"),
         activity=activity,
         guidance="<section><h2>Rule explanations</h2>" + "".join(notes.values()) + "</section>"
         if notes
@@ -222,4 +223,23 @@ def render(team: str, report: dict) -> str:
             ),
             history_rows,
         ),
+    )
+
+
+def organization_report(org: str, data: dict) -> str:
+    """Render only suppressed population statistics, without per-device metadata."""
+    template = Template(
+        files(__package__).joinpath("organization.html").read_text(encoding="utf-8")
+    )
+    return template.substitute(
+        style=files(__package__).joinpath("dashboard.css").read_text(encoding="utf-8"),
+        organization=label(org),
+        generated=_time(data["as_of"]),
+        minimum=_count(data["minimum"]),
+        escalations=_count(data["escalations"]) if data["escalations"] is not None else "—",
+        days=_table(("UTC day", "Response", "Attempts"), data["days"], (1,)),
+        decisions=_table(
+            ("Action class", "Verdict", "Response", "Attempts"), data["decisions"], (1, 2)
+        ),
+        answers=_table(("Action class", "Review outcome", "Attempts"), data["answers"], (1,)),
     )

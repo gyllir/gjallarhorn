@@ -154,6 +154,16 @@ def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, s
         upload(team.device, team.config)
         if name == "blue":
             assert not report(database, org)["groups"]
+    target = tmp_path / "security.html"
+    args = ("policy-learning", "--org", org, "--dashboard", target)
+    control(database, *args)
+    html = target.read_text()
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert "git.status.plain" in html and "git.status.s" in html
+    assert "private-detail" not in html and "shell.other" not in html
+    assert "git status" not in html and "request_id" not in html
+    assert 'data-label="Attempts">6' in html
+    control(database, *args, fail=True)
     data = json.loads(control(database, "policy-learning", "--org", org))
     assert data == {
         "minimum_devices_per_group": 3,

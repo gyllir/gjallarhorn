@@ -196,3 +196,29 @@ with and without account resolution. Protect the register's provenance
 and avoid overlapping assignments. Anyone with the public keys can seal
 a record. Verify clock and ownership independently. A mapped account
 does not identify the human who initiated the action.
+
+### Organization dashboard
+
+As a database operator, export a restricted, self-contained snapshot.
+
+```sh
+umask 077
+gjallarhorn control policy-learning --org pilot --dashboard security.html
+```
+
+Open the file locally. Choose a new path for each export. This command
+does not overwrite a file. The report covers the current UTC date and
+the preceding six dates by server receipt time. It excludes observe,
+Kiro replay and allow verdicts. Only class, verdict and response groups
+with at least three distinct team/device pairs contribute to the report.
+The same minimum applies again to each day/response, class/answer and
+model escalation group. A dash or empty section can indicate suppression.
+The report omits identities and raw actions. Restrict its circulation
+because comparing multiple exports can reveal changes in small groups.
+
+Use the team dashboard to see the last 24 hours of confirmed, declined
+and unavailable reviews. Two-step confirmations are a subset of confirmed
+requests. A missing reviewer configuration produces no review attempt.
+Model totals distinguish valid assessments (including cache hits) from
+unusable results. They cover recorded advice, including observation.
+They cannot establish explanation quality or whether an action executed.
