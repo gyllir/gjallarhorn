@@ -164,11 +164,25 @@ def parser():
         compare.add_argument("--" + option, required=True)
     for option in ("sample", "export"):
         compare.add_argument("--" + option, required=True, type=Path)
+    hold = sub.add_parser(
+        "archive-hold", help="Protect a live audit receipt and its archive from retirement"
+    )
+    hold.add_argument("--release", action="store_true")
+    fetch = sub.add_parser(
+        "archive-fetch", help="Export one encrypted decision to the first custodian"
+    )
+    fetch.add_argument("--purpose", required=True)
+    fetch.add_argument("--output", type=Path, required=True)
+    for operation in (hold, fetch):
+        for opt in ("org", "team", "device", "case"):
+            operation.add_argument("--" + opt, required=True)
+        operation.add_argument("--request-id", type=UUID, required=True)
     retire = sub.add_parser(
         "retire-events", help="Preview retirement of a team's older audit payloads"
     )
     for option in ("org", "team", "before"):
         retire.add_argument("--" + option, required=True)
+    retire.add_argument("--include-archives", action="store_true")
     retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
     impact = sub.add_parser(
         "baseline-plan", help="Review the impact of an organization policy on every published team"
@@ -206,6 +220,7 @@ def parser():
     serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
+    serve.add_argument("--decision-vault", action="store_true")
     serve.add_argument("--events-per-minute", type=int, default=0)
     serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument("--key", required=True, type=Path)
@@ -274,6 +289,7 @@ def parser():
     for cmd in (
         "sync",
         "upload",
+        "archive-upload",
         "refresh",
         "plan",
         "publish",
@@ -313,7 +329,10 @@ def parser():
             op.add_argument("--scope", choices=("read", "admin", "policy", "responder"))
         else:
             op.add_argument("--token-file", type=Path, required=True)
-        if cmd in ("sync", "upload", "refresh"):
+        if cmd == "archive-upload":
+            op.add_argument("--challenge", required=True)
+            op.add_argument("--request-id", required=True, type=UUID)
+        if cmd in ("sync", "upload", "refresh", "archive-upload"):
             op.add_argument("--config", required=True, type=Path)
         elif cmd == "console":
             op.add_argument("--port", default=0, type=int)
@@ -430,6 +449,11 @@ def operator(args):
     dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
     if not dsn:
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    if args.cmd in ("archive-hold", "archive-fetch"):
+        from .server.vault import manage
+
+        manage(dsn, args)
+        return
     if args.cmd == "forward-findings":
         from .server.notifications import forward as notify_findings
 
@@ -505,7 +529,19 @@ def operator(args):
     elif args.cmd == "retire-events":
         from .server.retention import retire
 
-        print(json.dumps(retire(dsn, args.org, args.team, args.before, args.apply), indent=2))
+        print(
+            json.dumps(
+                retire(
+                    dsn,
+                    args.org,
+                    args.team,
+                    args.before,
+                    args.apply,
+                    include_archives=args.include_archives,
+                ),
+                indent=2,
+            )
+        )
     elif args.cmd == "baseline-review":
         from .server.approvals import configure
 
@@ -563,6 +599,7 @@ def operator(args):
                 key,
                 federation,
                 events_per_minute=args.events_per_minute,
+                decision_vault=args.decision_vault,
                 security_readers=tuple(tuple(row) for row in args.security_reader),
                 models=Registry.load(args.model_registry) if args.model_registry else None,
             ),
@@ -627,6 +664,10 @@ def remote(args):
 
         serve(client, args.port, expires=expires)
         return {"console": "closed"}
+    if args.cmd == "archive-upload":
+        from .evidence import deposit
+
+        return deposit(client, Config.load(args.config), args.request_id, args.challenge)
     if args.cmd in ("sync", "refresh"):
         config = Config.load(args.config)
 

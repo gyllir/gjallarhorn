@@ -225,3 +225,23 @@ def case_action(args):
         result = {"grant": grant, "signature": signer.sign(authorization + encoded(grant)).hex()}
     log("open_authorized" if opening else "release_authorized")
     _write(args.output, encoded(result).decode("ascii"))
+
+
+def deposit(client, config, request_id, challenge):
+    from .confirmation import private_directory
+
+    context(challenge)
+    if not config.trust or not config.reviewer or not config.reviewer.archive:
+        raise ValueError("Managed reviewer archive required")
+    path = Path(config.reviewer.archive.directory) / (challenge + ".sealed")
+    private_directory(path)
+    raw = read(path)
+    fingerprint = hashlib.sha256(base64.b64decode(raw, validate=True)).hexdigest()
+    result = client.request(
+        "POST",
+        f"/v1/decisions/{request_id}",
+        {"challenge": challenge, "sealed": raw.decode("ascii")},
+    )
+    if result != {"sha256": fingerprint}:
+        raise ValueError("Vault receipt mismatch")
+    return result

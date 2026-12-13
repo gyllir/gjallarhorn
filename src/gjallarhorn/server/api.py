@@ -55,6 +55,7 @@ def create_app(
     signing_key: Ed25519PrivateKey,
     federation: Federation | None = None,
     *,
+    decision_vault: bool = False,
     events_per_minute: int = 0,
     models: Registry | None = None,
     security_readers: tuple[tuple[str, str, str], ...] = (),
@@ -542,6 +543,18 @@ def create_app(
             if not previous or not previous["identical"]:
                 raise HTTPException(409, "Request ID already used")
         return event.request_id
+
+    if decision_vault:
+        from .vault import Deposit, accept
+
+        envelope = Depends(json_body(Deposit, 3 * 1024 * 1024))
+
+        @app.post("/v1/decisions/{request_id}")
+        def store_decision(
+            request_id: UUID, body: Deposit = envelope, principal=authenticated, db=connection
+        ):
+            check(principal, principal["team"], "device")
+            return accept(db, principal, request_id, body)
 
     @app.post("/v1/events")
     def record(event: Event = event_body, principal=authenticated, db=connection):

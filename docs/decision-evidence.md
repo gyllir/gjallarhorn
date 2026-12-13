@@ -37,8 +37,8 @@ policy change, audit error or host veto can still stop the action.
 
 The ordinary confirmation receipt retains the challenge digest. It does
 not carry the transcript to the platform, SIEM or API. The sealed file
-stays local. Arrange independent collection and reconcile coverage before
-relying on it. Protect configuration from changes by the agent. A local
+stays local until explicitly [deposited in the central vault](decision-vault.md).
+Arrange independent collection and reconcile coverage before relying on it. Protect configuration from changes by the agent. A local
 administrator can delete files or disable future capture.
 
 ## Investigate one exception

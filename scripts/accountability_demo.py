@@ -89,6 +89,26 @@ second="{pub(second)}"
         raise ValueError("Missing demo confirmation")
     proof = result["confirmation"]
     sha = proof["challenge"]
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from gjallarhorn.evidence import deposit
+    from gjallarhorn.server.vault import manage
+
+    deposit(team.device, config, result["request_id"], sha)
+    manage(
+        dsn,
+        SimpleNamespace(
+            cmd="archive-fetch",
+            org="demo",
+            team=team.name,
+            device="workstation",
+            request_id=UUID(result["request_id"]),
+            case="C42",
+            purpose="investigation",
+            output=root / "central.sealed",
+        ),
+    )
     common = [
         "--case",
         "C42",
@@ -112,7 +132,7 @@ second="{pub(second)}"
         "--release-key",
         root / "signer",
         "--input",
-        root / (sha + ".sealed"),
+        root / "central.sealed",
         "--output",
         root / "grant",
         "--access-log",
@@ -217,7 +237,7 @@ def main():
     with (
         tempfile.TemporaryDirectory() as work,
         database() as dsn,
-        running_server(dsn) as server,
+        running_server(dsn, decision_vault=True) as server,
         ExitStack() as stack,
     ):
         root = Path(work)

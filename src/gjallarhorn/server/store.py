@@ -33,6 +33,7 @@ MIGRATIONS = (
     "017.sql",
     "018.sql",
     "019.sql",
+    "020.sql",
 )
 
 
@@ -267,6 +268,17 @@ def _recovery_digests(conn, org):
             "shadow_verdict",
         ),
         "finding_updates": ("team", "serial"),
+        "decision_archives": ("team", "device", "request_id"),
+        "decision_holds": ("team", "device", "request_id", "case_id"),
+        "decision_exports": (
+            "team",
+            "device",
+            "request_id",
+            "case_id",
+            "exported_at",
+            "purpose",
+            "exported_by",
+        ),
     }
     result = {}
     for table, order in tables.items():

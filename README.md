@@ -211,7 +211,8 @@ and reconcile them with a local sample. With incident capture configured,
 two key holders can recover additional details for one attempt. Correlate
 the reported OS account with a separate identity register. An optional
 [sealed decision archive](docs/decision-evidence.md) preserves the warning
-and each signed answer on the device. Confirm actual
+and each signed answer on the device. An optional [central vault](docs/decision-vault.md)
+accepts an encrypted copy and supports case holds. Confirm actual
 execution with independent host evidence. A blocked request alone shows
 neither execution nor who personally initiated it. A disabled hook, invalid
 configuration or failed audit write can leave a gap.

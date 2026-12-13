@@ -677,6 +677,8 @@ source of either file.
 
 ## Retire older server event payloads
 
+[Decision vault holds and archive retirement](decision-vault.md#retire-explicitly) apply before any general retirement.
+
 The server keeps events until the operator explicitly applies a retention
 plan. Choose a cutoff using the team's retention requirements. Preview the
 scope and count using the operator connection. The following example makes

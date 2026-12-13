@@ -225,9 +225,12 @@ def test_restricted_database_login(postgres, tmp_path):
         "limited",
         "-v",
         "runtime_role=pilot_runtime",
-        input=(EXAMPLES / "runtime-grants.sql").read_text(),
+        input=(EXAMPLES / "runtime-grants.sql").read_text()
+        + (EXAMPLES / "archive-ingest-grants.sql").read_text(),
     )
     restricted = make_conninfo(owner, user="pilot_runtime", password=password)
+    with psycopg.connect(restricted) as db:
+        db.execute("SELECT fingerprint FROM decision_archives WHERE organization='limited'")
     from .test_model_gateway import CONFIG, registry
 
     with running_server(restricted, models=registry("limited")) as server:
@@ -292,6 +295,22 @@ def test_restricted_database_login(postgres, tmp_path):
         )
         assert result["generation"] == 4
         assert team.sync().policy.revision == "B3"
+    import base64
+
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server.vault import Deposit, accept
+
+    with psycopg.connect(owner) as db:
+        rid = db.execute(
+            """UPDATE audit_events SET event=event||jsonb_build_object('confirmation',jsonb_build_object('challenge',%s::text))
+            WHERE organization='limited' RETURNING request_id""",
+            ("a" * 64,),
+        ).fetchone()[0]
+    with psycopg.connect(restricted, row_factory=dict_row) as db:
+        payload = Deposit(challenge="a" * 64, sealed=base64.b64encode(b"a" * 16480).decode())
+        principal = {"organization": "limited", "team": "A", "id": "client"}
+        assert accept(db, principal, rid, payload) == accept(db, principal, rid, payload)
     for statement in (
         "UPDATE organizations SET id='other' WHERE false",
         "UPDATE judge_catalogs SET config='{}' WHERE false",
@@ -303,6 +322,10 @@ def test_restricted_database_login(postgres, tmp_path):
         "DELETE FROM canary_decisions WHERE false",
         "UPDATE canary_rollouts SET devices=ARRAY['other'] WHERE false",
         "INSERT INTO review_settings (organization,team,generation,required) VALUES ('limited','A',2,false)",
+        "SELECT sealed FROM decision_archives",
+        "DELETE FROM decision_archives WHERE false",
+        "SELECT * FROM decision_holds",
+        "SELECT * FROM decision_exports",
         "DELETE FROM audit_events WHERE false",
         "UPDATE revisions SET policy='' WHERE false",
         "UPDATE principals SET active=true WHERE false",
