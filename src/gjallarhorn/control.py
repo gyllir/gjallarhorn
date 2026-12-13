@@ -199,6 +199,23 @@ def parser():
             op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
+    for cmd in ("git-check", "git-plan", "git-drift"):
+        op = sub.add_parser(cmd)
+        for key in ("org", "team", "commit"):
+            op.add_argument("--" + key, required=True)
+        op.add_argument("--repo", type=Path, default=Path("."))
+        if cmd != "git-drift":
+            op.add_argument("--base-commit")
+            op.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
+        if cmd != "git-check":
+            op.add_argument("--url", required=True)
+            op.add_argument("--token-file", type=Path, required=True)
+            op.add_argument("--ca-file", type=Path)
+            op.add_argument("--client-cert", type=Path)
+            op.add_argument("--client-key", type=Path)
+        if cmd == "git-plan":
+            op.add_argument("--apply", metavar="PLAN")
+            op.add_argument("--proposal", type=UUID)
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url", default="http://127.0.0.1:8765")
@@ -530,6 +547,10 @@ def remote(args):
     if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
         options.update(client_cert=args.client_cert, client_key=args.client_key)
     client = Client(args.url, token, **options)
+    if args.cmd in ("git-plan", "git-drift"):
+        from .git_policy import managed
+
+        return managed(client, args)
     if args.cmd == "console":
         from .console import serve
 
@@ -658,6 +679,12 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, Rejected
 
+        if args.cmd == "git-check":
+            from .git_policy import offline
+
+            result = offline(args)
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
         if args.cmd == "login":
             from .login import login
             from .server.federation import Federation
@@ -685,6 +712,8 @@ def main(argv):
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
+            if args.cmd in ("git-plan", "git-drift") and not result["ok"]:
+                return 1
             if args.cmd in ("plan", "review") and not result["plan"]:
                 return 1
         else:

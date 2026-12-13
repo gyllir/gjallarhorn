@@ -249,6 +249,9 @@ See the [host checks](docs/action-contract.md#host-checks) before enforcement.
 
 ## Preview a policy change
 
+[Policy as code](docs/git-policy.md) covers offline pull request checks,
+commit-bound proposals, independent approval and drift detection.
+
 ```sh
 .venv/bin/gjallarhorn compare --current examples/team-b.toml \
   --candidate examples/team-b-next.toml --cases examples/acceptance.toml --require-allow-coverage
