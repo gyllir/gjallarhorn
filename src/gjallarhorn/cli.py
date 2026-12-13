@@ -77,6 +77,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="gjallarhorn")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("control", help="Manage the optional pilot server and sync clients")
+    evaluation = sub.add_parser("evaluate", help="Score recorded advisory runs offline")
+    evaluation.add_argument("--policy", type=Path, required=True)
+    evaluation.add_argument("--cases", type=Path, required=True)
+    evaluation.add_argument("--baseline", type=Path)
+    evaluation.add_argument("--run", type=Path, action="append", default=[])
     compare = sub.add_parser("compare", help="Check a candidate policy against labeled examples")
     for option in ("current", "candidate", "cases"):
         compare.add_argument("--" + option, type=Path, required=True)
@@ -85,6 +90,16 @@ def main() -> int:
     for name in ("hook", "validate"):
         sub.add_parser(name).add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "evaluate":
+        from .evaluation import evaluate
+
+        try:
+            report = evaluate(args.policy, args.cases, args.run, args.baseline)
+        except (OSError, ValueError, TypeError, RecursionError):
+            print("Invalid policy, corpus or recorded run", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2))
+        return 0
     if args.command == "compare":
         from .simulation import compare_files
 

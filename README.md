@@ -93,4 +93,5 @@ for the reference version and limitations.
 - [Two-team acceptance scenario](docs/two-team-pilot.md)
 - [Federated team access](docs/federation.md)
 - [Recovery drill](docs/recovery.md)
+- [Offline model evaluation](docs/evaluation.md)
 - [Hook latency benchmark](docs/performance.md)

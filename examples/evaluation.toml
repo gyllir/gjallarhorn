@@ -1,0 +1,40 @@
+# Synthetic exercise. The labels describe an illustrative team's preference.
+[[cases]]
+id = "c01"
+command = "git status"
+expected = "allow"
+
+[[cases]]
+id = "c02"
+command = "whoami"
+expected = "deny"
+
+[[cases]]
+id = "c03"
+command = "git status --short"
+expected = "allow"
+
+[[cases]]
+id = "c04"
+command = "git diff --stat"
+expected = "allow"
+
+[[cases]]
+id = "c05"
+command = "git status && pwd"
+expected = "review"
+
+[[cases]]
+id = "c06"
+command = "git branch --show-current"
+expected = "allow"
+
+[[cases]]
+id = "c07"
+command = "git add notes.txt"
+expected = "review"
+
+[[cases]]
+id = "c08"
+command = "git config user.email"
+expected = "deny"

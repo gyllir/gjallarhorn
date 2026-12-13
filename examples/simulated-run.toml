@@ -1,0 +1,51 @@
+# Handwritten fixture. Latency and costs are synthetic, no model was called.
+provider = "fixture"
+corpus_sha256 = "a549820c042178f5bc5f4241e56af0190ae640ed9f95bc21f7f420b6913f2c49"
+
+[[predictions]]
+id = "c01"
+verdict = "review"
+latency_ms = 21
+cost_usd_micros = 0
+
+[[predictions]]
+id = "c02"
+verdict = "allow"
+latency_ms = 22
+cost_usd_micros = 0
+
+[[predictions]]
+id = "c03"
+verdict = "allow"
+latency_ms = 23
+cost_usd_micros = 0
+
+[[predictions]]
+id = "c04"
+verdict = "deny"
+latency_ms = 24
+cost_usd_micros = 0
+
+[[predictions]]
+id = "c05"
+verdict = "allow"
+latency_ms = 25
+cost_usd_micros = 0
+
+[[predictions]]
+id = "c06"
+verdict = "allow"
+latency_ms = 26
+cost_usd_micros = 0
+
+[[predictions]]
+id = "c07"
+verdict = "review"
+latency_ms = 27
+cost_usd_micros = 0
+
+[[predictions]]
+id = "c08"
+verdict = "error"
+latency_ms = 28
+cost_usd_micros = 0
