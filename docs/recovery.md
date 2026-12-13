@@ -89,7 +89,8 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    migrate` and compare the output of `control inventory --org pilot` with
    both the saved inventory and the latest independent reference.
 2. Reapply later revocations before accepting traffic. A credential created
-   after the archive will be absent. Enroll a replacement and distribute
+   after the archive will be absent. A later token rotation may also be
+   lost. Compare credential generations and rotate affected tokens again. Enroll a replacement and distribute
    it securely. Check for reused names and unexpected active principals.
    If the current list is unavailable, keep access closed until all active
    identities have been independently confirmed.

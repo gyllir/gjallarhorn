@@ -23,10 +23,20 @@ def _credential(path: Path) -> str:
 
 def _write(path: Path, value: str):
     with private_file(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as fd:
-        raw = value.encode("utf-8")
-        if os.write(fd, raw) != len(raw):
-            raise OSError("Short write")
-        os.fsync(fd)
+        try:
+            raw = value.encode("utf-8")
+            if os.write(fd, raw) != len(raw):
+                raise OSError("Short write")
+            os.fsync(fd)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except OSError:
+            if os.path.samestat(path.lstat(), os.fstat(fd)):
+                path.unlink()
+            raise
 
 
 def parser():
@@ -52,13 +62,16 @@ def parser():
     bind.add_argument("--kind", choices=["admin", "reader"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
-    for cmd in ("enroll", "revoke"):
+    for cmd in ("enroll", "rotate", "revoke"):
         op = sub.add_parser(cmd)
         op.add_argument("--org", required=True)
         op.add_argument("--team", required=True)
         op.add_argument("--name", required=True)
+        if cmd == "rotate":
+            op.add_argument("--expected-generation", required=True, type=int)
         if cmd == "enroll":
             op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
+        if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
     for cmd in (
         "sync",
@@ -135,16 +148,15 @@ def operator(args):
         )
     elif args.cmd == "revoke":
         store.revoke(dsn, args.org, args.team, args.name)
-    elif args.cmd == "enroll":
-        with private_file(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as fd:
-            try:
-                token = store.enroll(dsn, args.org, args.team, args.name, args.kind).encode("ascii")
-                if os.write(fd, token) != len(token):
-                    raise OSError("Short write")
-                os.fsync(fd)
-            except Exception:
-                args.output.unlink(missing_ok=True)
-                raise
+    elif args.cmd in ("enroll", "rotate"):
+
+        def persist(token):
+            _write(args.output, token)
+
+        if args.cmd == "enroll":
+            store.enroll(dsn, args.org, args.team, args.name, args.kind, persist=persist)
+        else:
+            store.rotate(dsn, args.org, args.team, args.name, args.expected_generation, persist)
 
 
 def remote(args):

@@ -164,6 +164,44 @@ gjallarhorn control enroll --org pilot --team A --kind reader --name audit --out
 A reader can still see sensitive device names, timestamps, revision and
 rule identifiers. Use opaque identifiers and protect exported reports.
 
+## Replace a local credential
+
+Use `control inventory --org pilot` in the operator shell to find the
+identity's `credential_generation`. New local credentials start at 1.
+For example, replace the laptop token without changing the device identity.
+
+```sh
+gjallarhorn control rotate --org pilot --team A --name laptop --expected-generation 1 --output "$state/laptop-next.token"
+```
+
+The operator CLI creates a new private file. Existing paths are rejected.
+Enrollment and rotation both write the file before committing the change.
+A failed write rolls back the database transaction. A crash or lost
+connection during commit can leave a file with uncertain status. Check
+the inventory and verify the new token before using it. If necessary,
+issue another rotation at the confirmed generation.
+
+A successful rotation immediately replaces the old token for new API
+requests. Distribute the new credential privately and check a refresh.
+Keep the same configuration, cache and queue for this device. The device
+can still use an unexpired local policy during the change. Disabled and
+federated grants cannot be rotated this way.
+
+## Move a device between teams
+
+1. Stop the old agent and timer. Upload outstanding events while its old
+   credential is valid. In a suspected compromise, prioritize revocation.
+2. Revoke the old credential. Retain the old audit history with the
+   original team. Revocation cannot invalidate an offline snapshot before
+   expiry. Prevent use of the old configuration through device management.
+3. Enroll a new device in the destination team. Use a fresh private
+   directory for configuration, signed cache, audit log and cursor. The
+   same device name can be used in a different team.
+4. Sync with the new credential, validate the configuration and confirm
+   the destination team's rollout. Point the agent and timer at the new
+   configuration only after those checks pass. Both the verifier and the
+   uploader reject state from a different scope.
+
 ## Organization-wide denials
 
 An operator with database access can publish an additional set of exact

@@ -2,13 +2,23 @@
 
 import hashlib
 import secrets
+from collections.abc import Callable
 from importlib.resources import files
 
 import psycopg
 
 from ..policy import Policy, label
 
-MIGRATIONS = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql")
+MIGRATIONS = (
+    "001.sql",
+    "002.sql",
+    "003.sql",
+    "004.sql",
+    "005.sql",
+    "006.sql",
+    "007.sql",
+    "008.sql",
+)
 
 
 def schema_current(db) -> bool:
@@ -39,7 +49,15 @@ def digest(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
-def enroll(dsn: str, org: str, team: str, name: str, kind: str) -> str:
+def enroll(
+    dsn: str,
+    org: str,
+    team: str,
+    name: str,
+    kind: str,
+    *,
+    persist: Callable[[str], None] | None = None,
+) -> str:
     """Create one identity and return the credential exactly once."""
     scope = (label(org), label(team))
     token = secrets.token_urlsafe(32)
@@ -51,7 +69,27 @@ def enroll(dsn: str, org: str, team: str, name: str, kind: str) -> str:
                VALUES (%s,%s,%s,%s,%s)""",
             (*scope, label(name), kind, digest(token)),
         )
+        if persist:
+            persist(token)
     return token
+
+
+def rotate(
+    dsn: str, org: str, team: str, name: str, expected: int, persist: Callable[[str], None]
+) -> None:
+    """Replace one active local credential. Save it before committing the change."""
+    token = secrets.token_urlsafe(32)
+    with psycopg.connect(dsn) as conn:
+        changed = conn.execute(
+            """UPDATE principals
+               SET token_digest=%s, credential_generation=credential_generation+1
+               WHERE organization=%s AND team=%s AND id=%s AND active
+                 AND external_subject IS NULL AND credential_generation=%s""",
+            (digest(token), label(org), label(team), label(name), expected),
+        )
+        if changed.rowcount != 1:
+            raise ValueError("No matching active local credential")
+        persist(token)
 
 
 def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "admin") -> None:
@@ -107,7 +145,9 @@ def inventory(dsn: str, org: str) -> dict:
         if not conn.execute("SELECT id FROM organizations WHERE id=%s", (org,)).fetchone():
             raise ValueError("Unknown organization")
         principals = conn.execute(
-            """SELECT team,id,kind,active,encode(external_subject,'hex') AS binding FROM principals WHERE organization=%s ORDER BY team,id""",
+            """SELECT team,id,kind,active,encode(external_subject,'hex') AS binding,
+                      CASE WHEN external_subject IS NULL THEN credential_generation END AS credential_generation
+               FROM principals WHERE organization=%s ORDER BY team,id""",
             (org,),
         ).fetchall()
         revisions = conn.execute(

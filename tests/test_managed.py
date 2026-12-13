@@ -338,12 +338,34 @@ public_key="{public_key}"
         assert json.loads(publication) == {"revision": "org1", "generation": 1}
         assert json.loads(control("devices", *admin))[0]["status"] == "behind"
         assert json.loads(control("sync", *device))["baseline_generation"] == 1
+        rotation = ["rotate", *args, "--name", "device", "--expected-generation", "1", "--output"]
+        control(*rotation, "device.token", expected=1)
+        control("sync", *device)
+        control(*rotation, "new.token")
+        control(*rotation, "stale.token", expected=1)
+        assert not (tmp_path / "stale.token").exists()
+        control("sync", *device, expected=1)
+        updated = [("new.token" if part == "device.token" else part) for part in device]
+        control("sync", *updated)
         control("revoke", *args, "--name", "device")
+        control("sync", *updated, expected=1)
+        control(
+            "rotate",
+            *args,
+            "--name",
+            "device",
+            "--expected-generation",
+            "2",
+            "--output",
+            "revoked.token",
+            expected=1,
+        )
         reference = control("inventory", "--org", "cli")
         assert "git status" not in reference and "token" not in reference
         assert (tmp_path / "admin.token").read_text() not in reference
         manifest = json.loads(reference)
         assert [p["active"] for p in manifest["principals"]] == [True, False]
+        assert manifest["principals"][1]["credential_generation"] == 2
         assert manifest["baselines"][0]["revision"] == "org1"
         assert manifest["revisions"][0]["sha256"] == hashlib.sha256(A.encode()).hexdigest()
         assert json.loads(control("devices", *admin))[0]["status"] == "revoked"
@@ -826,3 +848,44 @@ def test_restricted_database_login(postgres, tmp_path):
     ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(restricted) as db:
             db.execute(statement)
+
+
+def test_credential_write_failure_rolls_back(database, server, tmp_path):
+    from gjallarhorn.server.store import inventory, rotate
+
+    def failure(_token):
+        raise OSError("Disk full")
+
+    a = Team(database, server, tmp_path, "disk", "A")
+    publish(a.admin, "A", A)
+    before = inventory(database, "disk")
+    with pytest.raises(OSError):
+        enroll(database, "disk", "A", "extra", "reader", persist=failure)
+    with pytest.raises(OSError):
+        rotate(database, "disk", "A", "client", 1, failure)
+    assert a.sync().generation == 1
+    assert inventory(database, "disk") == before
+
+
+def test_device_transfer_uses_fresh_scope_and_preserves_history(database, server, tmp_path):
+    from gjallarhorn.server.store import revoke
+
+    a = Team(database, server, tmp_path, "transfer", "A")
+    b = Team(database, server, tmp_path, "transfer", "B")
+    publish(a.admin, "A", A)
+    publish(b.admin, "B", B)
+    a.sync()
+    a.invoke("A1", "allow", True)
+    assert upload(a.device, a.config) == 1
+    revoke(database, "transfer", "A", "client")
+    reject(401, a.sync)
+    with pytest.raises(ValueError, match="scope"):
+        b.device.sync(a.config)
+    assert a.config.load_policy().revision == "A1"
+    assert b.sync().generation == 1
+    with pytest.raises(ValueError, match="scope"):
+        activate(b.config, json.loads(a.config.policy.read_text()))
+    b.invoke("B1", "deny", False)
+    assert upload(b.device, b.config) == 1
+    assert a.admin.request("GET", "/v1/teams/A/events")[0]["event"]["revision"] == "A1"
+    assert b.admin.request("GET", "/v1/teams/B/events")[0]["event"]["revision"] == "B1"
