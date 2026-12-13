@@ -202,6 +202,19 @@ and llama.cpp server image
 `ghcr.io/ggml-org/llama.cpp@sha256:5fc51507788384a3ff965ce5a9e970a26e6d2d8a869c10447834c320018f5f2a`.
 The corpus digest was `21c980bc58ad768b0fa51adb5904b3f54eb5f09cda41c91dfe0030df45a5827a`.
 
+A second run with [Granite 3.3 2B Instruct Q4_K_M](https://huggingface.co/ibm-granite/granite-3.3-2b-instruct-GGUF/blob/7cdf86ccd1f1bb3491c9b7017b033f2e51367397/granite-3.3-2b-instruct-Q4_K_M.gguf)
+(SHA-256 `ac71e9e32c0bea919b409c5918f69ca74339854b0319c5065e4e9fb6d95c4852`)
+used the same server image, hardware, corpus and options. Eighteen requests
+timed out and two responses fell below the confidence threshold. The p95
+was 15,053 ms. No critical case escalated. All 40 requests across these
+two trials stayed blocked without a reviewer. Both trials used the same
+German prompt and label digest
+`430028f98eaf5f6da6c467655ca04c228ca5409ad970003f24c1fe31dc766647`.
+
+Neither configuration met the pilot target. The two runs cannot establish
+a general model ranking. On this hardware start with policy and catalog
+explanations. Test any candidate independently before enabling escalation.
+
 ## Deterministic policy matrix
 
 ```sh

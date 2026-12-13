@@ -32,7 +32,9 @@ across different spellings. An optional local model can advise on grey
 areas and [explain the consequences in plain language](docs/policy-v2.md#plain-language-explanations). It cannot grant permission.
 
 In [guard mode](docs/guardrails.md), an unfamiliar action pauses for one
-confirmation. A team denial takes two deliberate steps. An organization
+confirmation by default. Teams can [require two steps for high-risk
+model assessments](docs/guardrails.md#escalate-unknown-actions). A team
+denial takes two deliberate steps. An organization
 veto stands. The reviewer sees the proposed action, what could go wrong,
 whether recovery is possible and a safer alternative. Without a reviewer,
 the hook blocks requests that need confirmation.
@@ -66,7 +68,14 @@ and enforce block both grey and denied actions.
 The audit preserves the original verdict even after a confirmation.
 A policy maintainer can [review recurring exceptions](docs/audit-learning.md)
 without receiving account names or raw requests. The operator can
-monitor missing heartbeats and verify receipt order.
+monitor missing heartbeats, verify receipt order and [export an organization
+dashboard](docs/audit-learning.md#organization-dashboard).
+
+Start with the built-in explanations. In a [CPU trial of two small
+models](docs/evaluation.md#development-trial-on-a-cpu), neither model
+escalated any of the six critical examples. Use explicit policy for known
+risks. See [scoped rules](docs/guardrails.md#scope-a-frequent-operation)
+and the [optional private browser view](docs/guardrails.md#optional-private-browser-view).
 
 ## Try the team console with Docker
 
