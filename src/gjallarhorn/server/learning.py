@@ -142,3 +142,45 @@ def overview(dsn: str, org: str) -> dict:
             "escalations": escalations,
             "minimum": MIN_DEVICES,
         }
+
+
+def scoped_example(dsn: str, org: str, action_class: str, cwd: str) -> dict:
+    """Suggest one literal and its boundaries. No mutation or new policy revision."""
+    from ..action_class import LITERALS
+    from ..actions import Bash
+
+    label(action_class)
+    command = next((key for key, value in LITERALS.items() if value == action_class), None)
+    if not command or cwd == "/":
+        raise ValueError("Choose a known literal and a specific work directory")
+    Bash(command, cwd)
+    data = proposals(dsn, org)
+    match = next(
+        (
+            item
+            for item in data["proposals"]
+            if item["action_class"] == action_class and item["outcome"] == "confirmed"
+        ),
+        None,
+    )
+    if not match or match["candidate"] != {"argv": command.split(), "effect": "allow"}:
+        raise ValueError("No matching unanimous literal candidate")
+    rule = {"id": "local-" + action_class, "effect": "allow", "argv": command.split(), "cwd": cwd}
+    checks = []
+    for suffix, text, directory in (
+        ("exact", command, cwd),
+        ("missing", command, None),
+        ("nested", command, cwd + "/subdirectory"),
+        ("chain", command + " && pwd", cwd),
+    ):
+        action = {"kind": "shell.exec", "command": text}
+        if directory is not None:
+            action["cwd"] = directory
+        checks.append(
+            {
+                "id": action_class + "-" + suffix,
+                "action": action,
+                "expected": "allow" if suffix == "exact" else "review",
+            }
+        )
+    return {"requires_review": True, "decisions": match["decisions"], "rule": rule, "cases": checks}

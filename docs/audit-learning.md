@@ -96,6 +96,31 @@ add independent positive and negative labels and pass it through
 `control plan`, peer review and a canary. Approval counts never sign,
 publish or automatically apply a revision.
 
+### Draft a directory-scoped example
+
+When the suggestions include a unanimously confirmed literal, use a
+specific trusted checkout to prepare a rule and four example cases.
+
+```sh
+gjallarhorn control policy-learning --org pilot --scope-example git.status.s /workspace
+```
+
+The operator chooses the directory. Retained votes contain no working
+directory and do not establish that the same action is safe in that
+location. The JSON draft proposes one exact allow. Its example labels
+expect review for missing directory information, a nested directory and
+a compound action. The command rejects the filesystem root, relative
+directories, unknown literals and candidates without unanimous support.
+It never changes a policy.
+
+Review each label independently. Preserve stronger existing restrictions.
+Merge the rule into a new revision of the intended team's TOML, using
+the [scoped example](../examples/protected-workspace.toml) and
+[typed cases](../examples/protected-cases.toml) for syntax. Check the
+plan with the organization baseline in place. Require another team admin
+to review the proposal. A change to one team leaves other teams on their
+own revisions.
+
 ## Enable incident evidence on managed devices
 
 Default receipts identify an enrollment. Use opaque IDs and keep a separate

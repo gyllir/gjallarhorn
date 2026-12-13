@@ -52,6 +52,12 @@ def parser():
     output = learning.add_mutually_exclusive_group()
     output.add_argument("--suggest", action="store_true")
     output.add_argument(
+        "--scope-example",
+        nargs=2,
+        metavar=("CLASS", "CWD"),
+        help="Draft one candidate and four local review cases as JSON",
+    )
+    output.add_argument(
         "--dashboard", type=Path, help="Write a private seven-day organization report"
     )
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
@@ -345,6 +351,11 @@ def operator(args):
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
     elif args.cmd == "policy-learning":
+        if args.scope_example:
+            from .server.learning import scoped_example
+
+            print(json.dumps(scoped_example(dsn, args.org, *args.scope_example), indent=2))
+            return
         if args.dashboard:
             from .dashboard import organization_report
             from .server.learning import overview
