@@ -176,7 +176,12 @@ class Config:
                 from .confirmation import Reviewer
             except ImportError:
                 raise ValueError("Install the managed extra") from None
-            reviewer = Reviewer(**data.pop("reviewer"))
+            options = data.pop("reviewer")
+            if "archive" in options:
+                from .evidence import Archive
+
+                options["archive"] = Archive(**options["archive"])
+            reviewer = Reviewer(**options)
         chain = data.pop("audit_chain", False)
         manifest = (
             path.parent / data.pop("integrity_manifest") if "integrity_manifest" in data else None

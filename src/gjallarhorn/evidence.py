@@ -1,0 +1,218 @@
+"""Private, separately encrypted terminal decisions. No automatic upload."""
+
+import base64
+import hashlib
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .bundle import encoded
+from .incident import SUITE, Recipients, _public
+from .json_input import decode_json
+from .local import private_file
+
+DOMAIN = b"gjallarhorn:decision:v1\0"
+MAX_DOCUMENT = 2 * 1024 * 1024
+
+
+def digest(value: dict) -> str:
+    return hashlib.sha256(encoded(value)).hexdigest()
+
+
+def step_message(challenge, display, previous, fields):
+    return DOMAIN + encoded(
+        {
+            "challenge": digest(challenge),
+            "display": digest(display),
+            "previous": previous,
+            "step": fields,
+        }
+    )
+
+
+def recorder(challenge, display, steps, key):
+    def record(message, accepted):
+        fields = {
+            "number": len(steps) + 1,
+            "timestamp_ns": time.time_ns(),
+            "prompt": message,
+            "accepted": accepted,
+        }
+        msg = step_message(challenge, display, digest(steps[-1]) if steps else None, fields)
+        steps.append({"fields": fields, "signature": key.sign(msg).hex()})
+
+    return record
+
+
+def verify(document, reviewer, expected):
+    from .confirmation import statement
+
+    challenge = document["challenge"]
+    result = document["result"]
+    if (
+        set(document) != {"challenge", "result", "reviewer"}
+        or document["reviewer"] != reviewer
+        or digest(challenge) != expected
+    ):
+        raise ValueError("Untrusted decision")
+    if set(result) != {"outcome", "signature", "display", "steps"}:
+        raise ValueError("Invalid decision fields")
+    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(reviewer))
+    steps = result["steps"]
+    required = challenge["count"]
+    if not 1 <= len(steps) <= required <= 2 or result["outcome"] not in ("confirmed", "declined"):
+        raise ValueError("Invalid decision sequence")
+    previous = None
+    last = 0
+    for index, step in enumerate(steps, 1):
+        fields = step["fields"]
+        accepted = index < len(steps) or result["outcome"] == "confirmed"
+        stamp = fields["timestamp_ns"]
+        if (
+            set(step) != {"fields", "signature"}
+            or fields["number"] != index
+            or fields["accepted"] is not accepted
+            or type(stamp) is not int
+            or not last <= stamp < challenge["expires"] * 10**9
+        ):
+            raise ValueError("Invalid decision step")
+        public.verify(
+            bytes.fromhex(step["signature"]),
+            step_message(challenge, result["display"], previous, fields),
+        )
+        previous = digest(step)
+        last = stamp
+    if result["outcome"] == "confirmed" and len(steps) != required:
+        raise ValueError("Missing confirmation")
+    public.verify(
+        bytes.fromhex(result["signature"]),
+        statement(bytes.fromhex(expected), challenge["event"], result["outcome"], required),
+    )
+
+
+def context(expected):
+    raw = bytes.fromhex(expected)
+    if len(raw) != 32 or raw.hex() != expected:
+        raise ValueError("Invalid receipt challenge")
+    return DOMAIN + raw
+
+
+@dataclass(frozen=True)
+class Archive:
+    directory: str
+    first: str
+    second: str
+
+    def __post_init__(self):
+        if not Path(self.directory).is_absolute():
+            raise ValueError("Expected an absolute archive path")
+        Recipients(self.first, self.second)
+
+    def store(self, challenge, result, reviewer):
+        from .confirmation import private_directory
+        from .control import _write
+
+        expected = digest(challenge)
+        document = {"challenge": challenge, "result": result, "reviewer": reviewer}
+        verify(document, reviewer, expected)
+        path = Path(self.directory) / (expected + ".sealed")
+        private_directory(path)
+        raw = encoded(document)
+        if len(raw) > MAX_DOCUMENT:
+            raise ValueError("Oversized decision")
+        info = context(expected)
+        padded = raw.ljust(((len(raw) + 16383) // 16384) * 16384)
+        inner = SUITE.encrypt(padded, _public(self.second), info=b"second:" + info)
+        outer = SUITE.encrypt(inner, _public(self.first), info=b"first:" + info)
+        _write(path, base64.b64encode(outer).decode("ascii"))
+
+
+def read(path):
+    with private_file(path, os.O_RDONLY) as fd:
+        if os.fstat(fd).st_size > MAX_DOCUMENT * 2:
+            raise ValueError("Oversized evidence")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read(MAX_DOCUMENT * 2 + 1)
+
+
+def release(path, key, expected):
+    outer = base64.b64decode(read(path), validate=True)
+    inner = SUITE.decrypt(outer, key, info=b"first:" + context(expected))
+    return base64.b64encode(inner).decode("ascii")
+
+
+def case_action(args):
+    """Run one custody stage, recording the attempt before any disclosure."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    from .control import _credential, _write
+    from .policy import label
+
+    paths = [args.input, args.output, args.key, args.access_log]
+    opening = args.cmd == "decision-open"
+    if not opening:
+        paths.append(args.release_key)
+    if len({p.resolve() for p in paths}) != len(paths) or os.path.lexists(args.output):
+        raise ValueError("Use separate private files")
+    context(args.challenge)
+    key = X25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+    scope = {"case": label(args.case), "purpose": label(args.purpose), "challenge": args.challenge}
+
+    def log(stage):
+        entry = {
+            **scope,
+            "operator_uid": os.getuid(),
+            "time_ns": time.time_ns(),
+            "custodian": key.public_key().public_bytes_raw().hex(),
+            "stage": stage,
+        }
+        raw = encoded(entry) + b"\n"
+        with private_file(args.access_log, os.O_APPEND | os.O_WRONLY | os.O_CREAT) as fd:
+            if os.write(fd, raw) != len(raw):
+                raise OSError("Incomplete evidence log")
+            os.fsync(fd)
+        directory = os.open(args.access_log.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    log("open_requested" if opening else "release_requested")
+    authorization = DOMAIN + b"release\0"
+    if opening:
+        doc = decode_json(read(args.input))
+        grant = doc["grant"]
+        public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(args.release_public))
+        public.verify(bytes.fromhex(doc["signature"]), authorization + encoded(grant))
+        if (
+            grant["scope"] != scope
+            or grant["reviewer"] != args.reviewer
+            or not grant["issued"] <= time.time() < grant["expires"] <= grant["issued"] + 3600
+        ):
+            raise ValueError("Invalid disclosure grant")
+        inner = base64.b64decode(grant["inner"], validate=True)
+        raw = SUITE.decrypt(inner, key, info=b"second:" + context(args.challenge))
+        decision = decode_json(raw)
+        verify(decision, args.reviewer, args.challenge)
+        result = {"scope": scope, "decision": decision}
+    else:
+        if not 1 <= args.minutes <= 60:
+            raise ValueError("Invalid grant lifetime")
+        signer = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.release_key)))
+        if signer.public_key().public_bytes_raw().hex() == args.reviewer:
+            raise ValueError("Use an independent release key")
+        issued = int(time.time())
+        grant = {
+            "scope": scope,
+            "issued": issued,
+            "expires": issued + 60 * args.minutes,
+            "reviewer": args.reviewer,
+            "inner": release(args.input, key, args.challenge),
+        }
+        result = {"grant": grant, "signature": signer.sign(authorization + encoded(grant)).hex()}
+    log("open_authorized" if opening else "release_authorized")
+    _write(args.output, encoded(result).decode("ascii"))

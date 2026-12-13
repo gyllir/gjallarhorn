@@ -107,6 +107,20 @@ def parser():
         step.add_argument("--case", required=True)
         for option in ("key", "access-log", "output"):
             step.add_argument("--" + option, type=Path, required=True)
+    disclose = sub.add_parser(
+        "decision-release", help="Authorize one encrypted reviewer record for a case"
+    )
+    disclose.add_argument("--release-key", type=Path, required=True)
+    disclose.add_argument("--minutes", type=int, default=15)
+    inspect = sub.add_parser(
+        "decision-open", help="Check a disclosure grant and open the signed record"
+    )
+    inspect.add_argument("--release-public", required=True)
+    for step in (disclose, inspect):
+        for option in ("case", "purpose", "challenge", "reviewer"):
+            step.add_argument("--" + option, required=True)
+        for option in ("key", "access-log", "output", "input"):
+            step.add_argument("--" + option, type=Path, required=True)
     assessment = sub.add_parser(
         "model-assess", help="Compare a local Evaluation Lab export with preset criteria"
     )
@@ -331,6 +345,11 @@ def tls_options(listen: ipaddress.IPv4Address, cert: Path | None, key: Path | No
 def operator(args):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+    if args.cmd in ("decision-release", "decision-open"):
+        from .evidence import case_action
+
+        case_action(args)
+        return
     if args.cmd == "forward-events":
         from .siem import forward
 

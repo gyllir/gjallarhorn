@@ -207,7 +207,9 @@ Trace a request ID to the enrolled device, time, policy revisions, rule or
 reason, verdict and requested host response. Operators can export receipts
 and reconcile them with a local sample. With incident capture configured,
 two key holders can recover additional details for one attempt. Correlate
-the reported OS account with a separate identity register. Confirm actual
+the reported OS account with a separate identity register. An optional
+[sealed decision archive](docs/decision-evidence.md) preserves the warning
+and each signed answer on the device. Confirm actual
 execution with independent host evidence. A blocked request alone shows
 neither execution nor who personally initiated it. A disabled hook, invalid
 configuration or failed audit write can leave a gap.

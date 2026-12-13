@@ -628,3 +628,118 @@ def test_review_page_separates_sources_and_escapes_advice(language):
         "Keine nutzbare KI-Erklärung" if language == "de" else "No usable AI explanation"
     ) in fallback
     assert "Unsaved changes" not in fallback
+
+
+@pytest.mark.parametrize("confirm", [True, False])
+def test_sealed_steps_and_case_scope(tmp_path, confirm, monkeypatch):
+    pytest.importorskip("cryptography")
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    from gjallarhorn.control import _write, main
+    from gjallarhorn.evidence import verify
+
+    first, second, signer = (
+        X25519PrivateKey.generate(),
+        X25519PrivateKey.generate(),
+        Ed25519PrivateKey.generate(),
+    )
+
+    def pub(key):
+        return key.public_key().public_bytes_raw().hex()
+
+    for name, key in zip(("first", "second", "signer"), (first, second, signer), strict=True):
+        _write(tmp_path / name, key.private_bytes_raw().hex())
+    vault = tmp_path / "vault"
+    vault.mkdir(mode=0o700)
+    cmd = "git clean -fd"
+    with interactive(tmp_path, cmd, [True, confirm]) as (cfg, prompts):
+        cfg.write_text(
+            cfg.read_text()
+            + f'[reviewer.archive]\ndirectory="{vault}"\nfirst="{pub(first)}"\nsecond="{pub(second)}"\n'
+        )
+        result = attempt(cfg, cmd)
+        assert result["response"] == ("continue" if confirm else "block")
+    proof = result["confirmation"]
+    sha = proof["challenge"]
+    sealed = vault / (sha + ".sealed")
+    assert cmd.encode() not in sealed.read_bytes()
+    assert cmd not in (tmp_path / "events").read_text()
+    common = [
+        "--case",
+        "C1",
+        "--purpose",
+        "investigation",
+        "--challenge",
+        sha,
+        "--reviewer",
+        proof["reviewer"],
+        "--access-log",
+        str(tmp_path / "access"),
+    ]
+    grant = tmp_path / "grant"
+    output = tmp_path / "opened"
+
+    def run(*items):
+        return main([str(i) for i in items])
+
+    assert (
+        run(
+            "decision-release",
+            *common,
+            "--key",
+            tmp_path / "first",
+            "--release-key",
+            tmp_path / "signer",
+            "--input",
+            sealed,
+            "--output",
+            grant,
+        )
+        == 0
+    )
+    assert cmd not in grant.read_text()
+    options = [
+        "--release-public",
+        pub(signer),
+        "--key",
+        tmp_path / "second",
+        "--input",
+        grant,
+        "--output",
+        output,
+    ]
+    assert run("decision-open", *common, *options, "--case", "C2") == 1
+    assert run("decision-open", *common, *options, "--purpose", "training") == 1
+    with monkeypatch.context() as m:
+        m.setattr("time.time", lambda: json.loads(grant.read_text())["grant"]["expires"])
+        assert run("decision-open", *common, *options) == 1
+    assert not output.exists()
+    assert run("decision-open", *common, *options) == 0
+    document = json.loads(output.read_text())["decision"]
+    assert document["challenge"]["action"]["command"] == cmd
+    assert document["result"]["signature"] == proof["signature"]
+    steps = document["result"]["steps"]
+    assert [s["fields"]["prompt"] for s in steps] == prompts
+    assert [s["fields"]["accepted"] for s in steps] == [True, confirm]
+    assert len((tmp_path / "access").read_text().splitlines()) == 7
+    assert cmd not in (tmp_path / "access").read_text()
+    document["result"]["display"]["summary"] = "different"
+    with pytest.raises(InvalidSignature):
+        verify(document, proof["reviewer"], sha)
+
+
+def test_archive_unavailable_blocks_confirmation(tmp_path):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    a, b = [X25519PrivateKey.generate().public_key().public_bytes_raw().hex() for _ in range(2)]
+    with interactive(tmp_path, "git status", [True]) as (cfg, _):
+        cfg.write_text(
+            cfg.read_text()
+            + f'[reviewer.archive]\ndirectory="{tmp_path}/absent"\nfirst="{a}"\nsecond="{b}"\n'
+        )
+        result = attempt(cfg, "git status")
+        assert result["response"] == "block"
+        assert result["confirmation"]["outcome"] == "unavailable"
