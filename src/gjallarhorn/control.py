@@ -90,6 +90,9 @@ def parser():
             op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
+    status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
+    status.add_argument("--config", type=Path, required=True)
+    status.add_argument("--url", default="http://127.0.0.1:8765")
     for cmd in (
         "sync",
         "upload",
@@ -277,6 +280,12 @@ def main(argv):
     try:
         from .client import Rejected
 
+        if args.cmd == "status":
+            from .client import status
+
+            result = status(Config.load(args.config), args.url)
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))

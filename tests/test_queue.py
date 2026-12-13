@@ -155,3 +155,100 @@ def test_successful_compaction_preserves_concurrent_tail(queue, monkeypatch):
     assert ids(config)[:-1] == initial[100:]
     assert len(ids(config)) == 31
     assert upload(client, config, incremental=True) == 31
+
+
+def test_status_is_local_read_only_and_redacted(queue, monkeypatch):
+    import socket
+
+    from gjallarhorn.client import status
+
+    path, config, client = queue
+    url = "http://127.0.0.1:8000"
+    monkeypatch.setattr(
+        socket, "create_connection", lambda *a, **kw: pytest.fail("Unexpected network")
+    )
+    empty = status(config, url)
+    assert empty["ok"] and empty["queue"]["status"] == "empty"
+    assert empty["policy"]["revision"] == "A1"
+    assert not config.audit.exists() and not config.guard.exists()
+    run_hook(path, EVENT)
+    first = status(config, url)
+    assert first["queue"]["pending_bytes"] == config.audit.stat().st_size
+    assert first["queue"]["checked"] == 1
+    assert "git status" not in json.dumps(first) and client.token not in json.dumps(first)
+    assert config.trust.public_key not in json.dumps(first)
+    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    assert upload(client, config, incremental=True) == 1
+    cursor = config.audit.with_name(config.audit.name + ".cursor")
+    before = cursor.read_bytes()
+    assert status(config, url)["queue"]["pending_bytes"] == 0
+    assert status(config, url)["queue"]["cursor"] == "matched"
+    changed = status(config, "https://other.invalid")
+    assert changed["queue"]["cursor"] == "replay" and changed["queue"]["checked"] == 1
+    assert cursor.read_bytes() == before
+    config.audit.unlink()
+    assert status(config, url)["queue"]["status"] == "missing"
+
+
+def test_status_bounds_work_and_detects_pressure(queue):
+    from gjallarhorn.client import status
+
+    path, config, _ = queue
+    assert run_hook(path, EVENT) == ""
+    line = config.audit.read_bytes()
+    config.audit.write_bytes(line * (LIMIT // len(line)))
+    report = status(config, "http://127.0.0.1")
+    assert report["queue"]["checked"] == 100 and report["queue"]["more_pending"]
+    assert report["queue"]["status"] == "low_space" and not report["ok"]
+
+
+def test_status_cache_and_queue_failures_remain_separate(queue, monkeypatch):
+    import time
+
+    from gjallarhorn.client import status
+
+    path, config, _ = queue
+    assert run_hook(path, EVENT) == ""
+    expires = json.loads(config.policy.read_text())["payload"]["expires"]
+    monkeypatch.setattr(time, "time", lambda: expires)
+    report = status(config, "http://127.0.0.1")
+    assert not report["ok"] and report["policy"]["status"] == "expired"
+    assert report["policy"]["remaining_seconds"] == 0 and report["queue"]["status"] == "ok"
+    config.policy.write_text('{"payload":"secret"}')
+    config.audit.write_text("secret")
+    broken = status(config, "http://127.0.0.1")
+    assert not broken["ok"] and "secret" not in json.dumps(broken)
+    assert broken["policy"]["status"] == broken["queue"]["status"] == "invalid"
+    config.policy.unlink()
+    config.audit.chmod(0o644)
+    missing = status(config, "http://127.0.0.1")
+    assert missing["policy"]["status"] == "missing"
+    assert missing["queue"]["status"] == "unavailable"
+
+
+def test_device_status_cli_requires_no_token(queue):
+    import subprocess
+    import sys
+
+    path, config, _ = queue
+    cmd = [Path(sys.executable).with_name("gjallarhorn"), "control", "status", "--config", path]
+    assert json.loads(subprocess.check_output(cmd))["ok"]
+    config.policy.unlink()
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    assert proc.returncode == 1 and not json.loads(proc.stdout)["ok"] and not proc.stderr
+
+
+def test_status_detects_a_concurrent_append(queue, monkeypatch):
+    import gjallarhorn.client as module
+
+    path, config, _ = queue
+    assert run_hook(path, EVENT) == ""
+    read = module._event
+
+    def append_while_reading(config, line):
+        assert run_hook(path, EVENT) == ""
+        return read(config, line)
+
+    monkeypatch.setattr(module, "_event", append_while_reading)
+    report = module.status(config, "http://127.0.0.1")
+    assert report["queue"]["status"] == "changed" and not report["ok"]

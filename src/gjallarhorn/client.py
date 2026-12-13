@@ -5,6 +5,7 @@ import hashlib
 import os
 import ssl
 import tempfile
+import time
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -120,7 +121,7 @@ def atomic_write(target: Path, raw: bytes):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def _send(client: Client, config: Config, line: bytes):
+def _event(config: Config, line: bytes):
     from .event import Event
 
     if len(line) > 4096 or not line.endswith(b"\n"):
@@ -133,6 +134,11 @@ def _send(client: Client, config: Config, line: bytes):
         trust.device,
     ):
         raise ValueError("Unexpected event scope")
+    return event
+
+
+def _send(client: Client, config: Config, line: bytes):
+    event = _event(config, line)
     receipt = client.request("POST", "/v1/events", event.model_dump())
     if receipt.get("request_id") != event.request_id:
         raise ValueError("Invalid receipt")
@@ -154,7 +160,7 @@ def _cursor(stream, origin: str) -> dict:
     }
 
 
-def _resume(stream, path: Path, origin: str):
+def _resume(stream, path: Path, origin: str) -> str:
     try:
         with private_file(path, os.O_RDONLY) as fd:
             prior = decode_json(os.read(fd, 1024))
@@ -162,10 +168,14 @@ def _resume(stream, path: Path, origin: str):
         if type(offset) is int and 0 <= offset <= os.fstat(stream.fileno()).st_size:
             stream.seek(offset)
             if prior == _cursor(stream, origin):
-                return
-    except (FileNotFoundError, ValueError, TypeError, KeyError):
+                return "matched"
+    except FileNotFoundError:
+        stream.seek(0)
+        return "absent"
+    except (ValueError, TypeError, KeyError, RecursionError):
         pass
     stream.seek(0)
+    return "replay"
 
 
 def _compact(config: Config, stream) -> None:
@@ -214,3 +224,80 @@ def upload(client: Client, config: Config, *, incremental: bool = False) -> int:
         if incremental:
             _compact(config, stream)
     return count
+
+
+def _queue_status(config: Config, origin: str) -> dict:
+    cursor = config.audit.with_name(config.audit.name + ".cursor")
+    limit = config.audit_queue_bytes
+    info: dict = {"capacity_bytes": limit, "checked": 0}
+    try:
+        with (
+            private_file(config.audit, os.O_RDONLY) as fd,
+            os.fdopen(fd, "rb", closefd=False) as stream,
+        ):
+            size = os.fstat(fd).st_size
+            info["bytes"] = size
+            info["cursor"] = _resume(stream, cursor, origin)
+            if stream.tell() > size:
+                return dict(info, status="changed")
+            info["pending_bytes"] = size - stream.tell()
+            while stream.tell() < size and info["checked"] < 100:
+                _event(config, stream.readline(4097))
+                info["checked"] += 1
+            info["more_pending"] = stream.tell() < size
+            latest = config.audit.lstat()
+            if latest.st_size != size or not os.path.samestat(latest, os.fstat(fd)):
+                return dict(info, status="changed")
+            if limit and size >= limit - 4096:
+                return dict(info, status="low_space")
+            return dict(info, status="ok")
+    except FileNotFoundError:
+        if "bytes" in info or os.path.lexists(cursor):
+            return dict(info, status="missing")
+        return dict(
+            info, status="empty", bytes=0, pending_bytes=0, more_pending=False, cursor="absent"
+        )
+    except OSError:
+        return dict(info, status="unavailable")
+    except (ValueError, TypeError, RecursionError):
+        return dict(info, status="invalid")
+
+
+def status(config: Config, url: str) -> dict:
+    """Inspect only local files. The URL selects the expected receipt cursor."""
+    trust = config.trust
+    if not trust:
+        raise ValueError("Expected managed configuration")
+    origin = Client(url, "").origin
+    try:
+        envelope = decode_json(read_limited(config.policy, MAX_BUNDLE))
+        snapshot = trust.verify(envelope, allow_expired=True)
+        remaining = max(0, snapshot.expires - int(time.time()))
+        policy = {
+            "status": "valid" if remaining else "expired",
+            "generation": snapshot.generation,
+            "revision": snapshot.policy.revision,
+            "baseline_generation": snapshot.baseline_generation,
+            "baseline_revision": snapshot.policy.baseline.revision
+            if snapshot.policy.baseline
+            else None,
+            "expires": snapshot.expires,
+            "remaining_seconds": remaining,
+            "pin": "current" if snapshot.signer == trust.public_key else "next",
+        }
+    except FileNotFoundError:
+        policy = {"status": "missing"}
+    except OSError:
+        policy = {"status": "unavailable"}
+    except (ValueError, TypeError, RecursionError, KeyError, OverflowError):
+        policy = {"status": "invalid"}
+    queue = _queue_status(config, origin)
+    return {
+        "organization": trust.organization,
+        "team": trust.team,
+        "device": trust.device,
+        "mode": config.mode,
+        "policy": policy,
+        "queue": queue,
+        "ok": policy["status"] == "valid" and queue["status"] in ("ok", "empty"),
+    }

@@ -455,6 +455,31 @@ An unattended client must monitor failures and log space. Drain the backlog
 before rotating a log. The cursor detects common file replacements and
 truncations but cannot recover a deleted log.
 
+## Inspect a device offline
+
+Use the managed client and the same absolute config path and URL as
+`refresh`. This read-only command needs no token. It uses the origin
+only to interpret the local delivery cursor.
+
+```sh
+gjallarhorn control status --config "$state/device.toml" --url http://127.0.0.1:8765
+```
+
+The report shows device scope, mode, verified revisions, remaining local
+lifetime in seconds and which key pin matched. It checks up to 100 pending
+audit records for the right shape and device scope. `pending_bytes` covers
+the entire remaining file. `more_pending` indicates records beyond this
+bounded check. `cursor: replay` means refresh would start at byte zero,
+for example after compaction or an origin change.
+
+Exit 0 means the policy is valid and the inspected queue is empty or
+readable with room under its configured limit. Exit 1 indicates an error
+or a warning, including 4 KiB or less of configured queue space remaining.
+A concurrent file change can yield `changed`. Retry after the writer
+finishes. Preserve a damaged queue before repair. The check never creates
+state, contacts the server, tests write access or verifies free disk space.
+It cannot prove delivery, policy freshness on the server or hook registration.
+
 ## Limit the local queue
 
 By default the JSONL file retains all entries. To use it as a bounded
