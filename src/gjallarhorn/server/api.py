@@ -264,11 +264,13 @@ def create_app(
         )
         if result.rowcount == 0:
             previous = db.execute(
-                """SELECT event FROM audit_events
-                   WHERE organization=%s AND team=%s AND device=%s AND request_id=%s""",
-                key,
+                """SELECT CASE WHEN event IS NULL
+                             THEN receipt_hash=sha256(convert_to(%s::jsonb::text,'UTF8'))
+                             ELSE event=%s END AS identical
+                   FROM audit_events WHERE organization=%s AND team=%s AND device=%s AND request_id=%s""",
+                (Jsonb(payload), Jsonb(payload), *key),
             ).fetchone()
-            if previous["event"] != payload:
+            if not previous or not previous["identical"]:
                 raise HTTPException(409, "Request ID already used")
         return {"request_id": event.request_id}
 
@@ -277,7 +279,7 @@ def create_app(
         scope = check(principal, team, "admin", "reader")
         return db.execute(
             """SELECT organization,team,device,received_at,event FROM audit_events
-               WHERE organization=%s AND team=%s ORDER BY received_at DESC LIMIT 100""",
+               WHERE organization=%s AND team=%s AND event IS NOT NULL ORDER BY received_at DESC LIMIT 100""",
             scope,
         ).fetchall()
 

@@ -387,6 +387,39 @@ so an event can be missed. Restore connectivity and repeat `refresh` to
 drain the backlog. A full filesystem can prevent cursor writes or file
 replacement. Reserve space and monitor errors separately.
 
+## Retire older server event payloads
+
+The server keeps events until the operator explicitly applies a retention
+plan. Choose a cutoff using the team's retention requirements. Preview the
+scope and count using the operator connection. The following example makes
+no changes.
+
+```sh
+gjallarhorn control retire-events --org pilot --team A --before 2026-01-01
+```
+
+The cutoff excludes events received at or after 00:00 UTC on the chosen
+date. It uses server receipt time and rejects future dates. The result
+contains a digest bound to the organization, team, date, and exact matching
+set of event IDs and payloads. Review the count and scope first. To retire
+those payloads, repeat the same command with `--apply` followed by the
+reviewed `plan` digest. The operator transaction recomputes the plan and
+fails if it differs. The API runtime login cannot perform this update.
+
+**Applying a plan permanently removes the selected event contents from
+the active database.** Event lists and metrics exclude retired payloads.
+A receipt retains organization, team, device, request ID, receipt time and
+a SHA-256 digest for deduplication. Replaying a matching event acknowledges
+delivery without restoring its contents. Reusing an ID with different
+content returns 409. Receipt rows continue to consume storage.
+
+Manage access to these receipts separately. This operation does not
+remove data from local logs, exported reports, database backups, replay
+archives or other existing copies. A restore from an earlier backup can
+bring old contents back. Reconcile retention decisions before reopening
+access. For large changes, schedule maintenance and preview successive
+cutoff dates to limit the number of rows changed in a transaction.
+
 ## HTTP input limits
 
 The write endpoints require uncompressed UTF-8 JSON. They reject duplicate

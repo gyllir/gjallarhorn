@@ -101,7 +101,9 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
 4. Start the isolated API with the trusted signing key. Verify an existing
    client, a revoked identity and the last installed generations. Compare
    inventories again. Reopen access only after discrepancies are resolved.
-5. Check event history separately. Replay retained files with `control
+5. Reconcile [retired event payloads](managed-pilot.md#retire-older-server-event-payloads)
+   against the recovered data before granting access.
+6. Check event history separately. Replay retained files with `control
    upload`. Matching request IDs are idempotent. Local queues may already
    have removed acknowledged events newer than the backup. Record any
    gap. This logical backup exercise cannot establish zero data loss.

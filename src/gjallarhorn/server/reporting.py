@@ -40,6 +40,7 @@ def metrics(db, scope, public_key):
                    event->>'response' AS response, event->>'mode' AS mode
             FROM audit_events
             WHERE organization=%s AND team=%s
+              AND event IS NOT NULL
               AND received_at >= statement_timestamp() - interval '24 hours'
         )
         SELECT statement_timestamp() AS as_of,

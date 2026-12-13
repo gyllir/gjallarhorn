@@ -48,6 +48,12 @@ def parser():
         "inventory", help="List principals and policy digests for disaster recovery"
     )
     inventory.add_argument("--org", required=True)
+    retire = sub.add_parser(
+        "retire-events", help="Preview retirement of a team's older audit payloads"
+    )
+    for option in ("org", "team", "before"):
+        retire.add_argument("--" + option, required=True)
+    retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
     baseline = sub.add_parser("baseline", help="Publish organization-wide deny rules")
     baseline.add_argument("--org", required=True)
     baseline.add_argument("--policy", required=True, type=Path)
@@ -149,6 +155,10 @@ def operator(args):
         store.migrate(dsn)
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
+    elif args.cmd == "retire-events":
+        from .server.retention import retire
+
+        print(json.dumps(retire(dsn, args.org, args.team, args.before, args.apply), indent=2))
     elif args.cmd == "baseline":
         result = store.publish_baseline(
             dsn, args.org, read_limited(args.policy), args.expected_generation
