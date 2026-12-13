@@ -1,5 +1,9 @@
 # Managed pilot
 
+For an initial installation start with the [workstation guide](install.md)
+or the [organization rollout](organization-rollout.md). This page covers
+the local demo and individual operations.
+
 The control plane stores team policies and accepts audit events.
 A device explicitly pulls a signed assignment and runs the same local
 engine as a standalone installation. The hook works offline by default.
@@ -193,8 +197,9 @@ tables in `public` and an existing runtime login with database connection
 rights, no object ownership and no inherited administrative roles. Check
 [effective privileges](https://www.postgresql.org/docs/16/sql-grant.html)
 and [schema permissions](https://www.postgresql.org/docs/16/ddl-schemas.html#DDL-SCHEMAS-PRIV)
-first, especially on upgraded databases. The script only adds grants.
-It cannot undo broader rights the login already holds.
+first, especially on upgraded databases. The script replaces table-wide
+baseline read access with column grants. Check other existing or inherited
+rights separately.
 
 After migration, run the following in the operator shell with the normal
 PostgreSQL connection settings pointing to the dedicated pilot database.

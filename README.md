@@ -15,6 +15,18 @@ policy decides whether an action qualifies for approval.
 Keep the host's permissions and OS isolation in place.
 See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
 
+## Start here
+
+| Your role | Guide |
+| --- | --- |
+| Individual user | [Install the CLI and try one Claude Code session](docs/install.md) |
+| Managed workstation owner | [Install the managed profile](docs/install.md#install-the-cli), then [sync your team's rules](docs/install.md#managed-device) |
+| Platform operator | [Roll out to an organization](docs/organization-rollout.md) from a private build through device retirement |
+| Team admin | [Publish and independently review the first policy](docs/organization-rollout.md#publish-the-first-policy), then [stage an update](docs/canary.md) |
+
+The pilot is distributed privately. The checkout examples below are for
+evaluation and development.
+
 ## Try it locally
 
 Use Linux, Python 3.13 or 3.14 and uv. The hook itself uses the standard

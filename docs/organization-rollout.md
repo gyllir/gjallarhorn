@@ -1,0 +1,322 @@
+# Roll out Gjallarhorn to an organization
+
+This runbook takes a **fresh private pilot** from one PostgreSQL database
+to a verified receipt from a Linux workstation. It uses organization
+`pilot`, team `B`, two administrators and observation mode. Choose new
+identifiers for a real deployment. For an existing installation use the
+[upgrade and recovery procedure](recovery.md#upgrade-an-existing-pilot).
+
+The API distributes **policy**. Your endpoint management system distributes
+the CLI, trust settings, device credential, refresh job and Claude Code
+hook. A policy publication cannot install the program or change a
+workstation's mode. Local administrators and the API operator remain trusted.
+
+1. [Prepare a build and assign owners](#assign-owners-and-prepare-a-build)
+2. [Initialize PostgreSQL and the HTTPS API](#initialize-the-service)
+3. [Publish the first policy](#publish-the-first-policy)
+4. [Enroll and verify a workstation](#prepare-a-device)
+5. [Schedule refresh](#keep-devices-current)
+6. [Expand and roll back](#expand-and-roll-back)
+7. [Retire a device](#retire-a-device)
+
+## Assign owners and prepare a build
+
+| Owner | Needs | Must keep private |
+| --- | --- | --- |
+| Database operator | Server CLI, matching checkout, PostgreSQL 16 owner access and `psql` | Owner connection, enrollment material and backups |
+| API operator | Server CLI or container, runtime database login, TLS certificate chain | Runtime connection, TLS private key and policy signing key |
+| Team author and reviewer | Managed CLI, API origin, CA and distinct admin grants | Each person's own credential |
+| Device owner | Managed CLI, API origin, CA, signing public key and team configuration | One device token and its local state |
+
+Use Linux, Git, Python 3.13 or 3.14 and uv. Operators with private
+repository access can start with
+`git clone --branch pilot/shell-policy --single-branch https://github.com/gyllir/gjallarhorn.git`.
+Change into `gjallarhorn`, check out the reviewed commit and compare
+`git rev-parse HEAD` with that full commit ID before building.
+The optional [disposable demo](team-console.md#try-the-whole-flow)
+uses Docker Compose and needs no organization credentials.
+
+```sh
+git rev-parse HEAD
+uv sync --locked --extra server
+package=$(.venv/bin/python scripts/package.py)
+(cd "$package" && sha256sum --check SHA256SUMS && sha256sum SHA256SUMS)
+```
+
+Distribute the intact [package](packages.md) through an approved internal
+channel. Supply the commit and manifest digest separately. Use the
+[CLI installation](install.md#install-the-cli) on each machine with the
+profile in the table. The `server` profile includes client commands.
+In each new shell restore `gj` and `state` as shown there. Keep each
+role's state directory separate. Use only synthetic cases until the team
+has agreed on data retention, access, acceptable errors and recovery.
+
+## Initialize the service
+
+**Database operator.** Provision a dedicated database and an unprivileged
+login named `pilot_runtime` with connection rights. Supply the owner
+connection through `GJALLARHORN_DATABASE_URL` using your secret manager.
+Configure `psql` separately for the **same database and owner**. Check
+its connection before granting privileges. From the matching checkout run
+
+```sh
+psql -X -c '\conninfo'
+"$gj" control migrate
+psql -X -v runtime_role=pilot_runtime -f examples/runtime-grants.sql
+"$gj" control enroll --org pilot --team B --kind admin --name author --output "$state/author.token"
+"$gj" control enroll --org pilot --team B --kind admin --name reviewer --output "$state/reviewer.token"
+"$gj" control review-mode --org pilot --team B --expected-generation 0 --mode independent
+```
+
+The first enrollment creates the organization and team. Give each admin
+only their token through your secret delivery system. Repeat enrollment
+with different names for additional people. For an existing identity
+provider see [federation](federation.md). Human grants and device enrollment
+are separate. Verify [effective runtime rights](managed-pilot.md#separate-the-database-roles).
+
+**API operator.** In a separate account, generate the policy signing key
+once. Give the public file `signer.pub` to the provisioning operator
+through a trusted channel. Back up the private key separately from the
+database. All replicas must share the same signer.
+
+```sh
+"$gj" control keygen --key "$state/signer.key" > "$state/signer.pub"
+```
+
+Choose one deployment path.
+
+- **Private Linux host.** Use a supervisor to run the following command.
+  Set `GJALLARHORN_DATABASE_URL` to the **runtime** login. Set `listen_ip`
+  to the host's private IPv4 address. Provide a TLS chain for the actual
+  DNS name and the matching private key in the service account's private
+  directory. Limit access to authorized clients.
+- **Kubernetes.** Follow the [Helm deployment guide](deployment.md#prepare-a-pilot)
+  for image digest, Secret keys, database CA, service DNS and ingress
+  policy. The default Service is cluster-internal. Provide a private
+  route for workstations and verify TLS from the client network. Provision
+  the signing key once outside the pods.
+
+```sh
+"$gj" control serve --listen "$listen_ip" --port 8765 \
+  --key "$state/signer.key" --tls-cert "$state/tls.crt" --tls-key "$state/tls.key"
+```
+
+**Both team admins.** Replace the example origin below. Give admins
+`ca.pem` and their own token as `admin.token` in their respective
+`$state` directories, readable only by the owner. Check for HTTP 200
+and `{"ready":true}` before continuing. Readiness covers database
+connectivity and schema. An authenticated command checks access.
+
+```sh
+api=https://gjallarhorn.example.org:8765
+curl --fail --show-error --cacert "$state/ca.pem" "$api/health/ready"
+"$gj" control memberships --url "$api" --ca-file "$state/ca.pem" --token-file "$state/admin.token"
+```
+
+## Publish the first policy
+
+**Both admins.** In their own shells define this helper for team B.
+Use the sample only for the isolated pilot. It deliberately denies
+`git status` so an observer can check the policy verdict without blocking
+the action. In real reviews each admin supplies independent labeled cases.
+
+```sh
+team_control() {
+  local operation="$1"
+  shift
+  "$gj" control "$operation" --team B --url "$api" --ca-file "$state/ca.pem" \
+    --token-file "$state/admin.token" "$@"
+}
+cat > "$state/cases.toml" <<'TOML'
+[[cases]]
+id = "status"
+command = "git status"
+expected = "deny"
+TOML
+```
+
+**Author.** Create B1 and preview it. Check the target, generation zero,
+`action = propose`, the verdict and the 64-character `plan` value.
+
+```sh
+cat > "$state/B1.toml" <<'TOML'
+revision = "B1"
+[[rules]]
+id = "status"
+command = "git status"
+effect = "deny"
+TOML
+team_control plan --mode observe --policy "$state/B1.toml" --cases "$state/cases.toml"
+```
+
+Set `author_plan` to the reviewed digest. Submit the same inputs and give
+the returned `proposal.id` to the reviewer.
+
+```sh
+team_control plan --mode observe --policy "$state/B1.toml" --cases "$state/cases.toml" \
+  --apply "$author_plan"
+```
+
+**Reviewer.** Set `proposal_id` to that ID. Verify the author and exact
+policy text. Preview with the reviewer's cases.
+
+```sh
+team_control proposal --id "$proposal_id"
+team_control review --mode observe --id "$proposal_id" --cases "$state/cases.toml"
+```
+
+Set `review_plan` to the reviewer's own plan digest. Approve only after
+review. Check that history lists B1 at generation 1 and both identities.
+
+```sh
+team_control review --mode observe --id "$proposal_id" --cases "$state/cases.toml" \
+  --apply "$review_plan"
+team_control history
+```
+
+The [team console](team-console.md) supports the same workflow. Organization
+denials are a separate layer with [optional two-key approval](organization-review.md).
+The simulation mode does not configure endpoints.
+
+## Prepare a device
+
+**Database operator.** Put the verified public signing key in
+`$state/signer.pub` and the API CA in `$state/ca.pem`. Choose a new opaque
+ID per workstation. Create a fresh private handoff directory for each.
+Never copy the same token or a cached snapshot across devices.
+
+```sh
+device=workstation
+handoff="$state/$device"
+mkdir -m 700 "$handoff"
+"$gj" control enroll --org pilot --team B --kind device --name "$device" \
+  --output "$handoff/device.token"
+install -m 600 "$state/ca.pem" "$handoff/ca.pem"
+cat > "$handoff/device.toml" <<TOML
+mode = "observe"
+policy = "snapshot.json"
+audit = "audit.jsonl"
+audit_queue_bytes = 8388608
+[managed]
+organization = "pilot"
+team = "B"
+device = "$device"
+public_key = "$(cat "$state/signer.pub")"
+TOML
+```
+
+Deliver those three files privately to that device. Send the HTTPS
+origin and public key fingerprint or verified public key separately.
+Remove provisioning copies of the token after verified delivery according
+to your credential policy. Keep the signing key and admin tokens out of device provisioning.
+
+**Device owner.** Follow [installation](install.md) using `profile=managed`.
+Set `handoff` to the private directory you received. Complete the first
+sync, replay, refresh and one-session check. Refresh again after a real
+hook event. Use the same user account for the hook and refresh job.
+
+**Team admin.** Check the device ID, B1, status `current`, recent
+`last_report` and the event's `deny` verdict with `continue` response.
+Check the actual host result separately. A device can omit receipts.
+
+```sh
+team_control devices
+team_control events
+team_control metrics
+```
+
+## Keep devices current
+
+There is no background client by default. Schedule the tested
+`control refresh` command about every two minutes. It installs the signed
+policy first, then uploads up to 100 queued events. On a Linux workstation
+with a systemd user manager, use the example below from a fresh device
+account. Set `api` to the same trusted origin used for sync. Check existing
+units before installation. For managed fleets deploy equivalent files
+through your endpoint management system.
+
+```sh
+units="$HOME/.config/systemd/user"
+mkdir -p "$units"
+cat > "$units/gjallarhorn-refresh.service" <<UNIT
+[Unit]
+Description=Refresh Gjallarhorn policy and deliver events
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=90
+ExecStart=%h/.local/share/gjallarhorn/venv/bin/gjallarhorn control refresh --url $api --ca-file %h/.config/gjallarhorn/ca.pem --config %h/.config/gjallarhorn/device.toml --token-file %h/.config/gjallarhorn/device.token
+UNIT
+cat > "$units/gjallarhorn-refresh.timer" <<'UNIT'
+[Unit]
+Description=Refresh Gjallarhorn assignments
+[Timer]
+OnStartupSec=15s
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+[Install]
+WantedBy=timers.target
+UNIT
+```
+
+Inspect the generated unit, then enable and verify the timer on the
+authorized workstation.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now gjallarhorn-refresh.timer
+systemctl --user start gjallarhorn-refresh.service
+systemctl --user list-timers gjallarhorn-refresh.timer
+journalctl --user -u gjallarhorn-refresh.service -n 10
+```
+
+User timers depend on the user manager running. Monitor last successful
+sync, remaining lifetime, pending bytes, queue capacity and central
+[team metrics](managed-pilot.md#monitor-one-team). A full queue can lose
+observation events. Snapshots last at most one hour. Recheck after sleep
+or prolonged disconnection.
+
+## Expand and roll back
+
+1. Confirm real hook registration and execution on one disposable
+   workstation. Distribute the reviewed settings entries alongside the
+   local configuration through the approved host settings mechanism.
+   Preserve existing permissions and test competing hooks.
+2. Enroll a second device under a different ID. With B1 installed on both,
+   follow the [canary exercise](canary.md) for B2. Keep one device on B1.
+   Check the test device's report and actual behavior. Promote or abort
+   explicitly. An abort restores B1's rules as B3 on subsequent syncs.
+3. Review false decisions, audit gaps and latency against pre-agreed
+   thresholds. Only then consider [limited enforcement](pilot-readiness.md).
+   Test the mode change separately on a small device group. Change the
+   local mode and regenerate host settings together. A server-side
+   policy rollback leaves the local mode unchanged.
+4. To roll back after promotion, publish the previous rules under a new
+   revision using the same review process. To reverse a device change,
+   restore the previous local configuration and matching host settings.
+   Verify each device after sync. Rehearse [recovery](recovery.md) before
+   expanding beyond the pilot.
+
+## Retire a device
+
+Remove the pilot hook entries and close active pilot sessions. For a
+planned retirement, stop the timer, let any running refresh finish, then
+run a final refresh and check the queue. Repeat until drained. Archive
+required evidence before removing local credentials, units and state.
+
+```sh
+systemctl --user disable --now gjallarhorn-refresh.timer
+```
+
+The database operator revokes the exact identity. For a lost or compromised
+device revoke immediately. Existing offline snapshots may remain valid
+until expiry.
+
+```sh
+"$gj" control revoke --org pilot --team B --name workstation
+```
+
+Check `team_control devices` for `revoked`. Follow the separate procedures
+for [token rotation](managed-pilot.md#replace-a-local-credential) and
+[device transfers](managed-pilot.md#move-a-device-between-teams).
