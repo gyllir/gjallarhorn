@@ -18,6 +18,7 @@ const icons = {
   Overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   Devices: "M3 4h18v13H3z M12 17v4 M7 21h10",
   Audit: "M2 12h5l3-9 4 18 3-9h5",
+  Findings: "M5 21V3h14l-3 5 3 5H5",
   Intelligence: "M3 19h18M5 15v-4M12 15V4M19 15V8",
   Policies: "M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6 M9 17h4",
   Reviews: "M4 13l4 4L20 5 M12 18l3 3 6-7",
@@ -28,6 +29,7 @@ const views = {
   Overview: overview,
   Devices: devices,
   Audit: audit,
+  Findings: findings,
   Intelligence: intelligence,
   Policies: policies,
   Reviews: reviews,
@@ -139,6 +141,10 @@ async function rpc(op, params = {}) {
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
     if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
+    if (op === "updateFinding") {
+      messages[409] = "Another analyst updated this finding. Reopen it to review their changes.";
+      messages[422] = "Check the owner, status, one-line rationale and acceptance duration.";
+    }
     if (response.status === 401 || response.status === 403) lock(messages[response.status]);
     throw new Error(
       messages[response.status] || "Request failed. Verify the current team state before retrying.",
@@ -189,7 +195,7 @@ function nav() {
   bar.replaceChildren();
   for (const [name, path] of Object.entries(icons)) {
     if (name === "AI & Models" && !member.model_admin) continue;
-    if (!admin() && ["Reviews", "Access", "Intelligence"].includes(name)) continue;
+    if (!admin() && ["Reviews", "Access", "Intelligence", "Findings"].includes(name)) continue;
     const b = btn(name, () => go(name));
     if (name === page) b.setAttribute("aria-current", "page");
     const icon = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": true });
@@ -403,6 +409,9 @@ async function trace(e) {
       "Confirmed steps": e.confirmation?.count,
     }),
     txt("This record describes a requested response. The host controls execution."),
+    admin() && e.verdict !== "allow" && e.source !== "kiro_replay"
+      ? btn("Manage finding", () => finding(e.device, e.request_id), "primary")
+      : "",
   );
 }
 function canaryPanel(trial) {
@@ -1676,5 +1685,132 @@ async function intelligence() {
         empty,
       ),
     ),
+  );
+}
+
+async function findings(before = null) {
+  const result = await rpc("findings", { before });
+  const nav = div("inline");
+  if (before) nav.append(btn("Newest", () => findings()));
+  if (result.before) nav.append(btn("Older", () => findings(result.before)));
+  root.replaceChildren(
+    panel(
+      "Team findings",
+      nav,
+      txt(
+        "Open a decision trace in Audit to start a finding. Risk acceptance records an analyst decision only. Hook rules stay in force.",
+      ),
+      table(
+        ["Updated", "Device", "Priority", "Owner", "Status", "Expires", ""],
+        result.rows.map((r) => [
+          ts(r.created_at),
+          r.device,
+          badge(r.priority),
+          r.assigned ? r.owner : r.owner + " · revoked",
+          badge(r.status),
+          ts(r.expires_at),
+          btn("Inspect", () => finding(r.device, r.request_id)),
+        ]),
+        "No findings on this page.",
+      ),
+    ),
+  );
+}
+async function finding(device, id) {
+  const history = await rpc("finding", { device, id });
+  const latest = history.rows[0];
+  const admins = (await rpc("members"))
+    .filter((r) => r.active && r.kind === "admin")
+    .map((r) => r.id);
+  const owner = select(admins, admins.includes(latest?.owner) ? latest.owner : member.id);
+  const priority = select(["low", "medium", "high", "critical"], latest?.priority || "medium");
+  const states =
+    !latest || latest.state === "resolved"
+      ? ["open"]
+      : ["open", "investigating", "escalated", "accepted", "resolved"];
+  const status = select(states, states.includes(latest?.state) ? latest.state : "open");
+  const hours = el("input");
+  hours.type = "number";
+  hours.min = "1";
+  hours.max = "720";
+  hours.value = "24";
+  const duration = el("label", "", "Acceptance duration in hours", hours);
+  status.onchange = () => {
+    duration.hidden = status.value !== "accepted";
+  };
+  status.onchange();
+  const note = el("input");
+  note.maxLength = 500;
+  const log = div("stack");
+  function render(entries) {
+    log.replaceChildren(
+      table(
+        ["Version", "Time", "Author", "Status", "Owner", "Priority", "Expires", "Rationale"],
+        entries.rows.map((r) => [
+          r.version,
+          ts(r.created_at),
+          r.actor,
+          r.state,
+          r.owner,
+          r.priority,
+          ts(r.expires_at),
+          r.note,
+        ]),
+        "New finding",
+      ),
+    );
+    if (entries.before)
+      log.append(
+        btn("Earlier entries", async () =>
+          render(await rpc("finding", { device, id, before: entries.before })),
+        ),
+      );
+  }
+  render(history);
+  dialog.close();
+  modal(
+    "Finding · " + device,
+    small(id),
+    btn("View decision trace", async () => {
+      const record = await rpc("trace", { device, id });
+      dialog.close();
+      await trace({ ...record.event, device, request_id: id });
+    }),
+    div(
+      "ai-grid",
+      el("label", "", "Owner", owner),
+      el("label", "", "Priority", priority),
+      el("label", "", "Finding status", status),
+      duration,
+    ),
+    el("label", "", "Rationale", note),
+    small(
+      "Use one line. Keep commands and personal data out of permanent notes. Acceptance never grants permission. Saving accepted status starts a new period.",
+    ),
+    btn(
+      latest ? "Save update" : "Open finding",
+      async () => {
+        if (!note.value.trim()) {
+          note.focus();
+          return;
+        }
+        await rpc("updateFinding", {
+          device,
+          id,
+          change: {
+            expected_version: latest?.version || 0,
+            owner: owner.value,
+            state: status.value,
+            priority: priority.value,
+            note: note.value.trim(),
+            hours: status.value === "accepted" ? Number(hours.value) : null,
+          },
+        });
+        await go("Findings", true);
+        notice("Finding saved.");
+      },
+      "primary",
+    ),
+    log,
   );
 }

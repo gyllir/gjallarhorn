@@ -33,6 +33,16 @@ def dispatch(client: Client, data: dict):
         return client.request("GET", "/v1/memberships")
     team = label(data["team"])
     root = f"/v1/teams/{team}"
+    if operation in ("findings", "finding", "updateFinding"):
+        route = root + "/findings"
+        if operation != "findings":
+            route += f"/{label(data['device'])}/{UUID(data['id'])}"
+        if operation == "updateFinding":
+            return client.request("POST", route, data["change"])
+        before = data.get("before")
+        if before is not None and (type(before) is not int or not 1 <= before < 2**63):
+            raise ValueError
+        return client.request("GET", route + (f"?before={before}" if before else ""))
     if operation == "models":
         generation = data.get("generation")
         if generation is not None and (type(generation) is not int or not 1 <= generation < 2**63):

@@ -1,0 +1,21 @@
+CREATE TABLE finding_updates (
+    organization text NOT NULL,
+    team text NOT NULL,
+    serial bigint GENERATED ALWAYS AS IDENTITY,
+    device text NOT NULL,
+    request_id uuid NOT NULL,
+    version integer NOT NULL CHECK (version>0),
+    actor text NOT NULL,
+    owner text NOT NULL,
+    priority text NOT NULL CHECK (priority IN ('low','medium','high','critical')),
+    state text NOT NULL CHECK (state IN ('open','investigating','escalated','accepted','resolved')),
+    note text NOT NULL CHECK (length(note) BETWEEN 1 AND 500),
+    expires_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (organization,team,device,request_id,version),
+    UNIQUE (organization,team,serial),
+    CHECK ((state='accepted')=(expires_at IS NOT NULL)),
+    FOREIGN KEY (organization,team,device,request_id) REFERENCES audit_events,
+    FOREIGN KEY (organization,team,actor) REFERENCES principals,
+    FOREIGN KEY (organization,team,owner) REFERENCES principals
+);

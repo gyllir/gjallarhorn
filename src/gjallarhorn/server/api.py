@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..agent import Agent
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import canary, gateway, integrity, learning, reporting
+from . import canary, findings, gateway, integrity, learning, reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .providers import Registry
@@ -161,6 +161,41 @@ def create_app(
     @app.get("/v1/teams/{team}/intelligence")
     def intelligence(team: str, principal=authenticated, db=connection):
         return learning.intelligence(db, *check(principal, team, "admin"))
+
+    @app.get("/v1/teams/{team}/findings")
+    def cases(
+        team: str,
+        before: int | None = Query(default=None, gt=0, lt=2**63),
+        principal=authenticated,
+        db=connection,
+    ):
+        return findings.queue(db, check(principal, team, "admin"), before)
+
+    @app.get("/v1/teams/{team}/findings/{device}/{request_id}")
+    def case_history(
+        team: str,
+        device: Identifier,
+        request_id: UUID,
+        before: int | None = Query(default=None, gt=0, lt=2**63),
+        principal=authenticated,
+        db=connection,
+    ):
+        return findings.history(db, check(principal, team, "admin"), device, request_id, before)
+
+    change_body = Depends(json_body(findings.Change, 8192))
+
+    @app.post("/v1/teams/{team}/findings/{device}/{request_id}", status_code=201)
+    def change_case(
+        team: str,
+        device: Identifier,
+        request_id: UUID,
+        body: findings.Change = change_body,
+        principal=authenticated,
+        db=connection,
+    ):
+        return findings.change(
+            db, check(principal, team, "admin"), principal["id"], device, request_id, body
+        )
 
     def model_access(team, principal):
         check(principal, team, "admin")

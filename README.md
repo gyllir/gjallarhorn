@@ -79,6 +79,9 @@ without receiving account names or raw requests. The operator can
 monitor missing heartbeats, verify receipt order and [export an organization
 dashboard](docs/audit-learning.md#organization-dashboard).
 
+[Track a finding](docs/findings.md) from an audit trace through investigation,
+escalation, time-limited risk acceptance and closure.
+
 Team admins can open **Intelligence** to investigate recurring reviews,
 test a scoped rule and submit it through the existing policy workflow.
 Security operators can [compare evidence across teams](docs/audit-learning.md#policy-intelligence).

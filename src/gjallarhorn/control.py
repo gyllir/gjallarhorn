@@ -70,6 +70,13 @@ def parser():
     output.add_argument(
         "--dashboard", type=Path, help="Write a private seven-day organization report"
     )
+    notify = sub.add_parser(
+        "forward-findings", help="Send up to 100 signed updates to an HTTPS webhook"
+    )
+    for key in ("org", "team", "endpoint"):
+        notify.add_argument("--" + key, required=True)
+    notify.add_argument("--signing-key", type=Path, required=True)
+    notify.add_argument("--after", type=int, required=True)
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
     for key in ("org", "team", "sha256"):
         siem.add_argument("--" + key, required=True)
@@ -336,6 +343,11 @@ def operator(args):
     dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
     if not dsn:
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    if args.cmd == "forward-findings":
+        from .server.notifications import forward as notify_findings
+
+        print(json.dumps(notify_findings(dsn, args)))
+        return
     federation = None
     if getattr(args, "federation", None):
         from .server.federation import Federation

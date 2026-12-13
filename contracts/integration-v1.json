@@ -44,14 +44,18 @@
     }
   },
   "api": {
-    "database_schema": 16,
+    "database_schema": 17,
     "snapshot_max_seconds": 3600,
     "authentication": "bearer",
     "optional_client_tls": true,
     "readiness": "GET /health/ready",
     "device": ["GET /v1/assignment", "POST /v1/installed", "POST /v1/events", "POST /v1/events/batch", "POST /v1/heartbeat", "POST /v1/judge"],
     "model_admin": ["GET /v1/teams/{team}/models", "PUT /v1/teams/{team}/models", "POST /v1/teams/{team}/models/evaluate"],
-    "team_admin": ["GET /v1/teams/{team}/intelligence"],
+    "team_admin": [
+      "GET /v1/teams/{team}/findings",
+      "GET /v1/teams/{team}/findings/{device}/{request_id}",
+      "POST /v1/teams/{team}/findings/{device}/{request_id}",
+      "GET /v1/teams/{team}/intelligence"],
     "team_read": [
       "GET /v1/memberships",
       "GET /v1/teams/{team}/devices",
