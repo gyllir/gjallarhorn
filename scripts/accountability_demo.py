@@ -56,6 +56,7 @@ socket_path="{address}"
 public_key="{pub(reviewer)}"
 [reviewer.archive]
 directory="{root}"
+queue_for_vault=true
 first="{pub(first)}"
 second="{pub(second)}"
 ''')
@@ -92,10 +93,11 @@ second="{pub(second)}"
     from types import SimpleNamespace
     from uuid import UUID
 
-    from gjallarhorn.evidence import deposit
+    from gjallarhorn.evidence import flush
     from gjallarhorn.server.vault import manage
 
-    deposit(team.device, config, result["request_id"], sha)
+    if flush(team.device, config) != {"sent": 1, "failed": 0, "pending": 0}:
+        raise ValueError("Demo archive delivery failed")
     manage(
         dsn,
         SimpleNamespace(

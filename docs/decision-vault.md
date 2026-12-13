@@ -84,3 +84,35 @@ fingerprint can differ when a hold or archive exists. Reconcile the
 separate preview before applying. Hold history, export history, findings,
 receipt identifiers and hashes remain. Set and test retention for these
 and for offline copies before collecting personal data.
+
+## Schedule bounded retries
+
+On an approved managed workstation set `queue_for_vault = true` inside
+`[reviewer.archive]`. This opt-in applies to future decisions only.
+Each completed review also creates a private pending marker containing
+the scope, request ID, challenge and ciphertext fingerprint. The marker
+must be durable before an exception can proceed. It contains no command,
+reviewer name or explanation. Protect it as linkable metadata.
+
+Schedule this command separately from `control refresh`, after audit delivery.
+
+```sh
+gjallarhorn control archive-sync --url "$origin" --config "$config" \
+  --token-file "$device_token" --ca-file "$ca" --limit 10
+```
+
+The limit is 1–100 per run. A local lock serializes workers. The worker
+checks device scope and file fingerprint and removes a marker only after
+the collector confirms the same SHA-256. A crash can result in a harmless
+duplicate. Encrypted files remain local. Use one private directory per
+device and monitor free space, marker age, failures and pending counts.
+Failure of one item leaves it queued behind older items. The exit code
+is 2 for individual failures and 1 for a failed run. A successful batch
+may have more work pending.
+
+A missing or retired receipt prevents a deposit. Investigate persistent
+failures against the original local event and the server receipt. A local
+decision without a matching final receipt may represent a subsequent
+policy change, an expired request or a failure to record the event.
+Never manufacture a missing receipt. Keep local cleanup under operator
+control, including during incident holds.

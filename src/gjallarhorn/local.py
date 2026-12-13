@@ -181,6 +181,8 @@ class Config:
                 from .evidence import Archive
 
                 options["archive"] = Archive(**options["archive"])
+                if options["archive"].queue_for_vault and not trust:
+                    raise ValueError("Managed device required for vault deposits")
             reviewer = Reviewer(**options)
         chain = data.pop("audit_chain", False)
         manifest = (

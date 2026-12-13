@@ -105,9 +105,10 @@ class Archive:
     directory: str
     first: str
     second: str
+    queue_for_vault: bool = False
 
     def __post_init__(self):
-        if not Path(self.directory).is_absolute():
+        if type(self.queue_for_vault) is not bool or not Path(self.directory).is_absolute():
             raise ValueError("Expected an absolute archive path")
         Recipients(self.first, self.second)
 
@@ -128,6 +129,15 @@ class Archive:
         inner = SUITE.encrypt(padded, _public(self.second), info=b"second:" + info)
         outer = SUITE.encrypt(inner, _public(self.first), info=b"first:" + info)
         _write(path, base64.b64encode(outer).decode("ascii"))
+        if self.queue_for_vault:
+            event = challenge["event"]
+            payload = {
+                "scope": {k: event[k] for k in ("organization", "team", "device")},
+                "request_id": event["request_id"],
+                "challenge": expected,
+                "fingerprint": hashlib.sha256(outer).hexdigest(),
+            }
+            _write(path.with_suffix(".pending"), encoded(payload).decode("ascii"))
 
 
 def read(path):
@@ -227,7 +237,7 @@ def case_action(args):
     _write(args.output, encoded(result).decode("ascii"))
 
 
-def deposit(client, config, request_id, challenge):
+def deposit(client, config, request_id, challenge, *, expected=None):
     from .confirmation import private_directory
 
     context(challenge)
@@ -237,6 +247,8 @@ def deposit(client, config, request_id, challenge):
     private_directory(path)
     raw = read(path)
     fingerprint = hashlib.sha256(base64.b64decode(raw, validate=True)).hexdigest()
+    if expected is not None and expected != fingerprint:
+        raise ValueError("Local archive changed")
     result = client.request(
         "POST",
         f"/v1/decisions/{request_id}",
@@ -245,3 +257,60 @@ def deposit(client, config, request_id, challenge):
     if result != {"sha256": fingerprint}:
         raise ValueError("Vault receipt mismatch")
     return result
+
+
+def flush(client, config, limit=10):
+    """Retry a bounded batch independently from ordinary audit uploads."""
+    import fcntl
+    import heapq
+    from uuid import UUID
+
+    from .confirmation import private_directory
+
+    archive = config.reviewer.archive if config.reviewer else None
+    if not config.trust or not archive or not archive.queue_for_vault or not 1 <= limit <= 100:
+        raise ValueError("Managed vault queue required")
+    root = Path(archive.directory)
+    private_directory(root / "queue")
+    scope = {k: getattr(config.trust, k) for k in ("organization", "team", "device")}
+    with private_file(root / ".vault.lock", os.O_RDWR | os.O_CREAT) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sent = failed = 0
+        # Older attempts first. A failed transfer moves to the back so
+        # delayed or missing audit receipts cannot starve the next batch.
+        paths = heapq.nsmallest(
+            limit, root.glob("*.pending"), key=lambda p: (p.lstat().st_mtime_ns, p.name)
+        )
+        for marker in paths:
+            try:
+                context(marker.stem)
+                with private_file(marker, os.O_RDONLY) as fd:
+                    data = decode_json(os.read(fd, 1025))
+                    if (
+                        os.fstat(fd).st_size > 1024
+                        or data["scope"] != scope
+                        or data["challenge"] != marker.stem
+                    ):
+                        raise ValueError("Unexpected queue item")
+                deposit(
+                    client,
+                    config,
+                    UUID(data["request_id"]),
+                    marker.stem,
+                    expected=data["fingerprint"],
+                )
+                marker.unlink()
+                sent += 1
+            except Exception:  # noqa: BLE001 - isolate unavailable receipts, redact errors
+                failed += 1
+                try:
+                    with private_file(marker, os.O_RDONLY) as fd:
+                        os.utime(fd, None)
+                except OSError:
+                    pass
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        return {"sent": sent, "failed": failed, "pending": sum(1 for _ in root.glob("*.pending"))}

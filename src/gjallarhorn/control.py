@@ -291,6 +291,7 @@ def parser():
         "sync",
         "upload",
         "archive-upload",
+        "archive-sync",
         "refresh",
         "plan",
         "publish",
@@ -330,10 +331,12 @@ def parser():
             op.add_argument("--scope", choices=("read", "admin", "policy", "responder"))
         else:
             op.add_argument("--token-file", type=Path, required=True)
+        if cmd == "archive-sync":
+            op.add_argument("--limit", type=int, default=10)
         if cmd == "archive-upload":
             op.add_argument("--challenge", required=True)
             op.add_argument("--request-id", required=True, type=UUID)
-        if cmd in ("sync", "upload", "refresh", "archive-upload"):
+        if cmd in ("sync", "upload", "refresh", "archive-upload", "archive-sync"):
             op.add_argument("--config", required=True, type=Path)
         elif cmd == "console":
             op.add_argument("--port", default=0, type=int)
@@ -666,6 +669,10 @@ def remote(args):
 
         serve(client, args.port, expires=expires)
         return {"console": "closed"}
+    if args.cmd == "archive-sync":
+        from .evidence import flush
+
+        return flush(client, Config.load(args.config), args.limit)
     if args.cmd == "archive-upload":
         from .evidence import deposit
 
@@ -852,6 +859,8 @@ def main(argv):
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
+            if args.cmd == "archive-sync" and result["failed"]:
+                return 2
             if args.cmd == "finding-status" and args.fail_on_attention and result["attention"]:
                 return 2
             if args.cmd in ("git-plan", "git-drift") and not result["ok"]:
