@@ -101,3 +101,32 @@ offline case verification. Background records use simulated reviewer
 receipts. All roles and temporary custodians share one demo host for this
 exercise. No host command runs and no SIEM connection is required. The
 browser shows decision metadata. Opening private evidence stays offline.
+
+## Restrict the entire API to specialist duties
+
+Use `control serve --specialists-only` or Helm `specialistsOnly: true` to
+remove the combined admin and reader capabilities from **this service**.
+The default preserves existing installations. Before switching, finish
+canaries and pending changes, enable required review on each team, enroll
+two independent policy principals, provision responders and check the
+issuer scopes. Start a test instance against a disposable database first.
+
+- A policy author can submit team proposals and review another author's
+  change. Direct publication is refused even if review was accidentally
+  disabled. Device rollouts, general team reporting and broad audit
+  searches are unavailable in this mode.
+- Responders can investigate exact attempts and manage findings. Assign
+  findings to active responders. Former admin owners appear unassigned.
+- Registry-listed admin grants become model-only sessions. Configure
+  independent model review or startup fails. Generic readers and other
+  admins receive no human session. The dedicated model registry remains
+  an organization-wide responsibility.
+- An external subject with multiple active role kinds in the same
+  organization is denied even across teams. Remove stale grants before
+  retrying. Separate credentials and aliases still require an independent
+  access review. Device permissions remain unchanged.
+
+Use consistent flags on **every** replica. An older or more permissive
+API sharing the database would still honor broad grants. Stop permissive
+replicas before moving a protected deployment to this mode. Preserve
+operator access for enrollment and recovery outside the user API.

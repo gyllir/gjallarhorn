@@ -201,3 +201,49 @@ def test_specialist_scopes_do_not_inherit_reader_or_admin(database, server, tmp_
         revoke(database, org, "Specialists", "author")
         reject(403, author.request, "GET", root + "/policy")
         assert a.admin.request("GET", root + "/policy")["generation"] == 1
+
+
+def test_specialists_only_disallows_legacy_grants(database, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, revoke
+
+    from .test_model_gateway import registry
+
+    config, issue, _ = issuer
+    from dataclasses import replace
+
+    config = replace(config, organization="strict-roles")
+    org = config.organization
+    models = registry(org)
+    with (
+        pytest.raises(ValueError, match="independent review"),
+        running_server(database, models=models, specialists_only=True),
+    ):
+        pytest.fail("Unsafe model registry")
+    models.admins.append(type(models.admins[0])(team="A", id="second"))
+    models.independent_review = True
+    with running_server(
+        database, federation=config, models=models, specialists_only=True
+    ) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        Team(database, server, tmp_path, org, "B")
+        root = "/v1/teams/A/"
+
+        def local(name, kind):
+            return Client(server[0], enroll(database, org, "A", name, kind))
+
+        for client in (local("legacy", "admin"), local("reader", "reader")):
+            reject(403, client.request, "GET", "/v1/memberships")
+            reject(403, client.request, "GET", root + "events")
+        assert team.admin.request("GET", "/v1/memberships")[0]["kind"] == "models"
+        assert team.admin.request("GET", root + "models")["managed"]
+        for suffix in ("events", "findings", "devices", "policy", "members", "intelligence"):
+            reject(403, team.admin.request, "GET", root + suffix)
+        author = local("special", "policy")
+        reject(403, publish, author, "A", A)
+        reject(403, author.request, "GET", root + "models")
+        for team_id, kind in (("A", "policy"), ("B", "responder")):
+            bind(database, org, team_id, "conflict", config.binding("dual"), kind)
+        actor = Client(server[0], issue(sub="dual", scope="gjallarhorn:policy"))
+        reject(403, actor.request, "GET", "/v1/memberships")
+        revoke(database, org, "B", "conflict")
+        assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"

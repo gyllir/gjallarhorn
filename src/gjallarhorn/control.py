@@ -220,6 +220,7 @@ def parser():
     serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
+    serve.add_argument("--specialists-only", action="store_true")
     serve.add_argument("--decision-vault", action="store_true")
     serve.add_argument("--events-per-minute", type=int, default=0)
     serve.add_argument("--client-ca-file", type=Path)
@@ -600,6 +601,7 @@ def operator(args):
                 federation,
                 events_per_minute=args.events_per_minute,
                 decision_vault=args.decision_vault,
+                specialists_only=args.specialists_only,
                 security_readers=tuple(tuple(row) for row in args.security_reader),
                 models=Registry.load(args.model_registry) if args.model_registry else None,
             ),

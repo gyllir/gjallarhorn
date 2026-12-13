@@ -43,7 +43,12 @@ AUD = "urn:gjallarhorn:pilot"
 
 
 def realm(port, passwords):
-    scopes = ["gjallarhorn:read", "gjallarhorn:admin"]
+    scopes = [
+        "gjallarhorn:read",
+        "gjallarhorn:admin",
+        "gjallarhorn:policy",
+        "gjallarhorn:responder",
+    ]
     return {
         "realm": "trial",
         "enabled": True,
@@ -276,3 +281,19 @@ def test_browser_to_team(database, server, tmp_path, provider):
         assert (history["author"], history["reviewer"]) == ("pilot", "peer")
         revoke(database, config.organization, "A", "pilot")
         reject(403, admin.request, "GET", "/v1/memberships")
+    # Re-enroll both identities with distinct duties. Old tokens must not
+    # inherit the new grants when only the database binding changes.
+    revoke(database, config.organization, "A", "peer")
+    bind(database, config.organization, "A", "author", config.binding(SUBJECT), "policy")
+    bind(database, config.organization, "A", "investigator", config.binding(REVIEWER), "responder")
+    with running_server(database, federation=config, specialists_only=True) as (origin, _):
+        author = Client(origin, login(provider, "policy"))
+        response = Client(origin, login(provider, "responder", "peer"))
+        root = "/v1/teams/A/"
+        assert author.request("GET", root + "policy")["generation"] == 2
+        assert response.request("GET", root + "findings")["rows"] == []
+        reject(403, response.request, "GET", root + "policy")
+        reject(403, author.request, "GET", root + "findings")
+        reject(403, Client(origin, admin.token).request, "GET", "/v1/memberships")
+        revoke(database, config.organization, "A", "investigator")
+        reject(403, response.request, "GET", "/v1/memberships")

@@ -83,7 +83,7 @@ class Registry(Strict):
 
     def manages(self, principal):
         return (
-            principal["kind"] == "admin"
+            principal["kind"] in ("admin", "models")
             and self.organization == principal["organization"]
             and any((p.team, p.id) == (principal["team"], principal["id"]) for p in self.admins)
         )

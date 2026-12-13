@@ -13,6 +13,10 @@ databaseCaConfigMap: ""
 modelRegistrySecret: ""
 # Optional active human memberships for aggregate organization reports.
 securityReaders: []
+# Require separate policy and response roles. Enable team review before switching.
+specialistsOnly: false
+# Requires the extra archive ingestion grants and upstream request limits.
+decisionVault: false
 resources:
   requests:
     cpu: 100m

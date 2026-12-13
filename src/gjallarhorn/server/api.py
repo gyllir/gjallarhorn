@@ -56,12 +56,17 @@ def create_app(
     federation: Federation | None = None,
     *,
     decision_vault: bool = False,
+    specialists_only: bool = False,
     events_per_minute: int = 0,
     models: Registry | None = None,
     security_readers: tuple[tuple[str, str, str], ...] = (),
 ) -> FastAPI:
     if type(events_per_minute) is not int or not 0 <= events_per_minute <= 1000000:
         raise ValueError("Invalid receipt rate")
+    if type(specialists_only) is not bool or type(decision_vault) is not bool:
+        raise ValueError("Invalid deployment controls")
+    if specialists_only and models and not models.independent_review:
+        raise ValueError("Model management requires independent review")
     central = frozenset(
         (label(org), label(team), label(name)) for org, team, name in security_readers
     )
@@ -107,6 +112,19 @@ def create_app(
     def ready(db=connection):
         return {"ready": True}
 
+    def effective(rows):
+        if not specialists_only:
+            return rows
+        selected = []
+        for row in rows:
+            if row["kind"] in ("policy", "responder", "device"):
+                selected.append(row)
+            elif models and models.manages(row):
+                selected.append(dict(row, kind="models"))
+        if not selected:
+            raise HTTPException(403, "Specialist access required")
+        return selected
+
     def grants(
         request: Request, authorization: Annotated[str | None, Header()] = None, db=connection
     ):
@@ -129,27 +147,27 @@ def create_app(
                 raise unauthorized
             rows = db.execute(
                 """SELECT organization,team,id,kind FROM principals
-                   WHERE active AND kind=ANY(%s) AND organization=%s
+                   WHERE active AND organization=%s
                      AND external_subject=%s ORDER BY team""",
-                (
-                    [access.specialist] if access.specialist else ["admin", "reader"],
-                    federation.organization,
-                    access.binding,
-                ),
+                (federation.organization, access.binding),
             ).fetchall()
+            if specialists_only and len({row["kind"] for row in rows}) > 1:
+                raise HTTPException(403, "Conflicting duties")
+            allowed = [access.specialist] if access.specialist else ["admin", "reader"]
+            rows = [row for row in rows if row["kind"] in allowed]
             if not rows:
                 raise HTTPException(403, "Forbidden")
             if not access.admin and not access.specialist:
                 for grant in rows:
                     grant["kind"] = "reader"
-            return rows
+            return effective(rows)
         row = db.execute(
             "SELECT organization,team,id,kind FROM principals WHERE active AND token_digest=%s",
             (digest(key),),
         ).fetchone()
         if not row:
             raise unauthorized
-        return [row]
+        return effective([row])
 
     memberships = Depends(grants, scope="function")
 
@@ -199,7 +217,13 @@ def create_app(
         principal=authenticated,
         db=connection,
     ):
-        return findings.queue(db, check(principal, team, "admin", "responder"), before, view)
+        return findings.queue(
+            db,
+            check(principal, team, "admin", "responder"),
+            before,
+            view,
+            specialists_only=specialists_only,
+        )
 
     @app.get("/v1/teams/{team}/findings/{device}/{request_id}")
     def case_history(
@@ -232,10 +256,11 @@ def create_app(
             device,
             request_id,
             body,
+            specialists_only=specialists_only,
         )
 
     def model_access(team, principal):
-        check(principal, team, "admin")
+        check(principal, team, "admin", "models")
         if not models or not models.manages(principal):
             raise HTTPException(403, "Model administrator required")
         return models
@@ -337,6 +362,8 @@ def create_app(
 
     @app.put("/v1/teams/{team}/policy", status_code=201)
     def publish(team: str, body: Publish = publication, principal=authenticated, db=connection):
+        if specialists_only:
+            raise HTTPException(403, "Independent review required")
         if principal["kind"] == "policy" and body.canary is not None:
             raise HTTPException(403, "Device rollout requires separate access")
         return submit(

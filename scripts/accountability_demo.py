@@ -237,14 +237,19 @@ def main():
     with (
         tempfile.TemporaryDirectory() as work,
         database() as dsn,
-        running_server(dsn, decision_vault=True) as server,
         ExitStack() as stack,
     ):
         root = Path(work)
-        team = Team("Payments", dsn, server, root)
-        seed_reviews(team, dsn)
+        key = Ed25519PrivateKey.generate()
+        with running_server(dsn, key) as bootstrap:
+            team = Team("Payments", dsn, bootstrap, root)
+            seed_reviews(team, dsn)
+            set_review(dsn, "demo", team.name, 0, True)
+        server = stack.enter_context(
+            running_server(dsn, key, decision_vault=True, specialists_only=True)
+        )
+        team.device = Client(server[0], team.device.token)
         request_id = incident(team, root, dsn, args.report or root / "report.html")
-        set_review(dsn, "demo", team.name, 0, True)
         sessions = {}
         for name, kind in (("platform", "policy"), ("csirt", "responder")):
             client = Client(server[0], enroll(dsn, "demo", team.name, name, kind))

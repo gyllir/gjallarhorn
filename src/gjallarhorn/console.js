@@ -39,7 +39,7 @@ const views = {
   "AI & Models": models,
 };
 const admin = () => member.kind === "admin";
-const home = () => ({ policy: "Intelligence", responder: "Findings" })[member.kind] || "Overview";
+const home = () => ({ policy: "Intelligence", responder: "Findings", models: "AI & Models" })[member.kind] || "Overview";
 const ts = (t) => (t ? new Date(t).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—");
 const time = (t) => (t ? ts(t).slice(11, 19) : "—");
 const count = (n) => n.toLocaleString("en-US");
@@ -201,6 +201,7 @@ function nav() {
     if (name === "AI & Models" && !member.model_admin) continue;
     if (member.kind === "policy" && !["Intelligence", "Policies", "Reviews", "Organization"].includes(name)) continue;
     if (member.kind === "responder" && name !== "Findings") continue;
+    if (member.kind === "models" && name !== "AI & Models") continue;
     if (member.kind === "reader" && ["Reviews", "Access", "Intelligence", "Findings"].includes(name)) continue;
     const b = btn(name, () => go(name));
     if (name === page) b.setAttribute("aria-current", "page");
@@ -238,7 +239,7 @@ async function go(name, force = false) {
 async function switchTeam(next) {
   member = next;
   $("#org").textContent = next.organization;
-  $("#person").replaceChildren(next.id, small(({ admin: "Team admin", reader: "Reader", policy: "Policy author", responder: "Incident responder" })[next.kind]));
+  $("#person").replaceChildren(next.id, small(({ admin: "Team admin", reader: "Reader", policy: "Policy author", responder: "Incident responder", models: "Model administrator" })[next.kind]));
   $("#team").value = next.team;
   await go(home(), true);
 }
