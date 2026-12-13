@@ -49,3 +49,34 @@ uv pip install --python .review/bin/python --no-deps ./*.whl
 
 The checksums detect accidental changes. They are unsigned. Confirm the
 commit and package digests through a trusted channel before installation.
+
+## Inspect wheel notices
+
+After the locked wheels are available locally, use a trusted package
+directory from `scripts/package.py`. Set `$package` to its absolute path.
+Run from the checkout with an unused path for the output file.
+
+```sh
+.venv/bin/python scripts/notices.py --package "$package" --output "$package-notices.zip"
+```
+
+The script verifies the input files it reads against the local checksum
+manifest. For each profile it installs the locked dependencies from the uv
+cache into a temporary directory with hashes required and source builds
+disabled. A missing cached wheel stops the check. It compares installed
+names and versions with the exported component inventory and checks files
+under `.dist-info/licenses/` against the wheel's recorded SHA-256 digests
+and `License-File` declarations.
+
+Open `inventory.json` in the output ZIP. It identifies the source commit,
+interpreter and platform, the installed distributions, declared metadata
+and hashes of the collected files. Review each `not_installed` entry
+against the platform markers in the corresponding requirements file.
+Repeat on other target platforms.
+
+The `native_files_for_review` lists are filename matches for shared
+libraries and extensions. Investigate bundled and statically linked
+components separately. For example, a database driver wheel can include
+several native libraries. The archive covers the declared Python wheel
+files only. It cannot determine the project's license, resolve compatibility
+or establish that all notices required for a release are present.
