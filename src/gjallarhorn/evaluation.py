@@ -24,6 +24,14 @@ def corpus_id(cases: list[Case]) -> str:
     return hashlib.sha256(json.dumps(actions, separators=(",", ":")).encode()).hexdigest()
 
 
+def labels_id(cases: list[Case]) -> str:
+    """Bind the final judgments to their corpus while allowing case reordering."""
+    labels = sorted((c.id, c.expected) for c in cases)
+    return hashlib.sha256(
+        json.dumps([corpus_id(cases), labels], separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def _measurement(n):
     if type(n) is not int or not 0 <= n <= 10**12:
         raise ValueError("Invalid measurement")
@@ -111,6 +119,7 @@ def evaluate(policy_path: Path, case_path: Path, runs: list[Path], baseline: Pat
         }
     return {
         "corpus_sha256": corpus,
+        "labels_sha256": labels_id(cases),
         "revision": policy.revision,
         "baseline": policy.baseline.revision if policy.baseline else None,
         "policy_only": score(cases, fixed),

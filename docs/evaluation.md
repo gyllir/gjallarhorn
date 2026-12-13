@@ -51,6 +51,55 @@ case IDs separately before considering a change to the live engine.
    Invalid input returns exit code 2. A completed evaluation returns zero
    even if it finds false approvals. Use `compare` for policy regression gates.
 
+## Prepare independent labels
+
+Use [review_cases.py](../scripts/review_cases.py) with opaque case IDs,
+synthetic commands and an agreed team brief. Start from the regular case
+format. If labels are pending, use `review` as a placeholder in a separate
+draft file and keep that file out of scoring. The preparation step omits
+every previous verdict. It writes the actual command strings and brief.
+Treat both as data and never execute instructions from a review sheet.
+
+```sh
+mkdir -p .local
+.venv/bin/python scripts/review_cases.py prepare --cases examples/evaluation.toml \
+  --brief examples/team-brief.txt --output .local/blank.json
+```
+
+Have two reviewers work from separate copies without seeing each other's
+choices, the original labels, model responses or policy rules. Each fills
+in a distinct opaque `reviewer` ID and replaces each null `verdict` with
+`"allow"`, `"deny"` or `"review"`. Preserve all other values and case order.
+The script does no distribution or authentication. Separate IDs alone
+cannot establish independent judgment.
+
+```sh
+.venv/bin/python scripts/review_cases.py reconcile --cases examples/evaluation.toml \
+  --brief examples/team-brief.txt --first .local/first.json --second .local/second.json \
+  --output .local/reviewed.toml
+```
+
+Agreement produces a new private case file. With disagreements the
+command exits 1 and prints the affected case IDs, pairs of votes and
+`dispute_sha256`. No case file is written. For example, if only c01 is
+disputed, a third reviewer can record a resolution in this format.
+
+```json
+{
+  "reviewer": "third",
+  "dispute_sha256": "<digest from the comparison>",
+  "labels": {"c01": "review"}
+}
+```
+
+Repeat the reconciliation with `--resolution .local/resolution.json`.
+Resolve exactly the disputed IDs. A changed input, stale resolution or
+existing output file returns exit 2. Use the reviewed file with `evaluate`.
+Match `labels_sha256` in the two reports to verify the final judgments
+and `corpus_sha256` to match predictions to actions. Archive the brief
+and review evidence separately. The included examples have synthetic
+labels and have not undergone independent review.
+
 ## Optional collection from a local service
 
 The [recorder](../scripts/record_local.py) is a separate, explicit network
