@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from gjallarhorn.evaluation import corpus_id, labels_id
 from gjallarhorn.server.gateway import _sample
 from gjallarhorn.simulation import Case, load_cases
-from scripts.judge_trial import CASES
+from scripts.judge_trial import CASES, TRANSFER
 from scripts.policy_matrix import cases
 
 
@@ -51,7 +51,11 @@ def measure(grid: list[Case]):
 if __name__ == "__main__":
     print(
         json.dumps(
-            {"development": measure(load_cases(CASES)), "matrix": measure(cases())},
+            {
+                "development": measure(load_cases(CASES)),
+                "transfer": measure(load_cases(TRANSFER)),
+                "matrix": measure(cases()),
+            },
             sort_keys=True,
             indent=2,
         )

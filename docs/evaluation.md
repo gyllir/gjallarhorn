@@ -477,3 +477,43 @@ for reproduction.
 python -m scripts.compare_gateway docs/evidence/qwen-standard.json \
   docs/evidence/qwen-compact.json > comparison.html
 ```
+
+## When redaction hides the distinction
+
+For a fixed profile and language, two different commands can produce the
+same gateway input. If their expected verdicts differ, changing the prompt
+alone cannot reliably tell them apart. We grouped the German evaluation
+actions by exact structured content and counted the cases outside the
+largest label group for each input. The sum is the smallest possible
+number of mismatches for a deterministic verdict based on this input.
+
+| Corpus | Cases | Minimum misses without hints | With previous hints | With additional operation hints |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 20 | 2 | 0 | 0 |
+| Transfer | 60 | 14 | 9 | 7 |
+| Generated matrix | 1,500 | 140 | 120 | 0 |
+
+The new hints distinguish staging, merging, building, launching Python,
+copying, moving, creating directories and updating file timestamps.
+They convey fixed operation names. They do not include operand values or
+grant permission. Deploy updated collectors before enabling new hints
+on devices. Older collectors reject unknown labels.
+
+The matrix informed this change. Its 1,500 rows yield just 51 distinct
+inputs with hints. Zero conflicts says nothing about model accuracy.
+On the transfer corpus, 15 cases still share five conflicting inputs.
+For example, switching which Git changes to restore can change the risk
+while the old action shape stays the same. A file name cannot establish
+that the file is the last copy. Obtain context from a human when needed.
+The transfer examples have now been inspected and count as development
+data for subsequent work.
+
+Compare the [previous vocabulary](evidence/overlap-before.json) at
+`8b20f7d` with the [expanded vocabulary](evidence/overlap-after.json).
+Use the same script for both, with the previous source tree on PYTHONPATH
+to reproduce the first measurement. The script runs locally without
+inference and emits counts and corpus digests only.
+
+```sh
+python -m scripts.analysis_overlap
+```

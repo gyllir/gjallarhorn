@@ -33,6 +33,20 @@ _INSPECTIONS = {
     ("kubectl", "version", "--client"): "inspect_version",
     ("docker", "compose", "version"): "inspect_version",
 }
+# Only positional operands. Flags can change the effect or request a preview.
+_OPERATIONS = {
+    ("git", "add", "--"): (1, "stage_files"),
+    ("git", "add"): (1, "stage_files"),
+    ("git", "merge"): (1, "merge_history"),
+    ("touch",): (1, "update_timestamp_or_create"),
+    ("python",): (1, "run_python_input"),
+    ("python3",): (1, "run_python_input"),
+    ("mkdir",): (1, "create_directory"),
+    ("cp",): (2, "copy_files"),
+    ("mv",): (2, "move_files"),
+    ("make", "-C"): (2, "run_build_target"),
+    ("docker", "build"): (1, "build_image"),
+}
 _OPTIONS = {
     "--hard": "discard_changes",
     "--soft": "keep_staged",
@@ -52,6 +66,15 @@ def hints(words: list[str]) -> dict:
     tool = words[0].rsplit("/", 1)[-1]
     args = words[1:]
     result: dict = {}
+    for (program, *prefix), (arity, operation_name) in _OPERATIONS.items():
+        if tool != program or args[: len(prefix)] != prefix:
+            continue
+        operands = args[len(prefix) :]
+        if len(operands) == arity and all(
+            w and not w.startswith("-") and w not in {"<", ">", ">>"} for w in operands
+        ):
+            result["operation"] = operation_name
+            break
     if operation := _INSPECTIONS.get((tool, *args)):
         result["operation"] = operation
     if tool == "ls" and all(
@@ -118,7 +141,12 @@ def valid_hints(value: object) -> bool:
     if not isinstance(value, dict):
         return False
     options = {
-        "operation": {*_GIT.values(), *_INSPECTIONS.values(), "list_directory_entries"},
+        "operation": {
+            *_GIT.values(),
+            *_INSPECTIONS.values(),
+            *(op for _, op in _OPERATIONS.values()),
+            "list_directory_entries",
+        },
         "format": {"compact"},
         "history_distance": {"one", "multiple"},
         "script_name_hint": {"build", "deployment", "testing", "installation", "migration"},

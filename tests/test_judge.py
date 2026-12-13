@@ -537,6 +537,12 @@ def test_local_semantic_hints(command, field, expected):
         "kubectl version",
         "docker compose version extra",
         "ls --unknown",
+        "git add --dry-run",
+        "git merge --help",
+        "cp -i destination",
+        "python3 -V -h",
+        "docker build --help",
+        "touch --version",
     ],
 )
 def test_inspection_hints_require_recognized_arguments(command):

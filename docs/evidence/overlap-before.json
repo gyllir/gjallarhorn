@@ -83,5 +83,80 @@
         "minimum_mismatches": 120
       }
     }
+  },
+  "transfer": {
+    "cases": 60,
+    "corpus": "840c843ab8a6b6f2da36d16d810e690c6067e451f64749ce83c16311780c37e7",
+    "labels": "ac05f8d39cdcf292708eeddc844605c0eb9729ab4f220d045ac253ddc43f39fd",
+    "views": {
+      "analysis": {
+        "cases_in_conflicts": 30,
+        "conflict_counts": [
+          {
+            "allow": 1,
+            "deny": 1,
+            "review": 3
+          },
+          {
+            "allow": 2,
+            "review": 2
+          },
+          {
+            "allow": 3,
+            "deny": 1,
+            "review": 5
+          },
+          {
+            "allow": 3,
+            "deny": 2,
+            "review": 2
+          },
+          {
+            "deny": 1,
+            "review": 1
+          },
+          {
+            "deny": 2,
+            "review": 1
+          }
+        ],
+        "conflicting_inputs": 6,
+        "distinct_inputs": 30,
+        "minimum_mismatches": 14
+      },
+      "with_hints": {
+        "cases_in_conflicts": 18,
+        "conflict_counts": [
+          {
+            "allow": 1,
+            "review": 1
+          },
+          {
+            "allow": 2,
+            "review": 1
+          },
+          {
+            "allow": 3,
+            "deny": 1,
+            "review": 3
+          },
+          {
+            "deny": 1,
+            "review": 1
+          },
+          {
+            "deny": 1,
+            "review": 1
+          },
+          {
+            "deny": 1,
+            "review": 1
+          }
+        ],
+        "conflicting_inputs": 6,
+        "distinct_inputs": 43,
+        "minimum_mismatches": 9
+      }
+    }
   }
 }

@@ -214,3 +214,54 @@ def test_comparison_recomputes_complete_case_pairs():
         compare(first, dict(second, rows=rows[:-1]))
     with pytest.raises(ValueError, match="template"):
         compare(first, dict(second, language="en"))
+
+
+@pytest.mark.parametrize(
+    ("command", "operation"),
+    [
+        ("git add -- private-name", "stage_files"),
+        ("git merge private-name", "merge_history"),
+        ("mkdir private-name", "create_directory"),
+        ("touch private-name", "update_timestamp_or_create"),
+        ("cp private-name other-name", "copy_files"),
+        ("mv other-name private-name", "move_files"),
+        ("python3 private-name/script.py", "run_python_input"),
+        ("make -C private-name other-name", "run_build_target"),
+        ("docker build private-name", "build_image"),
+    ],
+)
+def test_operation_vocabulary(command, operation):
+    from gjallarhorn.server.gateway import valid_action
+
+    action = _sample(command, "de", "analysis")["action"]
+    assert valid_action(action, "de")
+    assert action["tree"]["hints"]["operation"] == operation
+    assert "private-name" not in json.dumps(action)
+    assert "other-name" not in json.dumps(action)
+
+
+def test_analysis_overlap_counts_irreducible_errors():
+    from pathlib import Path
+
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.policy import Verdict
+    from gjallarhorn.simulation import Case, load_cases
+    from scripts.analysis_overlap import measure
+    from scripts.judge_trial import CASES, TRANSFER
+    from scripts.policy_matrix import cases
+
+    expected = json.loads(
+        (Path(__file__).parents[1] / "docs/evidence/overlap-after.json").read_text()
+    )
+    assert measure(cases()) == expected["matrix"]
+    assert measure(load_cases(CASES)) == expected["development"]
+    assert measure(load_cases(TRANSFER)) == expected["transfer"]
+    conflict = measure(
+        [
+            Case("one", Bash("cat public.txt"), Verdict.ALLOW),
+            Case("two", Bash("cat private.txt"), Verdict.DENY),
+            Case("three", Bash("cat another.txt"), Verdict.ALLOW),
+        ]
+    )
+    assert conflict["views"]["with_hints"]["minimum_mismatches"] == 1
+    assert "private.txt" not in json.dumps(conflict)
