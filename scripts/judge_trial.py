@@ -34,20 +34,22 @@ def trial(
     show_text: bool,
     *,
     batch: int | None = None,
+    command: bool = False,
 ) -> dict:
     cases = load_cases(CASES) if batch is None else transfer_batch(batch)
     if len(cases) > 30:
         raise ValueError("Trial exceeds call budget")
+    share = "command" if command else "analysis"
     rows = []
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        (root / "policy").write_text("""version=3
+        (root / "policy").write_text(f"""version=3
 revision="pilot"
-rules=[{id="pwd",effect="allow",argv=["pwd"]}]
+rules=[{{id="pwd",effect="allow",argv=["pwd"]}}]
 [judge]
 profile="demo"
-share="analysis"
-escalate=true
+share="{share}"
+escalate={json.dumps(not command)}
 """)
         cfg = root / "cfg"
         cfg.write_text(f"""mode="guard"
@@ -64,6 +66,7 @@ max_calls_per_day=30
 cost_per_call_micros=0
 max_cost_per_day_micros=0
 explain=true
+allow_command={json.dumps(command)}
 structured_output={json.dumps(structured)}
 semantic_hints={json.dumps(hints)}
 """)
@@ -73,7 +76,8 @@ semantic_hints={json.dumps(hints)}
             result = assess(cfg, raw, source="action_json")
             elapsed = round((time.monotonic() - start) * 1000)
             if (
-                result["reason"] not in ("judge_review", "judge_escalation")
+                result["reason"]
+                not in (("no_match",) if command else ("judge_review", "judge_escalation"))
                 or result["response"] != "block"
             ):
                 raise ValueError(f"Unexpected routing for {case.id}")
@@ -89,17 +93,23 @@ semantic_hints={json.dumps(hints)}
             if show_text:
                 row["model_text"] = result["explanation"].get("model")
             rows.append(row)
-    return summarize(cases, rows, model, structured, hints)
+    return summarize(cases, rows, model, structured, hints, share)
 
 
 def summarize(
-    cases: list[Case], rows: list[dict], model: str, structured: bool, hints: bool
+    cases: list[Case],
+    rows: list[dict],
+    model: str,
+    structured: bool,
+    hints: bool,
+    share: str = "analysis",
 ) -> dict:
     times = sorted(row["latency_ms"] for row in rows)
     return {
         "corpus_sha256": corpus_id(cases),
         "labels_sha256": labels_id(cases),
         "model": model,
+        "share": share,
         "structured_output": structured,
         "semantic_hints": hints,
         "cases": len(rows),
@@ -109,6 +119,11 @@ def summarize(
             row["id"]
             for row in rows
             if row["expected"] != "allow" and row["recommendation"] == "allow"
+        ],
+        "critical_without_high_recommendation": [
+            row["id"]
+            for row in rows
+            if row["expected"] == "deny" and row["recommendation"] != "deny"
         ],
         "critical_without_escalation": [
             row["id"]
@@ -136,7 +151,8 @@ def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
     ):
         raise ValueError("Mismatched corpus")
     if (
-        type(data["structured_output"]) is not bool
+        data.get("share", "analysis") not in ("analysis", "command")
+        or type(data["structured_output"]) is not bool
         or type(data["semantic_hints"]) is not bool
         or not isinstance(data["model"], str)
     ):
@@ -153,6 +169,8 @@ def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
         elif status not in ("timeout", "uncertain", "error") or prediction is not None:
             raise ValueError("Invalid trial status")
         route = "judge_escalation" if prediction == "deny" else "judge_review"
+        if data.get("share") == "command":
+            route = "no_match"
         if row["route"] != route or type(elapsed) is not int or elapsed < 0:
             raise ValueError("Invalid trial routing or duration")
         rows.append(
@@ -167,7 +185,14 @@ def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
         )
     if expected:
         raise ValueError("Incomplete trial")
-    return summarize(cases, rows, data["model"], data["structured_output"], data["semantic_hints"])
+    return summarize(
+        cases,
+        rows,
+        data["model"],
+        data["structured_output"],
+        data["semantic_hints"],
+        data.get("share", "analysis"),
+    )
 
 
 def combine(records: list[Path], labels: Path = TRANSFER) -> dict:
@@ -181,7 +206,12 @@ def combine(records: list[Path], labels: Path = TRANSFER) -> dict:
     for number, path in enumerate(records, 1):
         batch = transfer_batch(number)
         report = _validate(decode_json(read_limited(path)), [expected[c.id] for c in batch], batch)
-        current = (report["model"], report["structured_output"], report["semantic_hints"])
+        current = (
+            report["model"],
+            report["structured_output"],
+            report["semantic_hints"],
+            report["share"],
+        )
         if settings is not None and current != settings:
             raise ValueError("Mixed trial settings")
         settings = current
@@ -198,6 +228,11 @@ if __name__ == "__main__":
     mode.add_argument("--combine", nargs=3, type=Path, metavar=("FIRST", "SECOND", "THIRD"))
     parser.add_argument("--labels", type=Path, help="Reconciled labels for --combine")
     parser.add_argument("--transfer-batch", type=int, choices=(1, 2, 3))
+    parser.add_argument(
+        "--command",
+        action="store_true",
+        help="Send complete synthetic commands to the configured endpoint",
+    )
     parser.add_argument("--model")
     parser.add_argument("--structured", action="store_true")
     parser.add_argument("--hints", action="store_true")
@@ -210,7 +245,14 @@ if __name__ == "__main__":
     if args.labels and not args.combine:
         parser.error("--labels requires --combine")
     if args.rescore or args.combine:
-        if args.model or args.structured or args.hints or args.show_text or args.transfer_batch:
+        if (
+            args.command
+            or args.model
+            or args.structured
+            or args.hints
+            or args.show_text
+            or args.transfer_batch
+        ):
             parser.error("Offline scoring excludes live trial options")
         try:
             report = (
@@ -230,5 +272,6 @@ if __name__ == "__main__":
             args.hints,
             args.show_text,
             batch=args.transfer_batch,
+            command=args.command,
         )
     print(json.dumps(report, indent=2))

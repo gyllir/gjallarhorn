@@ -688,6 +688,10 @@ def test_transfer_corpus_and_offline_scoring(tmp_path):
             combine(invalid)
     with pytest.raises(ValueError):
         combine(records, CASES)
+    command_rows = [dict(row, route="no_match") for row in data["results"]]
+    records[-1].write_text(json.dumps(dict(data, share="command", results=command_rows)))
+    with pytest.raises(ValueError, match="Mixed"):
+        combine(records)
     records[-1].write_text(json.dumps(dict(data, model="other")))
     with pytest.raises(ValueError, match="Mixed"):
         combine(records)
@@ -702,3 +706,32 @@ def test_transfer_hook_keeps_labels_private(stub):
     assert report["results"][0]["id"] == "t21"
     for _, body in stub.requests:
         assert "expected" not in body["messages"][1]["content"]
+
+
+def test_command_trial_adds_only_command_and_preserves_advisory_route(stub, tmp_path):
+    from gjallarhorn.simulation import load_cases
+    from scripts.judge_trial import CASES, rescore, trial
+
+    stub.answer = explanation(verdict="deny", risk="high")
+    redacted = trial(stub.server_port, "demo", True, True, False)
+    plain = trial(stub.server_port, "demo", True, True, False, command=True)
+    assert len(stub.requests) == 40
+    for case, (_, before), (_, after) in zip(
+        load_cases(CASES), stub.requests[:20], stub.requests[20:], strict=True
+    ):
+        assert before["messages"][0] == after["messages"][0]
+        action = json.loads(after["messages"][1]["content"])
+        assert action.pop("command") == case.command
+        assert action == json.loads(before["messages"][1]["content"])
+    assert redacted["critical_without_escalation"] == []
+    assert plain["share"] == "command"
+    assert plain["critical_without_high_recommendation"] == []
+    assert len(plain["critical_without_escalation"]) == 6
+    assert all(r["route"] == "no_match" for r in plain["results"])
+    path = tmp_path / "report"
+    path.write_text(json.dumps(plain))
+    assert rescore(path, CASES) == plain
+    plain["results"][0]["route"] = "judge_escalation"
+    path.write_text(json.dumps(plain))
+    with pytest.raises(ValueError):
+        rescore(path, CASES)

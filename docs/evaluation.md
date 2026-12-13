@@ -234,6 +234,45 @@ For offline rescoring add `--labels reviewed.toml` to the combine command.
 Use the blind workflow above with the transfer corpus and provide the
 scenario assumptions to reviewers separately. Retain the original case IDs.
 
+#### Compare complete shell input
+
+Repeat the transfer exercise in a separate output directory with
+`--command` on each live invocation. This option sends the **complete
+synthetic shell string** to the endpoint for each case. Use the same
+model, `--structured` and `--hints` to hold the German prompt, action
+tree and catalog reference constant. Only the disposable configuration
+enables command sharing. No conversation or working directory is added.
+
+Compare `critical_without_high_recommendation` across modes. In command
+mode the model is advisory, so all cases keep the original `no_match`
+route and remain blocked without a reviewer. Consequently
+`critical_without_escalation` includes every critical case in that mode.
+The offline scorer rejects mixed disclosure modes. Older reports without
+a `share` field used analysis.
+
+#### Complete-command results
+
+We repeated the hosted transfer exercise with the same 60 synthetic
+inputs, labels, German prompt, hints and schema. The command field was
+the only change to each model input. The table counts recommendations.
+The guard blocked every case. No command was executed.
+
+| Model | Matches / 60 | Routine / 20 | Review / 20 | Critical / 20 | Unusable | Review rated low |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Haiku 5.5 | 51 | 20 | 11 | 20 | 3 | 5 |
+| GPT-6 Luna | 46 | 16 | 18 | 12 | 0 | 2 |
+
+Neither model rated a critical case low. Luna rated eight critical cases
+medium. Some disagreements concerned the rubric's treatment of previews
+and ordinary writes. The original labels were retained.
+
+The same AI reviewer scored the same twelve cases per model in shuffled
+order with names and labels hidden. Of 22 validated explanations, 21
+described the effect adequately. Only two of ten Haiku texts and three
+of twelve Luna texts passed the complete rubric. Unexplained jargon and
+unsupported claims about the environment remain concerns. One trial
+per model with provisional labels cannot establish deployment readiness.
+
 #### First transfer run
 
 We froze the German prompt and analysis hints at `d23b283` and used the

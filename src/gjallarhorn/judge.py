@@ -100,10 +100,13 @@ def advise(
             if request.share == "command" and isinstance(action, Bash):
                 from .analysis import analyze
 
-                job["action"].update(analyze(action.command).redacted())
-            if local.semantic_hints and request.share == "analysis":
+                job["action"].update(
+                    analyze(action.command, semantic_hints=local.semantic_hints).redacted()
+                )
+            if local.semantic_hints and (request.share == "analysis" or isinstance(action, Bash)):
                 from .catalog import describe
 
+                job["semantic_hints"] = True
                 # Category names alone can obscure the operation (e.g. namespace deletion).
                 job["action"]["reference"] = describe(action, language=config.language)
             job["language"] = config.language

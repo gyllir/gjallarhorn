@@ -240,7 +240,12 @@ It cannot know a hidden target or argument. To explain exact shell
 arguments choose `share = "command"` and explicitly enable
 `allow_command = true` on the device. That sends the entire command,
 potentially including secrets, to the loopback service. The host can
-forward model text. Keep `shape` for the older verdict-only protocol.
+forward model text. For detailed advisory explanations, prefer `command`
+only when the organization approves the exact endpoint for raw shell
+input and the device allows it. Check forwarding and retention settings.
+Using the same model name in the host does not establish those conditions.
+No automatic secret removal takes place in this mode. Keep `analysis`
+when using automatic escalation. Keep `shape` for the older verdict-only protocol.
 
 For pending reviews the explanation request omits the policy verdict.
 The prompt asks for an independent assessment of the most consequential
@@ -275,7 +280,8 @@ for Ollama-compatible servers. An incompatible endpoint can reject this
 request. The client always validates the returned object and the
 verdict/risk pair. A valid schema cannot guarantee a correct explanation.
 
-With `semantic_hints` and team disclosure `analysis`, the local model can
+With `semantic_hints` and team disclosure `analysis`, or for shell commands
+with `command` and explanations enabled, the local model can
 also see selected Git operations (including a current branch query),
 version queries, directory listings, compact output, one versus multiple
 history steps, known option names, environment markers and script-name
