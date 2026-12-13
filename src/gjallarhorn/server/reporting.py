@@ -68,6 +68,13 @@ def metrics(db, scope, public_key):
             FROM recent GROUP BY 1
         )
         SELECT transaction_timestamp() AS as_of,
+               (SELECT jsonb_object_agg(purpose,jsonb_build_object(
+                    'calls',calls,'successes',successes,'reserved_micros',units)) FROM (
+                    SELECT purpose,sum(calls) calls,sum(successes) successes,sum(units) units
+                    FROM judge_usage WHERE organization=%s AND team=%s
+                        AND day=(transaction_timestamp() AT TIME ZONE 'UTC')::date
+                    GROUP BY purpose
+                ) usage) AS gateway_today,
                (SELECT jsonb_agg(jsonb_build_object('total',coalesce(h.total,0),
                      'blocked',coalesce(h.blocked,0)) ORDER BY n DESC)
                 FROM generate_series(0,23) n LEFT JOIN hourly h ON h.age=n) AS hours,
@@ -94,11 +101,12 @@ def metrics(db, scope, public_key):
                count(*) FILTER (WHERE response='approve') AS approved,
                count(*) FILTER (WHERE verdict='deny' AND mode='observe') AS observed_denials
         FROM recent""",
-        (*scope, scope[0], public_key, *scope, *scope),
+        (*scope, scope[0], public_key, *scope, *scope, *scope),
     ).fetchone()
     counts = row["devices"] or {}
     return {
         "as_of": row["as_of"],
+        "gateway_today_utc": row["gateway_today"] or {},
         "devices": {
             status: counts.get(status, 0)
             for status in (

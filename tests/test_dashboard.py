@@ -162,3 +162,14 @@ def test_timing_uses_measured_subset():
     window["judge_timing"]["at_least_3s"] = 3
     with pytest.raises(ValueError):
         render("Platform", data)
+
+
+def test_gateway_reservations_in_snapshot():
+    report = sample()
+    row = {"calls": 4, "successes": 3, "reserved_micros": 1000009}
+    report["metrics"]["gateway_today_utc"] = {"shadow": row}
+    page = render("Platform", report)
+    assert "Model gateway · today UTC" in page and "$1.000009" in page
+    row["successes"] = 5
+    with pytest.raises(ValueError):
+        render("Platform", report)

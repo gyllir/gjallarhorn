@@ -476,6 +476,7 @@ async function overview() {
     return div("panel stat", el("span", "", label), el("strong", "", value), small(note));
   }
   const latest = r.history[0], reviews = m.review_activity;
+  const usage = Object.entries(r.metrics.gateway_today_utc || {});
   root.append(
     div(
       "stats",
@@ -496,10 +497,22 @@ async function overview() {
       div("stats",
         card("Confirmed · 24h", count(reviews.confirmed), count(reviews.exceptions) + " confirmed twice"),
         card("Declined · 24h", count(reviews.declined), count(reviews.unavailable) + " reviewer unavailable"),
-        card("Valid assessments · 24h", count(reviews.assessed), "Includes cache hits · " + count(reviews.fallback) + " without usable advice"),
+        card("Hook assessments · 24h", count(reviews.assessed), "Valid advice incl. cache · " + count(reviews.fallback) + " without usable advice"),
         card("Escalated · 24h", count(reviews.escalations), "High model risk, including observation"),
       ),
     ] : []),
+    ...(usage.length ? [panel(
+      "Model gateway · today UTC",
+      "",
+      table(
+        ["Purpose", "Reserved calls", "Valid assessments", "Reserved USD"],
+        usage.map(([purpose, data]) => [
+          purpose, count(data.calls), count(data.successes),
+          "$" + (data.reserved_micros / 1000000).toFixed(6),
+        ]),
+      ),
+      small("Includes retries and unfinished attempts. Reservations use configured rates. Actual charges may differ."),
+    )] : []),
     panel(
       "Recent decisions",
       btn("Decision log →", () => go("Audit"), "text"),

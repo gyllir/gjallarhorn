@@ -120,6 +120,11 @@ const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8")
       !payload.includes("git status") && !payload.includes("This answer comes from a fixture."),
     );
     await shot("lab");
+    await click("Overview");
+    await p.getByText("Model gateway · today UTC").waitFor();
+    await p.getByRole("cell", { name: "evaluation", exact: true }).waitFor();
+    await shot("usage");
+    await click("AI & Models");
     await p.locator("#refresh").click();
     await p.getByText("evaluation", { exact: true }).last().waitFor();
     await shot("models");

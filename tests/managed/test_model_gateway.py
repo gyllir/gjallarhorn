@@ -320,6 +320,14 @@ shadow=true
             assert ask(shadow=True)["verdict"] == "deny"
         reject(429, lambda: ask(shadow=True))
         assert calls.count("other") == 1
+        metrics = "/v1/teams/A/metrics"
+        reader = Client(server[0], enroll(database, org, "A", "reader", "reader"))
+        assert reader.request("GET", metrics)["gateway_today_utc"] == {
+            "live": {"calls": 5, "successes": 5, "reserved_micros": 50},
+            "shadow": {"calls": 1, "successes": 1, "reserved_micros": 10},
+        }
+        other = Team(database, server, tmp_path, org, "B")
+        assert other.admin.request("GET", "/v1/teams/B/metrics")["gateway_today_utc"] == {}
         assert sum(u["micros"] for u in team.admin.request("GET", ROOT)["usage"]) == 60
 
 
@@ -348,6 +356,9 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
         assert result["micros"] == 10 and result["latency_ms"] >= 0
         assert "sensitive" not in json.dumps(result)
         assert team.admin.request("GET", ROOT)["usage"][0]["successes"] == 0
+        assert team.admin.request("GET", "/v1/teams/A/metrics")["gateway_today_utc"] == {
+            "evaluation": {"calls": 1, "successes": 0, "reserved_micros": 10}
+        }
 
 
 def test_independent_model_review(database, tmp_path, monkeypatch):

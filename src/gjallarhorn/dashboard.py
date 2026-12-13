@@ -157,13 +157,29 @@ def render(team: str, report: dict) -> str:
                         ("exceptions", "Of those, confirmed twice"),
                         ("declined", "Declined"),
                         ("unavailable", "Reviewer unavailable"),
-                        ("assessed", "Valid model assessments including cache hits"),
+                        ("assessed", "Valid hook assessments including cache hits"),
                         ("fallback", "No usable assessment"),
                         ("escalations", "High-risk escalations"),
                     )
                 ),
             )
             + "<p>Escalations include observation. Only explicit human answers count as confirmed or declined.</p></section>"
+        )
+    if usage := metrics.get("gateway_today_utc"):
+        reservations = []
+        for purpose, row in sorted(usage.items()):
+            calls = _count(row["calls"])
+            successes = _count(row["successes"])
+            dollars, micros = divmod(_count(row["reserved_micros"]), 1_000_000)
+            if purpose not in ("live", "evaluation", "shadow") or successes > calls:
+                raise ValueError("Inconsistent gateway usage")
+            reservations.append((purpose, calls, successes, f"${dollars}.{micros:06d}"))
+        activity += (
+            "<section><h2>Model gateway · today UTC</h2>"
+            + _table(
+                ("Purpose", "Reserved calls", "Valid assessments", "Reserved USD"), reservations
+            )
+            + "<p>Includes retries and unfinished attempts. Reservations use configured rates. Actual charges may differ.</p></section>"
         )
     if timing := recent.get("judge_timing"):
         slow = _count(timing["at_least_3s"])
