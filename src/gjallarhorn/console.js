@@ -710,7 +710,7 @@ function editor(state, row = null) {
       propose: "Submit for review",
     }[result.action];
     const missing = result.coverage.uncovered_new_allows;
-    const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") : "Off");
+    const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
     results.append(
       title("Simulation · " + result.candidate),
       txt(
@@ -1089,7 +1089,7 @@ async function models() {
       ),
       field("Prompt guidance", prompt),
       small(
-        "Evaluation profiles cannot receive live traffic. Command mode can disclose secrets. Zero budget blocks requests.",
+        "Evaluation profiles may receive opted-in shadow analysis. Command mode can disclose secrets. Zero budget blocks requests.",
       ),
       div(
         "tools",
@@ -1115,6 +1115,17 @@ async function models() {
       cap = amount(current.daily_micros ?? 0),
       mode = select(["analysis", "command"], current.disclosure || "analysis"),
       candidate = pick(active(), current.candidate, "No canary"),
+      shadow = pick(
+        Object.keys(draft.profiles).filter((n) => {
+          const p = draft.profiles[n];
+          return (
+            p.stage === "evaluation" && p.disclosure === "analysis" && !p.fallback && !p.retries
+          );
+        }),
+        current.shadow,
+        "No comparison",
+      ),
+      allocation = amount(current.shadow_daily_micros ?? 0),
       devices = input((current.devices || []).join(", "));
     modal(
       "Assignment · " + team,
@@ -1123,6 +1134,11 @@ async function models() {
         field("Daily limit (USD)", cap),
         field("Maximum disclosure", mode),
         field("Canary profile", candidate),
+        field("Shadow profile", shadow),
+        field("Reserve for shadow (USD)", allocation),
+      ),
+      small(
+        "Reserve part of the team and organization limits for analysis comparisons. Both the signed policy and device must opt in. Choose an evaluation profile without retries or fallback.",
       ),
       field("Canary device IDs, separated by commas", devices),
       txt("Allowed sources · leave all unchecked to inherit the organization list."),
@@ -1141,6 +1157,8 @@ async function models() {
               daily_micros: micros(cap),
               disclosure: mode.value,
               candidate: candidate.value || null,
+              shadow: shadow.value || null,
+              shadow_daily_micros: shadow.value ? micros(allocation) : 0,
               devices: devices.value
                 .split(",")
                 .map((x) => x.trim())
@@ -1378,13 +1396,14 @@ async function models() {
         "Team assignments",
         "",
         table(
-          ["Team", "Profile", "Canary", "Disclosure", "Daily limit", ""],
+          ["Team", "Profile", "Canary", "Shadow", "Disclosure", "Daily limit", ""],
           state.teams.map((team) => {
             const a = draft.teams[team];
             return [
               team,
               a ? a.profile || "Inherited · " + (draft.default || "Off") : "Off",
               a?.candidate || "—",
+              a?.shadow ? a.shadow + " · " + money(a.shadow_daily_micros) : "—",
               a?.disclosure || "—",
               a ? money(a.daily_micros) : "—",
               btn("Configure", () => editTeam(team)),
@@ -1425,6 +1444,26 @@ async function models() {
         ),
         txt(
           "Amounts use configured cost per attempt and include failures. Refresh for current usage.",
+        ),
+      ),
+      panel(
+        "Shadow comparisons · UTC",
+        small("Today · latest 100 groups"),
+        txt(
+          "Only the primary answer reaches the hook. Disagreements are candidates for review. Neither answer is a ground truth label.",
+        ),
+        table(
+          ["Revision", "Team", "Primary", "Answer", "Shadow", "Answer", "Attempts"],
+          (state.comparisons || []).map((r) => [
+            r.generation,
+            r.team,
+            r.primary_profile,
+            badge(r.primary_verdict),
+            r.shadow_profile,
+            badge(r.shadow_verdict),
+            r.attempts,
+          ]),
+          "No comparisons today. Configure a team assignment to reserve a comparison budget.",
         ),
       ),
       lab(),

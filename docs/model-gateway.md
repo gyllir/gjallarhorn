@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 14. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 15. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    deployment-controlled location. Set one organization per registry and
@@ -139,3 +139,38 @@ The team identifies the administrator's membership. PUT takes
 `POST /v1/judge` with their current policy revision. The server checks team
 assignment and selects the model. The catalog and daily usage tables store
 configuration and counters, without sample commands or provider responses.
+
+## Shadow comparisons
+
+Use a shadow profile to measure how often two models disagree on live
+analysis. Only the primary result reaches the hook. An evaluation profile
+can receive live **analysis** when explicitly selected for shadow use.
+The command itself is never eligible for this path.
+
+1. Choose a separate evaluation profile with analysis disclosure, no
+   retries, no fallback and a compatible language. Include its source in
+   any source restrictions. Under **Team assignments**, select the shadow
+   profile and reserve a daily amount for it. Publish the revision.
+2. In the signed v3 team policy, set `shadow = true` next to
+   `share = "analysis"` under `[judge]`. Check the policy preview.
+3. On consenting managed devices set `allow_shadow = true` in the
+   gateway judge table. Both flags default to false.
+4. Inspect **Shadow comparisons** for today's latest 100 groups by
+   revision, team, serving primary profile and comparison profile. Usage
+   shows reserved amounts, latency and completed comparisons. Check
+   disagreements against independently labeled cases in Evaluation Lab.
+   An agreement count alone cannot identify the better model.
+
+Allocations reduce the amount available to live requests and evaluations
+within the organization cap and to live requests within the team cap.
+For example, reserving $2 out of a $10 team budget leaves at most $8 for
+ordinary live traffic. Profile limits still apply. Reservations reset at
+UTC midnight. Removing an allocation stops new comparisons. Already
+charged attempts remain counted against the hard caps.
+
+The API schedules a comparison after sending a valid primary response.
+It rechecks enrollment, policy, source restrictions and catalog revision.
+At most two shadow requests run per API process. Overload, changes of
+revision, expired budgets or shutdown can drop comparisons. They are
+best effort and can be biased toward fast, successful primary calls.
+No durable action queue or per-device comparison history is created.

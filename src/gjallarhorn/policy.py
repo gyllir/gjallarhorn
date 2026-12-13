@@ -94,9 +94,12 @@ class JudgeRequest:
     profile: str
     share: str
     escalate: bool = False
+    shadow: bool = False
 
     def __post_init__(self):
         label(self.profile)
+        if type(self.shadow) is not bool or (self.shadow and self.share != "analysis"):
+            raise ValueError("Shadow comparisons require analysis")
         if type(self.escalate) is not bool or (self.escalate and self.share == "shape"):
             raise ValueError("Escalation requires analysis or command")
         if self.share not in ("shape", "command", "analysis"):
@@ -205,7 +208,7 @@ class Policy:
         if version >= 2 and not deny_only and "judge" in data:
             options = data.pop("judge")
             required = {"profile", "share"}
-            allowed = required | {"escalate"} if version == 3 else required
+            allowed = required | {"escalate", "shadow"} if version == 3 else required
             if not isinstance(options, dict) or not required <= options.keys() <= allowed:
                 raise ValueError("Invalid judge request")
             judge = JudgeRequest(**options)

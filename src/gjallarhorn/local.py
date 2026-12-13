@@ -45,11 +45,16 @@ class JudgeConfig(JudgeEndpoint):
     structured_output: bool = False
     explain: bool = False
     explain_denials: bool = False
+    allow_shadow: bool = False
     gateway_token_file: str | None = None
     gateway_ca_file: str | None = None
 
     def __post_init__(self):
         super().__post_init__()
+        if type(self.allow_shadow) is not bool or (
+            self.allow_shadow and self.provider != "gateway"
+        ):
+            raise ValueError("Shadow comparisons require a gateway")
         if self.provider == "gateway":
             if not self.gateway_token_file or not self.explain or self.cache_seconds:
                 raise ValueError("Gateway needs credentials and uncached explanation mode")

@@ -1,9 +1,12 @@
 """Versioned organization settings and pre-paid, bounded judge routing."""
 
+import threading
 import time
 from typing import Literal
 
+import psycopg
 from fastapi import HTTPException
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
@@ -24,6 +27,8 @@ class Assignment(Strict):
     daily_micros: int = Field(ge=0, le=10**12)
     disclosure: Literal["analysis", "command"] = "analysis"
     allowed_sources: list[Identifier] = Field(default_factory=list, max_length=64)
+    shadow: Identifier | None = None
+    shadow_daily_micros: int = Field(default=0, ge=0, le=10**12)
     candidate: Identifier | None = None
     devices: list[Identifier] = Field(default_factory=list, max_length=100)
 
@@ -53,14 +58,31 @@ class Catalog(Strict):
                     or other.language != p.language
                 ):
                     raise ValueError("Invalid fallback")
+        if sum(a.shadow_daily_micros for a in self.teams.values()) > self.daily_micros:
+            raise ValueError("Shadow allocations exceed organization limit")
         for a in self.teams.values():
+            if (
+                bool(a.shadow) != bool(a.shadow_daily_micros)
+                or a.shadow_daily_micros > a.daily_micros
+            ):
+                raise ValueError("Invalid shadow allocation")
+            if a.shadow:
+                trial = self.profiles.get(a.shadow)
+                if (
+                    not trial
+                    or trial.stage != "evaluation"
+                    or trial.disclosure != "analysis"
+                    or trial.fallback
+                    or trial.retries
+                ):
+                    raise ValueError("Shadow requires a single analysis-only evaluation attempt")
             active(a.profile)
             active(a.candidate)
             if bool(a.candidate) != bool(a.devices) or len(a.devices) != len(set(a.devices)):
                 raise ValueError("Invalid canary")
             if not set(a.allowed_sources) <= registry.sources.keys():
                 raise ValueError("Unknown allowed source")
-            for target in (a.profile or self.default, a.candidate):
+            for target in (a.profile or self.default, a.candidate, a.shadow):
                 if target:
                     profile = self.profiles[target]
                     for route_name in (target, profile.fallback):
@@ -86,6 +108,7 @@ class Query(Strict):
     revision: str = Field(max_length=129)
     language: Literal["en", "de"]
     action: dict
+    shadow: bool = False
 
 
 class TestCase(Strict):
@@ -145,6 +168,14 @@ def view(db, registry, principal, generation=None):
         "config": selected["config"] if selected else None,
         "history": history,
         "usage": usage,
+        "comparisons": db.execute(
+            """SELECT generation,team,primary_profile,shadow_profile,
+            primary_verdict,shadow_verdict,attempts FROM judge_comparisons
+            WHERE organization=%s AND day=(now() AT TIME ZONE 'UTC')::date
+            ORDER BY generation DESC,attempts DESC,team,primary_profile,shadow_profile,
+                primary_verdict,shadow_verdict LIMIT 100""",
+            (org,),
+        ).fetchall(),
         "sources": {
             k: {**v.model_dump(exclude={"key_file"}), "credential": bool(v.key_file)}
             for k, v in registry.sources.items()
@@ -191,11 +222,24 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
     spent = db.execute(
         """SELECT coalesce(sum(units),0) AS org,
         coalesce(sum(units) FILTER(WHERE team=%s),0) AS team,
-        coalesce(sum(units) FILTER(WHERE profile=%s),0) AS profile
+        coalesce(sum(units) FILTER(WHERE profile=%s),0) AS profile,
+        coalesce(sum(units) FILTER(WHERE purpose='shadow'),0) AS shadow_org,
+        coalesce(sum(units) FILTER(WHERE purpose='shadow' AND team=%s),0) AS shadow_team
         FROM judge_usage WHERE organization=%s AND day=%s""",
-        (team, name, org, day),
+        (team, name, team, org, day),
     ).fetchone()
     p = catalog.profiles[name]
+    allocation = catalog.teams[team].shadow_daily_micros if team in catalog.teams else 0
+    if purpose == "shadow":
+        if spent["shadow_team"] + p.cost_micros > allocation:
+            raise HTTPException(429, "Shadow budget exhausted")
+    else:
+        reserved = sum(a.shadow_daily_micros for a in catalog.teams.values())
+        if spent["org"] - spent["shadow_org"] + p.cost_micros > catalog.daily_micros - reserved or (
+            team_cap is not None
+            and spent["team"] - spent["shadow_team"] + p.cost_micros > team_cap - allocation
+        ):
+            raise HTTPException(429, "Live budget exhausted")
     if (
         spent["org"] + p.cost_micros > catalog.daily_micros
         or spent["profile"] + p.cost_micros > p.daily_micros
@@ -307,7 +351,8 @@ def _live(db, principal, query, catalog):
             raise denied
     elif "command" in action:
         raise denied
-    return name, a.daily_micros, _job(action, query.language)
+    compare = query.shadow and policy.judge.shadow and query.share == "analysis" and bool(a.shadow)
+    return name, a.daily_micros, _job(action, query.language), compare
 
 
 def _sample(command, lang, disclosure):
@@ -325,7 +370,7 @@ def _sample(command, lang, disclosure):
     return _job(action, lang)
 
 
-def run(db, registry: Registry, principal, query: Query | TestCase):
+def run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
     org, team = principal["organization"], principal["team"]
     row = _head(db, org)
     if not row:
@@ -337,6 +382,7 @@ def run(db, registry: Registry, principal, query: Query | TestCase):
     except ValueError:
         raise HTTPException(409, "Registry changed") from None
     cap = None
+    compare = False
     if isinstance(query, TestCase):
         if gen != query.generation or query.profile not in catalog.profiles:
             raise HTTPException(409, "Unknown evaluation profile")
@@ -344,7 +390,7 @@ def run(db, registry: Registry, principal, query: Query | TestCase):
         job = _sample(query.command, query.language, catalog.profiles[name].disclosure)
         purpose = "evaluation"
     else:
-        name, cap, job = _live(db, principal, query, catalog)
+        name, cap, job, compare = _live(db, principal, query, catalog)
         purpose = "live"
     first = catalog.profiles[name]
     attempts = [name] * (1 + first.retries)
@@ -395,9 +441,90 @@ def run(db, registry: Registry, principal, query: Query | TestCase):
                     "assessment": answer,
                     "micros": charged,
                 }
+            if compare and background is not None and answer["status"] == "ok":
+                background.add_task(
+                    _compare,
+                    dsn,
+                    registry,
+                    org,
+                    team,
+                    principal["id"],
+                    query,
+                    gen,
+                    target,
+                    answer["verdict"],
+                )
             # Forward only validated fields. Local code rechecks risk and confidence.
             if "explanation" not in answer:
                 for field in ("reason", "effect", "alternative", "danger", "recovery"):
                     raw.pop(field, None)
             return raw
     raise HTTPException(503, "No usable provider response")
+
+
+# Drop comparisons under load. Never queue actions on disk or retry a shadow call.
+_slots = threading.BoundedSemaphore(2)
+
+
+def _compare(dsn, registry, org, team, device, query, generation, primary, verdict):
+    if not _slots.acquire(blocking=False):
+        return
+    try:
+        with psycopg.connect(
+            dsn,
+            row_factory=dict_row,
+            connect_timeout=2,
+            options="-c statement_timeout=2000 -c lock_timeout=500",
+        ) as db:
+            row = _head(db, org)
+            if (
+                not row
+                or row["generation"] != generation
+                or not db.execute(
+                    """SELECT 1 FROM principals WHERE organization=%s AND team=%s
+                AND id=%s AND active AND kind='device'""",
+                    (org, team, device),
+                ).fetchone()
+            ):
+                return
+            catalog = Catalog.model_validate(row["config"])
+            catalog.validate_routes(registry)
+            _, cap, job, compare = _live(
+                db, {"organization": org, "team": team, "id": device}, query, catalog
+            )
+            if not compare or "command" in job["action"]:
+                return
+            name = catalog.teams[team].shadow
+            if not name:
+                return
+            profile = catalog.profiles[name]
+            if profile.language not in ("device", query.language):
+                return
+            key = _reserve(db, org, team, generation, name, "shadow", catalog, cap)
+            started = time.monotonic()
+            try:
+                raw = providers.infer(
+                    registry.sources[profile.source], profile, job, profile.timeout_ms / 1000
+                )
+                answer = _assessment(job, raw)
+                outcome = answer.get("verdict", "uncertain")
+            except Exception:  # noqa: BLE001 - discard provider content
+                outcome = "error"
+            ms = round(1000 * (time.monotonic() - started))
+            db.execute(
+                """UPDATE judge_usage SET successes=successes+%s,elapsed_ms=elapsed_ms+%s
+                WHERE organization=%s AND team=%s AND generation=%s AND profile=%s AND day=%s AND purpose=%s""",
+                (int(outcome not in ("error", "uncertain")), ms, *key),
+            )
+            db.execute(
+                """INSERT INTO judge_comparisons(organization,generation,team,day,primary_profile,
+                shadow_profile,primary_verdict,shadow_verdict,attempts) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,1)
+                ON CONFLICT (organization,day,generation,team,primary_profile,shadow_profile,primary_verdict,shadow_verdict)
+                DO UPDATE SET attempts=judge_comparisons.attempts+1""",
+                (org, generation, team, key[4], primary, name, verdict, outcome),
+            )
+    except (HTTPException, psycopg.Error, ValueError):
+        # Stale permissions, unavailable storage or exhausted quota. The hook already has its answer.
+        return
+    finally:
+        _slots.release()

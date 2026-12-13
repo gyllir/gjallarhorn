@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
@@ -190,11 +190,16 @@ def create_app(
     judge_body = Depends(json_body(gateway.Query, 32768))
 
     @app.post("/v1/judge")
-    def judge(body: gateway.Query = judge_body, principal=authenticated, db=connection):
+    def judge(
+        background: BackgroundTasks,
+        body: gateway.Query = judge_body,
+        principal=authenticated,
+        db=connection,
+    ):
         check(principal, principal["team"], "device")
         if not models or models.organization != principal["organization"]:
             raise HTTPException(403, "Judge not enabled")
-        return gateway.run(db, models, principal, body)
+        return gateway.run(db, models, principal, body, background=background, dsn=dsn)
 
     finish_body = Depends(json_body(canary.Finish, 4096))
 

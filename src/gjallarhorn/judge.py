@@ -125,6 +125,7 @@ def advise(
                 gateway={
                     "profile": local.profile,
                     "route": local.model,
+                    **({"shadow": True} if local.allow_shadow and request.shadow else {}),
                     "language": config.language,
                     "action": job["action"],
                     "revision": revision,

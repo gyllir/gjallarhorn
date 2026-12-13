@@ -223,3 +223,101 @@ max_cost_per_day_micros=0
         admin.request("PUT", ROOT, {"expected_generation": 2, "config": routes})
         assert assess(path, raw, source="action_json")["reason"] == "judge_escalation"
         assert calls == ["small", "other", "other"]
+
+
+def test_shadow_opt_in_isolation_and_allocation(database, tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from gjallarhorn.server.gateway import _sample
+
+    org = "ai-shadow"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        policy = """version=3
+revision="r1"
+rules=[{id="pwd",effect="allow",argv=["pwd"]}]
+[judge]
+profile="ai"
+share="analysis"
+shadow=true
+"""
+        publish(team.admin, "A", policy)
+        primary = dict(PROFILE, disclosure="analysis")
+        other = dict(primary, stage="evaluation", model="other", effort=None)
+        config = dict(
+            CONFIG,
+            profiles={"primary": primary, "trial": other},
+            teams={"A": {"daily_micros": 60, "shadow": "trial", "shadow_daily_micros": 10}},
+        )
+        for change in ({"disclosure": "command"}, {"stage": "active"}, {"retries": 1}):
+            reject(
+                422,
+                team.admin.request,
+                "PUT",
+                ROOT,
+                {
+                    "expected_generation": 0,
+                    "config": dict(config, profiles={"primary": primary, "trial": other | change}),
+                },
+            )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+        called = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def infer(source, model, job, timeout):
+            calls.append(model.model)
+            assert "sensitive-value" not in json.dumps(job)
+            if model.model == "other":
+                called.set()
+                if not release.wait(5):
+                    raise TimeoutError
+                return dict(ANSWER, verdict="allow", risk="low")
+            return ANSWER.copy()
+
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", infer)
+        query = {
+            "profile": "ai",
+            "route": "managed",
+            "share": "analysis",
+            "revision": "r1/None",
+            "language": "en",
+            "action": _sample("echo sensitive-value", "en", "analysis")["action"],
+        }
+
+        def ask(**options):
+            return team.device.request("POST", "/v1/judge", query | options)
+
+        assert ask()["verdict"] == "deny"
+        assert not called.is_set()
+        reject(
+            403,
+            lambda: ask(shadow=True, action=dict(query["action"], command="echo sensitive-value")),
+        )
+        try:
+            assert ask(shadow=True)["verdict"] == "deny"
+            assert called.wait(2)
+        finally:
+            release.set()
+        for _ in range(50):
+            results = team.admin.request("GET", ROOT)["comparisons"]
+            if results:
+                break
+            time.sleep(0.04)
+        assert results == [
+            {
+                "team": "A",
+                "generation": 1,
+                "primary_profile": "primary",
+                "shadow_profile": "trial",
+                "primary_verdict": "deny",
+                "shadow_verdict": "allow",
+                "attempts": 1,
+            }
+        ]
+        for _ in range(3):
+            assert ask(shadow=True)["verdict"] == "deny"
+        reject(429, lambda: ask(shadow=True))
+        assert calls.count("other") == 1
+        assert sum(u["micros"] for u in team.admin.request("GET", ROOT)["usage"]) == 60
