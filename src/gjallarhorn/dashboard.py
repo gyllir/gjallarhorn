@@ -1,6 +1,5 @@
 """Generate one self-contained, read-only snapshot of a team's rollout."""
 
-from collections import Counter
 from datetime import UTC, datetime
 from html import escape
 from importlib.resources import files
@@ -56,13 +55,35 @@ def _version(actual, target):
     return f"{actual if actual is not None else '—'} / {target if target is not None else '—'}"
 
 
-def render(team: str, devices: list, history: list, records: list) -> str:
+def _count(value):
+    if type(value) is not int or value < 0:
+        raise ValueError("Invalid metric")
+    return value
+
+
+def render(team: str, report: dict) -> str:
+    if team != report["team"]:
+        raise ValueError("Unexpected team")
+    devices = report["devices"]
+    records = report["events"]
+    history = report["history"]
+    metrics = report["metrics"]
+    recent = metrics["last_24h"]
+    total = _count(recent["events"])
+    responses = {k: _count(recent["responses"][k]) for k in ("continue", "approve", "block")}
+    verdicts = {k: _count(recent["verdicts"][k]) for k in ("allow", "deny", "review", "error")}
+    if sum(responses.values()) != total or sum(verdicts.values()) != total:
+        raise ValueError("Inconsistent report totals")
     template = Template(files(__package__).joinpath("dashboard.html").read_text(encoding="utf-8"))
     active = [d for d in devices if d["active"]]
     current = sum(d["status"] == "current" for d in active)
-    responses = Counter(r["event"]["response"] for r in records)
     for record in records:
-        if record["team"] != team or record["event"]["team"] != team:
+        if (
+            record["team"] != team
+            or record["event"]["team"] != team
+            or record["organization"] != report["organization"]
+            or record["event"]["organization"] != report["organization"]
+        ):
             raise ValueError("Unexpected team")
     device_rows = (
         (
@@ -97,12 +118,16 @@ def render(team: str, devices: list, history: list, records: list) -> str:
     )
     return template.substitute(
         team=label(team),
-        generated=_time(datetime.now(UTC).isoformat()),
+        organization=label(report["organization"]),
+        generated=_time(metrics["as_of"]),
         active=len(active),
         current=current,
         attention=len(active) - current,
         percent=round(100 * current / len(active)) if active else 0,
-        total=len(records),
+        total=total,
+        observed=_count(recent["observed_denials"]),
+        replays=_count(recent["kiro_replays"]),
+        **verdicts,
         blocked=responses["block"],
         approved=responses["approve"],
         continued=responses["continue"],

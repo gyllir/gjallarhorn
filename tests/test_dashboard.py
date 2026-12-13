@@ -42,9 +42,11 @@ def sample():
         {
             "device": device,
             "team": "Platform",
+            "organization": "demo",
             "received_at": stamp,
             "event": {
                 "team": "Platform",
+                "organization": "demo",
                 "mode": mode,
                 "source": "claude_code",
                 "response": response,
@@ -63,13 +65,29 @@ def sample():
             ("runner-03", "delegate", "approve", "allow", "matched", "version"),
         ]
     ]
-    return devices, history, events
+    return {
+        "team": "Platform",
+        "organization": "demo",
+        "devices": devices,
+        "history": history,
+        "events": events,
+        "metrics": {
+            "as_of": stamp,
+            "last_24h": {
+                "events": 4,
+                "observed_denials": 1,
+                "kiro_replays": 0,
+                "responses": {"block": 2, "approve": 1, "continue": 1},
+                "verdicts": {"deny": 2, "allow": 1, "review": 1, "error": 0},
+            },
+        },
+    }
 
 
 def test_dashboard_uses_only_display_fields_and_escapes_text():
-    devices, history, events = sample()
-    history[0]["author"] = "<script>alert(1)</script>"
-    html = render("Platform", devices, history, events)
+    report = sample()
+    report["history"][0]["author"] = "<script>alert(1)</script>"
+    html = render("Platform", report)
     assert "hidden-" not in html
     assert "http://" not in html and "https://" not in html
     assert "<script" not in html
@@ -77,16 +95,38 @@ def test_dashboard_uses_only_display_fields_and_escapes_text():
     assert html.index("runner-02") < html.index("workstation-01")
     assert "2 <small>/ 4" in html
     assert "1 continued · 1 approved" in html
-    assert "Of 4 recent responses" in html
+    assert "Of 4 responses" in html
     assert "<strong>2</strong><p>Of 4" in html
 
 
 def test_empty_dashboard():
-    html = render("Pilot", [], [], [])
+    report = sample()
+    report.update(devices=[], history=[], events=[])
+    window = report["metrics"]["last_24h"]
+    for field in ("responses", "verdicts"):
+        window[field] = dict.fromkeys(window[field], 0)
+    window.update(events=0, observed_denials=0)
+    html = render("Platform", report)
     assert html.count("No records yet") == 3
     assert "width:0%" in html
 
 
 def test_dashboard_rejects_mixed_team():
     with pytest.raises(ValueError):
-        render("Other", *sample())
+        render("Other", sample())
+
+
+@pytest.mark.parametrize("field", ["organization", "team"])
+def test_dashboard_rejects_mixed_scope(field):
+    report = sample()
+    report["events"][0]["event"][field] = "different"
+    with pytest.raises(ValueError):
+        render("Platform", report)
+
+
+@pytest.mark.parametrize("value", [-1, True, "<script>", 234])
+def test_dashboard_rejects_invalid_counts(value):
+    report = sample()
+    report["metrics"]["last_24h"]["verdicts"]["allow"] = value
+    with pytest.raises(ValueError):
+        render("Platform", report)

@@ -204,6 +204,11 @@ def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
     assert counts(b)["last_24h"]["events"] == 0
     latest = a.admin.request("GET", "/v1/teams/A/events")
     assert len(latest) == 100
+    from gjallarhorn.dashboard import render
+
+    snapshot = a.admin.request("GET", "/v1/teams/A/report")
+    assert len(snapshot["events"]) == 100
+    assert "Of 102 responses" in render("A", snapshot)
     with psycopg.connect(database) as db:
         oldest = db.execute(
             "SELECT request_id FROM audit_events WHERE organization='metrics' AND team='A' ORDER BY received_at LIMIT 1"
@@ -219,3 +224,32 @@ def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
     reject(403, a.device.request, "GET", path)
     reject(404, a.admin.request, "GET", path.replace("/client/", "/other/"))
     reject(422, a.admin.request, "GET", path.replace(str(oldest), "invalid"))
+
+
+def test_dashboard_has_one_snapshot_during_publication(database, server, tmp_path, monkeypatch):
+    from gjallarhorn.server import reporting
+
+    team = Team(database, server, tmp_path, "snapshot", "A")
+    publish(team.admin, "A", A)
+    team.sync()
+    real = reporting.devices
+
+    def change_during_report(db, scope, key):
+        result = real(db, scope, key)
+        publish(team.admin, "A", B, 1)
+        return result
+
+    endpoint = "/v1/teams/A/report"
+    reject(403, team.device.request, "GET", endpoint)
+    reject(403, team.admin.request, "GET", "/v1/teams/B/report")
+    with monkeypatch.context() as patch:
+        patch.setattr(reporting, "devices", change_during_report)
+        report = team.admin.request("GET", endpoint)
+    assert report["devices"][0]["status"] == "current"
+    assert report["metrics"]["devices"]["current"] == 1
+    assert report["history"][0]["revision"] == "A1"
+    assert "signer" not in report["devices"][0] and "git status" not in json.dumps(report)
+    latest = team.admin.request("GET", endpoint)
+    assert latest["history"][0]["revision"] == "B1"
+    assert latest["devices"][0]["status"] == "behind"
+    assert latest["metrics"]["devices"]["behind"] == 1

@@ -271,10 +271,7 @@ def remote(args):
     if args.cmd == "dashboard":
         from .dashboard import render
 
-        report = render(
-            args.team,
-            *(client.request("GET", f"{path}/{name}") for name in ("devices", "history", "events")),
-        )
+        report = render(args.team, client.request("GET", path + "/report"))
         _write(args.output, report)
         return {"team": args.team, "output": str(args.output)}
     resource = "policy" if args.cmd == "show" else args.cmd

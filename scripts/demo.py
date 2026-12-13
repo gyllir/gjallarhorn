@@ -166,11 +166,7 @@ public_key = "{self.key}"
         )
 
     def report(self, output):
-        data = [
-            self.admin.request("GET", self.base + "/" + resource)
-            for resource in ("devices", "history", "events")
-        ]
-        html = render(self.name, *data).encode()
+        html = render(self.name, self.admin.request("GET", self.base + "/report")).encode()
         with private_file(
             output / f"team-{self.name}.html", os.O_CREAT | os.O_EXCL | os.O_WRONLY
         ) as fd:

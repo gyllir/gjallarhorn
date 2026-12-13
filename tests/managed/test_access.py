@@ -86,7 +86,7 @@ def test_reader_grants_are_team_scoped_and_only_return_metadata(database, server
     with running_server(database, federation=config) as (origin, _):
 
         def read_only(client):
-            for metadata in ("devices", "history", "events", "metrics"):
+            for metadata in ("devices", "history", "events", "metrics", "report"):
                 result = client.request("GET", f"/v1/teams/Readers/{metadata}")
                 assert "git status" not in json.dumps(result)
                 reject(403, client.request, "GET", f"/v1/teams/Other/{metadata}")

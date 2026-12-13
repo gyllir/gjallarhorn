@@ -43,10 +43,20 @@ tbody tr:hover{background:#f8fafc}
 .stop{background:#ffe5e5;color:#a22539}
 .wait{background:#fff1d2;color:#854603}
 .plain{background:#ebf0f7;color:#415770}
+.bar{display:flex;height:10px;border-radius:4px;overflow:hidden;background:#e8eef2}
+.bar i{min-width:0}
+.breakdown{padding:0 22px 18px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:12px;color:#40566a;font-size:13px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+.allow{background:#087868}
+.deny{background:#c13e51}
+.review{background:#d28919}
+.error{background:#7258aa}
 .empty{text-align:center;color:#51667a;padding:25px}
 footer{padding:24px 0 36px}
 @media(max-width:850px){.cards{grid-template-columns:repeat(2,1fr)}main,header>div{padding-inline:16px}article{padding:14px}.intro{margin-top:22px}}
-@media(max-width:460px){.cards{gap:8px}article{padding:12px}h1{font-size:27px}.eyebrow{letter-spacing:.5px}nav{gap:16px}}
+@media(max-width:460px){.legend{display:grid;grid-template-columns:repeat(2,1fr)}.cards{gap:8px}article{padding:12px}h1{font-size:27px}.eyebrow{letter-spacing:.5px}nav{gap:16px}}
 @media screen and (max-width:720px){
 .intro{align-items:flex-start;flex-direction:column;gap:6px}
 .scroll{max-height:510px}
@@ -66,14 +76,20 @@ td[data-label]::before{content:attr(data-label);font-size:12px;color:#51667a;fle
 <nav aria-label="Report"><a href="#devices">Devices</a><a href="#decisions">Decisions</a><a href="#history">Policy history</a></nav>
 </div></header>
 <main>
-<div class="intro"><div><p class="eyebrow">Team overview</p><h1>$team</h1></div>
+<div class="intro"><div><p class="eyebrow">$organization / Team overview</p><h1>$team</h1></div>
 <p>Snapshot · $generated UTC</p></div>
 <div class="cards">
 <article><p class="eyebrow">Current devices</p><strong>$current <small>/ $active</small></strong><div class="track"><div style="width:$percent%"></div></div></article>
 <article><p class="eyebrow">Needs attention</p><strong>$attention</strong><p>Active devices off target</p></article>
-<article><p class="eyebrow">Hook responses</p><strong>$total</strong><p>$continued continued · $approved approved</p></article>
-<article><p class="eyebrow">Blocked</p><strong>$blocked</strong><p>Of $total recent responses</p></article>
+<article><p class="eyebrow">Responses · 24h</p><strong>$total</strong><p>$continued continued · $approved approved</p></article>
+<article><p class="eyebrow">Blocked · 24h</p><strong>$blocked</strong><p>Of $total responses</p></article>
 </div>
+<section id="verdicts">
+<div class="heading"><h2>Policy verdicts · Last 24 hours</h2><p>Denials in observe mode <b>$observed</b> · Kiro replays <b>$replays</b></p></div>
+<div class="breakdown">
+<div class="bar" aria-hidden="true"><i class="allow" style="flex:$allow"></i><i class="deny" style="flex:$deny"></i><i class="review" style="flex:$review"></i><i class="error" style="flex:$error"></i></div>
+<div class="legend"><span><i class="allow"></i>Allow <b>$allow</b></span><span><i class="deny"></i>Deny <b>$deny</b></span><span><i class="review"></i>Review <b>$review</b></span><span><i class="error"></i>Error <b>$error</b></span></div>
+</div></section>
 <section id="devices"><div class="heading"><h2>Device rollout</h2><p>Installed generation / target generation · Devices needing attention first</p></div>
 <div class="scroll" tabindex="0" role="region" aria-label="Device rollout">
 $device_table</div></section>

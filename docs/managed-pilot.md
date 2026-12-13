@@ -401,11 +401,18 @@ gjallarhorn control dashboard --team A --token-file "$state/reader.token" --outp
 ```
 
 Open the file locally. Choose a new output name for each export. The CLI
-refuses to overwrite an existing file. It reads devices, history and events
-in three successive requests, so a concurrent update can appear in only
-part of the report. The generated time is in UTC. Counts cover active
-devices and up to 100 recent events. Block counts use the actual hook
-response, which can differ from the verdict.
+refuses to overwrite an existing file. Update the server before using
+this client. A single authenticated request to `/v1/teams/{team}/report`
+reads devices, history, retained events and metrics from one read-only
+PostgreSQL snapshot. The displayed UTC timestamp comes from the server.
+
+The cards count active devices and all retained responses received over
+the last 24 hours. The verdict bar shows the same window. A denial in
+observation mode contributes a denial verdict and a continue response.
+Replay records are included and their subtotal is shown. The timeline
+separately lists up to 100 recent events, which may extend beyond the
+window or omit older entries within a busy day. Policy history lists up
+to 100 revisions. Use [trace](#trace-one-decision) for an older event.
 
 The page contains no scripts, external resources, authentication credentials,
 signing keys or command fields. It contains device names, timestamps, rule

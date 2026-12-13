@@ -41,9 +41,9 @@ def metrics(db, scope, public_key):
             FROM audit_events
             WHERE organization=%s AND team=%s
               AND event IS NOT NULL
-              AND received_at >= statement_timestamp() - interval '24 hours'
+              AND received_at >= transaction_timestamp() - interval '24 hours'
         )
-        SELECT statement_timestamp() AS as_of,
+        SELECT transaction_timestamp() AS as_of,
                (SELECT jsonb_object_agg(status,total) FROM
                    (SELECT status, count(*) AS total FROM fleet GROUP BY status) counts) AS devices,
                count(*) AS events,
@@ -112,3 +112,19 @@ def trace(db, scope, device, request_id):
              AND e.event IS NOT NULL""",
         (*scope, device, request_id),
     ).fetchone()
+
+
+def history(db, scope):
+    return db.execute(
+        """SELECT generation,revision,author,created_at FROM revisions
+           WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 100""",
+        scope,
+    ).fetchall()
+
+
+def events(db, scope):
+    return db.execute(
+        """SELECT organization,team,device,received_at,event FROM audit_events
+           WHERE organization=%s AND team=%s AND event IS NOT NULL ORDER BY received_at DESC LIMIT 100""",
+        scope,
+    ).fetchall()

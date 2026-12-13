@@ -56,7 +56,7 @@ def create_app(
         # The default error body can echo untrusted input.
         return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
-    def database():
+    def database(request: Request):
         unavailable = HTTPException(503, "Service unavailable")
         try:
             with psycopg.connect(
@@ -65,6 +65,10 @@ def create_app(
                 connect_timeout=3,
                 options="-c statement_timeout=3000 -c lock_timeout=1500",
             ) as db:
+                # Every read in a compound report must see the same policies,
+                # grants, device reports and receipts for the entire request.
+                if request.method == "GET":
+                    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 if not schema_current(db):
                     raise unavailable
                 yield db
@@ -201,11 +205,7 @@ def create_app(
     @app.get("/v1/teams/{team}/history")
     def history(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
-        return db.execute(
-            """SELECT generation,revision,author,created_at FROM revisions
-               WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 100""",
-            scope,
-        ).fetchall()
+        return reporting.history(db, scope)
 
     @app.post("/v1/installed")
     def installed(report: Installed = report_body, principal=authenticated, db=connection):
@@ -260,6 +260,21 @@ def create_app(
         scope = check(principal, team, "admin", "reader")
         return reporting.metrics(db, scope, public_key)
 
+    @app.get("/v1/teams/{team}/report")
+    def team_report(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin", "reader")
+        devices = reporting.devices(db, scope, public_key)
+        for device in devices:
+            device.pop("signer", None)
+        return {
+            "organization": scope[0],
+            "team": team,
+            "devices": devices,
+            "history": reporting.history(db, scope),
+            "events": reporting.events(db, scope),
+            "metrics": reporting.metrics(db, scope, public_key),
+        }
+
     @app.get("/v1/assignment")
     def assignment(principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
@@ -309,11 +324,7 @@ def create_app(
     @app.get("/v1/teams/{team}/events")
     def events(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
-        return db.execute(
-            """SELECT organization,team,device,received_at,event FROM audit_events
-               WHERE organization=%s AND team=%s AND event IS NOT NULL ORDER BY received_at DESC LIMIT 100""",
-            scope,
-        ).fetchall()
+        return reporting.events(db, scope)
 
     @app.get("/v1/teams/{team}/events/{device}/{request_id}")
     def trace(

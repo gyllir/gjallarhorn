@@ -133,7 +133,7 @@ def test_replay_receipts_remain_identifiable(database, server, tmp_path):
     assert upload(team.device, team.config) == 2
     rows = team.admin.request("GET", "/v1/teams/A/events")
     assert len(rows) == 2
-    assert render("A", [], [], rows).count("kiro_replay") == 2
+    assert render("A", team.admin.request("GET", "/v1/teams/A/report")).count("kiro_replay") == 2
     stats = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]
     assert stats["events"] == stats["kiro_replays"] == 2
     allowed = next(r["event"] for r in rows if r["event"]["verdict"] == "allow")
