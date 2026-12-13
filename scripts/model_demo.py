@@ -185,11 +185,15 @@ def main():
             peer_thread.start()
             try:
                 if args.browser_test:
+                    from gjallarhorn.model_assess import assess
+
+                    export = Path(work) / "ratings.json"
                     subprocess.run(
                         ["node", "scripts/test-models.cjs"],
                         input=json.dumps(
                             {
                                 "origin": console.origin,
+                                "exportPath": str(export.resolve()),
                                 "reviewer": {"origin": reviewer.origin, "code": reviewer.key},
                                 "code": console.key,
                                 "output": str(args.screenshots.resolve())
@@ -201,6 +205,13 @@ def main():
                         check=True,
                         timeout=70,
                     )
+                    result = assess(
+                        export,
+                        ROOT / "examples/model-assessment.toml",
+                        ROOT / "examples/model-samples.toml",
+                    )
+                    if result["failures"] != ["helpful"]:
+                        raise ValueError("Unexpected demo assessment")
                 else:
                     print("Simulated models only. Choose AI & Models.", flush=True)
                     print(console.origin, console.key, flush=True)

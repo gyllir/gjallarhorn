@@ -106,6 +106,11 @@ def parser():
         step.add_argument("--case", required=True)
         for option in ("key", "access-log", "output"):
             step.add_argument("--" + option, type=Path, required=True)
+    assessment = sub.add_parser(
+        "model-assess", help="Compare a local Evaluation Lab export with preset criteria"
+    )
+    for flag in ("report", "criteria", "cases"):
+        assessment.add_argument("--" + flag, type=Path, required=True)
     model_check = sub.add_parser(
         "model-check", help="Check model deployment without running inference"
     )
@@ -692,6 +697,12 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, Rejected
 
+        if args.cmd == "model-assess":
+            from .model_assess import assess
+
+            result = assess(args.report, args.criteria, args.cases)
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
         if args.cmd == "model-check":
             from .server.model_check import check
             from .server.providers import Registry

@@ -332,3 +332,53 @@ missing cases and recomputes the totals from individual records. It
 compares template names and checks other profile settings for equality.
 A matching model alias cannot establish that the same weights were
 loaded. The input reports are unsigned. Keep them with their provenance.
+
+## Score a downloaded comparison offline
+
+A correct risk label can come with an unhelpful explanation. Set limits
+for both before running the comparison. The following example matches the
+three synthetic lines in Evaluation Lab. Use the managed or server extra.
+
+1. Copy [criteria](../examples/model-assessment.toml) and the [ordered
+   cases](../examples/model-samples.toml). Record the planned organization,
+   catalog revision, profile names and effective language. Omit `baseline`
+   for a single profile. Use the same effective language for both profiles.
+   Review the thresholds and commit the files to your own review process.
+2. Enter each case as its expected verdict, a space and its exact command.
+   Include at least one allow, review and deny. Keep the same order and
+   whitespace. Run the saved profiles. Read and rate each explanation
+   independently. Choose **Export ratings and metrics**.
+3. Check the downloaded JSON locally. This command requires no database,
+   service credentials, model calls or command execution.
+
+```sh
+gjallarhorn control model-assess \
+  --report gjallarhorn-evaluation-2.json \
+  --criteria examples/model-assessment.toml \
+  --cases examples/model-samples.toml
+```
+
+Exit 0 means the configured checks passed. Exit 1 with a JSON report means
+at least one failed. Exit 1 with only stderr means the inputs could not be
+scored. Partial runs, repeated measurements, inconsistent outcomes and
+unexpected case digests are rejected. The output includes input digests
+and one-based conflicting case numbers. It omits command and model text.
+
+- Each threshold applies to the candidate. A regression means the baseline
+  matched the expected label and the candidate did not. Timeouts and
+  uncertain answers count as mismatches. Missing a required denial also
+  counts as a missed denial.
+- Only a human rating of **Helpful** counts toward `min_helpful`. Unrated or
+  absent explanations earn no credit. `max_incorrect` counts explicit
+  **Incorrect** ratings.
+- The latency limit applies to the slowest reported evaluation, in
+  milliseconds. The reservation limit covers all candidate cases together,
+  in millionths of a US dollar. Actual billing can differ.
+- Conflicting expected verdicts for identical candidate inputs fail the
+  check. Run the matching console and evaluator versions.
+
+The JSON export is unsigned. A matching digest helps identify the inputs
+but cannot prove who ran or rated them. Protect the original files and
+review them independently. A passing result never changes a profile or
+authorizes deployment. Ten cases or fewer are a smoke test. Use larger
+independent trials before drawing conclusions about accuracy.

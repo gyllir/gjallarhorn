@@ -1,7 +1,7 @@
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
-const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8"));
+const { origin, code, output, reviewer, exportPath } = JSON.parse(fs.readFileSync(0, "utf8"));
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   try {
@@ -133,6 +133,7 @@ const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8")
     const downloaded = p.waitForEvent("download");
     await click("Export ratings and metrics");
     const payload = fs.readFileSync(await (await downloaded).path(), "utf8");
+    fs.writeFileSync(exportPath, payload, { flag: "wx", mode: 0o600 });
     const report = JSON.parse(payload);
     assert(report.complete && report.measurements.length === 6);
     assert.equal(report.measurements[0].rating, "Unclear");
