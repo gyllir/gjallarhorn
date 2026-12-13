@@ -115,8 +115,25 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
                         "review_to_deny": freezes,
                     }
                 )
+
+    def constraints(policy):
+        return (
+            {
+                "classes": dict(policy.class_rules),
+                "minimum_mode": policy.minimum,
+                "reviewer_keys": policy.reviewer_keys,
+            }
+            if policy
+            else None
+        )
+
     fingerprint = h.hexdigest()
     return {
+        **(
+            {"constraints": {"before": constraints(current), "after": constraints(candidate)}}
+            if candidate.version == 3 or (current and current.version == 3)
+            else {}
+        ),
         "organization": org,
         "generation": expected,
         "review": review,

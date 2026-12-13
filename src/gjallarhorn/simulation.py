@@ -69,6 +69,7 @@ def effective(policy: Policy) -> dict[Action, Decision]:
 
 
 def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
+    candidate.check_mode(mode)
     if candidate.revision == current.revision and current != candidate:
         raise ValueError("Revision reused for different rules")
 
@@ -82,7 +83,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
         # A v2 allow can also accept spacing variants that v1 did not.
         expanded = (
             current.version == 1
-            and candidate.version == 2
+            and candidate.version >= 2
             and isinstance(action, Bash)
             and after.verdict is Verdict.ALLOW
         )
@@ -116,6 +117,11 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     mismatches = [r for r in results if r["after"] != r["expected"]]
     return {
+        **(
+            {"classes": {"before": dict(current.class_rules), "after": dict(candidate.class_rules)}}
+            if current.class_rules or candidate.class_rules
+            else {}
+        ),
         "current": current.revision,
         "judge": {
             "before": asdict(current.judge) if current.judge else None,

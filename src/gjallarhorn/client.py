@@ -28,7 +28,15 @@ class Rejected(Exception):
 
 
 class Client:
-    def __init__(self, url: str, token: str, *, ca_file: Path | None = None):
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        *,
+        ca_file: Path | None = None,
+        client_cert: Path | None = None,
+        client_key: Path | None = None,
+    ):
         parsed = urlsplit(url)
         if (
             not parsed.hostname
@@ -46,6 +54,11 @@ class Client:
             self.context = None
         else:
             raise ValueError("HTTPS required outside IPv4 loopback")
+        if client_cert or client_key:
+            if not (self.context and client_cert and client_key):
+                raise ValueError("Client certificates require HTTPS and both files")
+            with private_file(client_key, os.O_RDONLY) as fd:
+                self.context.load_cert_chain(client_cert, f"/proc/self/fd/{fd}", password=b"")
         self.host = parsed.hostname
         self.port = parsed.port if parsed.port is not None else (443 if self.context else 80)
         if self.port == 0:
@@ -204,6 +217,10 @@ def upload(
         raise ValueError("Expected managed configuration")
     if type(batch_size) is not int or not 1 <= batch_size <= 10:
         raise ValueError("Invalid upload batch size")
+    if config.chain:
+        from .integrity import verify
+
+        verify(config)
     cursor = config.audit.with_name(config.audit.name + ".cursor")
     count = 0
     with (

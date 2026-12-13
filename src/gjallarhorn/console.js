@@ -460,6 +460,7 @@ async function overview() {
 }
 async function devices() {
   const report = await rpc("report"),
+    health = new Map((report.integrity || []).map((r) => [r.id, r])),
     filter = select(["", "Needs attention", "Current", "Revoked"]),
     target = div("");
   function show() {
@@ -471,11 +472,12 @@ async function devices() {
     );
     target.replaceChildren(
       table(
-        ["Device", "Status", "Revision", "Team gen.", "Org gen.", "Last report", "Expires"],
+        ["Device", "Status", "Integrity", "Revision", "Team gen.", "Org gen.", "Last report", "Expires"],
         rows.map((d) => [
           d.id,
           badge(d.status),
-          d.revision,
+          health.has(d.id) ? badge(health.get(d.id).status) : "—",
+          d.revision ?? "—",
           (d.generation ?? "—") + " / " + (d.target ?? "—"),
           (d.baseline_generation ?? "—") + " / " + (d.baseline_target ?? "—"),
           ts(d.last_report),
@@ -509,10 +511,10 @@ async function audit() {
     rule_id: "Rule",
   };
   const options = {
-    kind: ["shell.exec", "file.read", "file.write", "http.request", "mcp.call", "unknown"],
+    kind: ["shell.exec", "file.read", "file.write", "file.edit", "file.patch", "http.request", "mcp.call", "unknown"],
     verdict: ["allow", "deny", "review", "error"],
     response: ["continue", "block", "approve"],
-    mode: ["enforce", "observe", "delegate"],
+    mode: ["enforce", "guard", "advise", "observe", "delegate"],
   };
   const form = el("form", "filters");
   for (const [key, name] of Object.entries(fields)) {
@@ -580,7 +582,7 @@ function editor(state, row = null) {
     isAuthor = proposal && row.author === member.id;
   const policy = el("textarea"),
     cases = el("textarea"),
-    mode = select(["enforce", "observe", "delegate"], "enforce");
+    mode = select(["enforce", "guard", "advise", "observe", "delegate"], "enforce");
   const results = div("stack");
   results.id = "results";
   policy.value = proposal ? row.policy : state.policy || 'revision = "first"\n';
@@ -611,7 +613,7 @@ function editor(state, row = null) {
     dirty = true;
     results.replaceChildren();
   };
-  const delivery = select(["Whole team", "Canary"]),
+  const delivery = select(["Whole team", "Canary"], "Whole team"),
     cohort = el("input"),
     fallback = el("textarea"),
     trial = div("stack");
@@ -693,6 +695,7 @@ function editor(state, row = null) {
           "Response changes · " + summary.response_changes,
         ].join("   /   "),
       ),
+      ...(result.classes ? [txt("Class rules · " + JSON.stringify(result.classes.before) + " → " + JSON.stringify(result.classes.after))] : []),
       txt("Judge disclosure · " + judge(result.judge.before) + " → " + judge(result.judge.after)),
       table(
         ["Case", "Expected", "Before", "Candidate", "Response", "Rule"],

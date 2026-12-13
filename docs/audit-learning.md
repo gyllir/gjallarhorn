@@ -1,0 +1,198 @@
+# Investigate an attempt and improve a policy
+
+Suppose a team allows `git status --short`. An agent asks for `git status -s`.
+If no rule covers that spelling, the result is `review` with reason
+`no_match`. A responder can follow the request ID for that single attempt.
+A policy maintainer can see whether the same gap keeps appearing across
+devices without seeing the request ID.
+
+## What gets recorded
+
+The table assumes no reviewer. See [guardrails](guardrails.md) for
+confirmation and error handling. Except in standalone explain mode,
+every call reaching the hook with a valid configuration attempts one local write. Repeating an action gets a new request ID. Retrying delivery uses
+the original ID. Managed clients upload separately with `control refresh`.
+
+| Verdict | Example | Observe | Enforce or delegate | Extra audit fields |
+| --- | --- | --- | --- | --- |
+| `allow` | Exact allow | Continue | Continue or explicitly approve in delegate | None |
+| `review` | No matching rule | Continue | Block | Class and optional sealed details |
+| `deny` | Team or organization denial | Continue | Block | Class and optional sealed details |
+| `error` | Invalid input or expired policy | Continue | Block | Class if available, otherwise `unparsed`, and optional sealed details |
+
+The hook records the response it requests. Check host logs to establish
+whether anything ran. A disabled hook, an earlier native denial or invalid
+configuration can leave no record. If the audit write fails, enforcement
+and delegation block. Observation can continue without a receipt. Monitor
+`audit_unavailable`, pending bytes and refresh failures. [Reconcile a
+local sample with receipts](managed-pilot.md#reconcile-a-device-sample-offline) to check delivery.
+
+**Upgrade the server and all receipt readers first.** Older strict readers
+can reject new optional event fields. An old API replica could
+expose them in team views. Existing events remain readable. The local queue,
+database, operator exports and backups are restricted records. Team event
+lists, searches, traces and dashboards omit incident, action class, chain and confirmation fields. Team members
+with audit access can still see device IDs, timestamps, rules and outcomes.
+A rule or class can identify a particular command.
+
+## Give the central policy team a report
+
+On the operator host, install the `server` extra and set
+`GJALLARHORN_DATABASE_URL` using a read-only account with schema access
+and SELECT on `organizations` and `audit_events`. Keep that account with
+the operator. It can read individual records across organizations.
+Share only the reviewed JSON report with maintainers.
+
+```sh
+gjallarhorn control policy-learning --org pilot
+```
+
+For example, three different enrollments could produce this result.
+
+```json
+{
+  "minimum_devices_per_group": 3,
+  "groups": [
+    {"action_class": "git.status.s", "verdict": "review", "response": "block", "attempts": 17}
+  ]
+}
+```
+
+The report counts retained attempts across the organization for each
+combination of [fixed action class](../src/gjallarhorn/action_class.py),
+verdict and response. Older rows without a class and retired rows drop
+out. A class like `git.status.other` groups multiple spellings. Unrecognized
+programs share `shell.other`. No argument values enter the report.
+
+Each group needs three distinct (team, device) pairs. This pilot threshold
+reduces exposure of rare attempts. It cannot guarantee anonymity. A transfer
+can count twice and comparing successive reports may expose changes.
+Restrict circulation and cadence. Small groups still have individual receipts.
+
+For the example above, reproduce the request with synthetic inputs. Include
+nearby actions that must remain blocked. Have another reviewer label the
+cases, [compare the proposed revision](../README.md#preview-a-policy-change)
+and [stage it](canary.md). A high count can indicate a retry loop. A
+`continue` response in observation tells you nothing about whether the
+host approved the action. Counts never change policy.
+
+### Generate candidates
+
+```sh
+gjallarhorn control policy-learning --org pilot --suggest
+```
+
+The operator gets a proposal only for unanimous explicit signed responses
+from at least three distinct team and device pairs among retained records.
+Declines and confirmations count. Timeouts, observation, model scores and
+personal denials do not vote. A class rule uses the matching class as
+its grouping key. A known literal can nominate an argv rule. A broad
+class can nominate a restriction or request more examples. No class can
+nominate a blanket allow. One person may own multiple devices. Pin
+reviewer keys in the organization baseline and check provenance.
+
+Treat each proposal as a hypothesis. Scope it to the correct directory,
+add independent positive and negative labels and pass it through
+`control plan`, peer review and a canary. Approval counts never sign,
+publish or automatically apply a revision.
+
+## Enable incident evidence on managed devices
+
+Default receipts identify an enrollment. Use opaque IDs and keep a separate
+encrypted register of enrollment, OS account, owner and validity period
+under incident response control. Shared accounts weaken attribution.
+
+Enable capture only after deciding who can authorize a case, how long to
+retain each copy and how to handle secrets in commands. Two independent
+custodians each run the following on their own trusted machine with the
+`managed` or `server` extra, in separate private directories outside the
+repository. Keep private keys off endpoints and the API server.
+
+```sh
+umask 077
+gjallarhorn control incident-keygen --key custodian.key
+```
+
+Each sends only the printed public key over an authenticated channel.
+Append the two verified values to [device.toml](organization-rollout.md#prepare-a-device).
+
+```toml
+[incident]
+first = "<first custodian's 64 hex characters>"
+second = "<second custodian's 64 hex characters>"
+```
+
+The client seals a padded payload in two [HPKE](https://cryptography.io/en/latest/hazmat/primitives/hpke/)
+layers, binding both to the event metadata. Allow about 2.2 KiB extra
+per sealed receipt when sizing the queue. The payload includes the hook
+process's real Unix UID and the parsed action. Shell commands and working
+directories, paths and URLs may contain sensitive data. File writes carry
+a digest of the proposed content. MCP argument values become a digest.
+Oversized details become a SHA-256 digest and unparsed input has no action.
+If sealing fails the receipt says `incident: unavailable` and the hook
+reports `incident_unavailable` without changing the decision.
+
+## Open one case
+
+Record the reason and authorization in a restricted incident ticket.
+Retrieve the [request ID and scope](managed-pilot.md#trace-one-decision) and verify them
+against the ticket. In the following example both custodians use their
+own private directory, key and access log. Set `request_id` to the actual UUID.
+
+1. The first custodian uses the `server` extra with read access to
+   `audit_events` via `GJALLARHORN_DATABASE_URL`. Transfer the resulting
+   file over an authenticated, confidential channel to the second custodian.
+
+   ```sh
+   gjallarhorn control incident-release --org pilot --team B --device workstation \
+     --request-id "$request_id" --case INC-123 --key custodian.key \
+     --access-log access.jsonl --output handoff.json
+   ```
+
+2. The second custodian independently checks the ticket, event scope and
+   request ID. Save the handoff as a private file (mode 0600) and open it
+   offline. Keep the output inside the case workspace.
+
+   ```sh
+   gjallarhorn control incident-open --input handoff.json --case INC-123 \
+     --key custodian.key --access-log access.jsonl --output evidence.json
+   ```
+
+Each CLI stage records the ticket reference, request ID, metadata digest,
+time, local UID and custodian public key before writing its output.
+Preserve both logs independently. Local logs are mutable. The ticket
+reference relies on the handoff channel. Two keys require separate
+organizational custody to enforce two-person access. Protect and retire
+handoffs, case files, keys and backups separately from database retention.
+
+Correlate the reported UID with the enrollment register at the event time
+and independent endpoint evidence. Device credentials authenticate uploads.
+Anyone with the public keys can encrypt a claim. A compromised device can
+misreport or omit an attempt. The record alone cannot prove human identity
+or execution.
+
+## Resolve an opaque enrollment in a case
+
+Keep a separate private record per account assignment under operator
+control. A synthetic input for `incident-bind` follows.
+
+```json
+{"organization":"pilot","team":"demo","device":"opaque17","account":"example","uid":1000,"from":"2026-01-01T00:00:00Z","until":"2027-01-01T00:00:00Z"}
+```
+
+Use a mode 0600 input and the two public keys from the incident setup.
+
+```sh
+gjallarhorn control incident-bind --input account.json --output entry.sealed --first "$first_public" --second "$second_public"
+```
+
+Store the sealed entry separately from the service. Handle the plaintext
+source according to your identity retention policy. For an authorized
+case add `--binding entry.sealed` to `incident-release`. The second
+custodian's `incident-open` checks organization, team, device, UID and
+the device-reported timestamp in the half-open interval before including
+the account in the private result. The access logs distinguish openings
+with and without account resolution. Protect the register's provenance
+and avoid overlapping assignments. Anyone with the public keys can seal
+a record. Verify clock and ownership independently. A mapped account
+does not identify the human who initiated the action.

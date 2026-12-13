@@ -1,0 +1,105 @@
+"""Forward a verified operator export to a local SIEM agent or a Splunk HEC input."""
+
+import hashlib
+import json
+import os
+import socket
+import ssl
+from http.client import HTTPSConnection
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .event import Receipt
+from .json_input import decode_json
+from .local import private_file
+
+
+def records(stream, org: str, team: str):
+    while line := stream.readline(4097):
+        if len(line) > 4096 or not line.endswith(b"\n"):
+            raise ValueError("Invalid receipt length")
+        receipt = Receipt.model_validate(decode_json(line))
+        event = receipt.event
+        if (event.organization, event.team) != (org, team):
+            raise ValueError("Unexpected scope")
+        # A separate allowlist keeps case material, device identities and reviewer keys out.
+        safe = event.model_dump(
+            include={
+                "request_id",
+                "timestamp",
+                "mode",
+                "source",
+                "kind",
+                "verdict",
+                "response",
+                "reason",
+                "revision",
+                "baseline_revision",
+            }
+        )
+        safe.update(organization=org, team=team, received_at=receipt.received_at)
+        if event.confirmation:
+            safe["confirmation"] = event.confirmation.outcome
+        yield safe
+
+
+def deliver(path: Path, expected: str, org: str, team: str, send) -> int:
+    with private_file(path, os.O_RDONLY) as fd, os.fdopen(fd, "rb", closefd=False) as stream:
+        initial = os.fstat(fd)
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+            raise ValueError("Wrong export")
+        stream.seek(0)
+        count = sum(1 for _ in records(stream, org, team))
+        stream.seek(0)
+        for record in records(stream, org, team):
+            if os.fstat(fd).st_ctime_ns != initial.st_ctime_ns:
+                raise ValueError("Export changed")
+            send(record)
+        return count
+
+
+def forward(args):
+    def send(record):
+        body = json.dumps(
+            {"sourcetype": "gjallarhorn:audit", "event": record}, separators=(",", ":")
+        ).encode()
+        if args.syslog:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+                channel.settimeout(3)
+                channel.sendto(b"<134>1 - - gjallarhorn - audit - " + body, str(args.syslog))
+            return
+        conn = HTTPSConnection(url.hostname, url.port or 443, context=context, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/services/collector/event",
+                body,
+                {"Authorization": "Splunk " + token, "Content-Type": "application/json"},
+            )
+            response = conn.getresponse()
+            raw = response.read(4097)
+            code = decode_json(raw).get("code")
+            if response.status != 200 or len(raw) > 4096 or type(code) is not int or code != 0:
+                raise ValueError("HEC refused event")
+        finally:
+            conn.close()
+
+    if args.hec:
+        from .control import _credential
+
+        url = urlsplit(args.hec)
+        if not (
+            url.scheme == "https"
+            and url.hostname
+            and url.username is None
+            and url.path in ("", "/")
+            and not url.query
+            and not url.fragment
+            and args.token_file
+        ):
+            raise ValueError("Expected HTTPS collector origin and token")
+        context = ssl.create_default_context(cafile=args.ca_file)
+        token = _credential(args.token_file)
+    elif not args.syslog.is_absolute() or args.token_file or args.ca_file:
+        raise ValueError("Expected only an absolute Unix socket")
+    return {"sent": deliver(args.export, args.sha256, args.org, args.team, send)}

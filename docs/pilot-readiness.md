@@ -4,7 +4,7 @@
 observation trials. Keep delegation confined to isolated tests. Enabling
 a hook on a real workstation is a separate rollout decision.
 
-Gjallarhorn evaluates actions delivered by registered Claude Code hooks.
+Gjallarhorn evaluates actions delivered by [registered hooks](guardrails.md#host-adapters).
 The default handler checks foreground Bash. Inputs include the command string, optional working
 directory and trusted policy. The [JSON interface](policy-v2.md) covers
 additional actions for integrations that supply their own enforcement. It has no evidence of the user's intent or of the
@@ -18,6 +18,8 @@ and operating system isolation remain necessary.
 | Can a missing or malformed action receive delegated approval? | [Hook cases](../tests/test_hook.py) cover unexpected field layouts, unsupported options and invalid modes. | Applies only if the handler runs. |
 | Does the host honor the decision? | [Host probe](../scripts/host_probe.py) compares a marker file with the recorded response using the installed CLI. | Print mode, one tool, scripted local messages. A native denial may happen before the hook. |
 | Do file and MCP rules reach the host? | [Isolated tests](action-contract.md#reproduce-the-tool-checks) verify read results, writes on disk and a local MCP receipt. | Explicit registrations, simple text and one local tool. No filesystem isolation or endpoint authentication. |
+| What about Codex and Copilot? | [CLI observations](guardrails.md#host-adapters) and [fixture coverage](../tests/test_guard.py) | Linux shell checks, plus Codex patches. Verify registration and host failures independently. |
+| Can a user override a denial? | [Reviewer tests](../tests/test_guard.py) and [signed organization limits](../tests/managed/test_guardrails.py) | Two steps by one trusted reviewer for team rules. No organization veto overrides. |
 | What about Kiro? | [Replay](kiro-replay.md) exercises the proposed shell event and exit codes. | Synthetic fixtures only. Delegation is disabled. |
 | Can teams receive different policies? | [Pilot](../tests/managed/test_pilot.py) checks two workspaces and two teams, an update, rollback and conflicting writers. | Devices have one team each. A report is a claim by that device. |
 | Can an author approve a policy change? | [Independent review tests](../tests/managed/test_review.py) check self-approval, competing reviewers, role revocation and stale inputs. | Enable per team. Distinct accounts require independent control. Organization baselines remain operator-managed. |
@@ -44,7 +46,9 @@ and operating system isolation remain necessary.
 
 Command text lives in the host event and explicit policy rules. A managed
 rule is stored in PostgreSQL and distributed to devices in its scope.
-Audit events and dashboard exports omit the command field. A rule ID can
+Default audit events and dashboard exports omit the command field.
+[Optional incident capture](audit-learning.md) puts encrypted details in
+the queue, database and operator exports. A class or rule ID can
 still reveal an action to anyone who knows its definition. Use neutral IDs
 and restrict access to exported reports and backups. The optional local
 model recorder sends the supplied synthetic commands and brief to the

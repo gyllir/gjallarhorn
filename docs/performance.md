@@ -150,3 +150,12 @@ B blocks 20, 10, 20 and 20 requests in the four waves.
 .venv/bin/python -m scripts.fleet_benchmark --batch-size 5 \
   --per-team 4 --canary-size 2 --abort
 ```
+
+## Guardrails profile
+
+Run `.venv/bin/python -m scripts.benchmark --version 3 --samples 50`
+for the literal allow path with three additional class checks. The
+bounded managed profile also verifies a signed organization layer,
+syncs the receipt and updates a local digest head. The timer includes
+process startup. It excludes host launch, a human exchange, judge and
+remote upload. Measure those separately on the intended machines.

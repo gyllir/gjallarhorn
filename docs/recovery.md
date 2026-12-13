@@ -49,6 +49,11 @@ GJALLARHORN_POSTGRES_TEST=1 uv run --locked --extra server pytest -q \
 
 ## Upgrade an existing pilot
 
+Before deploying clients with [action classes or incident capture](audit-learning.md),
+replace all API replicas and update export and reconciliation tools.
+Older strict readers reject the optional fields and older team views can
+return them. Preserve pending queues and check upload with one device first.
+
 When upgrading from builds through `96dfad4`, stop all old API instances
 before starting new ones. The lock shared between installation reports
 and canary promotion changed. Mixing versions loses this coordination.
@@ -56,7 +61,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 12. Older
+replicas and operator writers before migrating to schema 13. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)

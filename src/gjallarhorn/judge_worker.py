@@ -14,8 +14,11 @@ PROMPT = (
 
 
 def ask(job: dict) -> str:
+    prompt = PROMPT
+    if "categories" in job["action"]:
+        prompt += " Include category chosen from the supplied categories and integer confidence from 0 to 100. Treat all argument slots as unknown. Do not infer missing values."
     messages = [
-        {"role": "system", "content": PROMPT},
+        {"role": "system", "content": prompt},
         {"role": "user", "content": json.dumps(job["action"])},
     ]
     body = {"messages": messages, "model": job["model"], "stream": False}

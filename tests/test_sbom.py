@@ -206,7 +206,15 @@ def test_integration_contract_matches_runtime():
     pytest.importorskip("psycopg")
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    from gjallarhorn.actions import Bash, FileRead, FileWrite, HttpRequest, McpCall
+    from gjallarhorn.actions import (
+        Bash,
+        FileEdit,
+        FilePatch,
+        FileRead,
+        FileWrite,
+        HttpRequest,
+        McpCall,
+    )
     from gjallarhorn.bundle import LIFETIME
     from gjallarhorn.json_input import MAX_EVENT
     from gjallarhorn.policy import Mode
@@ -219,7 +227,7 @@ def test_integration_contract_matches_runtime():
     check = cli["local"]["check"]
     assert check["max_bytes"] == MAX_EVENT
     assert set(check["kinds"]) == {
-        t.kind for t in (Bash, FileRead, FileWrite, HttpRequest, McpCall)
+        t.kind for t in (Bash, FileRead, FileWrite, FileEdit, FilePatch, HttpRequest, McpCall)
     }
     api = contract["api"]
     assert api["database_schema"] == len(MIGRATIONS)

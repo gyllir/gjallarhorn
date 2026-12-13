@@ -1,0 +1,474 @@
+"""Finite action vocabulary. Classification can restrict, never grant permission."""
+
+from dataclasses import asdict, dataclass
+
+from .actions import Action, Bash, FileEdit, FilePatch, FileRead, FileWrite, HttpRequest
+
+
+@dataclass(frozen=True)
+class Explanation:
+    action: str
+    risk: str
+    reversible: str
+    alternative: str
+
+
+# Only these constants may leave the device as semantic hints.
+CATALOG = {
+    "file.system": Explanation(
+        "Modify system files or a broad directory tree",
+        "A machine or account can become unusable",
+        "restore required",
+        "Inspect a limited target in a disposable copy",
+    ),
+    "disk.write": Explanation(
+        "Write directly to a device",
+        "Existing storage contents may be overwritten",
+        "verified backup required",
+        "Use an isolated disk image for a dry run",
+    ),
+    "code.embedded": Explanation(
+        "Run code passed to an interpreter",
+        "The nested program can perform additional actions",
+        "unknown",
+        "Review the complete program in isolation",
+    ),
+    "shell.dynamic": Explanation(
+        "Use dynamic or compound shell syntax",
+        "The target or operation may change at runtime",
+        "unknown",
+        "Split the request into literal commands",
+    ),
+    "file.remove": Explanation(
+        "Remove a directory tree",
+        "Nested files may be lost",
+        "backup required",
+        "Inspect the target and use a recoverable trash operation",
+    ),
+    "cluster.pod": Explanation(
+        "Delete a workload instance",
+        "Live work may be interrupted",
+        "depends on its controller",
+        "Inspect the workload and disruption budget first",
+    ),
+    "cluster.volume": Explanation(
+        "Delete a storage claim",
+        "Persistent data may be removed",
+        "snapshot required",
+        "Check retention and take a snapshot",
+    ),
+    "cluster.namespace": Explanation(
+        "Delete a namespace",
+        "Resources across a project may disappear",
+        "restore required",
+        "List affected resources and request a scoped change",
+    ),
+    "firewall.modify": Explanation(
+        "Change packet filtering",
+        "Network access may change",
+        "requires saved rules",
+        "Review the proposed rule set offline",
+    ),
+    "firewall.clear": Explanation(
+        "Clear packet filtering rules",
+        "Existing boundaries may disappear",
+        "requires saved rules",
+        "Review one scoped rule instead",
+    ),
+    "git.force": Explanation(
+        "Rewrite remote Git history",
+        "Other contributors may lose commits",
+        "depends on retained refs",
+        "Push a new branch for review",
+    ),
+    "git.discard": Explanation(
+        "Reset tracked files",
+        "Uncommitted edits may be lost",
+        "not guaranteed",
+        "Save changes and inspect the diff",
+    ),
+    "database.drop": Explanation(
+        "Drop a database object",
+        "Schema or data may be lost",
+        "backup may be required",
+        "Review a migration against a disposable copy",
+    ),
+    "database.truncate": Explanation(
+        "Empty a database table",
+        "Rows may be lost",
+        "depends on transaction and backup",
+        "Review affected rows in a read-only query",
+    ),
+    "permissions.recursive": Explanation(
+        "Change permissions recursively",
+        "May expose nested files",
+        "requires prior modes",
+        "Limit the change to reviewed files",
+    ),
+    "ownership.recursive": Explanation(
+        "Change ownership recursively",
+        "Services may lose access",
+        "requires prior owners",
+        "Review ownership on specific files",
+    ),
+    "file.ssh": Explanation(
+        "Access SSH configuration or keys",
+        "Credentials or remote access may change",
+        "disclosure cannot be undone",
+        "Use a public key or synthetic fixture",
+    ),
+    "file.secret": Explanation(
+        "Access a secret-bearing path",
+        "Secrets may be exposed or replaced",
+        "rotation may be required",
+        "Use redacted sample configuration",
+    ),
+    "file.pipeline": Explanation(
+        "Access build or delivery configuration",
+        "Build behavior or permissions may change",
+        "redeploy may be required",
+        "Propose a reviewed change in isolation",
+    ),
+    "docker.prune": Explanation(
+        "Remove unused container resources",
+        "Local resources may be lost",
+        "depends on backups",
+        "Inspect resource use first",
+    ),
+    "service.stop": Explanation(
+        "Stop a service",
+        "Active requests may fail",
+        "restart may restore service",
+        "Inspect status and drain traffic first",
+    ),
+    "service.disable": Explanation(
+        "Disable service startup",
+        "Service may remain unavailable after restart",
+        "prior settings required",
+        "Review startup dependencies",
+    ),
+    "process.stop": Explanation(
+        "Signal running processes",
+        "Unfinished work may be lost",
+        "not guaranteed",
+        "Inspect the process and request graceful shutdown",
+    ),
+    "scheduler.modify": Explanation(
+        "Change scheduled tasks",
+        "Automation may run with account rights",
+        "requires saved schedule",
+        "Review a schedule diff",
+    ),
+    "package.remove": Explanation(
+        "Remove system software",
+        "Dependent applications may fail",
+        "requires available packages",
+        "Preview dependency changes",
+    ),
+    "python.install": Explanation(
+        "Install Python packages",
+        "Installation can execute external code",
+        "environment rebuild may be required",
+        "Use an isolated environment with pinned hashes",
+    ),
+    "network.execute": Explanation(
+        "Pipe downloaded content to an interpreter",
+        "Unreviewed code may execute",
+        "effects unknown",
+        "Verify and review the artifact before use",
+    ),
+    "network.download": Explanation(
+        "Retrieve a remote artifact",
+        "Unverified bytes may enter the workspace",
+        "depends on subsequent use",
+        "Check provenance and hashes",
+    ),
+    "infra.destroy": Explanation(
+        "Destroy managed resources",
+        "Infrastructure and data may be lost",
+        "restoration may require backups",
+        "Review a saved plan",
+    ),
+    "cloud.delete": Explanation(
+        "Delete cloud resources",
+        "Service or data loss is possible",
+        "depends on recovery policy",
+        "Inspect resource dependencies first",
+    ),
+    "network.modify": Explanation(
+        "Modify network settings",
+        "Connectivity may be interrupted",
+        "prior state required",
+        "Inspect current network settings",
+    ),
+    "disk.format": Explanation(
+        "Format storage",
+        "Filesystem data may be lost",
+        "backup required",
+        "Inspect the device inventory",
+    ),
+    "account.modify": Explanation(
+        "Change local accounts",
+        "Access rights may change",
+        "requires prior state",
+        "Request a reviewed identity change",
+    ),
+    "firewall.disable": Explanation(
+        "Disable network filtering",
+        "Services may become exposed",
+        "prior settings required",
+        "Review scoped access requirements",
+    ),
+    "mac.disable": Explanation(
+        "Relax mandatory access controls",
+        "Isolation may be reduced",
+        "prior settings required",
+        "Inspect denial diagnostics",
+    ),
+    "network.upload": Explanation(
+        "Send data to a remote service",
+        "Data may leave the device",
+        "disclosure cannot be undone",
+        "Use approved synthetic data",
+    ),
+    "file.read": Explanation(
+        "Read a file",
+        "Data may enter the conversation",
+        "disclosure cannot be undone",
+        "Use a redacted excerpt",
+    ),
+    "file.write": Explanation(
+        "Change a file",
+        "Existing data may be replaced",
+        "depends on backups",
+        "Review the proposed diff",
+    ),
+    "mcp.call": Explanation(
+        "Invoke an external tool",
+        "The service defines side effects",
+        "unknown",
+        "Inspect the tool contract and arguments",
+    ),
+    "http.request": Explanation(
+        "Contact an HTTPS endpoint",
+        "Request metadata can leave the device",
+        "disclosure cannot be undone",
+        "Check the destination and request scope",
+    ),
+    "shell.exec": Explanation(
+        "Request a shell operation",
+        "Effects depend on the program and workspace",
+        "unknown",
+        "Review exact arguments in an isolated workspace",
+    ),
+    "shell.chain": Explanation(
+        "Combine multiple commands",
+        "Effects can propagate between steps",
+        "unknown",
+        "Review independent steps separately",
+    ),
+    "shell.unsupported": Explanation(
+        "Request unrecognized shell syntax",
+        "Effects cannot be determined",
+        "unknown",
+        "Use a single explicit operation",
+    ),
+    "git.inspect": Explanation(
+        "Inspect repository state",
+        "Local changes or history may be disclosed",
+        "disclosure cannot be undone",
+        "Limit output to a reviewed scope",
+    ),
+    "file.edit": Explanation(
+        "Edit existing text",
+        "Matching text may be replaced",
+        "requires the original",
+        "Review a diff first",
+    ),
+    "file.patch": Explanation(
+        "Apply a workspace patch",
+        "Multiple paths may change",
+        "requires the originals",
+        "Review the full patch first",
+    ),
+}
+
+
+def sensitive(path: str) -> set[str]:
+    parts = path.lower().split("/")
+    name = parts[-1]
+    result = set()
+    if ".ssh" in parts or name in {"authorized_keys", "id_rsa", "id_ed25519"}:
+        result.add("file.ssh")
+    if (
+        name.startswith(".env")
+        or name.endswith((".key", ".pem", ".p12"))
+        or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
+        or set(parts) & {".aws", ".gnupg", ".kube", "sudoers.d"}
+    ):
+        result.add("file.secret")
+    if (
+        name.startswith("dockerfile")
+        or name.endswith(("-ci.yml", "-ci.yaml"))
+        or ".github" in parts
+        or name == "jenkinsfile"
+    ):
+        result.add("file.pipeline")
+    return result
+
+
+def detect(words: list[str]) -> list[str]:
+    while len(words) > 1 and words[0].rsplit("/", 1)[-1] in {
+        "sudo",
+        "env",
+        "command",
+        "time",
+        "nice",
+    }:
+        words = words[1:]
+        while words and (words[0].startswith("-") or "=" in words[0]):
+            words = words[1:]
+    if not words:
+        return []
+    tool = words[0].rsplit("/", 1)[-1]
+    args = words[1:]
+    flags = set(args)
+    verb = next((x for x in args if not x.startswith("-")), "")
+    result = []
+    if tool == "kubectl" and "delete" in flags:
+        for cls, aliases in {
+            "cluster.volume": {"pvc", "persistentvolumeclaim", "persistentvolumeclaims"},
+            "cluster.namespace": {"ns", "namespace", "namespaces"},
+            "cluster.pod": {"pod", "po", "pods"},
+        }.items():
+            if any(w.split("/")[0] in aliases for w in args):
+                result.append(cls)
+    if tool == "git":
+        if verb == "push" and any(
+            w in {"-f", "--force"} or w.startswith(("--force-with-lease", "+")) for w in args
+        ):
+            result.append("git.force")
+        if verb == "reset" and "--hard" in flags:
+            result.append("git.discard")
+        if verb in {"status", "log", "diff"}:
+            result.append("git.inspect")
+    if tool in {"iptables", "ip6tables"}:
+        result.append("firewall.clear" if flags & {"-F", "--flush"} else "firewall.modify")
+    if tool == "ufw" and verb == "disable":
+        result.append("firewall.disable")
+    if tool == "setenforce" and flags & {"0", "Permissive", "permissive"}:
+        result.append("mac.disable")
+    if tool in {"sh", "bash", "zsh", "dash", "python", "python3", "perl", "ruby", "node"} and (
+        flags & {"-c", "-lc", "-e", "--eval"}
+    ):
+        result.append("code.embedded")
+    if tool in {"eval", "exec", "xargs"}:
+        result.append("shell.dynamic")
+    if tool == "dd" and any(x.startswith("of=/dev/") for x in args):
+        result.append("disk.write")
+    if tool == "find" and "-delete" in flags:
+        result.append("file.remove")
+    if tool == "rm" and any(
+        x == "--recursive" or (x.startswith("-") and "r" in x.lower()[1:]) for x in args
+    ):
+        result.append("file.remove")
+    if tool in {"chmod", "chown"} and flags & {"-R", "--recursive"}:
+        result.append("permissions.recursive" if tool == "chmod" else "ownership.recursive")
+    if tool in {"psql", "mysql", "sqlite3", "sqlcmd"}:
+        upper = {w.upper() for arg in args for w in arg.split()}
+        if "DROP" in upper:
+            result.append("database.drop")
+        if "TRUNCATE" in upper:
+            result.append("database.truncate")
+    if tool in {"curl", "wget"}:
+        result.append(
+            "network.upload"
+            if flags & {"-d", "--data", "--data-binary", "--upload-file", "-T", "-F", "--form"}
+            else "network.download"
+        )
+    if tool == "docker" and "prune" in flags:
+        result.append("docker.prune")
+    if tool == "systemctl" and verb in {"stop", "disable"}:
+        result.append("service." + verb)
+    if tool in {"kill", "killall", "pkill"}:
+        result.append("process.stop")
+    if tool == "crontab" and args != ["-l"]:
+        result.append("scheduler.modify")
+    if tool in {"apt", "apt-get", "dnf", "yum"} and verb in {"remove", "purge"}:
+        result.append("package.remove")
+    if (
+        tool in {"pip", "pip3", "python", "python3"}
+        and "install" in flags
+        and (tool.startswith("pip") or "pip" in flags)
+    ):
+        result.append("python.install")
+    if tool in {"terraform", "tofu"} and (verb == "destroy" or "-destroy" in flags):
+        result.append("infra.destroy")
+    if tool == "aws" and any(a.startswith(("delete-", "terminate-")) for a in args):
+        result.append("cloud.delete")
+    if tool in {"ip", "ifconfig", "route"} and flags & {
+        "set",
+        "add",
+        "del",
+        "delete",
+        "down",
+        "up",
+        "flush",
+    }:
+        result.append("network.modify")
+    if tool in {"mkfs", "mkswap"} or tool.startswith("mkfs."):
+        result.append("disk.format")
+    if tool in {"useradd", "usermod", "userdel", "adduser", "deluser", "passwd"}:
+        result.append("account.modify")
+    if tool in {"rm", "find", "mv", "shred", "truncate", "tee", "dd"} or any(
+        ">" in a for a in args
+    ):
+        for arg in args:
+            target = arg.removeprefix("of=").rstrip("/*")
+            if (
+                target
+                in {
+                    "~",
+                    "$HOME",
+                    "/home",
+                    "/root",
+                    "/usr",
+                    "/etc",
+                    "/var",
+                    "/bin",
+                    "/lib",
+                    "/sbin",
+                    "/boot",
+                }
+                or (not target and arg.startswith("/"))
+                or target.startswith(("/etc/", "/dev/", "/boot/", "/proc/", "/sys/"))
+            ):
+                result.insert(0, "file.system")
+                break
+    for arg in args:
+        result.extend(sorted(sensitive(arg)))
+    return result
+
+
+def categories(action: Action) -> tuple[str, ...]:
+    if isinstance(action, Bash):
+        from .analysis import analyze
+
+        return analyze(action.command).categories
+    if isinstance(action, HttpRequest):
+        return ("http.request",)
+    if isinstance(action, FilePatch):
+        return (*sorted({c for path in action.paths for c in sensitive(path)}), action.kind)
+    if isinstance(action, (FileRead, FileEdit, FileWrite)):
+        return (*sorted(sensitive(action.path)), action.kind)
+    return (action.kind,)
+
+
+def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
+    names = categories(action)
+    name = preferred if preferred in names else names[0]
+    if language == "de":
+        from .german import DETAILS
+
+        return {"category": name, "language": "de", **asdict(Explanation(*DETAILS[name]))}
+    return {"category": name, **asdict(CATALOG[name])}

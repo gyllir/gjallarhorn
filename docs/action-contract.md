@@ -1,5 +1,8 @@
 # Action contract for the first local pilot
 
+This page describes the default contract without a reviewer. See the
+[guardrails guide](guardrails.md) for v3 rules and exceptions.
+
 **Status** — Local pilot. Claude Code's synchronous `PreToolUse` hook defaults to
 `Bash`. Operators can select [file and MCP tools](#file-and-mcp-tools). It evaluates one proposed action at a time.
 
@@ -48,7 +51,7 @@ before sending the new audit sources.
 
 ```sh
 gjallarhorn claude-settings --config "$PWD/examples/actions-local.toml" \
-  --tool Bash --tool Read --tool Write --tool MCP
+  --tool Bash --tool Read --tool Write --tool Edit --tool MCP
 ```
 
 Each handler fixes its expected tool independently of the payload.
@@ -63,6 +66,7 @@ Normal host permissions still apply to an allow.
 | --- | --- | --- |
 | `Read` | `file_path` only | `file.read` with the literal absolute path, source `claude_read` |
 | `Write` | `file_path` and text `content` | `file.write` with the path and SHA-256 of UTF-8 content, source `claude_write` |
+| `Edit` | Absolute `file_path`, `old_string`, `new_string` and optional boolean `replace_all` | `file.edit` with path and edit digest, source `claude_edit` |
 | `MCP` | `mcp__SERVER__TOOL` and a JSON object in `tool_input` | `mcp.call` with exact identifiers and arguments, source `claude_mcp` |
 
 The MCP matcher covers the `mcp__` prefix. Additional double underscores,
@@ -75,11 +79,17 @@ policy. The adapter verifies neither server identity nor tool semantics.
 The file handlers never open the target. They compare the host's proposed
 path and, for writes, the proposed text. They cannot detect symlink
 changes, validate the prior file or establish which bytes reached disk.
-Read ranges and extra options are outside this first contract. `Edit`,
-shell-mediated file changes and unregistered tools have no file handler.
+For Edit, compute SHA-256 over Python's ASCII JSON encoding of
+`[old_string,new_string,replace_all]` with compact separators and default
+false. For Codex `file.patch`, hash the exact UTF-8 patch and list the
+absolute paths in header order including move destinations. Relative names
+are prefixed by the host cwd. A rule must match the digest and paths.
+Read ranges, shell-mediated changes and unregistered tools have no file handler.
 Keep OS isolation and host controls in place.
 
-The audit excludes file paths, content, checksums, MCP names and arguments.
+Default receipts exclude file paths, content, checksums, MCP names and arguments.
+[Optional incident capture](audit-learning.md) seals paths, file write
+digests, MCP names and argument digests for two custodians.
 A rule identifier may still reveal the action. The optional local judge
 receives only the action kind for these tools. Team policy files can
 contain sensitive literals. Only include appropriate data in them.
@@ -119,7 +129,7 @@ For Bash, Approve explicitly asks the host to allow the call. Only select delega
 in a controlled test environment. Identical command strings can have
 different effects in different directories and under different environments.
 
-Continue means exit 0 with no output. Claude Code still applies its own
+Continue uses exit 0 and may include a host notice. Claude Code still applies its own
 permissions. Block means exit 0 with a structured denial, for example
 
 ```json
@@ -157,16 +167,18 @@ group or others. The log is append-only by convention. A user who controls
 the file or the hook can change or remove it.
 
 The standalone config requires three TOML fields, as shown in
-[local.toml](../examples/local.toml). The mode is one of `enforce`, `observe`
-or `delegate`. Use a unique revision for each policy change. A policy requires
+[local.toml](../examples/local.toml). See [mode and confirmation semantics](guardrails.md#try-a-decision-offline)
+for `observe`, `enforce`, `explain`, `advise`, `guard` and `delegate`. Use a unique revision for each policy change. A policy requires
 at least one rule. The [managed pilot](managed-pilot.md) adds a trust table and a signed cache.
 An optional [judge table](policy-v2.md#optional-advisory-judge) configures
 loopback advice. Every rule has a unique ID, an action and an effect of
-`allow` or `deny`. Inputs and policies are limited to 1 MiB, config to 16 KiB.
+`allow`, `deny` or (in v3) `review`. Inputs and policies are limited to 1 MiB, config to 16 KiB.
 
-Each processed event produces a JSON line with the request ID, time, source,
+Outside standalone explain mode, each processed event attempts to write a JSON line with the request ID, time, source,
 action kind, mode, revision, rule ID, verdict, reason, response and optional advice. Use opaque
-identifiers. The command and raw event are excluded. Null revision or rule ID
+identifiers. Receipts omit the raw event. Denials, reviews and errors add
+a fixed action class. Managed incident capture can include the proposed
+command inside the encrypted payload. Null revision or rule ID
 means unavailable. An invalid configuration has no trusted audit destination.
 An audit write failure emits a fixed diagnostic and blocks unless observing.
 

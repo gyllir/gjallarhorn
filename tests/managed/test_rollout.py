@@ -105,6 +105,7 @@ def test_organization_denials(database, server, tmp_path):
     path = f"/v1/teams/A/events/client/{ev['request_id']}"
     traced = reader.request("GET", path)
     assert traced["team_generation"] == 2 and traced["baseline_generation"] == 1
+    assert ev.pop("action_class") == "git.status.plain"
     assert traced["baseline_published_at"] and traced["event"] == ev
     assert "git status" not in json.dumps(traced)
     reject(404, other.admin.request, "GET", path)

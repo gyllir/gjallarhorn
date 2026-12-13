@@ -6,15 +6,17 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .action_class import CLASSES
 from .claude import TOOL_KINDS
-from .policy import Decision, Mode, Verdict
+from .hosts import DYNAMIC, HOSTS
+from .policy import Decision, Mode, Response, Verdict
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")]
 
 
 class Advice(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    status: Literal["ok"]
+    status: Literal["ok", "cached"]
     verdict: Literal["allow", "deny", "review"]
     risk: Literal["low", "medium", "high"]
 
@@ -29,7 +31,28 @@ class Advice(BaseModel):
 
 class Unavailable(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    status: Literal["disabled", "budget", "timeout", "error"]
+    status: Literal["disabled", "budget", "timeout", "error", "circuit_open", "uncertain"]
+
+
+class Confirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    outcome: Literal["confirmed", "declined"]
+    count: int = Field(ge=0, le=2)
+    reviewer: str = Field(pattern="^[0-9a-f]{64}$")
+    challenge: str = Field(pattern="^[0-9a-f]{64}$")
+    signature: str = Field(pattern="^[0-9a-f]{128}$")
+
+
+class NoAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    outcome: Literal["unavailable"]
+    count: Literal[0]
+
+
+class Link(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    number: int = Field(ge=1, lt=2**63)
+    previous: str = Field(pattern="^[0-9a-f]{64}$")
 
 
 class Event(BaseModel):
@@ -40,11 +63,33 @@ class Event(BaseModel):
     request_id: str = Field(max_length=36)
     timestamp: str = Field(max_length=40)
     source: Literal[
-        "claude_code", "claude_read", "claude_write", "claude_mcp", "kiro_replay", "action_json"
+        "claude_code",
+        "claude_read",
+        "claude_write",
+        "claude_mcp",
+        "claude_edit",
+        "kiro_replay",
+        "action_json",
+        "codex",
+        "copilot",
+        "kiro",
     ]
-    kind: Literal["shell.exec", "file.read", "file.write", "http.request", "mcp.call", "unknown"]
+    kind: Literal[
+        "shell.exec",
+        "file.read",
+        "file.write",
+        "file.edit",
+        "file.patch",
+        "http.request",
+        "mcp.call",
+        "unknown",
+    ]
     advice: Advice | Unavailable | None = None
-    mode: Literal["observe", "enforce", "delegate"]
+    action_class: str | None = None
+    incident: str | None = None
+    chain: Link | None = None
+    confirmation: Confirmation | NoAnswer | None = None
+    mode: Literal["observe", "enforce", "delegate", "guard", "advise"]
     revision: Identifier | None
     baseline_revision: Identifier | None = None
     rule_id: Identifier | None
@@ -52,6 +97,11 @@ class Event(BaseModel):
     reason: Literal[
         "matched",
         "organization_deny",
+        "class_rule",
+        "organization_class",
+        "review_rule",
+        "personal_deny",
+        "minimum_mode",
         "no_match",
         "invalid_policy",
         "invalid_event",
@@ -62,12 +112,35 @@ class Event(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
-        if self.source != "action_json" and self.kind != TOOL_KINDS.get(self.source, "shell.exec"):
-            raise ValueError("Unexpected action kind")
-        if self.source == "action_json" and (self.kind == "unknown") != (
-            self.reason == "invalid_event"
+        if (
+            self.source != "action_json"
+            and self.source not in DYNAMIC
+            and self.kind != TOOL_KINDS.get(self.source, "shell.exec")
         ):
+            raise ValueError("Unexpected action kind")
+        if (self.source == "action_json" or self.source in DYNAMIC) and (
+            self.kind == "unknown"
+        ) != (self.reason in ("invalid_event", "unsupported_mode")):
             raise ValueError("Invalid action kind")
+        # Legacy events omit both fields. Never accept arbitrary class text.
+        if self.action_class is not None:
+            if self.verdict == "allow":
+                raise ValueError("Unexpected action detail")
+            if self.reason in ("invalid_event", "unsupported_mode"):
+                if self.action_class != "unparsed":
+                    raise ValueError("Expected unparsed event")
+            elif self.action_class not in CLASSES.get(self.kind, set()):
+                raise ValueError("Invalid action class")
+        if self.incident is not None:
+            import base64
+
+            from .incident import SEALED_SIZE
+
+            if self.action_class is None or (
+                self.incident != "unavailable"
+                and len(base64.b64decode(self.incident, validate=True)) != SEALED_SIZE
+            ):
+                raise ValueError("Invalid incident envelope")
         if self.advice and (self.verdict != "review" or self.source == "kiro_replay"):
             raise ValueError("Unexpected advice")
         uid = uuid.UUID(self.request_id)
@@ -77,31 +150,71 @@ class Event(BaseModel):
         if dt.tzinfo is None or dt.isoformat() != self.timestamp:
             raise ValueError("Invalid timestamp")
         unsupported = (
-            self.source == "kiro_replay" or self.source in TOOL_KINDS
+            self.source == "kiro_replay" or self.source in HOSTS or self.source in TOOL_KINDS
         ) and self.mode == "delegate"
         if unsupported != (self.reason == "unsupported_mode"):
             raise ValueError("Invalid host mode")
         if unsupported and self.verdict != "error":
             raise ValueError("Expected unsupported mode error")
         expected = Decision(Verdict(self.verdict), self.reason).response(Mode(self.mode))
+        if self.confirmation is not None:
+            c = self.confirmation
+            if (
+                self.verdict not in ("deny", "review")
+                or self.mode not in ("guard", "advise", "enforce")
+                or self.source == "kiro_replay"
+                or expected != "block"
+                or self.reason
+                not in ("matched", "class_rule", "review_rule", "no_match", "personal_deny")
+            ):
+                raise ValueError("Unexpected confirmation")
+            if c.outcome != "unavailable":
+                from .confirmation import verify_receipt
+
+                verify_receipt(self.model_dump())
+            if c.outcome == "confirmed":
+                if c.count != (2 if self.verdict == "deny" else 1):
+                    raise ValueError("Missing confirmation")
+                expected = Response.CONTINUE
+            elif c.count:
+                raise ValueError("Invalid count")
         if self.response != expected:
             raise ValueError("Invalid response")
         if self.baseline_revision and not self.revision:
             raise ValueError("Missing team revision")
-        if self.reason == "organization_deny":
+        if self.reason == "personal_deny":
+            if self.verdict != "deny" or self.rule_id or not self.revision:
+                raise ValueError("Bad personal restriction")
+        elif self.reason in ("organization_deny", "organization_class"):
             if self.verdict != "deny" or not self.baseline_revision or not self.rule_id:
                 raise ValueError("Invalid organization denial")
         elif self.verdict == "error":
             if (self.reason == "engine_failure") != (self.revision is not None):
                 raise ValueError("Inconsistent failure stage")
-            if self.reason in ("matched", "no_match") or self.rule_id is not None:
+            if (
+                self.reason
+                not in (
+                    "engine_failure",
+                    "invalid_policy",
+                    "invalid_event",
+                    "unsupported_mode",
+                    "minimum_mode",
+                )
+                or self.rule_id is not None
+            ):
                 raise ValueError("Invalid failure")
         elif self.revision is None:
             raise ValueError("Missing revision")
         elif self.verdict == "review":
-            if self.rule_id is not None or self.reason != "no_match":
+            if not (
+                (self.rule_id is None and self.reason == "no_match")
+                or (self.rule_id and self.reason in ("review_rule", "class_rule"))
+            ):
                 raise ValueError("Invalid review")
-        elif not self.rule_id or self.reason != "matched":
+        elif not self.rule_id or (
+            self.reason != "matched"
+            and not (self.reason == "class_rule" and self.verdict == "deny")
+        ):
             raise ValueError("Missing match")
         return self
 

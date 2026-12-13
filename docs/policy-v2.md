@@ -109,7 +109,7 @@ arbitrary filesystem, HTTP or tool activity on the machine.
 
 Only a deterministic `review` can request advice. A recommendation,
 including `allow`, leaves the original verdict and host response intact.
-Enforcement and delegation still block a review. Observation continues.
+Without a [reviewer](guardrails.md), enforcement and delegation block a review. Observation continues.
 The Kiro replay, policy comparison and rollout preview never call a judge.
 
 Add a team request to a v2 policy. A managed device verifies this as part
@@ -145,7 +145,14 @@ model name, port, timeout or spending limit on the device.
 
 - `shape` sends the action kind and, for recognized shell input, word
   counts and operators. It cannot convey most command semantics.
-  `share = "command"` requires local `allow_command = true` and sends
+- `analysis` shares a bounded tree of command slots, operators and
+  [fixed categories](../src/gjallarhorn/catalog.py). It sends no argument
+  values. Non-shell inputs send kind and categories. Unsupported Bash
+  syntax gets partial hints or an unknown node. Hints cannot grant access.
+  The response must also select an input category and give an integer
+  `confidence` from 0 to 100. Below 70 the result is `uncertain`. The
+  model score is uncalibrated. Explanations come from the local catalog.
+- `share = "command"` requires local `allow_command = true` and sends
   the complete shell string up to 4096 UTF-8 bytes. That string can
   contain secrets. Other kinds send just the kind. The adapter omits
   separate cwd, identifiers, conversation, descriptions and tool payloads.
@@ -160,6 +167,14 @@ model name, port, timeout or spending limit on the device.
   Audit records contain an optional `advice` with a status of `ok` plus
   the validated pair, or just `disabled`, `budget`, `timeout` or `error`.
   No model explanation or raw reply is stored.
+- Set optional local `cache_seconds` (0–86400) and `breaker_seconds`
+  (0–3600) in the device judge table. Both default to zero. A private
+  `.advice` sidecar stores up to 128 hashed keys and verdicts. Identical
+  actions under the same team and baseline revisions, profile and model
+  job can return `cached`. Treat the hashes as sensitive. Three consecutive
+  provider errors or timeouts activate `circuit_open`. Inspect counters
+  with `gjallarhorn judge-stats --config /absolute/config.toml`. No
+  cached result can replace policy evaluation, audit or a fresh confirmation.
 - The private `.budget` file beside the audit log reserves a call and a
   fixed estimated cost in millionths of a US dollar before sending.
   Limits apply per audit path per UTC day across worker processes. This

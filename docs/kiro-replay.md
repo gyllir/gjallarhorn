@@ -1,7 +1,8 @@
 # Experimental Kiro replay
 
-This command exercises a **synthetic Linux shell fixture**. No installed
-Kiro host has been tested. Keep it out of active hook settings.
+This command exercises a **synthetic Linux shell fixture**. The [live adapter](guardrails.md#host-adapters) uses the same decoder.
+CLI 3.10.2 required authentication at profile validation. We have no live
+shell event or enforcement evidence. Keep it out of active hook settings.
 
 ## Reproduce the contract test
 

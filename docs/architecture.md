@@ -2,10 +2,9 @@
 
 Gjallarhorn answers a narrow question for a coding agent. Given the
 action supplied by a registered host hook, which policy
-rule applies, and what should the hook tell the host? The pilot supports
-one live integration, Claude Code on Linux. Kiro has a separate synthetic
+rule applies, and what should the hook tell the host? The [host matrix](guardrails.md#host-adapters) covers Linux CLI integrations. Kiro has a separate synthetic
 [replay](kiro-replay.md). The [Claude handlers](action-contract.md#file-and-mcp-tools)
-cover Bash, Read, Write and MCP. The [typed JSON interface](policy-v2.md)
+cover Bash, Read, Write, Edit and MCP. The [typed JSON interface](policy-v2.md)
 also accepts HTTP actions.
 
 ## One request, two time scales
@@ -35,12 +34,14 @@ flowchart LR
 ```
 
 The host waits only for local work. Each hook process reads its configuration,
-decodes one event, loads the current policy and appends a decision record.
+decodes one event, loads the current policy and, outside standalone explain
+mode, attempts to append a decision record. An optional [reviewer](guardrails.md)
+can answer a live request on a local socket before the hook responds.
 An invalid configuration blocks before an audit path can be trusted.
 A separate client handles API requests and cache replacement. Only matching
 team and device configurations enable a bounded loopback request for advice. Standalone
 installations use a local TOML policy and require only the Python standard
-library. They have no distribution or central reporting.
+library for default checks. The reviewer needs the managed extra. Standalone installations have no distribution or central reporting.
 
 ### Example from the two-team trial
 
@@ -74,11 +75,11 @@ uses an execution check. The disposable demo only replays inputs.
 | Decision | Consequence for the pilot |
 | --- | --- |
 | Match complete actions | Extra shell syntax cannot inherit an allow for a shorter command. Benign variations may need a new rule. Identical strings can resolve to different programs or effects in different workspaces. |
-| Separate verdict and host response | A review blocks in enforcement and delegation. Observation records it and continues. Only delegation can produce explicit approval. The host can still apply its own rules. |
+| Separate verdict and host response | A review blocks in enforcement and delegation by default. Observation records it and continues. Only delegation can produce explicit approval. The host can still apply its own rules. |
 | One active team per device | Each signed assignment binds one organization, team and device. A person can hold multiple explicit team grants. A device transfer requires fresh local state. |
 | Separate organization and team generations | A team cannot remove a shared denial. Each layer advances independently. Reusing an old revision for a rollback would erase the distinction between two deployments. |
 | Verify the signed cache on every request | Offline use depends on the local clock, pinned keys and cache integrity. A revoked device can retain access until its last snapshot expires, at most an hour after issuance under a correct clock. |
-| Acknowledge and retry audit events | Request IDs allow duplicate deliveries. A bounded queue can remove acknowledged prefixes. Missing attempts and disabled hooks remain invisible to the server. |
+| Acknowledge and retry audit events | Request IDs allow duplicate deliveries. A bounded queue can remove acknowledged prefixes. Optional chain commitments and heartbeats expose gaps and drift. Unobserved attempts can still escape detection. |
 
 ## Review the implementation
 
@@ -96,7 +97,9 @@ rule text and the signing key. A compromised service or a local principal
 able to disable the hook is outside the trust boundary. The control plane
 does not receive the agent conversation or the original command through
 the standard audit path. Rule IDs, team membership and timestamps can
-still reveal activity.
+still reveal activity. A [fixed class and optional encrypted case](audit-learning.md)
+accompany reviews, denials and errors. The operator can generate an
+organization-wide report without giving maintainers access to the records.
 
 Use the [evidence map](pilot-readiness.md) to check each claim against
 the corresponding tests and remaining rollout decisions.

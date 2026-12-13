@@ -81,6 +81,9 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         reject(401, Client(origin, retired).request, "GET", "/v1/assignment")
         assert upload(device, a.config) == 1
         events = admin.request("GET", "/v1/teams/A/events")
+        with psycopg.connect(restored) as db:
+            assert db.execute("SELECT event FROM audit_events").fetchall() == [(event,)]
+        assert event.pop("action_class") == "git.status.plain"
         assert len(events) == 1 and events[0]["event"] == event
         devices = admin.request("GET", "/v1/teams/A/devices")
         report = next(d for d in devices if d["id"] == "client")

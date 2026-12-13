@@ -1,0 +1,3 @@
+mode = "guard"
+policy = "guard-policy.toml"
+audit = "guard-events.jsonl"

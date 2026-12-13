@@ -5,15 +5,16 @@ import json
 import sys
 from pathlib import Path
 
-from . import claude
-from .hook import HookSource, assess, process
+from . import claude, hosts
+from .hook import HookSource, assess, format_reason, process
 from .json_input import MAX_EVENT
 from .local import Config
 from .policy import Mode, Response
 
 
 def run_hook(config_path: Path, raw: bytes, *, source: HookSource = "claude_code") -> str:
-    return claude.encode(*process(config_path, raw, source=source))
+    result = assess(config_path, raw, source=source)
+    return claude.encode(result["response"], format_reason(result), notice="explanation" in result)
 
 
 def main() -> int:
@@ -24,6 +25,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="gjallarhorn")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("control", help="Manage the optional pilot server and sync clients")
+    manifest = sub.add_parser(
+        "seal-installation", help="Pin a verified installation for periodic comparison"
+    )
+    manifest.add_argument("--output", type=Path, required=True)
+    manifest.add_argument("--file", type=Path, action="append", required=True)
+    recovery = sub.add_parser(
+        "restore-settings", help="Restore a private settings file matching a trusted manifest"
+    )
+    for item in ("manifest", "target", "source"):
+        recovery.add_argument("--" + item, type=Path, required=True)
+    reviewer = sub.add_parser("reviewer", help="Listen for one-shot action confirmations")
+    reviewer.add_argument("--socket", type=Path, required=True)
+    reviewer.add_argument("--key", type=Path, required=True)
+    stat_parser = sub.add_parser("judge-stats")
+    stat_parser.add_argument("--config", type=Path, required=True)
     evaluation = sub.add_parser("evaluate", help="Score recorded advisory runs offline")
     evaluation.add_argument("--policy", type=Path, required=True)
     evaluation.add_argument("--cases", type=Path, required=True)
@@ -47,6 +63,7 @@ def main() -> int:
         "Bash": "claude_code",
         "Read": "claude_read",
         "Write": "claude_write",
+        "Edit": "claude_edit",
         "MCP": "claude_mcp",
     }
     settings.add_argument(
@@ -55,6 +72,10 @@ def main() -> int:
         action="append",
         help="Repeat for each desired handler. Default is Bash.",
     )
+    for name in ("host-hook", "host-settings"):
+        host = sub.add_parser(name)
+        host.add_argument("--host", choices=hosts.HOSTS, required=True)
+        host.add_argument("--config", type=Path, required=True)
     replay = sub.add_parser("kiro-replay", help="Replay a synthetic Kiro shell fixture offline")
     replay.add_argument("--config", type=Path, required=True)
     check = sub.add_parser("check", help="Assess one typed JSON action from stdin")
@@ -64,6 +85,47 @@ def main() -> int:
     hook.add_argument("--tool", choices=tools, default="Bash")
     sub.add_parser("validate").add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "restore-settings":
+        from .integrity import restore
+
+        try:
+            print(json.dumps({"restored": restore(args.manifest, args.target, args.source)}))
+            return 0
+        except (OSError, ValueError, TypeError, RecursionError):
+            return 1
+    if args.command == "judge-stats":
+        from .judge_state import stats
+
+        try:
+            config = Config.load(args.config)
+            if not config.judge:
+                return 1
+            print(json.dumps(stats(config)))
+        except (OSError, ValueError, TypeError, RecursionError):
+            return 1
+        return 0
+    if args.command == "seal-installation":
+        from .integrity import seal
+
+        try:
+            seal(args.output, args.file)
+        except (ValueError, OSError):
+            return 1
+        return 0
+    if args.command == "reviewer":
+        try:
+            from .confirmation import serve
+
+            serve(args.socket, args.key)
+        except KeyboardInterrupt:
+            return 0
+        except (ImportError, ValueError, OSError, EOFError):
+            print(
+                "Reviewer unavailable. Check the key, terminal and private socket directory.",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
     if args.command == "evaluate":
         from .evaluation import evaluate
 
@@ -88,16 +150,39 @@ def main() -> int:
         if args.require_allow_coverage and report["coverage"]["uncovered_new_allows"]:
             return 1
         return 1 if report["summary"]["mismatches"] else 0
-    if args.command in ("validate", "claude-settings"):
+    if args.command == "host-hook":
+        try:
+            result = assess(args.config, sys.stdin.buffer.read(MAX_EVENT + 1), source=args.host)
+            return hosts.emit(
+                args.host, result["response"], format_reason(result), "explanation" in result
+            )
+        except Exception:  # noqa: BLE001 - explicit deny even if the host ignores exit codes
+            return hosts.emit(args.host, Response.BLOCK, "hook_failure", False)
+    if args.command in ("validate", "claude-settings", "host-settings"):
         try:
             config = Config.load(args.config)
             policy = config.load_policy()
+            if args.command == "host-settings":
+                print(
+                    json.dumps(
+                        hosts.settings(
+                            args.host,
+                            Path(sys.argv[0]).absolute(),
+                            args.config,
+                            config.mode,
+                            5 + (config.reviewer.timeout if config.reviewer else 0),
+                        ),
+                        indent=2,
+                    )
+                )
+                return 0
             if args.command == "claude-settings":
                 fragment = claude.hook_settings(
                     Path(sys.argv[0]).absolute(),
                     args.config,
                     config.mode,
                     tools=tuple(args.tool or ["Bash"]),
+                    timeout=5 + (config.reviewer.timeout if config.reviewer else 0),
                 )
                 print(json.dumps(fragment, indent=2))
                 return 0

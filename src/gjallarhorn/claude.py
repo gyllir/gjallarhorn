@@ -9,7 +9,12 @@ from .actions import Action, parse_action
 from .json_input import MAX_EVENT, decode_json
 from .policy import Bash, Mode, Response
 
-TOOL_KINDS = {"claude_read": "file.read", "claude_write": "file.write", "claude_mcp": "mcp.call"}
+TOOL_KINDS = {
+    "claude_edit": "file.edit",
+    "claude_read": "file.read",
+    "claude_write": "file.write",
+    "claude_mcp": "mcp.call",
+}
 
 
 def decode(raw: bytes) -> Bash:
@@ -68,6 +73,32 @@ def decode_file(raw: bytes, *, write: bool) -> Action:
     )
 
 
+def decode_edit(raw: bytes) -> Action:
+    if len(raw) > MAX_EVENT:
+        raise ValueError("Oversized event")
+    event = decode_json(raw)
+    if (
+        not isinstance(event, dict)
+        or event.get("hook_event_name") != "PreToolUse"
+        or event.get("tool_name") != "Edit"
+    ):
+        raise ValueError("Unexpected event")
+    tool = event.get("tool_input")
+    if (
+        not isinstance(tool, dict)
+        or set(tool) - {"file_path", "old_string", "new_string", "replace_all"}
+        or not all(
+            isinstance(tool.get(k), str) and "\0" not in tool[k]
+            for k in ("old_string", "new_string")
+        )
+        or type(tool.get("replace_all", False)) is not bool
+    ):
+        raise ValueError("Unsupported edit")
+    body = [tool["old_string"], tool["new_string"], tool.get("replace_all", False)]
+    digest = hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
+    return parse_action({"kind": "file.edit", "path": tool.get("file_path"), "sha256": digest})
+
+
 def decode_mcp(raw: bytes) -> Action:
     if len(raw) > MAX_EVENT:
         raise ValueError("Oversized event")
@@ -85,8 +116,10 @@ def decode_mcp(raw: bytes) -> Action:
     )
 
 
-def encode(response: Response, reason: str) -> str:
+def encode(response: Response, reason: str, *, notice: bool = False) -> str:
     if response is Response.CONTINUE:
+        if notice:
+            return json.dumps({"systemMessage": "Gjallarhorn " + reason})
         return ""
     return json.dumps(
         {
@@ -100,12 +133,16 @@ def encode(response: Response, reason: str) -> str:
 
 
 def hook_settings(
-    binary: Path, config: Path, mode: Mode, *, tools: tuple[str, ...] = ("Bash",)
+    binary: Path, config: Path, mode: Mode, *, tools: tuple[str, ...] = ("Bash",), timeout: int = 5
 ) -> dict:
     """Keep the original Bash-only registration unless the operator chooses tools."""
     if any(not path.is_absolute() or not str(path).isprintable() for path in (binary, config)):
         raise ValueError("Expected printable absolute paths")
-    if not tools or len(set(tools)) != len(tools) or set(tools) - {"Bash", "Read", "Write", "MCP"}:
+    if (
+        not tools
+        or len(set(tools)) != len(tools)
+        or set(tools) - {"Bash", "Read", "Write", "Edit", "MCP"}
+    ):
         raise ValueError("Invalid tool selection")
     handlers = []
     for tool in tools:
@@ -114,7 +151,7 @@ def hook_settings(
             if mode is Mode.DELEGATE:
                 raise ValueError("Delegation unavailable for this tool")
             args.extend(["--tool", tool])
-        hook = {"type": "command", "command": shlex.join(args), "timeout": 5}
+        hook = {"type": "command", "command": shlex.join(args), "timeout": timeout}
         if mode is not Mode.OBSERVE:
             hook["onFailure"] = "block"
         matcher = "^mcp__" if tool == "MCP" else f"^{tool}$"

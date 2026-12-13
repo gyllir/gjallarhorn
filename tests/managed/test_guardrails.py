@@ -1,0 +1,305 @@
+import json
+import socket
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("psycopg")
+import psycopg
+
+from gjallarhorn.client import upload
+from gjallarhorn.hook import assess
+from gjallarhorn.integrity import heartbeat, seal, verify
+from gjallarhorn.server.export import export_events
+from gjallarhorn.server.learning import proposals
+from gjallarhorn.server.store import publish_baseline
+from gjallarhorn.siem import forward
+
+from .support import Team, publish, reject
+
+POLICY = """version=3
+revision="guard1"
+rules=[{id="grey",effect="review",argv=["git","status"]},{id="stop",effect="deny",argv=["whoami"]}]
+[classes]
+"file.secret"="deny"
+"cluster.namespace"="review"
+"""
+
+
+def evaluate(team, cmd):
+    return assess(
+        team.path, json.dumps({"kind": "shell.exec", "command": cmd}).encode(), source="action_json"
+    )
+
+
+def test_integrity_delivery_and_tamper(database, server, tmp_path):
+    team = Team(database, server, tmp_path, "sequence", "A")
+    publish(team.admin, "A", POLICY)
+    team.path.write_text(
+        'audit_chain=true\nintegrity_manifest="manifest"\n' + team.path.read_text()
+    )
+    settings = team.root / "hooks.json"
+    settings.write_text("expected settings")
+    config = team.config
+    seal(config.manifest, [settings, team.path])
+    team.sync()
+    for command in ("whoami", "git status", "kubectl delete namespace sample"):
+        evaluate(team, command)
+
+    def pulse():
+        return heartbeat(team.device, config, team.path)["status"]
+
+    assert verify(config)[0] == 3
+    assert pulse() == "pending"
+    assert (
+        team.device.request(
+            "POST", "/v1/heartbeat", {"number": 4, "digest": "a" * 64, "state": "intact"}
+        )["status"]
+        == "pending"
+    )
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["reported_position"] == 3
+    original = config.audit.read_bytes()
+    events = list(map(json.loads, original.splitlines()))
+    assert [row["chain"]["number"] for row in events] == [1, 2, 3]
+    reject(409, team.device.request, "POST", "/v1/events", events[1])
+    assert upload(team.device, config, batch_size=3) == 3
+    assert upload(team.device, config) == 3
+    assert pulse() == "intact"
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "intact"
+    reject(403, team.device.request, "GET", "/v1/teams/A/integrity")
+    assert (
+        team.device.request(
+            "POST", "/v1/heartbeat", {"number": 1, "digest": "0" * 64, "state": "intact"}
+        )["status"]
+        == "rollback"
+    )
+    config.audit.write_bytes(original.replace(b'"stop"', b'"swap"'))
+    with pytest.raises(ValueError):
+        pulse()
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "broken"
+    config.audit.write_bytes(original)
+    settings.write_text("changed settings")
+    with pytest.raises(ValueError):
+        pulse()
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "changed"
+    assert evaluate(team, "git status")["response"] == "block"
+
+
+def test_mode_floor_and_org_rule(database, server, tmp_path):
+    org = "level"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    publish_baseline(
+        database,
+        org,
+        b'version=3\nminimum_mode="guard"\nrevision="org1"\nrules=[]\n[classes]\n"cluster.namespace"="deny"',
+        0,
+    )
+    team.sync()
+    assert evaluate(team, "kubectl delete namespace sample")["reason"] == "organization_class"
+    team.path.write_text(team.path.read_text().replace("enforce", "observe"))
+    failed = evaluate(team, "git status")
+    assert failed["response"] == "block" and failed["reason"] == "minimum_mode"
+    assert assess(team.path, b"{}", source="codex")["response"] == "block"
+    assert upload(team.device, team.config) == 3
+
+
+def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.confirmation import Reviewer, statement
+
+    org = "nominations"
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+
+    def ask(self, event, action, details, count):
+        return {
+            "outcome": "confirmed",
+            "count": count,
+            "reviewer": pub,
+            "signature": key.sign(
+                statement(bytes.fromhex("c" * 64), event, "confirmed", count)
+            ).hex(),
+            "challenge": "c" * 64,
+        }
+
+    monkeypatch.setattr(Reviewer, "ask", ask)
+    for name in ("red", "green", "blue"):
+        team = Team(database, server, tmp_path, org, name)
+        team.path.write_text(
+            team.path.read_text() + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{pub}"\n'
+        )
+        publish(team.admin, name, POLICY)
+        team.sync()
+        assert evaluate(team, "git status")["response"] == "continue"
+        row = json.loads(team.config.audit.read_text())
+        reject(
+            422, team.device.request, "POST", "/v1/events", dict(row, action_class="git.status.s")
+        )
+        assert upload(team.device, team.config) == 1
+        if name != "blue":
+            assert not proposals(database, org)["proposals"]
+    data = proposals(database, org)
+    assert data["proposals"][0]["candidate"] == {"argv": ["git", "status"], "effect": "allow"}
+    assert "reviewer" not in json.dumps(data)
+    with psycopg.connect(database) as db:
+        db.execute("UPDATE audit_events SET received_at='2025-01-01' WHERE organization=%s", (org,))
+    out = tmp_path / "export"
+    result = export_events(database, org, "red", "2025-02-01", out)
+    import tempfile
+    from pathlib import Path
+
+    with (
+        tempfile.TemporaryDirectory() as runtime,
+        socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as receiver,
+    ):
+        path = Path(runtime) / "syslog"
+        receiver.bind(str(path))
+        receiver.settimeout(1)
+        options = SimpleNamespace(
+            syslog=path,
+            export=out,
+            sha256=result["sha256"],
+            org=org,
+            team="red",
+            token_file=None,
+            ca_file=None,
+            hec=None,
+        )
+        assert forward(options) == {"sent": 1}
+        record = receiver.recv(4096)
+        assert b"confirmed" in record
+        for key in (b"reviewer", b"device", b"action_class", b"incident", b"signature"):
+            assert key not in record
+        options.sha256 = "0" * 64
+        with pytest.raises(ValueError):
+            forward(options)
+
+
+def test_splunk_protocol_and_errors(tmp_path, tls_files, monkeypatch):
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    token = tmp_path / "token"
+    token.write_text("test-only")
+    token.chmod(0o600)
+    ca, cert, key = tls_files
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    requests = []
+    replies = [0, 5, False]
+
+    class Collector(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(
+                (
+                    self.path,
+                    self.headers.get("Authorization"),
+                    json.loads(self.rfile.read(int(self.headers["Content-Length"]))),
+                )
+            )
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"code": replies.pop(0)}).encode())
+
+    def send_one(path, expected, org, team, send):
+        send({"reason": "review_rule"})
+        return 1
+
+    monkeypatch.setattr("gjallarhorn.siem.deliver", send_one)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Collector) as collector:
+        collector.socket = context.wrap_socket(collector.socket, server_side=True)
+        worker = threading.Thread(target=collector.serve_forever)
+        worker.start()
+        try:
+            args = SimpleNamespace(
+                syslog=None,
+                export=None,
+                sha256=None,
+                org="pilot",
+                team="test",
+                hec=f"https://127.0.0.1:{collector.server_port}",
+                token_file=token,
+                ca_file=ca,
+            )
+            assert forward(args) == {"sent": 1}
+            assert requests == [
+                (
+                    "/services/collector/event",
+                    "Splunk test-only",
+                    {"sourcetype": "gjallarhorn:audit", "event": {"reason": "review_rule"}},
+                )
+            ]
+            for _ in range(2):
+                with pytest.raises(ValueError):
+                    forward(args)
+            args.ca_file = None
+            with pytest.raises(ssl.SSLError):
+                forward(args)
+        finally:
+            collector.shutdown()
+            worker.join()
+
+
+def test_rate_counts_only_committed_receipts(database, server, tmp_path):
+    from fastapi import HTTPException
+
+    from gjallarhorn.server.integrity import reserve_event
+
+    Team(database, server, tmp_path, "quota", "A")
+    scope = ("quota", "A", "client")
+    with psycopg.connect(database) as db:
+        with pytest.raises(HTTPException) as limited, db.transaction():
+            reserve_event(db, scope, 1)
+            reserve_event(db, scope, 1)
+        assert limited.value.status_code == 429
+        reserve_event(db, scope, 1)
+        db.execute(
+            "UPDATE audit_rates SET minute=minute-interval '2 minutes' WHERE organization='quota'"
+        )
+        reserve_event(db, scope, 1)
+
+
+def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.confirmation import Reviewer, statement
+
+    org = "pinned"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+    team.path.write_text(
+        team.path.read_text() + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{pub}"\n'
+    )
+    calls = []
+
+    def answer(self, event, action, details, count):
+        calls.append(count)
+        return {
+            "outcome": "confirmed",
+            "count": count,
+            "reviewer": pub,
+            "challenge": "c" * 64,
+            "signature": key.sign(
+                statement(bytes.fromhex("c" * 64), event, "confirmed", count)
+            ).hex(),
+        }
+
+    monkeypatch.setattr(Reviewer, "ask", answer)
+    for n, keys in enumerate([[], [pub]]):
+        publish_baseline(
+            database,
+            org,
+            f'version=3\nminimum_mode="guard"\nrevision="r{n}"\nreviewer_keys={json.dumps(keys)}\nrules=[]\n[classes]\n"cluster.namespace"="deny"'.encode(),
+            n,
+        )
+        team.sync()
+        assert evaluate(team, "kubectl delete ns demo")["response"] == "block"
+        assert evaluate(team, "whoami")["response"] == ("continue" if keys else "block")
+        assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
+    assert calls == [2, 1]
+    assert upload(team.device, team.config) == 6

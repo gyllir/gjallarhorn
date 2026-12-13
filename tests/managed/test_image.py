@@ -65,7 +65,7 @@ os.execvp("gjallarhorn",["gjallarhorn","control","serve","--key","/keys/signer.k
         "GJALLARHORN_DATABASE_URL",
         "--entrypoint",
         "python",
-        "gjallarhorn:pilot-local",
+        os.getenv("GJALLARHORN_TEST_IMAGE", "gjallarhorn:pilot-local"),
         "-I",
         "-c",
         bootstrap,

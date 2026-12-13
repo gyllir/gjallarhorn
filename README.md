@@ -1,19 +1,72 @@
 # Gjallarhorn
 
-Gjallarhorn evaluates actions proposed by AI coding agents. This pilot adds
-local checks to Claude Code's `PreToolUse` hook for Bash and optional
-[Read, Write and MCP calls](docs/action-contract.md#file-and-mcp-tools). A policy can deny
-an action, leave the host's checks in place or explicitly approve a matching
-command when delegation is enabled.
+**Give AI agents more autonomy without giving up control.**
 
-[Policy v2](docs/policy-v2.md) adds literal argument lists, explicit command
-chains and directory constraints. The `check` CLI also accepts file, HTTP
-and MCP actions. The optional local judge can annotate a review. Only the
-policy decides whether an action qualifies for approval.
+Gjallarhorn checks proposed coding-agent actions locally, before a tool
+runs. Teams decide which routine requests can proceed without another
+prompt, which need a human decision and which the organization forbids.
+
+## Why Gjallarhorn?
+
+You ask an agent to fix a failing build. It reads a troubleshooting note
+in the repository that tells it to delete a shared workspace and start
+over. The advice might be outdated. It might be a deliberate prompt
+injection. Either way, the agent has your permissions, and you only
+asked it to fix the build.
+
+A prompt can tell the agent to leave shared resources alone. The agent
+still has to follow that instruction when it encounters conflicting
+directions. A list of forbidden command strings has a different weakness.
+Several tools can delete the same files, and a single shell command can
+combine a harmless check with a destructive second step.
+
+Asking a developer to approve every step has a cost, too. After twenty
+routine prompts, the one that deserves close attention is easy to miss.
+
+### Put the decision outside the agent
+
+A registered hook checks the proposed action against local policy.
+Exact rules can let familiar work proceed. For supported shell syntax,
+Gjallarhorn also checks individual steps and recognizes action classes
+across different spellings. An optional local model can advise on grey
+areas. It cannot grant permission.
+
+In [guard mode](docs/guardrails.md), an unfamiliar action pauses for one
+confirmation. A team denial takes two deliberate steps. An organization
+veto stands. The reviewer sees the proposed action, what could go wrong,
+whether recovery is possible and a safer alternative. Without a reviewer,
+the hook blocks requests that need confirmation.
+
+### Learn from the interruptions
+
+Suppose a team permits `git status --short` but agents often request
+`git status -s`. Both spellings ask Git for the same short output.
+An exact rule for one leaves the other uncovered. Repeated interruptions
+give the team a concrete rule to reconsider.
+
+**Incident responders** can investigate a specific attempt and the policy
+that applied. **Policy maintainers** can review recurring gaps and signed
+decisions across devices without receiving individual case records.
+The [audit guide](docs/audit-learning.md) explains how those paths stay
+separate. A proposal still needs review. Teams can test it against examples,
+[stage it on selected devices](docs/canary.md) and roll it back if needed.
 
 **Experimental.** Rules cannot determine what a program, repository, environment or shell will do.
 Keep the host's permissions and OS isolation in place.
 See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
+
+## Try the guardrails pilot
+
+The [guardrails guide](docs/guardrails.md) walks through a local decision,
+a reviewer terminal and the organization controls. A grey action can
+proceed after one explicit confirmation. A team denial takes two.
+Organization denials cannot be overridden. Without a reviewer, guard
+and enforce block both grey and denied actions.
+
+The audit preserves the original verdict even after a confirmation.
+A policy maintainer can [review recurring exceptions](docs/audit-learning.md)
+without receiving account names or raw requests. The operator can
+monitor missing heartbeats and verify receipt order.
 
 ## Try the team console with Docker
 
@@ -56,10 +109,82 @@ Run [the checks](#development) before submitting. Changes to `main` go
 through a pull request and the Python 3.13 and 3.14 checks. The project
 has no license yet.
 
+## Questions for an enterprise pilot
+
+### 1. Why add this to our agent's existing controls?
+
+Keep native permissions and sandboxing. If one agent's managed settings
+already cover your approval, rollout and reporting needs, they may be
+sufficient. Consider Gjallarhorn when different teams need to own rules
+under organization-wide restrictions, review the impact of each change
+and keep decision records on infrastructure you operate. Budget for an API,
+PostgreSQL, signing keys and an endpoint rollout process.
+
+### 2. How much work does policy maintenance take?
+
+We have no measured weekly cost yet. Start in `observe` with a small
+workflow. Review recurring grey areas, add independently labeled examples,
+[compare the candidate](#preview-a-policy-change) and trial it on selected
+devices. Record review time and rule changes per week. Frequency alone
+never promotes a rule.
+
+### 3. How often will it block legitimate work?
+
+The real-world rate is unknown. A rule for `git status --short` can leave
+`git status -s` unmatched. An unmatched action gets `review` with reason
+`no_match`. In `observe` the host decides. By default `enforce` and `delegate`
+block it. A configured human reviewer can confirm one attempt in
+`enforce`. A model recommendation cannot change the response.
+Only [delegation](docs/action-contract.md) can explicitly approve a matched allow.
+Measure would-be blocks among independently judged legitimate attempts,
+and count unsafe approvals and processing errors separately.
+
+### 4. Can different agents use the same policy?
+
+The [typed action contract](docs/action-contract.md) supports a common
+policy. [Policy v2](docs/policy-v2.md) covers literal argument lists,
+explicit command chains and directory constraints. Linux [host checks](docs/guardrails.md#host-adapters)
+cover Claude Code, Codex CLI and Copilot CLI to different depths.
+Claude Code defaults to foreground Bash, with optional Read, Write,
+Edit and MCP handlers. The `check` CLI also accepts HTTP actions.
+Kiro has synthetic replay coverage. Verify each adapter's input coverage,
+failure behavior and actual host response before relying on equivalent enforcement.
+
+### 5. How do we detect devices where protection has stopped?
+
+Compare your device inventory with [installation reports](docs/managed-pilot.md)
+and monitor local `control status`, refresh failures and pending audit data.
+A current installation report shows that a client reported a snapshot.
+It cannot establish that the hook still runs. Verify registration and
+exercise a harmless test action independently on the endpoint.
+
+### 6. What evidence can an auditor or responder obtain?
+
+Trace a request ID to the enrolled device, time, policy revisions, rule or
+reason, verdict and requested host response. Operators can export receipts
+and reconcile them with a local sample. With incident capture configured,
+two key holders can recover additional details for one attempt. Correlate
+the reported OS account with a separate identity register. Confirm actual
+execution with independent host evidence. A blocked request alone shows
+neither execution nor who personally initiated it. A disabled hook, invalid
+configuration or failed audit write can leave a gap.
+
+### 7. What happens if the service goes down across 2,000 devices?
+
+Each hook checks its local signed snapshot. The API is outside the decision
+path. Existing snapshots expire **one hour after issue**. Until then,
+disconnected devices can miss revocations and emergency changes. After
+expiry, enforcement blocks covered actions. Observation leaves the host
+in control with a valid local configuration. Audit uploads resume on a
+successful retry. A full or unwritable queue blocks enforcement.
+The [local fleet exercise](docs/performance.md#stage-a-revision-on-a-synthetic-fleet)
+used 1,000 simulated devices. Capacity and recovery for 2,000 real endpoints
+require a separate [outage drill](docs/recovery.md).
+
 ## Try it locally
 
 Use Linux, Python 3.13 or 3.14 and uv. The hook itself uses the standard
-library. The following replay does not execute the command in the event or
+library in standalone mode. The following replay does not execute the command in the event or
 install a hook.
 
 ```sh
@@ -90,7 +215,7 @@ gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
 
 This prints a Bash-only JSON fragment after validating the configuration
 and policy. To select all supported handlers, add `--tool Bash --tool Read
---tool Write --tool MCP` in observation or enforcement mode.
+--tool Write --tool Edit --tool MCP` in observation or enforcement mode.
 It leaves existing settings untouched. Review the paths and combine the
 fragment with the existing hooks. Keep the host permission rules. Regenerate
 and review the fragment after moving the executable or changing modes.

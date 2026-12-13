@@ -52,6 +52,20 @@ class FileWrite:
 
 
 @dataclass(frozen=True)
+class FileEdit:
+    kind: ClassVar[str] = "file.edit"
+    path: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class FilePatch:
+    kind: ClassVar[str] = "file.patch"
+    paths: tuple[str, ...]
+    sha256: str
+
+
+@dataclass(frozen=True)
 class HttpRequest:
     kind: ClassVar[str] = "http.request"
     method: str
@@ -66,7 +80,7 @@ class McpCall:
     arguments_json: str
 
 
-type Action = Bash | FileRead | FileWrite | HttpRequest | McpCall
+type Action = Bash | FileRead | FileWrite | FileEdit | FilePatch | HttpRequest | McpCall
 
 
 def _validate_json(value, depth=0):
@@ -94,10 +108,20 @@ def parse_action(data: object) -> Action:
         return Bash(data["command"], _path(data["cwd"]) if "cwd" in data else None)
     if kind == FileRead.kind and fields == {"path"}:
         return FileRead(_path(data["path"]))
-    if kind == FileWrite.kind and fields == {"path", "sha256"}:
+    if kind == FilePatch.kind and fields == {"paths", "sha256"}:
+        paths = data["paths"]
+        digest = data["sha256"]
+        if (
+            isinstance(paths, list)
+            and 1 <= len(paths) <= 64
+            and isinstance(digest, str)
+            and re.fullmatch(r"[a-f0-9]{64}", digest)
+        ):
+            return FilePatch(tuple(_path(p) for p in paths), digest)
+    if kind in (FileWrite.kind, FileEdit.kind) and fields == {"path", "sha256"}:
         digest = data["sha256"]
         if isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest):
-            return FileWrite(_path(data["path"]), digest)
+            return (FileWrite if kind == FileWrite.kind else FileEdit)(_path(data["path"]), digest)
     if kind == HttpRequest.kind and fields == {"method", "url"}:
         url = data["url"]
         if (

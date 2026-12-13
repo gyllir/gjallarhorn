@@ -7,9 +7,17 @@ from functools import cached_property
 
 from . import shell
 from .actions import Action, Bash, label, parse_action
+from .catalog import CATALOG, categories
+
+
+class MinimumError(ValueError):
+    pass
 
 
 class Mode(StrEnum):
+    EXPLAIN = "explain"
+    ADVISE = "advise"
+    GUARD = "guard"
     OBSERVE = "observe"
     ENFORCE = "enforce"
     DELEGATE = "delegate"
@@ -35,10 +43,12 @@ class Decision:
     rule_id: str | None = None
 
     def response(self, mode: Mode) -> Response:
-        if mode is Mode.OBSERVE:
+        if mode in (Mode.OBSERVE, Mode.EXPLAIN) or (
+            mode is Mode.ADVISE and self.verdict is Verdict.REVIEW
+        ):
             return Response.CONTINUE
         if self.verdict is Verdict.ALLOW:
-            if mode is Mode.ENFORCE:
+            if mode is not Mode.DELEGATE:
                 return Response.CONTINUE
             if mode is Mode.DELEGATE:
                 return Response.APPROVE
@@ -52,7 +62,7 @@ class JudgeRequest:
 
     def __post_init__(self):
         label(self.profile)
-        if self.share not in ("shape", "command"):
+        if self.share not in ("shape", "command", "analysis"):
             raise ValueError("Invalid disclosure")
 
 
@@ -83,15 +93,51 @@ class Policy:
     baseline: "Policy | None" = None
     version: int = 1
     judge: JudgeRequest | None = None
+    class_rules: tuple[tuple[str, Verdict], ...] = ()
+    minimum: Mode | None = None
+    personal: "Policy | None" = None
+    reviewer_keys: tuple[str, ...] | None = None
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
         data = tomllib.loads(raw.decode("utf-8"))
         version = data.pop("version", 1)
-        if type(version) is not int or version not in (1, 2):
+        if type(version) is not int or version not in (1, 2, 3):
             raise ValueError("Unsupported policy version")
+        class_rules = []
+        minimum = None
+        reviewer_keys = None
+        if version == 3:
+            groups = data.pop("classes", {})
+            if not isinstance(groups, dict):
+                raise ValueError("Invalid classes")
+            for name, value in groups.items():
+                effect = Verdict(value)
+                if (
+                    name not in CATALOG
+                    or effect not in (Verdict.DENY, Verdict.REVIEW)
+                    or (deny_only and effect is not Verdict.DENY)
+                ):
+                    raise ValueError("Classes may restrict only")
+                class_rules.append((name, effect))
+            if deny_only and "reviewer_keys" in data:
+                keys = data.pop("reviewer_keys")
+                if (
+                    not isinstance(keys, list)
+                    or len(keys) > 256
+                    or any(
+                        not isinstance(k, str) or len(k) != 64 or bytes.fromhex(k).hex() != k
+                        for k in keys
+                    )
+                ):
+                    raise ValueError("Invalid reviewer keys")
+                reviewer_keys = tuple(keys)
+            if deny_only and "minimum_mode" in data:
+                minimum = Mode(data.pop("minimum_mode"))
+                if minimum not in (Mode.GUARD, Mode.ENFORCE):
+                    raise ValueError("Bad minimum mode")
         judge = None
-        if version == 2 and not deny_only and "judge" in data:
+        if version >= 2 and not deny_only and "judge" in data:
             options = data.pop("judge")
             if not isinstance(options, dict) or set(options) != {"profile", "share"}:
                 raise ValueError("Invalid judge request")
@@ -108,21 +154,31 @@ class Policy:
                 raise ValueError("Duplicate rule identifier")
             ids.add(key)
             effect = Verdict(item.pop("effect"))
-            if effect not in (Verdict.ALLOW, Verdict.DENY):
+            if effect not in (Verdict.ALLOW, Verdict.DENY) and not (
+                version == 3 and effect is Verdict.REVIEW
+            ):
                 raise ValueError("Invalid rule effect")
             if deny_only and effect is not Verdict.DENY:
                 raise ValueError("Organization policies can only deny")
             rules.append(Rule(key, _action(version, item, effect), effect))
-        if not rules and not deny_only:
+        if not rules and not class_rules and not deny_only:
             raise ValueError("Empty policy")
-        return cls(label(data["revision"]), tuple(rules), version=version, judge=judge)
+        return cls(
+            label(data["revision"]),
+            tuple(rules),
+            version=version,
+            judge=judge,
+            class_rules=tuple(class_rules),
+            minimum=minimum,
+            reviewer_keys=reviewer_keys,
+        )
 
     @cached_property
     def _index(self) -> dict[Action, Rule]:
         index: dict[Action, Rule] = {}
         for rule in self.rules:
             previous = index.get(rule.action)
-            if not previous or previous.effect is not Verdict.DENY:
+            if not previous or previous.effect is Verdict.ALLOW or rule.effect is Verdict.DENY:
                 index[rule.action] = rule
         return index
 
@@ -137,22 +193,53 @@ class Policy:
                     denied.setdefault(Bash(chain.render()), rule)
         return denied
 
+    def check_mode(self, mode: Mode):
+        minimum = self.baseline.minimum if self.baseline else None
+        if minimum and mode not in (Mode.ENFORCE, minimum):
+            raise MinimumError("Below signed minimum mode")
+
     def evaluate(self, action: Action) -> Decision:
+        result = self._evaluate(action)
+        if self.personal and result.reason not in ("organization_deny", "organization_class"):
+            restriction = self.personal._evaluate(action)
+            if restriction.verdict is Verdict.DENY:
+                return Decision(Verdict.DENY, "personal_deny", restriction.rule_id)
+        return result
+
+    def _evaluate(self, action: Action) -> Decision:
         key: Action = action
         chain = None
-        structured = self.version == 2 or (self.baseline and self.baseline.version == 2)
+        structured = self.version >= 2 or (self.baseline and self.baseline.version >= 2)
         if isinstance(action, Bash):
             key = Bash(action.command)
             if structured:
                 chain = shell.parse(action.command)
+        classes = (
+            categories(action)
+            if self.class_rules or (self.baseline and self.baseline.class_rules)
+            else ()
+        )
+        review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
                 continue
+            for name, effect in layer.class_rules:
+                if name in classes:
+                    if effect is Verdict.DENY:
+                        return Decision(
+                            effect,
+                            "organization_class" if layer is self.baseline else "class_rule",
+                            name,
+                        )
+                    if review is None:
+                        review = Decision(effect, "class_rule", name)
             if chain:
                 # Structured rules already store canonical words and operators.
-                index = layer._index if layer.version == 2 else layer._legacy_denials
+                index = layer._index if layer.version >= 2 else layer._legacy_denials
                 for fragment in chain.fragments():
                     veto = index.get(fragment)
+                    if veto and veto.effect is Verdict.REVIEW:
+                        review = Decision(Verdict.REVIEW, "review_rule", veto.id)
                     if veto and veto.effect is Verdict.DENY:
                         return Decision(Verdict.DENY, reason, veto.id)
             else:
@@ -160,16 +247,20 @@ class Policy:
                 if veto and veto.effect is Verdict.DENY:
                     return Decision(Verdict.DENY, reason, veto.id)
 
+        if review:
+            return review
         if isinstance(action, Bash) and structured:
             if not chain:
                 return Decision(Verdict.REVIEW, "no_match")
-            if self.version == 2:
+            if self.version >= 2:
                 key = Bash(chain.render())
                 if action.cwd is not None:
                     scoped = self._index.get(Bash(key.command, action.cwd))
                     if scoped:
                         return Decision(scoped.effect, "matched", scoped.id)
         match = self._index.get(key)
+        if match and match.effect is Verdict.REVIEW:
+            return Decision(Verdict.REVIEW, "review_rule", match.id)
         if match:
             return Decision(match.effect, "matched", match.id)
         return Decision(Verdict.REVIEW, "no_match")

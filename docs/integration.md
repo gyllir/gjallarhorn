@@ -14,7 +14,7 @@ Qualify other environments separately.
 | Workstation | Local CLI, configuration validation, decision interface and hook settings generator | Trusted executable paths, endpoint provisioning, host configuration, mode selection and filesystem protection |
 | Managed device | Signed assignments, local cache, audit queue, refresh and status commands | Unique device enrollment, credential delivery, trust pins, scheduler, clock and alerting |
 | Service | API, schema migrations, team roles, review and rollout controls | PostgreSQL, TLS, signing key custody, network controls, backups and recovery |
-| Host integration | Typed decisions and a Claude Code adapter | Mapping host actions, enforcing responses and independently verifying execution |
+| Host integration | Typed decisions and [host adapters](guardrails.md#host-adapters) for Linux | Mapping host actions, enforcing responses and independently verifying execution |
 
 ## Accept a package
 
@@ -60,7 +60,7 @@ not need a database password, API token or admin rights.
 | Operation | Integration behavior |
 | --- | --- |
 | `gjallarhorn validate --config FILE` | Check the local configuration and policy. Require exit 0. Output is diagnostic text. |
-| `gjallarhorn check --config FILE` | Send one [typed action](policy-v2.md#try-a-decision) as JSON on stdin. Read the JSON response and the exit code together. The check appends an audit event. |
+| `gjallarhorn check --config FILE` | Send one [typed action](policy-v2.md#try-a-decision) as JSON on stdin. Read the JSON response and the exit code together. The check attempts an audit write outside standalone explain mode. |
 | `gjallarhorn hook --config FILE` | Accept a [Claude Code event](action-contract.md). A denial can exit 0 with JSON on stdout. Empty stdout on success leaves permission handling to the host. |
 | `gjallarhorn control sync` | Perform the first authenticated pull, verify and install the assignment, then report installation. A report failure can leave a valid new cache. |
 | `gjallarhorn control refresh` | Schedule independently of hook execution. Attempt sync, then send up to 100 queued events even on sync failure. Either failure exits nonzero. Only acknowledgments advance the cursor. |
@@ -82,7 +82,7 @@ invoke these commands directly.
 
 ## Operate and change the integration
 
-- Use `GET /health/ready` without credentials for database and schema
+- Use `GET /health/ready` without a bearer token (supply a certificate when mTLS is required) for database and schema
   readiness. Verify TLS and run an authenticated check separately. The
   remaining routes in `integration.json` require bearer authentication.
   Use a device token for device operations and a scoped human credential

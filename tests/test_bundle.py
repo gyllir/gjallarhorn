@@ -243,3 +243,42 @@ def test_origin_uses_effective_port_for_plan_and_cursor():
     assert Client("https://host:444", "").origin != Client("https://host", "").origin
     with pytest.raises(ValueError):
         Client("https://host:0", "")
+
+
+def test_client_authentication(tls_files):
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from gjallarhorn.client import Client
+
+    root, cert, key = tls_files
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    ctx.load_verify_locations(cafile=root)
+    ctx.verify_mode = ssl.CERT_REQUIRED
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"authenticated":true}')
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            url = f"https://127.0.0.1:{server.server_port}"
+            with pytest.raises(OSError):
+                Client(url, "client", ca_file=root).request("GET", "/")
+            assert Client(url, "client", ca_file=root, client_cert=cert, client_key=key).request(
+                "GET", "/"
+            )["authenticated"]
+            with pytest.raises(ValueError):
+                Client(url, "client", client_cert=cert)
+            with pytest.raises(ValueError):
+                Client("http://127.0.0.1", "client", client_cert=cert, client_key=key)
+        finally:
+            server.shutdown()
+            worker.join()

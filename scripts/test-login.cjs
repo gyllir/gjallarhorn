@@ -14,7 +14,7 @@ let stage = 10;
     await page.route("**/*", route => origins.has(new URL(route.request().url()).origin)
       ? route.continue() : route.abort());
     stage = 11;
-    await page.goto(url);
+    await page.goto(url, {waitUntil: "domcontentloaded"});
     stage = 12;
     await page.fill("#username", user);
     await page.fill("#password", password);
@@ -25,4 +25,10 @@ let stage = 10;
   } finally {
     await browser.close();
   }
-})().catch(() => { process.exitCode = stage; });
+})().catch((error) => {
+  // Avoid leaking URLs, authorization codes and form contents on failure.
+  const failure = String(error).match(/net::ERR_[A-Z_]+/)?.[0]
+    || (error.name === "TimeoutError" ? "timeout" : "browser error");
+  console.error(failure);
+  process.exitCode = stage;
+});

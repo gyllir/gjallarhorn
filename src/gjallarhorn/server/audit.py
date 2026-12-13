@@ -11,7 +11,9 @@ from ..policy import Decision, Policy, Verdict
 def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     # The rule supplies a representative action, including a denied fragment.
     # Re-evaluate it to account for precedence and overlapping rules in either layer.
-    source = baseline if event.reason == "organization_deny" else team
+    source = baseline if event.reason in ("organization_deny", "organization_class") else team
+    if event.reason in ("class_rule", "organization_class"):
+        return bool(source and (event.rule_id, Verdict(event.verdict)) in source.class_rules)
     if not source:
         return False
     rule = next((r for r in source.rules if r.id == event.rule_id), None)
@@ -40,6 +42,10 @@ def validate_event(db, scope, event: Event) -> None:
         ).fetchone()
         if not layer:
             raise HTTPException(422, "Unknown baseline revision")
+    if layer and event.confirmation and event.confirmation.outcome != "unavailable":
+        keys = Policy.parse(layer["policy"].encode(), deny_only=True).reviewer_keys
+        if keys is not None and event.confirmation.reviewer not in keys:
+            raise HTTPException(422, "Unauthorized reviewer")
     if event.rule_id or event.advice:
         team = Policy.parse(row["policy"].encode())
         if event.advice and not team.judge:

@@ -15,7 +15,7 @@ from .support import Team, publish
 @pytest.mark.skipif(
     os.getenv("GJALLARHORN_HOST_TEST") != "1", reason="Requires isolated Claude Code host probe"
 )
-@pytest.mark.parametrize("tool", ["Read", "Write"])
+@pytest.mark.parametrize("tool", ["Read", "Write", "Edit"])
 def test_installed_file_tool(database, server, tmp_path, tool):
     team = Team(database, server, tmp_path, "file-tools", tool)
     path = team.work / "example.txt"
@@ -24,6 +24,12 @@ def test_installed_file_tool(database, server, tmp_path, tool):
     target = f'kind="file.{tool.lower()}",path={json.dumps(str(path))}'
     if tool == "Read":
         path.write_text(marker)
+    elif tool == "Edit":
+        payload.update(old_string="", new_string=marker)
+        checksum = hashlib.sha256(
+            json.dumps(["", marker, False], separators=(",", ":")).encode()
+        ).hexdigest()
+        target += f',sha256="{checksum}"'
     else:
         payload["content"] = marker
         checksum = hashlib.sha256(marker.encode()).hexdigest()

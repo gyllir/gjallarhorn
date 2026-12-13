@@ -52,16 +52,26 @@ def _reserve(device: Config, config: JudgeConfig) -> bool:
 def _payload(action: Action, request: JudgeRequest) -> dict:
     data: dict = {"kind": action.kind}
     if isinstance(action, Bash):
-        if request.share == "command":
+        if request.share == "analysis":
+            from .analysis import analyze
+
+            data.update(analyze(action.command).redacted())
+        elif request.share == "command":
             if len(action.command.encode()) > 4096:
                 raise ValueError("Input too long")
             data["command"] = action.command
         elif chain := shell.parse(action.command):
             data.update(argc=[len(s.split()) for s in chain.steps], operators=chain.operators)
+    elif request.share == "analysis":
+        from .catalog import categories
+
+        data["categories"] = list(categories(action))
     return data
 
 
-def advise(config: Config, request: JudgeRequest, action: Action) -> dict | None:
+def advise(
+    config: Config, request: JudgeRequest, action: Action, revision: str = ""
+) -> dict | None:
     local = config.judge
     if local is None:
         return None
@@ -74,6 +84,23 @@ def advise(config: Config, request: JudgeRequest, action: Action) -> dict | None
             "provider": local.provider,
             "action": _payload(action, request),
         }
+        key = None
+        if local.cache_seconds or local.breaker_seconds:
+            from .judge_state import identity, lookup, update
+
+            key = identity(job, revision, action, local.profile)
+            if hit := lookup(config, key):
+                return hit
+        result = _call(config, local, job)
+        if key:
+            update(config, key, result)
+        return result
+    except Exception:  # noqa: BLE001 - malformed state cannot grant
+        return {"status": "error"}
+
+
+def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
+    try:
         if not _reserve(config, local):
             return {"status": "budget"}
         # A socket timeout alone cannot bound a response arriving in tiny chunks.
@@ -98,6 +125,17 @@ def advise(config: Config, request: JudgeRequest, action: Action) -> dict | None
             check=True,
         )
         answer = decode_json(result.stdout)
+        if "categories" in job["action"]:
+            if (
+                set(answer) != {"category", "confidence", "risk", "verdict"}
+                or answer.pop("category") not in job["action"]["categories"]
+            ):
+                raise ValueError("Invalid advice category")
+            confidence = answer.pop("confidence")
+            if type(confidence) is not int or not 0 <= confidence <= 100:
+                raise ValueError("Invalid confidence")
+            if confidence < 70:
+                return {"status": "uncertain"}
         if (
             not isinstance(answer, dict)
             or set(answer) != {"verdict", "risk"}
