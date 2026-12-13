@@ -1,0 +1,229 @@
+"""Offline build contract checks using small, synthetic uv exports."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scripts import image_sbom, package, verify_package
+
+COMMIT = "a" * 40
+HASH = "b" * 64
+
+
+def manifest(path):
+    files = sorted(f for f in path.iterdir() if f.name != "SHA256SUMS")
+    target = path / "SHA256SUMS"
+    target.write_text("".join(f"{package.sha256(f)}  {f.name}\n" for f in files))
+    return package.sha256(target)
+
+
+@pytest.fixture
+def bundle(tmp_path, monkeypatch):
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion="1"\nrequires-python=">=3.13"')
+    (tmp_path / "uv.lock").write_text("test")
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "contracts/integration-v1.json").write_bytes(
+        (package.ROOT / "contracts/integration-v1.json").read_bytes()
+    )
+    out = tmp_path / "package"
+
+    def build(source, dest, env):
+        dest.mkdir()
+        for filename in ("gjallarhorn-1-py3-none-any.whl", "gjallarhorn-1.tar.gz"):
+            (dest / filename).write_text(filename)
+        return {f.name: package.sha256(f) for f in dest.iterdir()}
+
+    def export(cmd, **kwargs):
+        if "--version" in cmd:
+            return "uv test"
+        if "requirements.txt" in cmd:
+            return f"sample==3 ; os_name == 'posix' \\\n    --hash=sha256:{HASH}\n    # via test\n".encode()
+        root = {"name": "gjallarhorn", "version": "1", "bom-ref": "root"}
+        bom = {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "version": 1,
+            "serialNumber": "changing",
+            "metadata": {"timestamp": "changing", "component": root},
+            "components": [],
+            "dependencies": [{"ref": "root"}],
+        }
+        if "--extra" in cmd:
+            bom["components"].append(
+                {
+                    "type": "library",
+                    "name": "sample",
+                    "version": "3",
+                    "bom-ref": "dep",
+                    "purl": "pkg:pypi/sample@3",
+                    "externalReferences": [
+                        {"type": "distribution", "hashes": [{"alg": "SHA-256", "content": HASH}]}
+                    ],
+                }
+            )
+            bom["dependencies"][0]["dependsOn"] = ["dep"]
+            bom["dependencies"].append({"ref": "dep"})
+        return json.dumps(bom).encode()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(package, "build", build)
+        patch.setattr(package.subprocess, "check_output", export)
+        package.assemble(tmp_path, out, {}, COMMIT)
+    return out
+
+
+def test_offline_package_contract(bundle):
+    checksum = package.sha256(bundle / "SHA256SUMS")
+    result = verify_package.verify(bundle, checksum, COMMIT)
+    assert result["components"] == {"standalone": 0, "managed": 1, "server": 1}
+    bom = json.loads((bundle / "managed.cdx.json").read_bytes())
+    assert "serialNumber" not in bom and "timestamp" not in bom["metadata"]
+    assert bom["metadata"]["component"]["hashes"][0]["content"] == result["wheel_sha256"]
+    with pytest.raises(ValueError):
+        verify_package.verify(bundle, checksum, "0" * 40)
+    with pytest.raises(ValueError):
+        verify_package.verify(bundle, "0" * 64)
+
+
+@pytest.mark.parametrize(
+    "change", ["hash", "wheel", "pin", "edge", "orphan", "profile", "spec", "duplicate", "commit"]
+)
+def test_reject_inconsistent_sbom_even_with_new_manifest(bundle, change):
+    file = bundle / "managed.cdx.json"
+    bom = json.loads(file.read_bytes())
+    dep = bom["components"][0]
+    if change == "hash":
+        dep["externalReferences"][0]["hashes"][0]["content"] = "c" * 64
+    elif change == "wheel":
+        bom["metadata"]["component"]["hashes"][0]["content"] = "d" * 64
+    elif change == "pin":
+        (bundle / "managed.requirements.txt").write_text(f"sample==2 --hash=sha256:{HASH}\n")
+    elif change == "edge":
+        bom["dependencies"][0]["dependsOn"] = ["missing"]
+    elif change == "orphan":
+        del bom["dependencies"][0]["dependsOn"]
+    elif change == "profile":
+        bom = json.loads((bundle / "server.cdx.json").read_bytes())
+    elif change == "commit":
+        for prop in bom["metadata"]["component"]["properties"]:
+            if prop["name"] == "gjallarhorn:commit":
+                prop["value"] = "c" * 40
+    elif change == "spec":
+        bom["specVersion"] = "1.4"
+    elif change == "duplicate":
+        bom["dependencies"].append(bom["dependencies"][0])
+    file.write_text(json.dumps(bom))
+    index = bundle / "build.json"
+    info = json.loads(index.read_bytes())
+    info["sboms"]["managed"]["sha256"] = package.sha256(file)
+    index.write_text(json.dumps(info))
+    with pytest.raises(ValueError):
+        verify_package.verify(bundle, manifest(bundle), COMMIT)
+
+
+@pytest.mark.parametrize("change", ["extra", "modified", "link", "missing", "path", "duplicate"])
+def test_invalid_artifact_set_returns_json_error(bundle, change):
+    wheel = next(bundle.glob("*.whl"))
+    sums = bundle / "SHA256SUMS"
+    if change == "modified":
+        wheel.write_bytes(b"changed")
+    elif change == "extra":
+        (bundle / "other.whl").touch()
+    elif change == "link":
+        original = wheel.rename(bundle.parent / "elsewhere")
+        wheel.symlink_to(original)
+    elif change == "missing":
+        wheel.unlink()
+    elif change == "path":
+        sums.write_text(sums.read_text() + f"{HASH}  ../other\n")
+    elif change == "duplicate":
+        sums.write_text(sums.read_text() * 2)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            Path(verify_package.__file__),
+            "--package",
+            bundle,
+            "--manifest-sha256",
+            package.sha256(sums),
+        ],
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        result.returncode == 1 and json.loads(result.stdout) == {"ok": False} and not result.stderr
+    )
+
+
+def test_image_scan_pins_local_id(monkeypatch, tmp_path):
+    image_id = f"sha256:{HASH}"
+
+    def execute(args, **kw):
+        if args[0] == "docker":
+            return f"{image_id} linux arm64"
+        assert args[2] == f"docker:{image_id}" and kw["env"]["SYFT_CHECK_FOR_APP_UPDATE"] == "false"
+        return json.dumps(
+            {
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.5",
+                "metadata": {"component": {"type": "container", "version": image_id}},
+                "components": [{"purl": "pkg:pypi/gjallarhorn@1"}],
+            }
+        )
+
+    monkeypatch.setattr(image_sbom.subprocess, "check_output", execute)
+    bom = image_sbom.scan("example:mutable")
+    assert bom["metadata"]["component"]["properties"][1]["value"] == "linux/arm64"
+    output = tmp_path / "inventory.json"
+
+    def fail(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, "cyclonedx")
+
+    monkeypatch.setattr(image_sbom.subprocess, "run", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        image_sbom.write(bom, output)
+    assert not output.exists()
+    monkeypatch.setattr(image_sbom.subprocess, "run", lambda *a, **kw: None)
+    assert image_sbom.write(bom, output)["sha256"] == package.sha256(output)
+    with pytest.raises(FileExistsError):
+        image_sbom.write(bom, output)
+
+
+def test_unknown_contract_rejected(bundle):
+    path = bundle / "integration.json"
+    contract = json.loads(path.read_bytes())
+    contract["contract_version"] = 2
+    path.write_text(json.dumps(contract))
+    with pytest.raises(ValueError):
+        verify_package.verify(bundle, manifest(bundle))
+
+
+def test_integration_contract_matches_runtime():
+    pytest.importorskip("psycopg")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.actions import Bash, FileRead, FileWrite, HttpRequest, McpCall
+    from gjallarhorn.bundle import LIFETIME
+    from gjallarhorn.json_input import MAX_EVENT
+    from gjallarhorn.policy import Mode
+    from gjallarhorn.server.api import create_app
+    from gjallarhorn.server.store import MIGRATIONS
+
+    contract = json.loads((package.ROOT / "contracts/integration-v1.json").read_bytes())
+    cli = contract["cli"]
+    assert set(cli["config"]["modes"]) == set(Mode)
+    check = cli["local"]["check"]
+    assert check["max_bytes"] == MAX_EVENT
+    assert set(check["kinds"]) == {
+        t.kind for t in (Bash, FileRead, FileWrite, HttpRequest, McpCall)
+    }
+    api = contract["api"]
+    assert api["database_schema"] == len(MIGRATIONS)
+    assert api["snapshot_max_seconds"] == LIFETIME
+    app = create_app("unused", Ed25519PrivateKey.generate())
+    routes = {f"{method} {route.path}" for route in app.routes for method in route.methods}
+    assert {api["readiness"], *api["device"], *api["team_read"]} <= routes

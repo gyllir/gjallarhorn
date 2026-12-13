@@ -35,3 +35,7 @@ jobs:
         env:
           GJALLARHORN_POSTGRES_TEST: '1'
           UV_PYTHON: ${{ matrix.python }}
+      - name: Build and verify the private package and profile SBOMs
+        run: .venv/bin/python scripts/package.py
+        env:
+          UV_PYTHON: ${{ matrix.python }}

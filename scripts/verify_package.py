@@ -1,0 +1,177 @@
+"""Verify a private pilot directory offline using an independently supplied manifest digest."""
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+PROFILES = ("standalone", "managed", "server")
+HASH = r"[0-9a-f]{64}"
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def pins(text: str) -> dict[str, set[str]]:
+    """Read the exact hash-pinned uv export format, retaining platform alternatives."""
+    result = {}
+    for line in text.replace("\\\n", " ").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        spec, *hashes = line.split("--hash=sha256:")
+        pin = spec.split(";", 1)[0].strip()
+        values = {item.strip() for item in hashes}
+        if (
+            not re.fullmatch(r"[a-z0-9-]+==[A-Za-z0-9.+!-]+", pin)
+            or pin in result
+            or not values
+            or not all(re.fullmatch(HASH, h) for h in values)
+        ):
+            raise ValueError("Invalid locked requirement")
+        result[pin] = values
+    return result
+
+
+def graph(bom: dict, expected: dict[str, set[str]]) -> None:
+    root = bom["metadata"]["component"]["bom-ref"]
+    refs = {root}
+    actual = {}
+    for item in bom["components"]:
+        ref, name, version = item["bom-ref"], item["name"], item["version"]
+        pin = f"{name}=={version}"
+        if ref in refs or pin in actual or item["purl"] != f"pkg:pypi/{name}@{version}":
+            raise ValueError("Invalid component identity")
+        refs.add(ref)
+        actual[pin] = {
+            h["content"]
+            for dist in item["externalReferences"]
+            if dist["type"] == "distribution"
+            for h in dist["hashes"]
+            if h["alg"] == "SHA-256"
+        }
+    if actual != expected:
+        raise ValueError("SBOM pins or distribution hashes differ from requirements")
+    edges = {row["ref"]: row.get("dependsOn", []) for row in bom["dependencies"]}
+    if len(edges) != len(bom["dependencies"]) or set(edges) != refs:
+        raise ValueError("Missing or repeated dependency node")
+    seen: set[str] = set()
+    todo = [root]
+    while todo:
+        ref = todo.pop()
+        if ref not in seen:
+            if ref not in refs:
+                raise ValueError("Unknown dependency")
+            seen.add(ref)
+            todo.extend(edges[ref])
+    if seen != refs:
+        raise ValueError("Unreachable dependency")
+
+
+def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> dict:
+    manifest = directory / "SHA256SUMS"
+    if manifest.is_symlink() or not manifest.is_file() or digest(manifest) != manifest_sha256:
+        raise ValueError("Manifest digest mismatch")
+    sums = {}
+    for line in manifest.read_text().splitlines():
+        checksum, name = line.split("  ", 1)
+        if (
+            not re.fullmatch(HASH, checksum)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", name)
+            or name in sums
+        ):
+            raise ValueError("Invalid manifest entry")
+        path = directory / name
+        if path.is_symlink() or not path.is_file() or digest(path) != checksum:
+            raise ValueError("Missing or modified artifact")
+        sums[name] = checksum
+    if {p.name for p in directory.iterdir()} != set(sums) | {"SHA256SUMS"}:
+        raise ValueError("Unexpected package contents")
+    info = json.loads((directory / "build.json").read_bytes())
+    contract = json.loads((directory / "integration.json").read_bytes())
+    version = info["version"]
+    if (
+        type(info["contract_version"]) is not int
+        or info["contract_version"] != 1
+        or type(contract["contract_version"]) is not int
+        or contract["contract_version"] != info["contract_version"]
+        or contract["product"] != "gjallarhorn"
+        or set(contract["profiles"]) != set(PROFILES)
+        or not re.fullmatch("[0-9a-f]{40}", info["commit"])
+        or (commit is not None and info["commit"] != commit)
+        or not re.fullmatch(HASH, info["lock_sha256"])
+        or set(info["sboms"]) != set(PROFILES)
+        or set(info["components"]) != set(PROFILES)
+    ):
+        raise ValueError("Unexpected build identity")
+    wheel = f"gjallarhorn-{version}-py3-none-any.whl"
+    source = f"gjallarhorn-{version}.tar.gz"
+    if info["packages"] != {wheel: sums[wheel], source: sums[source]}:
+        raise ValueError("Package identity mismatch")
+    files = {wheel, source, "build.json", "integration.json"}
+    for profile in PROFILES:
+        filename = f"{profile}.cdx.json"
+        files.add(filename)
+        requirements = None if profile == "standalone" else f"{profile}.requirements.txt"
+        if requirements:
+            files.add(requirements)
+        if info["sboms"][profile] != {
+            "file": filename,
+            "sha256": sums[filename],
+            "scope": "locked-python",
+            "requirements": requirements,
+        }:
+            raise ValueError("SBOM index mismatch")
+        bom = json.loads((directory / filename).read_bytes())
+        root = bom["metadata"]["component"]
+        properties = [p for p in root["properties"] if p["name"].startswith("gjallarhorn:")]
+        if (
+            bom["bomFormat"] != "CycloneDX"
+            or bom["specVersion"] != "1.5"
+            or root["name"] != "gjallarhorn"
+            or root["version"] != version
+            or root["type"] != "application"
+            or root["hashes"] != [{"alg": "SHA-256", "content": sums[wheel]}]
+            or len(properties) != 4
+            or {p["name"]: p["value"] for p in properties}
+            != {
+                "gjallarhorn:profile": profile,
+                "gjallarhorn:commit": info["commit"],
+                "gjallarhorn:wheel": wheel,
+                "gjallarhorn:lock_sha256": info["lock_sha256"],
+            }
+            or info["components"][profile] != len(bom["components"])
+        ):
+            raise ValueError("SBOM identity mismatch")
+        graph(bom, pins((directory / requirements).read_text()) if requirements else {})
+    if files != set(sums):
+        raise ValueError("Unexpected artifact set")
+    return {
+        "ok": True,
+        "commit": info["commit"],
+        "wheel_sha256": sums[wheel],
+        "components": info["components"],
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package", required=True, type=Path)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--commit", help="Expected full Git commit ID")
+    args = parser.parse_args()
+    try:
+        report = verify(args.package, args.manifest_sha256, args.commit)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        print(json.dumps({"ok": False}))
+        return 1
+    print(json.dumps(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

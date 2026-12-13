@@ -44,7 +44,9 @@ package=$(.venv/bin/python scripts/package.py)
 ```
 
 Distribute the intact [package](packages.md) through an approved internal
-channel. Supply the commit and manifest digest separately. Use the
+channel. Supply the commit and manifest digest separately. Verify the
+[integration contract](integration.md) and import the [appropriate SBOMs](packages.md#software-bill-of-materials).
+Use the
 [CLI installation](install.md#install-the-cli) on each machine with the
 profile in the table. The `server` profile includes client commands.
 In each new shell restore `gj` and `state` as shown there. Keep each

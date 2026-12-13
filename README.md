@@ -21,6 +21,7 @@ See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
 | --- | --- |
 | Individual user | [Install the CLI and try one Claude Code session](docs/install.md) |
 | Managed workstation owner | [Install the managed profile](docs/install.md#install-the-cli), then [sync your team's rules](docs/install.md#managed-device) |
+| Enterprise integrator | [Integration contract](docs/integration.md) and [CycloneDX SBOMs](docs/packages.md#software-bill-of-materials) |
 | Platform operator | [Roll out to an organization](docs/organization-rollout.md) from a private build through device retirement |
 | Team admin | [Publish and independently review the first policy](docs/organization-rollout.md#publish-the-first-policy), then [stage an update](docs/canary.md) |
 

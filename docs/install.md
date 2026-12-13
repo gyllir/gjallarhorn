@@ -27,7 +27,9 @@ sha256sum "$package/SHA256SUMS"
 (cd "$package" && sha256sum --check SHA256SUMS)
 ```
 
-Stop on any mismatch. Choose **one** profile below. Set `profile=managed`
+Stop on any mismatch. For automated intake, use the
+[offline verifier](integration.md#accept-a-package) before installation.
+Choose **one** profile below. Set `profile=managed`
 for a team device. Use `3.13` in place of `3.14` if needed. Run the
 following block once on a fresh machine. Stop on any error.
 

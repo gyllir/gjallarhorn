@@ -1,0 +1,54 @@
+{
+  "contract_version": 1,
+  "product": "gjallarhorn",
+  "stage": "pilot",
+  "tested_runtime": {
+    "os": ["linux"],
+    "python": ["3.13", "3.14"],
+    "postgresql": ["16"]
+  },
+  "profiles": {
+    "standalone": ["local"],
+    "managed": ["local", "device", "team"],
+    "server": ["local", "device", "team", "operator", "api"]
+  },
+  "cli": {
+    "executable": "gjallarhorn",
+    "config": {"format": "toml", "absolute_path": true, "modes": ["observe", "enforce", "delegate"]},
+    "local": {
+      "validate": {"stdout": "text", "exit": {"0": "valid", "1": "invalid"}},
+      "check": {
+        "stdin": "json",
+        "max_bytes": 1048576,
+        "kinds": ["shell.exec", "file.read", "file.write", "http.request", "mcp.call"],
+        "stdout": "json",
+        "exit": {"0": "continue_or_approve", "2": "block_or_error"}
+      },
+      "hook": {
+        "stdin": "claude_code_pre_tool_use_json",
+        "stdout": "empty_or_claude_code_json",
+        "exit": {"0": "inspect_response", "2": "error"}
+      }
+    },
+    "device": {
+      "control sync": {"credential": "token_file", "stdout": "json"},
+      "control refresh": {"credential": "token_file", "stdout": "json", "max_events": 100},
+      "control status": {"credential": null, "stdout": "json", "offline": true}
+    }
+  },
+  "api": {
+    "database_schema": 12,
+    "snapshot_max_seconds": 3600,
+    "authentication": "bearer",
+    "readiness": "GET /health/ready",
+    "device": ["GET /v1/assignment", "POST /v1/installed", "POST /v1/events", "POST /v1/events/batch"],
+    "team_read": [
+      "GET /v1/memberships",
+      "GET /v1/teams/{team}/devices",
+      "GET /v1/teams/{team}/rollout",
+      "GET /v1/teams/{team}/history",
+      "GET /v1/teams/{team}/metrics",
+      "GET /v1/teams/{team}/audit"
+    ]
+  }
+}
