@@ -20,6 +20,9 @@ snapshot.json.lock
 
 *.jsonl.guard
 *.jsonl.budget
+*.jsonl.budget.lock
+*.jsonl.advice
+*.jsonl.head
 
 *.ndjson
 *.summary.json

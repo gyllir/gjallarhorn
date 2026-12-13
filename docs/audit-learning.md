@@ -8,8 +8,9 @@ devices without seeing the request ID.
 
 ## What gets recorded
 
-Every call reaching the hook with a valid configuration attempts one local
-write. Repeating an action gets a new request ID. Retrying delivery uses
+The table assumes no reviewer. See [guardrails](guardrails.md) for
+confirmation and error handling. Except in standalone explain mode,
+every call reaching the hook with a valid configuration attempts one local write. Repeating an action gets a new request ID. Retrying delivery uses
 the original ID. Managed clients upload separately with `control refresh`.
 
 | Verdict | Example | Observe | Enforce or delegate | Extra audit fields |
@@ -27,10 +28,10 @@ and delegation block. Observation can continue without a receipt. Monitor
 local sample with receipts](managed-pilot.md#reconcile-a-device-sample-offline) to check delivery.
 
 **Upgrade the server and all receipt readers first.** Older strict readers
-can reject the two new optional event fields. An old API replica could
+can reject new optional event fields. An old API replica could
 expose them in team views. Existing events remain readable. The local queue,
 database, operator exports and backups are restricted records. Team event
-lists, searches, traces and dashboards omit both new fields. Team members
+lists, searches, traces and dashboards omit incident, action class, chain and confirmation fields. Team members
 with audit access can still see device IDs, timestamps, rules and outcomes.
 A rule or class can identify a particular command.
 
@@ -74,6 +75,26 @@ cases, [compare the proposed revision](../README.md#preview-a-policy-change)
 and [stage it](canary.md). A high count can indicate a retry loop. A
 `continue` response in observation tells you nothing about whether the
 host approved the action. Counts never change policy.
+
+### Generate candidates
+
+```sh
+gjallarhorn control policy-learning --org pilot --suggest
+```
+
+The operator gets a proposal only for unanimous explicit signed responses
+from at least three distinct team and device pairs among retained records.
+Declines and confirmations count. Timeouts, observation, model scores and
+personal denials do not vote. A class rule uses the matching class as
+its grouping key. A known literal can nominate an argv rule. A broad
+class can nominate a restriction or request more examples. No class can
+nominate a blanket allow. One person may own multiple devices. Pin
+reviewer keys in the organization baseline and check provenance.
+
+Treat each proposal as a hypothesis. Scope it to the correct directory,
+add independent positive and negative labels and pass it through
+`control plan`, peer review and a canary. Approval counts never sign,
+publish or automatically apply a revision.
 
 ## Enable incident evidence on managed devices
 
@@ -149,3 +170,29 @@ and independent endpoint evidence. Device credentials authenticate uploads.
 Anyone with the public keys can encrypt a claim. A compromised device can
 misreport or omit an attempt. The record alone cannot prove human identity
 or execution.
+
+## Resolve an opaque enrollment in a case
+
+Keep a separate private record per account assignment under operator
+control. A synthetic input for `incident-bind` follows.
+
+```json
+{"organization":"pilot","team":"demo","device":"opaque17","account":"example","uid":1000,"from":"2026-01-01T00:00:00Z","until":"2027-01-01T00:00:00Z"}
+```
+
+Use a mode 0600 input and the two public keys from the incident setup.
+
+```sh
+gjallarhorn control incident-bind --input account.json --output entry.sealed --first "$first_public" --second "$second_public"
+```
+
+Store the sealed entry separately from the service. Handle the plaintext
+source according to your identity retention policy. For an authorized
+case add `--binding entry.sealed` to `incident-release`. The second
+custodian's `incident-open` checks organization, team, device, UID and
+the device-reported timestamp in the half-open interval before including
+the account in the private result. The access logs distinguish openings
+with and without account resolution. Protect the register's provenance
+and avoid overlapping assignments. Anyone with the public keys can seal
+a record. Verify clock and ownership independently. A mapped account
+does not identify the human who initiated the action.

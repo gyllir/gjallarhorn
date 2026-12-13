@@ -32,6 +32,19 @@ without giving the policy team individual records.
 Keep the host's permissions and OS isolation in place.
 See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
 
+## Try the guardrails pilot
+
+The [guardrails guide](docs/guardrails.md) walks through a local decision,
+a reviewer terminal and the organization controls. A grey action can
+proceed after one explicit confirmation. A team denial takes two.
+Organization denials cannot be overridden. Without a reviewer, guard
+and enforce block both grey and denied actions.
+
+The audit preserves the original verdict even after a confirmation.
+A policy maintainer can [review recurring exceptions](docs/audit-learning.md)
+without receiving account names or raw requests. The operator can
+monitor missing heartbeats and verify receipt order.
+
 ## Try the team console with Docker
 
 From the repository root, use a local Docker Engine with Linux containers
@@ -96,8 +109,9 @@ never promotes a rule.
 
 The real-world rate is unknown. A rule for `git status --short` can leave
 `git status -s` unmatched. An unmatched action gets `review` with reason
-`no_match`. In `observe` the host decides. In `enforce` and `delegate` the
-hook blocks the attempt even if the optional local model recommends allowing it.
+`no_match`. In `observe` the host decides. By default `enforce` and `delegate`
+block it. A configured human reviewer can confirm one attempt in
+`enforce`. A model recommendation cannot change the response.
 Only [delegation](docs/action-contract.md) can explicitly approve a matched allow.
 Measure would-be blocks among independently judged legitimate attempts,
 and count unsafe approvals and processing errors separately.
@@ -106,9 +120,10 @@ and count unsafe approvals and processing errors separately.
 
 The [typed action contract](docs/action-contract.md) supports a common
 policy. [Policy v2](docs/policy-v2.md) covers literal argument lists,
-explicit command chains and directory constraints. Claude Code on Linux is the live integration tested so far.
-Its `PreToolUse` hook covers foreground Bash by default, with optional
-Read, Write and MCP handlers. The `check` CLI also accepts HTTP actions.
+explicit command chains and directory constraints. Linux [host checks](docs/guardrails.md#host-adapters)
+cover Claude Code, Codex CLI and Copilot CLI to different depths.
+Claude Code defaults to foreground Bash, with optional Read, Write,
+Edit and MCP handlers. The `check` CLI also accepts HTTP actions.
 Kiro has synthetic replay coverage. Verify each adapter's input coverage,
 failure behavior and actual host response before relying on equivalent enforcement.
 
@@ -177,7 +192,7 @@ gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
 
 This prints a Bash-only JSON fragment after validating the configuration
 and policy. To select all supported handlers, add `--tool Bash --tool Read
---tool Write --tool MCP` in observation or enforcement mode.
+--tool Write --tool Edit --tool MCP` in observation or enforcement mode.
 It leaves existing settings untouched. Review the paths and combine the
 fragment with the existing hooks. Keep the host permission rules. Regenerate
 and review the fragment after moving the executable or changing modes.

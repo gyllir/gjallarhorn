@@ -1,0 +1,46 @@
+version = 3
+revision = "guard-demo-1"
+rules = [
+  { id = "location", effect = "allow", argv = ["pwd"] },
+  { id = "identity", effect = "allow", argv = ["whoami"] },
+  { id = "inspect", effect = "review", argv = ["git", "status"] },
+  { id = "cleanup", effect = "deny", argv = ["git", "clean", "-fd"] },
+]
+
+[classes]
+"disk.write" = "deny"
+"code.embedded" = "deny"
+"file.system" = "deny"
+"shell.dynamic" = "deny"
+"file.secret" = "deny"
+"file.ssh" = "deny"
+"file.pipeline" = "review"
+"file.remove" = "review"
+"cluster.namespace" = "deny"
+"cluster.volume" = "review"
+"cluster.pod" = "review"
+"firewall.clear" = "deny"
+"firewall.disable" = "deny"
+"firewall.modify" = "review"
+"git.force" = "review"
+"git.discard" = "review"
+"database.drop" = "deny"
+"database.truncate" = "deny"
+"permissions.recursive" = "review"
+"ownership.recursive" = "review"
+"docker.prune" = "review"
+"service.stop" = "review"
+"service.disable" = "deny"
+"process.stop" = "review"
+"scheduler.modify" = "review"
+"package.remove" = "review"
+"python.install" = "review"
+"network.execute" = "deny"
+"network.upload" = "review"
+"infra.destroy" = "deny"
+"cloud.delete" = "review"
+"network.modify" = "review"
+"disk.format" = "deny"
+"account.modify" = "review"
+"mac.disable" = "deny"
+"shell.unsupported" = "review"

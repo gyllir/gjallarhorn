@@ -218,7 +218,12 @@ def login(provider, scope, user="pilot"):
         if browser.returncode != 0:
             stages = {10: "startup", 11: "navigation", 12: "form", 13: "submission", 14: "callback"}
             stage = stages.get(browser.returncode, "unknown")
-            pytest.fail(f"Test browser failed during {stage}")
+            import re
+
+            diag = browser.stderr.decode(errors="replace").strip()
+            if not re.fullmatch("net::ERR_[A-Z_]+|timeout|browser error", diag):
+                diag = "no diagnostic"
+            pytest.fail(f"Test browser failed during {stage} ({diag})")
         stdout, stderr = proc.communicate(timeout=15)
         if proc.returncode:
             pytest.fail("Login failed during code exchange")

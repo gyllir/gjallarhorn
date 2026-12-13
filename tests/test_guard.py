@@ -1,0 +1,383 @@
+import json
+import socket
+import threading
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from time import monotonic
+
+import pytest
+
+from gjallarhorn.actions import Bash, parse_action
+from gjallarhorn.analysis import analyze
+from gjallarhorn.catalog import categories
+from gjallarhorn.hook import assess
+from gjallarhorn.policy import Policy
+
+POLICY = """version = 3
+revision = "guard1"
+rules = [
+ {id="green", effect="allow", argv=["pwd"]},
+ {id="grey", effect="review", argv=["git","status"]},
+ {id="red", effect="deny", argv=["git","clean","-fd"]}
+]
+[classes]
+"cluster.namespace" = "deny"
+"cluster.pod" = "review"
+"file.secret" = "deny"
+"""
+
+
+def config(root, mode="guard", extra=""):
+    file = root / "device.toml"
+    file.write_text(f'mode="{mode}"\npolicy="policy.toml"\naudit="events"\n' + extra)
+    (root / "policy.toml").write_text(POLICY)
+    return file
+
+
+def attempt(path, command):
+    return assess(
+        path, json.dumps({"kind": "shell.exec", "command": command}).encode(), source="action_json"
+    )
+
+
+def test_semantic_review_and_org_precedence(tmp_path):
+    p = config(tmp_path)
+    for name in (
+        "kubectl delete namespace sample",
+        "kubectl delete ns/sample",
+        "pwd && kubectl delete ns sample",
+    ):
+        result = attempt(p, name)
+        assert result["rule_id"] == "cluster.namespace" and result["response"] == "block"
+    assert attempt(p, "kubectl delete pod sample")["verdict"] == "review"
+    assert attempt(p, "git status")["reason"] == "review_rule"
+    assert attempt(p, "git status -s")["reason"] == "no_match"
+    assert attempt(p, "pwd")["response"] == "continue"
+    team = Policy.parse(POLICY.encode())
+    baseline = Policy.parse(
+        b'version=3\nrevision="o"\nrules=[]\n[classes]\n"cluster.pod"="deny"', deny_only=True
+    )
+    assert (
+        replace(team, baseline=baseline).evaluate(Bash("kubectl delete pod sample")).reason
+        == "organization_class"
+    )
+    with pytest.raises(ValueError):
+        Policy.parse(POLICY.replace('"cluster.pod" = "review"', '"cluster.pod" = "allow"').encode())
+    assert team.evaluate(parse_action({"kind": "file.read", "path": "/tmp/.env"})).verdict == "deny"
+
+
+def test_personal_policy_can_only_tighten(tmp_path):
+    cfg = config(tmp_path, extra='personal="local.toml"\n')
+    path = tmp_path / "local.toml"
+    path.write_text('revision="mine"\nrules=[{id="my",command="pwd",effect="deny"}]')
+    assert attempt(cfg, "pwd")["reason"] == "personal_deny"
+    assert attempt(cfg, "git clean -fd")["response"] == "block"
+    path.write_text(path.read_text().replace("deny", "allow"))
+    assert attempt(cfg, "pwd")["reason"] == "invalid_policy"
+
+
+def test_redacted_syntax():
+    seen = analyze("git status private | cat && echo 'private'")
+    assert seen.tree["operator"] == "&&"
+    assert seen.tree["left"]["operator"] == "|"
+    assert "private" not in json.dumps(seen.redacted())
+    assert "cluster.volume" in categories(Bash('kubectl delete pvc "secret"'))
+    assert "database.drop" in categories(Bash("psql -c 'DROP TABLE sample'"))
+    assert not analyze("echo 'broken").supported
+
+
+@pytest.mark.parametrize(
+    "mode,grey,deny",
+    [
+        ("explain", "continue", "continue"),
+        ("observe", "continue", "continue"),
+        ("advise", "continue", "block"),
+        ("guard", "block", "block"),
+        ("enforce", "block", "block"),
+    ],
+)
+def test_levels(tmp_path, mode, grey, deny):
+    cfg = config(tmp_path, mode)
+    result = attempt(cfg, "git status")
+    assert result["response"] == grey
+    if mode != "observe":
+        assert result["explanation"]["alternative"]
+    assert attempt(cfg, "git clean -fd")["response"] == deny
+    assert (tmp_path / "events").exists() == (mode != "explain")
+
+
+@contextmanager
+def interactive(root, command, answers, *, change=None, wrong=False):
+    pytest.importorskip("cryptography")
+    import tempfile
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.confirmation import authenticate, receive, respond
+
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+    with tempfile.TemporaryDirectory() as runtime, socket.socket(socket.AF_UNIX) as server:
+        address = str(Path(runtime) / "sock")
+        cfg = config(
+            root, extra=f'[reviewer]\nsocket_path="{address}"\npublic_key="{pub}"\ntimeout=3\n'
+        )
+        server.bind(address)
+        server.listen(1)
+        server.settimeout(4)
+        counts = []
+
+        def ask(text):
+            counts.append(text)
+            return text.split("Type ")[1][:6] if answers[len(counts) - 1] else ""
+
+        def reply():
+            conn, _ = server.accept()
+            with conn:
+                authenticate(conn, Ed25519PrivateKey.generate() if wrong else key)
+                raw = receive(conn, 1024 * 1024, monotonic() + 3)
+                if wrong:
+                    assert not raw
+                    return
+                assert json.loads(raw)["action"]["command"] == command
+                result = respond(raw, key, ask)
+                if change:
+                    change()
+                conn.sendall(json.dumps(result).encode())
+
+        worker = threading.Thread(target=reply)
+        worker.start()
+        yield cfg, counts
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+
+
+@pytest.mark.parametrize(
+    "command,answers,passed",
+    [
+        ("git status", [True], True),
+        ("git clean -fd", [True, True], True),
+        ("git clean -fd", [True, False], False),
+        ("git status", [False], False),
+    ],
+)
+def test_live_confirmation(tmp_path, command, answers, passed):
+    with interactive(tmp_path, command, answers) as (cfg, steps):
+        result = attempt(cfg, command)
+        assert len(steps) == len(answers)
+        assert result["response"] == ("continue" if passed else "block")
+        assert result["confirmation"]["outcome"] == ("confirmed" if passed else "declined")
+    assert attempt(cfg, command)["response"] == "block"
+    assert command not in (tmp_path / "events").read_text()
+
+
+@pytest.mark.parametrize("wrong", [False, True])
+def test_changed_policy_or_wrong_key(tmp_path, wrong):
+    def change():
+        (tmp_path / "policy.toml").write_text(POLICY.replace("guard1", "guard2"))
+
+    with interactive(
+        tmp_path, "git status", [True], wrong=wrong, change=None if wrong else change
+    ) as (cfg, _):
+        result = attempt(cfg, "git status")
+        assert result["response"] == "block"
+        assert result["confirmation"]["outcome"] == "unavailable"
+
+
+def host_event(name, tool):
+    return json.dumps(
+        {"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": tool, "cwd": "/work"}
+    ).encode()
+
+
+@pytest.mark.parametrize("host", ["copilot", "codex", "kiro"])
+def test_adapter_contract(tmp_path, host, capsys):
+    from gjallarhorn import hosts
+    from gjallarhorn.policy import Mode
+
+    cfg = config(tmp_path)
+    settings = hosts.settings(host, Path("/bin/gjallarhorn"), cfg, Mode.GUARD, 25)
+    assert "host-hook" in str(settings)
+    with pytest.raises(ValueError):
+        hosts.settings(host, Path("/bin/gjallarhorn"), cfg, Mode.DELEGATE, 25)
+    for cmd, expected in [
+        ("pwd", "continue"),
+        ("git status", "block"),
+        ("git clean -fd", "block"),
+        ("echo other", "block"),
+    ]:
+        args = {"command": cmd}
+        raw = (
+            json.dumps({"toolName": "bash", "toolArgs": json.dumps(args)}).encode()
+            if host == "copilot"
+            else host_event("Bash" if host == "codex" else "shell", args)
+        )
+        result = assess(cfg, raw, source=host)
+        assert result["response"] == expected
+        code = hosts.emit(host, result["response"], "tested", False)
+        out = capsys.readouterr()
+        if host == "kiro":
+            assert code == (2 if expected == "block" else 0)
+        elif expected == "block":
+            response = json.loads(out.out)
+            assert response.get("hookSpecificOutput", response)["permissionDecision"] == "deny"
+        else:
+            assert not out.out
+    for raw in [b"{}", b"not JSON", host_event("Read", {"file_path": "/tmp/path"})]:
+        assert assess(cfg, raw, source=host)["reason"] == "invalid_event"
+
+
+def test_edit_patch_and_mcp(tmp_path):
+    cfg = config(tmp_path)
+    data = {"old_string": "private-content", "new_string": "updated", "file_path": "/work/.env"}
+    result = assess(cfg, host_event("Edit", data), source="claude_edit")
+    assert result["kind"] == "file.edit" and result["rule_id"] == "file.secret"
+    data["replace_all"] = "false"
+    assert assess(cfg, host_event("Edit", data), source="claude_edit")["reason"] == "invalid_event"
+    patch = "*** Begin Patch\n*** Update File: plain\n*** Move to: .env\n@@\n-old\n+private-content\n*** End Patch"
+
+    def attempt(text):
+        return assess(cfg, host_event("apply_patch", {"command": text}), source="codex")
+
+    result = attempt(patch)
+    assert result["kind"] == "file.patch" and result["rule_id"] == "file.secret"
+    for text in [patch.replace("Move to", "Unknown"), patch.replace("plain", "../other"), ""]:
+        assert attempt(text)["reason"] == "invalid_event"
+    mcp = host_event("mcp__test__tool", {"param": "private-content"})
+    assert assess(cfg, mcp, source="codex")["kind"] == "mcp.call"
+    assert "private-content" not in (tmp_path / "events").read_text()
+
+
+def test_opt_in_settings_recovery(tmp_path):
+    from gjallarhorn.integrity import restore, seal
+
+    cfg = config(tmp_path)
+    settings = tmp_path / "settings"
+    settings.write_text("original")
+    settings.chmod(0o600)
+    backup = tmp_path / "backup"
+    manifest = tmp_path / "manifest"
+    seal(manifest, [cfg, settings])
+    settings.write_text("changed")
+    backup.write_text("wrong")
+    with pytest.raises(ValueError):
+        restore(manifest, settings, backup)
+    backup.write_text("original")
+    assert restore(manifest, settings, backup)
+    assert not restore(manifest, settings, backup)
+    assert next(tmp_path.glob("settings.quarantine-*")).read_text() == "changed"
+    settings.unlink()
+    assert restore(manifest, settings, backup)
+    settings.unlink()
+    settings.symlink_to(backup)
+    with pytest.raises(ValueError):
+        restore(manifest, settings, backup)
+
+
+@pytest.mark.parametrize(
+    "text", ["(git clean -fd)", "{ git clean -fd; }", "pwd && (git clean -fd)"]
+)
+def test_grouped_commands_never_inherit_allow(text):
+    p = Policy.parse(Path("examples/guard-policy.toml").read_bytes())
+    assert p.evaluate(Bash(text)).verdict == "deny"
+    assert not analyze(text).supported
+
+
+def test_german_catalog(tmp_path):
+    from gjallarhorn.catalog import CATALOG
+    from gjallarhorn.german import DETAILS
+    from gjallarhorn.hook import format_reason
+
+    assert DETAILS.keys() == CATALOG.keys()
+    assert all(len(entry) == 4 for entry in DETAILS.values())
+    cfg = config(tmp_path, extra='language="de"\n')
+    assert "Umkehrbarkeit" in format_reason(attempt(cfg, "git status"))
+
+
+def test_guard_example_corpus():
+    from gjallarhorn.policy import Mode
+    from gjallarhorn.simulation import compare_files
+
+    root = Path(__file__).parents[1] / "examples"
+    report = compare_files(
+        root / "actions.toml", root / "guard-policy.toml", root / "guard-cases.toml", Mode.GUARD
+    )
+    assert report["summary"]["cases"] >= 100
+    assert not report["summary"]["mismatches"]
+    assert not report["coverage"]["uncovered_new_allows"]
+
+
+def test_terminal_reviewer_roundtrip(tmp_path):
+    """Use a disposable pty and the installed entry points. Never run the test command."""
+    pytest.importorskip("cryptography")
+    import os
+    import pty
+    import re
+    import select
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+
+    cli = Path(sys.executable).with_name("gjallarhorn")
+    key = tmp_path / "review.key"
+    public = subprocess.check_output(
+        [cli, "control", "keygen", "--key", key], text=True, timeout=5
+    ).strip()
+    with tempfile.TemporaryDirectory() as runtime:
+        path = Path(runtime) / "ask.sock"
+        cfg = config(
+            tmp_path, extra=f'[reviewer]\nsocket_path="{path}"\npublic_key="{public}"\ntimeout=10\n'
+        )
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen(
+                [cli, "reviewer", "--socket", path, "--key", key],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+            ) as terminal:
+                try:
+                    deadline = monotonic() + 5
+                    while not path.exists():
+                        assert monotonic() < deadline and terminal.poll() is None
+                        time.sleep(0.01)
+                    for text, count in [("git status", 1), ("git clean -fd", 2)]:
+                        with subprocess.Popen(
+                            [cli, "check", "--config", cfg],
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                        ) as client:
+                            try:
+                                client.stdin.write(
+                                    json.dumps({"kind": "shell.exec", "command": text}).encode()
+                                )
+                                client.stdin.close()
+                                for i in range(count):
+                                    screen = b""
+                                    while not (
+                                        match := re.search(
+                                            rb"Type ([0-9a-f]{6}) to continue", screen
+                                        )
+                                    ):
+                                        assert select.select([master], [], [], 5)[0]
+                                        screen += os.read(master, 4096)
+                                    assert f"Step {i + 1}/{count}".encode() in screen
+                                    os.write(master, match[1] + b"\n")
+                                assert client.wait(timeout=5) == 0
+                                assert (
+                                    json.loads(client.stdout.read())["confirmation"]["count"]
+                                    == count
+                                )
+                            finally:
+                                if client.poll() is None:
+                                    client.kill()
+                finally:
+                    terminal.send_signal(signal.SIGINT)
+                    terminal.wait(timeout=5)
+        finally:
+            os.close(master)
+            os.close(slave)
+        assert not path.exists()

@@ -1,0 +1,156 @@
+"""Small adapters for supported Linux PreToolUse events. Never install hooks."""
+
+import hashlib
+import json
+import shlex
+import sys
+from pathlib import Path
+
+from . import claude, kiro
+from .actions import Action, Bash, parse_action
+from .json_input import MAX_EVENT, decode_json
+from .policy import Mode, Response
+
+HOSTS = ("codex", "copilot", "kiro")
+DYNAMIC = {"codex", "copilot"}
+
+
+def _patch(data: dict) -> Action:
+    tool = data["tool_input"]
+    if not isinstance(tool, dict) or set(tool) != {"command"}:
+        raise ValueError("Invalid patch")
+    text = tool["command"]
+    if not isinstance(text, str) or "\0" in text:
+        raise ValueError("Invalid patch")
+    lines = text.splitlines()
+    if not lines or lines[0] != "*** Begin Patch" or lines[-1] != "*** End Patch":
+        raise ValueError("Unsupported patch boundary")
+    paths = []
+    cwd = data.get("cwd")
+    for line in lines[1:-1]:
+        if not line.startswith("***"):
+            continue
+        if line == "*** End of File":
+            continue
+        marker, sep, name = line.partition(": ")
+        if (
+            marker not in ("*** Add File", "*** Delete File", "*** Update File", "*** Move to")
+            or not sep
+            or not name
+            or name.strip() != name
+        ):
+            raise ValueError("Unsupported patch header")
+        if not name.startswith("/"):
+            if not isinstance(cwd, str):
+                raise ValueError("Missing working directory")
+            name = cwd.rstrip("/") + "/" + name
+        paths.append(name)
+    return parse_action(
+        {"kind": "file.patch", "paths": paths, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+    )
+
+
+def decode(host: str, raw: bytes) -> Action:
+    if len(raw) > MAX_EVENT:
+        raise ValueError("Oversized event")
+    if host == "kiro":
+        return kiro.decode(raw)
+    data = decode_json(raw)
+    if not isinstance(data, dict):
+        raise TypeError("Malformed event")
+    if host == "codex":
+        if data.get("hook_event_name") != "PreToolUse":
+            raise ValueError("Unexpected event")
+        name = data.get("tool_name")
+        if name == "apply_patch":
+            return _patch(data)
+        if isinstance(name, str) and name.startswith("mcp__"):
+            return claude.decode_mcp(raw)
+        return claude.decode(raw)
+    if host != "copilot" or data.get("toolName") != "bash":
+        raise ValueError("Unsupported tool")
+    args = data.get("toolArgs")
+    if isinstance(args, str):
+        args = decode_json(args.encode())
+    if (
+        not isinstance(args, dict)
+        or set(args) - {"command", "description"}
+        or not isinstance(args.get("description", ""), str)
+    ):
+        raise ValueError("Unsupported option")
+    return Bash(args["command"], data.get("cwd"))
+
+
+def settings(host: str, binary: Path, path: Path, mode: Mode, timeout: int) -> dict:
+    if (
+        mode is Mode.DELEGATE
+        or not path.is_absolute()
+        or any(not str(p).isprintable() for p in (binary, path))
+    ):
+        raise ValueError("Unsupported host settings")
+    tool = shlex.join([str(binary), "host-hook", "--host", host, "--config", str(path)])
+    if host == "codex":
+        return {
+            "hooks": {
+                "PreToolUse": [
+                    {
+                        "matcher": "^(Bash|apply_patch|mcp__.*)$",
+                        "hooks": [{"type": "command", "command": tool, "timeout": timeout}],
+                    }
+                ]
+            }
+        }
+    if host == "copilot":
+        return {
+            "version": 1,
+            "hooks": {
+                "preToolUse": [
+                    {"type": "command", "bash": tool, "matcher": "^bash$", "timeoutSec": timeout}
+                ]
+            },
+        }
+    if host != "kiro":
+        raise ValueError("Unsupported host")
+    return {
+        "version": "v1",
+        "hooks": [
+            {
+                "trigger": "PreToolUse",
+                "matcher": "shell",
+                "name": "gjallarhorn",
+                "action": {"type": "command", "command": tool},
+                "timeout": timeout,
+            }
+        ],
+    }
+
+
+def emit(host: str, response: Response, message: str, notice: bool) -> int:
+    if host == "kiro":
+        if response == Response.BLOCK:
+            print(message, file=sys.stderr)
+            return 2
+        if notice:
+            print(message)
+        return 0
+    if response == Response.BLOCK:
+        result = {"permissionDecision": "deny", "permissionDecisionReason": message}
+        if host == "codex":
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **result}}))
+        else:
+            print(json.dumps(result))
+    elif notice:
+        if host == "codex":
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "additionalContext": message,
+                        }
+                    }
+                )
+            )
+        else:
+            print(message, file=sys.stderr)
+    return 0

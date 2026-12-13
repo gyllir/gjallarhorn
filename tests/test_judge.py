@@ -305,3 +305,51 @@ def test_isolated_worker_uses_parent_package_without_site_packages(tmp_path, stu
         timeout=10,
     )
     assert result.stdout.strip() == b"ok"
+
+
+def test_cache_exact_scope_and_breaker(tmp_path, stub):
+    from gjallarhorn.judge_state import stats
+
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", "analysis"),
+        cache_seconds=600,
+        breaker_seconds=30,
+    )
+
+    def run(raw=RAW):
+        result = assess(path, raw, source="action_json")
+        assert result["response"] == "block"
+        return result["advice"]["status"]
+
+    stub.answer = '{"verdict":"review","risk":"medium","category":"shell.exec","confidence":85}'
+    assert run() == "ok"
+    assert run() == "cached"
+    assert "private" not in str(stub.requests)
+    assert "literal" in str(stub.requests)
+    assert run(RAW.replace(b"echo private", b"echo other")) == "ok"
+    rules = tmp_path / "rules.toml"
+    rules.write_text(rules.read_text().replace('revision="v"', 'revision="next"'))
+    stub.status = 500
+    assert [run() for i in range(4)] == ["error"] * 3 + ["circuit_open"]
+    config = Config.load(path)
+    assert stats(config)["hits"] == 1 and stats(config)["skips"] == 1
+    assert len(stub.requests) == 5
+    assert "private" not in config.advice_state.read_text()
+
+
+def test_analysis_advice_requires_supported_class_and_confidence(tmp_path, stub):
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"))
+    for category, confidence, status in [
+        ("shell.exec", 69, "uncertain"),
+        ("shell.exec", 70, "ok"),
+        ("shell.exec", True, "error"),
+        ("invented", 99, "error"),
+    ]:
+        stub.answer = json.dumps(
+            {"category": category, "confidence": confidence, "verdict": "allow", "risk": "low"}
+        )
+        result = assess(path, RAW, source="action_json")
+        assert result["advice"]["status"] == status
+        assert result["response"] == "block"

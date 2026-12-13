@@ -227,3 +227,46 @@ def test_sealing_failure_preserves_audit_and_verdict(
     assert deny["incident"] == "unavailable" and deny["verdict"] == "deny"
     assert capsys.readouterr().err == "Gjallarhorn: incident_unavailable\n"
     assert upload(team.device, team.config) == 2
+
+
+def test_private_enrollment_mapping(tmp_path):
+    from gjallarhorn.incident import _open_binding, _release_binding
+
+    keys = [X25519PrivateKey.generate() for _ in range(2)]
+    public = [k.public_key().public_bytes_raw().hex() for k in keys]
+    source = tmp_path / "mapping"
+    out = tmp_path / "binding"
+    event = {"organization": "north", "team": "demo", "device": "opaque"}
+    source.write_text(
+        json.dumps(
+            {
+                **event,
+                "uid": 123,
+                "account": "private-detail",
+                "from": "2026-01-01T00:00:00Z",
+                "until": "2026-02-01T00:00:00Z",
+            }
+        )
+    )
+    source.chmod(0o600)
+    control(
+        None,
+        "incident-bind",
+        "--input",
+        source,
+        "--output",
+        out,
+        "--first",
+        public[0],
+        "--second",
+        public[1],
+    )
+    assert b"private-detail" not in out.read_bytes()
+    event["timestamp"] = "2026-01-01T00:00:00Z"
+    inner = _release_binding(out, event, keys[0])
+    assert _open_binding(inner, event, keys[1], {"uid": 123})["account"] == "private-detail"
+    with pytest.raises(ValueError):
+        _open_binding(inner, event, keys[1], {"uid": 124})
+    event["timestamp"] = "2026-02-01T00:00:00Z"
+    with pytest.raises(ValueError):
+        _open_binding(inner, event, keys[1], {"uid": 123})

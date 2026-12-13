@@ -1,0 +1,239 @@
+# Guardrails pilot
+
+A team owns its operational rules. An organization can veto an action
+for every team. A developer can add local restrictions. A reviewer may
+confirm one particular request without modifying any rule.
+
+## Try a decision offline
+
+Use the [CLI installation guide](install.md) and run these commands from
+the repository root. This creates a private test directory. The CLI
+evaluates the strings without executing them.
+
+```sh
+work=$(mktemp -d)
+cp examples/guard*.toml "$work/"
+gjallarhorn validate --config "$work/guard.toml"
+printf '%s\n' '{"kind":"shell.exec","command":"pwd"}' |
+  gjallarhorn check --config "$work/guard.toml"
+printf '%s\n' '{"kind":"shell.exec","command":"git status"}' |
+  gjallarhorn check --config "$work/guard.toml"
+```
+
+The second check exits 2 with `review_rule` until a reviewer confirms.
+Changing the command to `git status -s` produces `no_match`. The two
+cases have distinct audit records. The [example policy](../examples/guard-policy.toml)
+is conservative and will prompt often. Build a representative corpus of
+your own before rolling it out.
+
+| Mode | Allow | Review including no match | Team or personal denial | Organization denial | Audit |
+|---|---|---|---|---|---|
+| explain | Continue | Continue | Continue | Continue | Off, standalone only |
+| observe | Continue | Continue | Continue | Continue | Attempt |
+| advise | Continue | Warn and continue | Two steps | Block | Required |
+| guard | Continue | One step | Two steps | Block | Required |
+| enforce | Continue | One step | Two steps | Block | Required |
+| delegate | Approve | Block | Block | Block | Required |
+
+Set `language = "de"` at the top level of the device configuration for German explanations. English is the default.
+
+Steps require an explicitly configured reviewer. Missing reviewer, timeout,
+invalid signature, a changed policy or an incomplete second step means
+block. A successful confirmation returns control to the host. Native
+permissions still apply. The original verdict stays in the receipt.
+`guard` also explains allows. `enforce` keeps allows silent. Explain runs
+before a tool call. Observation is silent and permits audit failure.
+A missing or invalid configuration blocks before the hook can trust a mode.
+Delegation is limited to the original Claude Bash and typed JSON interfaces.
+
+## Preview the example
+
+The 112 [synthetic regression cases](../examples/guard-cases.toml) cover
+literal rules, near misses, compounds, files, MCP and HTTP. Their expected
+outcomes describe the sample policy. They cannot establish production
+accuracy or the false positive rate of a model.
+
+```sh
+gjallarhorn compare --current examples/actions.toml --candidate examples/guard-policy.toml \
+  --cases examples/guard-cases.toml --mode guard --require-allow-coverage
+```
+
+## Layer rules
+
+Version 3 extends [literal rules](policy-v2.md) with `effect = "review"`
+and a `[classes]` table. Classes can only review or deny. A denial wins
+over a review or allow. List explicit rules first, including `rules = []`
+for a class-only policy. Use the existing approval and rollout process.
+The preview shows class changes separately. Only the supplied test cases
+and known literal actions can be simulated. The preview assumes no
+human override. Add positive and negative cases for every changed class.
+
+An example organization baseline follows. The minimum protects devices
+running a valid signed snapshot against a lower configured mode. A minimum
+of `enforce` accepts only that mode. A minimum of `guard` also accepts
+`enforce`. Omit the minimum for a mixed observation pilot.
+
+```toml
+version = 3
+revision = "org-1"
+minimum_mode = "guard"
+reviewer_keys = []
+rules = []
+
+[classes]
+"file.ssh" = "deny"
+"cluster.namespace" = "deny"
+```
+
+An empty reviewer list disables exceptions. Populate it with authorized
+Ed25519 public keys as lowercase hex. Omitting it trusts the device's
+configured key. The server verifies each signed outcome against its
+receipt and any pinned keys in the referenced historical baseline. The
+private action is committed by a digest. A device can misreport facts or
+omit events. A receipt proves neither execution nor physical presence.
+
+To tighten local policy, add `personal = "personal.toml"` at the top level
+of the device configuration. The file uses a deny-only policy with its
+own revision. Minimum mode, reviewer selection and advice are forbidden
+there. Personal rule names stay on the device. An organization denial
+always wins in a blocking mode.
+
+## Confirm a live request
+
+Install the managed extra. Use a protected terminal outside the agent's
+workspace. Generate a dedicated key there once and record the printed
+public key. Keep the key and terminal inaccessible to the agent, even
+when it runs under your UID. Use OS isolation to enforce that separation.
+The listener uses a private Unix socket owned by the same OS user.
+
+```sh
+umask 077
+runtime=$(mktemp -d)
+printf '%s\n' "$runtime/review.sock"
+gjallarhorn control keygen --key "$runtime/review.key"
+gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
+```
+
+Use the printed absolute path and key in the device configuration. For
+persistent deployments provision a durable protected key and a private
+runtime directory. Regenerate host settings when the timeout changes.
+
+```toml
+[reviewer]
+socket_path = "/absolute/private/directory/review.sock"
+public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
+timeout = 20
+```
+
+Inspect the exact request, directory, policy and explanation. File edits
+and patches show digests. Check the original content separately. The
+listener proves possession of the key before receiving command text or
+MCP arguments. Anyone who can access that terminal may see sensitive
+data. Enter the displayed random code for each required step, or
+decline with any other input. Both steps share the timeout and may be
+performed by one person. Two independent custodians are required for
+[opening sealed evidence](audit-learning.md), a separate operation.
+
+## Host adapters
+
+Generate a fragment and review it in an isolated profile. Commands print
+JSON and never edit active settings. Use absolute paths to the installed
+executable and configuration. Configure the host to trust the reviewed
+hook and verify that a known denial leaves a marker file absent.
+
+```sh
+gjallarhorn claude-settings --config "$work/guard.toml" --tool Bash --tool Read --tool Write --tool Edit --tool MCP
+gjallarhorn host-settings --host codex --config "$work/guard.toml"
+gjallarhorn host-settings --host copilot --config "$work/guard.toml"
+gjallarhorn host-settings --host kiro --config "$work/guard.toml"
+```
+
+Linux observations used disposable profiles and scripted loopback model
+responses. No remote model quality or latency was measured.
+
+| Host | Evidence | Limits |
+|---|---|---|
+| [Claude Code](action-contract.md#host-checks) | Bash host matrix, Read, Write, Edit and one MCP namespace | Selected tools only. Edit used a new file. |
+| [Codex CLI](https://developers.openai.com/codex/hooks/) 0.177.3 | Bash allow, deny and no match. Patch allow and deny checked against file creation. | The probe explicitly trusted the freshly generated hook for the process. An unreviewed definition was skipped. Verify trust with `/hooks`. MCP has fixture coverage only. |
+| [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) 1.0.121 | Bash allow, deny and no match checked against file creation | No IDE extension or non-shell coverage. |
+| [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.10.2 | [Protocol fixtures](kiro-replay.md) and a v1 registration fragment | Profile validation required login. No authenticated run. Keep out of enforcement. |
+
+The launcher can be disabled or bypassed. Test missing executables,
+timeouts, native permissions and competing hooks on every target version.
+Inspect both the audit and the actual effect. The host can return success
+after a blocked request. Local hooks cannot guarantee interception.
+
+## Audit delivery and installation checks
+
+Upgrade operators, database, API replicas and readers to schema 13 and
+[refresh grants](../examples/runtime-grants.sql) before enrolling new
+clients. Drain old queues first. Use a fresh managed audit path for
+`audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
+that setting. The manifest must live in an independently protected
+directory. Pin at least the resolved configuration and host settings.
+Keep a protected copy of the exact approved settings for recovery.
+
+```sh
+gjallarhorn seal-installation --output "$pins" --file "$config" --file "$settings"
+gjallarhorn control refresh --url "$api" --config "$config" --token-file "$device_token"
+gjallarhorn control integrity --url "$api" --team "$team" --token-file "$reader_token"
+```
+
+Schedule refresh independently of the hook, more often than every ten
+minutes. Review the Devices table. Each receipt links to the previous
+digest. The service checks sequence and digest in the transaction that
+commits the event. A heartbeat can commit a pending tip before it arrives.
+Retries of identical receipts are idempotent. Inspect the following states.
+
+| State | Operator action |
+|---|---|
+| intact | Confirm host coverage periodically with an independent test. |
+| unchecked | No settings check was reported. Verify the manifest configuration. |
+| pending | Drain the queue and check again. Investigate persistent lag. |
+| missing or stale | Check enrollment, independent scheduler and connectivity. Stale means over ten minutes. |
+| changed | Investigate pins and settings. Preserve evidence before recovery. |
+| broken, rollback or mismatch | Isolate the client. Preserve queue, cursor, head and server receipts. Reconcile before re-enrollment. |
+
+A managed endpoint task may opt into repair of **one private settings
+file** by running the following after reporting drift. It requires a
+matching pinned recovery copy. It preserves a changed file alongside the
+target with a quarantine suffix. Use a trusted parent and no concurrent
+editors. Protect and retire quarantined copies like the original.
+
+```sh
+gjallarhorn restore-settings --manifest "$pins" --target "$settings" --source "$known_good"
+```
+
+A missing hook cannot report its own absence. Changes before the first
+external commitment, a fully compromised endpoint and a compromised
+server remain outside this check. Queue and head updates use separate
+writes. An interrupted update can require manual reconciliation. Never
+reset the head or silently disable chaining to clear an alert.
+
+For TLS client authentication supply `control serve --client-ca-file`
+along with the server TLS options. Every TLS connection including probes
+then needs a client certificate. Supply `--client-cert` and `--client-key`
+on API commands. Use private keys. The enrollment bearer still controls
+scope. `--events-per-minute N` limits newly committed events per enrollment
+across replicas. Zero disables the limit. Set it at least as large as the
+upload batch. A 429 rolls back the batch. Keep request rate limits at
+the gateway as well.
+
+## Feed a collector
+
+Use a private [NDJSON export](managed-pilot.md#export-audit-events)
+and its trusted SHA-256. Validate the entire scope before delivery. Choose
+one destination. The local agent receives Unix datagrams. The HTTPS
+option uses [Splunk HEC](https://help.splunk.com/en/splunk-enterprise/get-started/get-data-in/9.1/get-data-with-http-event-collector/set-up-and-use-http-event-collector-in-splunk-web)
+with a separate collector token.
+
+```sh
+gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --syslog /dev/log
+gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
+```
+
+The sender omits device identifiers, signatures, evidence, raw actions,
+classes and rule names. Request IDs and timing can still permit correlation.
+A send can partially succeed. Deduplicate by scope and request ID on
+retry. Tests use a real Unix socket and a local HTTPS receiver with a
+test CA. Verify indexing and retention with your deployed collector.

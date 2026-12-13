@@ -49,6 +49,21 @@ def parser():
         "policy-learning", help="Aggregate action classes across an organization"
     )
     learning.add_argument("--org", required=True)
+    learning.add_argument("--suggest", action="store_true")
+    siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
+    for key in ("org", "team", "sha256"):
+        siem.add_argument("--" + key, required=True)
+    siem.add_argument("--export", type=Path, required=True)
+    siem.add_argument("--token-file", type=Path)
+    siem.add_argument("--ca-file", type=Path)
+    destination = siem.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--syslog", type=Path)
+    destination.add_argument("--hec")
+    binding = sub.add_parser("incident-bind", help="Seal an account mapping for two custodians")
+    for option in ("input", "output"):
+        binding.add_argument("--" + option, type=Path, required=True)
+    for option in ("first", "second"):
+        binding.add_argument("--" + option, required=True)
     incident_key = sub.add_parser("incident-keygen", help="Generate one incident custodian key")
     incident_key.add_argument("--key", required=True, type=Path)
     release = sub.add_parser(
@@ -56,6 +71,7 @@ def parser():
     )
     for option in ("org", "team", "device"):
         release.add_argument("--" + option, required=True)
+    release.add_argument("--binding", type=Path)
     release.add_argument("--request-id", type=UUID, required=True)
     opening = sub.add_parser("incident-open", help="Open a released attempt offline")
     opening.add_argument("--input", type=Path, required=True)
@@ -123,6 +139,8 @@ def parser():
     serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
+    serve.add_argument("--events-per-minute", type=int, default=0)
+    serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument("--key", required=True, type=Path)
     serve.add_argument("--federation", type=Path)
     login = sub.add_parser(
@@ -178,10 +196,13 @@ def parser():
         "rollout",
         "promote",
         "abort",
+        "integrity",
     ):
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
         op.add_argument("--ca-file", type=Path)
+        op.add_argument("--client-cert", type=Path)
+        op.add_argument("--client-key", type=Path)
         if cmd == "console":
             auth = op.add_mutually_exclusive_group(required=True)
             auth.add_argument("--token-file", type=Path)
@@ -237,11 +258,22 @@ def tls_options(listen: ipaddress.IPv4Address, cert: Path | None, key: Path | No
 def operator(args):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+    if args.cmd == "forward-events":
+        from .siem import forward
+
+        print(json.dumps(forward(args)))
+        return
     if args.cmd.startswith("incident-"):
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
         from . import incident
 
+        if args.cmd == "incident-bind":
+            _write(
+                args.output,
+                incident.bind_account(args.input, incident.Recipients(args.first, args.second)),
+            )
+            return
         if args.cmd == "incident-keygen":
             private = X25519PrivateKey.generate()
             _write(args.key, private.private_bytes_raw().hex())
@@ -263,6 +295,7 @@ def operator(args):
                 private,
                 args.case,
                 args.access_log,
+                args.binding,
             )
         else:
             document = incident.open_case(args.input, private, args.case, args.access_log)
@@ -308,9 +341,12 @@ def operator(args):
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
     elif args.cmd == "policy-learning":
+        from .server.learning import proposals as suggestions
         from .server.learning import report as learning_report
 
-        print(json.dumps(learning_report(dsn, args.org), indent=2))
+        print(
+            json.dumps((suggestions if args.suggest else learning_report)(dsn, args.org), indent=2)
+        )
     elif args.cmd == "export-events":
         from .server.export import export_events
 
@@ -363,9 +399,15 @@ def operator(args):
         from .server.api import create_app
 
         options = tls_options(args.listen, args.tls_cert, args.tls_key)
+        if args.client_ca_file:
+            import ssl
+
+            if not options:
+                raise ValueError("Client authentication requires TLS")
+            options.update(ssl_ca_certs=str(args.client_ca_file), ssl_cert_reqs=ssl.CERT_REQUIRED)
         key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
         uvicorn.run(
-            create_app(dsn, key, federation),
+            create_app(dsn, key, federation, events_per_minute=args.events_per_minute),
             host=str(args.listen),
             port=args.port,
             access_log=False,
@@ -405,7 +447,10 @@ def remote(args):
         ):
             raise ValueError("Login options require federation")
         token = _credential(args.token_file)
-    client = Client(args.url, token, ca_file=args.ca_file)
+    options = {"ca_file": args.ca_file}
+    if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
+        options.update(client_cert=args.client_cert, client_key=args.client_key)
+    client = Client(args.url, token, **options)
     if args.cmd == "console":
         from .console import serve
 
@@ -425,7 +470,13 @@ def remote(args):
             # Preserve the sync failure even when a separate upload also fails.
             if args.cmd == "refresh":
                 try:
-                    count = deliver()
+                    try:
+                        count = deliver()
+                    finally:
+                        if config.chain:
+                            from .integrity import heartbeat
+
+                            heartbeat(client, config, args.config)
                 except Exception as exc:  # noqa: BLE001 - never echo event contents
                     print(f"Audit upload failed ({type(exc).__name__})", file=sys.stderr)
                 else:
@@ -439,7 +490,13 @@ def remote(args):
             "signer": snapshot.signer,
         }
         if args.cmd == "refresh":
-            result["acknowledged"] = deliver()
+            try:
+                result["acknowledged"] = deliver()
+            finally:
+                if config.chain:
+                    from .integrity import heartbeat
+
+                    result["integrity"] = heartbeat(client, config, args.config)
         return result
     if args.cmd == "upload":
         return {
@@ -448,6 +505,8 @@ def remote(args):
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
+    if args.cmd == "integrity":
+        return client.request("GET", path + "/integrity")
     if args.cmd in ("promote", "abort"):
         return client.request(
             "POST",

@@ -9,7 +9,7 @@ import tempfile
 import time
 import tomllib
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +18,7 @@ from .policy import Mode, Policy, label
 
 if TYPE_CHECKING:
     from .bundle import Trust
+    from .confirmation import Reviewer
     from .incident import Recipients
 
 
@@ -43,6 +44,8 @@ class JudgeConfig:
     cost_per_call_micros: int
     max_cost_per_day_micros: int
     allow_command: bool = False
+    cache_seconds: int = 0
+    breaker_seconds: int = 0
 
     def __post_init__(self):
         label(self.profile)
@@ -55,6 +58,8 @@ class JudgeConfig:
         if type(self.allow_command) is not bool:
             raise TypeError("Expected boolean")
         for value, minimum, maximum in (
+            (self.cache_seconds, 0, 86400),
+            (self.breaker_seconds, 0, 3600),
             (self.port, 1, 65535),
             (self.timeout_ms, 1, 2000),
             (self.max_calls_per_day, 1, 1000000),
@@ -74,6 +79,20 @@ class Config:
     audit_queue_bytes: int | None = None
     judge: JudgeConfig | None = None
     incident: "Recipients | None" = None
+    personal: Path | None = None
+    reviewer: "Reviewer | None" = None
+
+    chain: bool = False
+    manifest: Path | None = None
+    language: str = "en"
+
+    @property
+    def anchor(self):
+        return self.audit.with_name(self.audit.name + ".head")
+
+    @property
+    def advice_state(self):
+        return self.audit.with_name(self.audit.name + ".advice")
 
     @property
     def budget(self):
@@ -90,7 +109,7 @@ class Config:
     @contextmanager
     def guard_queue(self):
         """Serialize short local writes and compaction, never network I/O."""
-        if self.audit_queue_bytes is None:
+        if self.audit_queue_bytes is None and not self.chain:
             yield
             return
         with private_file(self.guard, os.O_CREAT | os.O_RDWR) as lock:
@@ -110,6 +129,9 @@ class Config:
         if not path.is_absolute():
             raise ValueError("Use an absolute config path")
         data = tomllib.loads(read_limited(path, 16384).decode("utf-8"))
+        language = data.pop("language", "en")
+        if language not in ("de", "en"):
+            raise ValueError("Invalid explanation language")
         judge = JudgeConfig(**data.pop("judge")) if "judge" in data else None
         trust = None
         if "managed" in data:
@@ -125,6 +147,20 @@ class Config:
             from .incident import Recipients
 
             incident = Recipients(**data.pop("incident"))
+        personal = path.parent / data.pop("personal") if "personal" in data else None
+        reviewer = None
+        if "reviewer" in data:
+            try:
+                from .confirmation import Reviewer
+            except ImportError:
+                raise ValueError("Install the managed extra") from None
+            reviewer = Reviewer(**data.pop("reviewer"))
+        chain = data.pop("audit_chain", False)
+        manifest = (
+            path.parent / data.pop("integrity_manifest") if "integrity_manifest" in data else None
+        )
+        if type(chain) is not bool or (chain and not trust) or (manifest and not chain):
+            raise ValueError("Managed audit chain required")
         limit = data.pop("audit_queue_bytes", None)
         if limit is not None and (
             not trust or type(limit) is not int or not 65536 <= limit <= 16 * 1024 * 1024
@@ -137,11 +173,32 @@ class Config:
                 raise ValueError("Invalid path")
         policy = path.parent / data["policy"]
         audit = path.parent / data["audit"]
-        config = cls(Mode(data["mode"]), policy, audit, trust, limit, judge, incident)
+        config = cls(
+            Mode(data["mode"]),
+            policy,
+            audit,
+            trust,
+            limit,
+            judge,
+            incident,
+            personal,
+            reviewer,
+            chain,
+            manifest,
+            language,
+        )
+        if config.mode == Mode.EXPLAIN and trust:
+            raise ValueError("Explain without audit is standalone only")
         paths = [path, policy, audit]
+        if personal:
+            paths.append(personal)
         if judge:
-            paths.extend([config.budget, config.budget_guard])
-        if limit is not None:
+            paths.extend([config.budget, config.budget_guard, config.advice_state])
+        if manifest:
+            paths.append(manifest)
+        if chain:
+            paths.append(config.anchor)
+        if limit is not None or chain:
             paths.append(config.guard)
         if trust:
             paths.extend(
@@ -159,15 +216,32 @@ class Config:
             from .bundle import MAX_BUNDLE
 
             envelope = decode_json(read_limited(self.policy, MAX_BUNDLE))
-            return self.trust.verify(envelope).policy
-        return Policy.parse(read_limited(self.policy))
+            policy = self.trust.verify(envelope).policy
+        else:
+            policy = Policy.parse(read_limited(self.policy))
+        policy.check_mode(self.mode)
+        if self.personal:
+            layer = Policy.parse(read_limited(self.personal), deny_only=True)
+            if layer.minimum is not None or layer.reviewer_keys is not None:
+                raise ValueError("Unexpected personal minimum")
+            policy = replace(policy, personal=layer)
+        return policy
 
 
 def append_event(config: Config, event: dict) -> None:
     """Append one compact line in a single syscall on a local filesystem."""
-    line = (json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n").encode()
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     with config.guard_queue(), private_file(config.audit, flags) as fd:
+        if config.chain:
+            from .integrity import digest, head
+
+            seq, prev = head(config)
+            if seq == 0 and os.fstat(fd).st_size:
+                raise ValueError("Start a fresh chained audit")
+            event["chain"] = {"number": seq + 1, "previous": prev}
+        line = (json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n").encode()
+        if len(line) > 4096:
+            raise ValueError("Audit record too large")
         limit = config.audit_queue_bytes
         size = os.fstat(fd).st_size if limit is not None else 0
         if limit is not None and size + len(line) > limit:
@@ -180,8 +254,10 @@ def append_event(config: Config, event: dict) -> None:
                 os.ftruncate(fd, size)
                 os.fdatasync(fd)
             raise OSError("Short audit write")
-        if limit is not None:
+        if limit is not None or config.chain:
             os.fdatasync(fd)
+        if config.chain:
+            atomic_write(config.anchor, json.dumps([seq + 1, digest(event)]).encode())
 
 
 def atomic_write(target: Path, raw: bytes):

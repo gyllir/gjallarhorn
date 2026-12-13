@@ -1,24 +1,62 @@
 """Shared local policy and audit boundary for action adapters."""
 
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from . import claude, kiro
+from . import claude, hosts, kiro
 from .action_class import classify
 from .actions import Action, parse_action
+from .catalog import describe
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
-from .policy import Decision, Mode, Response, Verdict
+from .policy import Decision, MinimumError, Mode, Response, Verdict
 
-type HookSource = Literal["claude_code", "claude_read", "claude_write", "claude_mcp", "kiro_replay"]
+type HookSource = Literal[
+    "claude_code",
+    "claude_read",
+    "claude_write",
+    "claude_mcp",
+    "claude_edit",
+    "kiro_replay",
+    "kiro",
+    "copilot",
+    "codex",
+]
+
+
+def _load_policy(config: Config, path: Path):
+    if config.manifest:
+        from .integrity import intact
+
+        try:
+            if not intact(config.manifest, path):
+                raise MinimumError("Changed installation")
+        except (ValueError, OSError, TypeError, RecursionError):
+            raise MinimumError("Cannot verify installation") from None
+    return config.load_policy()
+
+
+def _minimum_violation(config: Config, path: Path) -> bool:
+    try:
+        _load_policy(config, path)
+    except MinimumError:
+        return True
+    except Exception:  # noqa: BLE001 - preserve observation semantics without a valid assignment
+        return False
+    return False
 
 
 def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["action_json"]) -> dict:
     request_id = str(uuid4())
-    kind = "unknown" if source == "action_json" else claude.TOOL_KINDS.get(source, "shell.exec")
+    kind = (
+        "unknown"
+        if source == "action_json" or source in hosts.DYNAMIC
+        else claude.TOOL_KINDS.get(source, "shell.exec")
+    )
 
     def failure_result(reason: str) -> dict:
         return {
@@ -43,7 +81,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     failure = "invalid_event"
     try:
         if (
-            source == "kiro_replay" or source in claude.TOOL_KINDS
+            source == "kiro_replay" or source in hosts.HOSTS or source in claude.TOOL_KINDS
         ) and config.mode is Mode.DELEGATE:
             failure = "unsupported_mode"
             raise ValueError("Delegation unavailable for this adapter")
@@ -52,6 +90,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 raise ValueError("Oversized action")
             action = parse_action(decode_json(raw))
             kind = action.kind
+        elif source in hosts.HOSTS:
+            action = hosts.decode(source, raw)
+            kind = action.kind
+        elif source == "claude_edit":
+            action = claude.decode_edit(raw)
         elif source == "claude_mcp":
             action = claude.decode_mcp(raw)
         elif source in claude.TOOL_KINDS:
@@ -59,7 +102,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         else:
             action = claude.decode(raw) if source == "claude_code" else kiro.decode(raw)
         failure = "invalid_policy"
-        policy = config.load_policy()
+        policy = _load_policy(config, config_path)
         revision = policy.revision
         if policy.baseline:
             baseline_revision = policy.baseline.revision
@@ -73,12 +116,32 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         ):
             from .judge import advise
 
-            advice = advise(config, policy.judge, action)
+            advice = advise(config, policy.judge, action, f"{revision}/{baseline_revision}")
+    except MinimumError:
+        config = replace(config, mode=Mode.ENFORCE)
+        decision = Decision(Verdict.ERROR, "minimum_mode")
     except Exception:  # noqa: BLE001 - contain engine failures at the hook boundary
         # Even exception text may contain the full command or other secrets.
+        # Even undecodable host input must respect a valid signed minimum.
+        if (
+            failure == "invalid_event"
+            and config.trust
+            and config.mode is Mode.OBSERVE
+            and _minimum_violation(config, config_path)
+        ):
+            config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, failure)
 
     response = decision.response(config.mode)
+    description = (
+        describe(
+            action,
+            decision.rule_id if decision.reason in ("class_rule", "organization_class") else None,
+            config.language,
+        )
+        if action
+        else None
+    )
     event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
@@ -103,28 +166,88 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         )
     if decision.verdict is not Verdict.ALLOW:
         event["action_class"] = classify(action)
-        if config.incident:
-            try:
-                event["incident"] = config.incident.seal(event, action)
-            except Exception:  # noqa: BLE001 - keep the minimal receipt and never print input
-                print("Gjallarhorn: incident_unavailable", file=sys.stderr)
-                event["incident"] = "unavailable"
+    if decision.reason == "personal_deny":
+        event["rule_id"] = None
+    if (
+        action
+        and description is not None
+        and config.reviewer
+        and source != "kiro_replay"
+        and config.mode in (Mode.GUARD, Mode.ADVISE, Mode.ENFORCE)
+        and response is Response.BLOCK
+        and decision.reason in ("matched", "class_rule", "review_rule", "no_match", "personal_deny")
+        and decision.verdict in (Verdict.REVIEW, Verdict.DENY)
+    ):
+        try:
+            keys = policy.baseline.reviewer_keys if policy.baseline else None
+            if keys is not None and config.reviewer.public_key not in keys:
+                raise ValueError("Untrusted reviewer")
+            result = config.reviewer.ask(
+                event, action, description, 2 if decision.verdict is Verdict.DENY else 1
+            )
+            if result["outcome"] == "confirmed":
+                # Never apply the answer to a changed policy or an expired snapshot.
+                if (
+                    Config.load(config_path) != config
+                    or _load_policy(config, config_path) != policy
+                ):
+                    raise ValueError("Policy changed")
+                response = Response.CONTINUE
+            event["confirmation"] = result
+        except Exception:  # noqa: BLE001 - malformed replies, invalid signatures and timeouts cannot grant
+            event["confirmation"] = {"outcome": "unavailable", "count": 0}
+    event["response"] = response
+    if decision.verdict is not Verdict.ALLOW and config.incident:
+        try:
+            event["incident"] = config.incident.seal(event, action)
+        except Exception:  # noqa: BLE001 - keep the minimal receipt and never print input
+            print("Gjallarhorn: incident_unavailable", file=sys.stderr)
+            event["incident"] = "unavailable"
     try:
-        append_event(config, event)
+        if config.mode is not Mode.EXPLAIN:
+            append_event(config, event)
     except (OSError, ValueError, TypeError, RecursionError):
         print("Gjallarhorn: audit_unavailable", file=sys.stderr)
         if config.mode is not Mode.OBSERVE:
             return failure_result("audit_unavailable")
+    if description and (
+        config.mode in (Mode.EXPLAIN, Mode.ADVISE, Mode.GUARD)
+        or (config.mode is not Mode.OBSERVE and decision.verdict in (Verdict.REVIEW, Verdict.DENY))
+    ):
+        event["explanation"] = description
     return {
         key: event[key]
-        for key in ("request_id", "kind", "verdict", "reason", "rule_id", "response", "advice")
+        for key in (
+            "request_id",
+            "kind",
+            "verdict",
+            "reason",
+            "rule_id",
+            "response",
+            "advice",
+            "explanation",
+            "confirmation",
+        )
         if key in event
     }
 
 
 def process(config_path: Path, raw: bytes, *, source: HookSource) -> tuple[Response, str]:
     result = assess(config_path, raw, source=source)
+    return result["response"], format_reason(result)
+
+
+def format_reason(result: dict) -> str:
     reason = result["reason"]
     if result["rule_id"]:
         reason += f" rule {result['rule_id']}"
-    return result["response"], f"{reason} ({result['request_id']})"
+    reason += f" ({result['request_id']})"
+    if details := result.get("explanation"):
+        reason += ". " + explain_text(details)
+    return reason
+
+
+def explain_text(details: dict) -> str:
+    if details.get("language") == "de":
+        return f"{details['action']}. {details['risk']}. Umkehrbarkeit ({details['reversible']}). {details['alternative']}."
+    return f"{details['action']}. {details['risk']}. Recovery depends on the action ({details['reversible']}). {details['alternative']}."

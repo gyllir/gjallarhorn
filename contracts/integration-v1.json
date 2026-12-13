@@ -14,15 +14,22 @@
   },
   "cli": {
     "executable": "gjallarhorn",
-    "config": {"format": "toml", "absolute_path": true, "modes": ["observe", "enforce", "delegate"]},
+    "config": {"format": "toml", "absolute_path": true, "modes": ["explain", "observe", "advise", "guard", "enforce", "delegate"]},
     "local": {
       "validate": {"stdout": "text", "exit": {"0": "valid", "1": "invalid"}},
       "check": {
         "stdin": "json",
         "max_bytes": 1048576,
-        "kinds": ["shell.exec", "file.read", "file.write", "http.request", "mcp.call"],
+        "kinds": ["shell.exec", "file.read", "file.write", "file.edit", "file.patch", "http.request", "mcp.call"],
         "stdout": "json",
         "exit": {"0": "continue_or_approve", "2": "block_or_error"}
+      },
+      "host-settings": {"hosts": ["codex", "copilot", "kiro"], "stdout": "json", "installs": false},
+      "host-hook": {
+        "stdin": "host_pre_tool_use_json",
+        "codex": {"exit": {"0": "inspect_response"}},
+        "copilot": {"exit": {"0": "inspect_response"}},
+        "kiro": {"exit": {"0": "continue", "2": "block"}, "qualification": "fixtures_only"}
       },
       "hook": {
         "stdin": "claude_code_pre_tool_use_json",
@@ -37,17 +44,19 @@
     }
   },
   "api": {
-    "database_schema": 12,
+    "database_schema": 13,
     "snapshot_max_seconds": 3600,
     "authentication": "bearer",
+    "optional_client_tls": true,
     "readiness": "GET /health/ready",
-    "device": ["GET /v1/assignment", "POST /v1/installed", "POST /v1/events", "POST /v1/events/batch"],
+    "device": ["GET /v1/assignment", "POST /v1/installed", "POST /v1/events", "POST /v1/events/batch", "POST /v1/heartbeat"],
     "team_read": [
       "GET /v1/memberships",
       "GET /v1/teams/{team}/devices",
       "GET /v1/teams/{team}/rollout",
       "GET /v1/teams/{team}/history",
       "GET /v1/teams/{team}/metrics",
+      "GET /v1/teams/{team}/integrity",
       "GET /v1/teams/{team}/audit"
     ]
   }

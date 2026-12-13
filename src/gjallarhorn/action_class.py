@@ -2,6 +2,7 @@
 
 from . import shell
 from .actions import Action, Bash, HttpRequest
+from .catalog import CATALOG, categories
 
 # Give common spellings separate buckets. They still require separate policy decisions.
 LITERALS = {
@@ -42,13 +43,28 @@ FAMILIES = {
 CLASSES = {
     "shell.exec": {
         *LITERALS.values(),
+        *(
+            k
+            for k in CATALOG
+            if k
+            not in {
+                "file.read",
+                "file.write",
+                "file.patch",
+                "file.edit",
+                "mcp.call",
+                "http.request",
+            }
+        ),
         *(f"{tool}.{verb}.other" for tool, verbs in FAMILIES.items() for verb in verbs),
         "shell.chain",
         "shell.unsupported",
         "shell.other",
     },
-    "file.read": {"file.read"},
-    "file.write": {"file.write"},
+    **{
+        kind: {kind, "file.secret", "file.ssh", "file.pipeline"}
+        for kind in ("file.read", "file.write", "file.edit", "file.patch")
+    },
     "http.request": {"http.get", "http.head"},
     "mcp.call": {"mcp.call"},
 }
@@ -60,7 +76,10 @@ def classify(action: Action | None) -> str:
     if isinstance(action, HttpRequest):
         return "http.get" if action.method == "GET" else "http.head"
     if not isinstance(action, Bash):
-        return action.kind
+        return categories(action)[0]
+    names = categories(action)
+    if names[0] not in {"shell.exec", "shell.chain", "shell.unsupported", "git.inspect"}:
+        return names[0]
     chain = shell.parse(action.command)
     if not chain:
         return "shell.unsupported"

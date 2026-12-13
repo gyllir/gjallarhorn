@@ -1,0 +1,207 @@
+"""One interactive decision per live, signed challenge. No reusable grants."""
+
+import hashlib
+import json
+import os
+import secrets
+import socket
+import stat
+import sys
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from .actions import Action
+from .bundle import encoded
+from .json_input import decode_json
+from .local import private_file
+
+DOMAIN = b"gjallarhorn:confirmation:v1\0"
+
+
+@dataclass(frozen=True)
+class Reviewer:
+    socket_path: str
+    public_key: str
+    timeout: int = 20
+
+    def __post_init__(self):
+        if (
+            not Path(self.socket_path).is_absolute()
+            or type(self.timeout) is not int
+            or not 1 <= self.timeout <= 60
+        ):
+            raise ValueError("Invalid reviewer")
+        if len(self.public_key) != 64 or bytes.fromhex(self.public_key).hex() != self.public_key:
+            raise ValueError("Invalid public key")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key))
+
+    def ask(self, event: dict, action: Action, details: dict, count: int) -> dict:
+        deadline = time.monotonic() + self.timeout
+        challenge = {
+            "event": event,
+            "action": asdict(action),
+            "details": details,
+            "count": count,
+            "nonce": secrets.token_hex(32),
+            "expires": int(time.time()) + self.timeout,
+        }
+        raw = encoded(challenge)
+        if len(raw) > 1024 * 1024:
+            raise ValueError("Challenge too large")
+        path = Path(self.socket_path)
+        private_directory(path)
+        info = path.lstat()
+        if info.st_uid != os.getuid() or not stat.S_ISSOCK(info.st_mode):
+            raise ValueError("Invalid reviewer socket")
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.settimeout(self.timeout)
+            channel.connect(self.socket_path)
+            nonce = secrets.token_bytes(32)
+            channel.sendall(nonce)
+            # Authenticate before sending command text or tool arguments.
+            proof = read_exact(channel, 64, deadline)
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
+                proof, HELLO + nonce
+            )
+            channel.sendall(raw)
+            channel.shutdown(socket.SHUT_WR)
+            result = decode_json(receive(channel, 1024, deadline))
+        digest = hashlib.sha256(raw).digest()
+        outcome = result["outcome"]
+        if outcome not in ("confirmed", "declined") or time.monotonic() >= deadline:
+            raise ValueError("Invalid decision")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
+            bytes.fromhex(result["signature"]), statement(digest, event, outcome, count)
+        )
+        return {
+            "outcome": outcome,
+            "count": count if outcome == "confirmed" else 0,
+            "reviewer": self.public_key,
+            "challenge": digest.hex(),
+            "signature": result["signature"],
+        }
+
+
+HELLO = b"gjallarhorn:reviewer:hello:v1\0"
+
+
+def read_exact(channel: socket.socket, length: int, deadline: float) -> bytes:
+    data = bytearray()
+    while len(data) < length:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        channel.settimeout(left)
+        chunk = channel.recv(length - len(data))
+        if not chunk:
+            raise ValueError("Truncated handshake")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def authenticate(channel: socket.socket, key: Ed25519PrivateKey):
+    nonce = read_exact(channel, 32, time.monotonic() + 2)
+    channel.sendall(key.sign(HELLO + nonce))
+
+
+def receive(channel: socket.socket, limit: int, deadline: float) -> bytes:
+    data = bytearray()
+    while len(data) <= limit:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        channel.settimeout(left)
+        piece = channel.recv(min(65536, limit + 1 - len(data)))
+        if not piece:
+            return bytes(data)
+        data.extend(piece)
+    raise ValueError("Oversized message")
+
+
+def statement(digest: bytes, event: dict, outcome: str, count: int) -> bytes:
+    fields = {
+        k: v
+        for k, v in event.items()
+        if k not in ("incident", "confirmation", "chain", "response") and v is not None
+    }
+    return DOMAIN + digest + encoded({"event": fields, "outcome": outcome, "steps": count})
+
+
+def verify_receipt(event: dict):
+    from cryptography.exceptions import InvalidSignature
+
+    proof = event["confirmation"]
+    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(proof["reviewer"]))
+    try:
+        public.verify(
+            bytes.fromhex(proof["signature"]),
+            statement(
+                bytes.fromhex(proof["challenge"]),
+                event,
+                proof["outcome"],
+                2 if event["verdict"] == "deny" else 1,
+            ),
+        )
+    except InvalidSignature:
+        raise ValueError("Invalid confirmation") from None
+
+
+def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
+    challenge = decode_json(raw)
+    count = challenge["count"]
+    if type(count) is not int or count not in (1, 2) or challenge["expires"] <= time.time():
+        raise ValueError("Invalid request")
+    # JSON escapes terminal control characters and Unicode direction overrides.
+    print(json.dumps(challenge, ensure_ascii=True, indent=2), file=sys.stderr, flush=True)
+    outcome = "confirmed"
+    for index in range(count):
+        code = secrets.token_hex(3)
+        if (
+            prompt(f"Step {index + 1}/{count}. Type {code} to continue, anything else declines. ")
+            != code
+        ):
+            outcome = "declined"
+            break
+    if challenge["expires"] <= time.time():
+        raise TimeoutError
+    signature = key.sign(
+        statement(hashlib.sha256(raw).digest(), challenge["event"], outcome, count)
+    )
+    return {"outcome": outcome, "signature": signature.hex()}
+
+
+def private_directory(path: Path):
+    info = path.parent.lstat()
+    if (
+        not path.is_absolute()
+        or not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise ValueError("Use a private runtime directory")
+
+
+def serve(path: Path, key_file: Path):
+    if not sys.stdin.isatty() or not sys.stderr.isatty() or not sys.stdout.isatty():
+        raise ValueError("A trusted interactive terminal is required")
+    private_directory(path)
+    with private_file(key_file, os.O_RDONLY) as fd:
+        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(os.read(fd, 256).decode().strip()))
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(path))
+        try:
+            listener.listen(4)
+            while True:
+                connection, _ = listener.accept()
+                with connection:
+                    try:
+                        authenticate(connection, key)
+                        raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
+                        connection.sendall(encoded(respond(raw, key, input)))
+                    except (TimeoutError, KeyError, ValueError, OSError, TypeError, RecursionError):
+                        print("Expired or invalid request", file=sys.stderr)
+        finally:
+            path.unlink(missing_ok=True)

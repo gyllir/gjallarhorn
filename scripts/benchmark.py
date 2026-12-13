@@ -21,8 +21,12 @@ EVENT = (Path(__file__).parents[1] / "examples/status.json").read_bytes()
 def _policy(size, version, baseline=False):
     revision = "O1" if baseline else "A1"
     lines = [f'revision="{revision}"']
-    if version == 2:
-        lines.append("version=2")
+    if version >= 2:
+        lines.append(f"version={version}")
+    if version == 3:
+        lines.append(
+            'classes = {"file.secret"="deny","cluster.volume"="deny","file.remove"="deny"}'
+        )
     for i in range(size):
         if baseline:
             name, words, effect = f"d{i}", ["org", str(i)], "deny"
@@ -30,7 +34,7 @@ def _policy(size, version, baseline=False):
             name, words, effect = "status", ["git", "status"], "allow"
         else:
             name, words, effect = f"r{i}", ["sample", str(i)], "deny"
-        match = f"argv={json.dumps(words)}" if version == 2 else f'command="{" ".join(words)}"'
+        match = f"argv={json.dumps(words)}" if version >= 2 else f'command="{" ".join(words)}"'
         lines.extend(("[[rules]]", f'id="{name}"', match, f'effect="{effect}"'))
     return "\n".join(lines)
 
@@ -42,6 +46,8 @@ def prepare(root, size, profile, version):
         if profile == "bounded":
             config += "audit_queue_bytes=8388608\n"
         key = Ed25519PrivateKey.generate()
+        if version == 3 and profile == "bounded":
+            config += "audit_chain=true\n"
         config += f'''[managed]
 organization="bench"
 team="A"
@@ -112,7 +118,7 @@ def main():
     parser.add_argument("--samples", type=int, default=50)
     parser.add_argument(
         "--version",
-        choices=(1, 2),
+        choices=(1, 2, 3),
         type=int,
         action="append",
         help="Repeat to compare policy versions. Default is v1.",

@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import canary, reporting
+from . import canary, integrity, reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .publication import (
@@ -48,8 +48,14 @@ class Installed(BaseModel):
 
 
 def create_app(
-    dsn: str, signing_key: Ed25519PrivateKey, federation: Federation | None = None
+    dsn: str,
+    signing_key: Ed25519PrivateKey,
+    federation: Federation | None = None,
+    *,
+    events_per_minute: int = 0,
 ) -> FastAPI:
+    if type(events_per_minute) is not int or not 0 <= events_per_minute <= 1000000:
+        raise ValueError("Invalid receipt rate")
     public_key = signing_key.public_key().public_bytes_raw().hex()
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -302,6 +308,7 @@ def create_app(
             "organization": scope[0],
             "team": team,
             "devices": devices,
+            "integrity": integrity.fleet(db, scope),
             "history": reporting.history(db, scope),
             "rollout": canary.status(db, scope, public_key),
             "events": reporting.events(db, scope),
@@ -319,6 +326,17 @@ def create_app(
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
         )
 
+    pulse_body = Depends(json_body(integrity.Heartbeat, 512))
+
+    @app.post("/v1/heartbeat")
+    def heartbeat(body: integrity.Heartbeat = pulse_body, principal=authenticated, db=connection):
+        scope = check(principal, principal["team"], "device")
+        return integrity.record(db, (*scope, principal["id"]), body)
+
+    @app.get("/v1/teams/{team}/integrity")
+    def fleet(team: str, principal=authenticated, db=connection):
+        return integrity.fleet(db, check(principal, team, "admin", "reader"))
+
     def persist(event: Event, principal, db):
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
@@ -326,7 +344,7 @@ def create_app(
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
-        for name in ("action_class", "incident"):
+        for name in ("action_class", "incident", "confirmation", "chain"):
             if payload[name] is None:
                 payload.pop(name)
         if event.advice is None:
@@ -338,7 +356,11 @@ def create_app(
                VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
             (*key, Jsonb(payload)),
         )
-        if result.rowcount == 0:
+        if result.rowcount:
+            if events_per_minute:
+                integrity.reserve_event(db, key[:3], events_per_minute)
+            integrity.advance(db, key[:3], payload)
+        else:
             previous = db.execute(
                 """SELECT CASE WHEN event IS NULL
                              THEN receipt_hash=sha256(convert_to(%s::jsonb::text,'UTF8'))
