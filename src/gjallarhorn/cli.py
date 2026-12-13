@@ -1,0 +1,80 @@
+"""Process boundary for the local hook."""
+
+import argparse
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from . import claude
+from .local import Config, append_event
+from .policy import Decision, Mode, Response, Verdict
+
+
+def run_hook(config_path: Path, raw: bytes) -> str:
+    request_id = str(uuid4())
+    try:
+        config = Config.load(config_path)
+    except (OSError, ValueError, TypeError, RecursionError):
+        # There is no trusted audit path or observation mode at this point.
+        return claude.encode(Response.BLOCK, "invalid_config")
+
+    revision = None
+    failure = "invalid_event"
+    try:
+        action = claude.decode(raw)
+        failure = "invalid_policy"
+        policy = config.load_policy()
+        revision = policy.revision
+        failure = "engine_failure"
+        decision = policy.evaluate(action)
+    except Exception:  # noqa: BLE001 - contain engine failures at the hook boundary
+        # Even exception text may contain the full command or other secrets.
+        decision = Decision(Verdict.ERROR, failure)
+
+    response = decision.response(config.mode)
+    event = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "request_id": request_id,
+        "source": "claude_code",
+        "kind": "shell.exec",
+        "mode": config.mode,
+        "revision": revision,
+        "verdict": decision.verdict,
+        "rule_id": decision.rule_id,
+        "reason": decision.reason,
+        "response": response,
+    }
+    try:
+        append_event(config.audit, event)
+    except (OSError, ValueError, TypeError, RecursionError):
+        print("Gjallarhorn: audit_unavailable", file=sys.stderr)
+        if config.mode is not Mode.OBSERVE:
+            return claude.encode(Response.BLOCK, "audit_unavailable")
+    reason = decision.reason
+    if decision.rule_id:
+        reason += f" rule {decision.rule_id}"
+    return claude.encode(response, f"{reason} ({request_id})")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="gjallarhorn")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("hook", "validate"):
+        sub.add_parser(name).add_argument("--config", type=Path, required=True)
+    args = parser.parse_args()
+    if args.command == "validate":
+        try:
+            config = Config.load(args.config)
+            policy = config.load_policy()
+        except (OSError, ValueError, TypeError, RecursionError):
+            print("Invalid config or policy", file=sys.stderr)
+            return 1
+        print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
+        return 0
+    try:
+        sys.stdout.write(run_hook(args.config, sys.stdin.buffer.read(claude.MAX_EVENT + 1)))
+    except Exception:  # noqa: BLE001 - final fail-closed response without input details
+        print("Gjallarhorn: hook_failure", file=sys.stderr)
+        return 2
+    return 0

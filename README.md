@@ -1,23 +1,48 @@
 # Gjallarhorn
 
-Gjallarhorn is a project to give teams a consistent way to review actions
-proposed by AI coding agents. The first use case is deciding whether a shell
-command may run.
+Gjallarhorn evaluates actions proposed by AI coding agents. This pilot adds
+a local check to Claude Code's `PreToolUse` hook for Bash. A policy can deny
+an action, leave the host's checks in place or explicitly approve a matching
+command when delegation is enabled.
 
-**Status** — Design phase. This repository contains the pilot specification.
-There is no installable release or enforcement component yet.
+**Experimental.** The current rules compare exact command strings. They
+cannot determine what a program, repository, environment or shell will do.
+Keep the host's permissions and OS isolation in place.
 
-## How the pilot should work
+## Try it locally
 
-An administrator assigns a versioned policy to a team. A local agent evaluates
-each proposed command against that policy. The team can first observe what
-would be blocked, then enable enforcement. An audit event records both the
-policy decision and what the agent actually did.
+Use Linux, Python 3.13 or 3.14 and uv. The hook itself uses the standard
+library. The following replay does not execute the command in the event or
+install a hook.
 
-The first milestone uses the same harmless command on two clients with
-different policies. It covers policy distribution, isolation between teams,
-observation, enforcement and rollback. It requires no model or external AI
-service.
+```sh
+uv sync --locked
+.venv/bin/gjallarhorn validate --config "$PWD/examples/local.toml"
+.venv/bin/gjallarhorn hook --config "$PWD/examples/local.toml" < examples/status.json
+tail -1 examples/audit.jsonl
+```
 
-- [Proposed action contract for the local pilot](docs/action-contract.md)
+The example checks `git status` against revision A1. Empty stdout and exit
+zero leave the host in charge. For a denial, change the policy filename in
+a copy of the config to `team-b.toml` in the same directory. The hook prints
+a JSON denial and exits zero. **Always inspect the JSON** when implementing
+a host.
+
+## Development
+
+```sh
+.venv/bin/pytest
+.venv/bin/ruff check
+.venv/bin/ruff format --check
+uv build
+```
+
+The optional `.venv/bin/python scripts/host_probe.py` exercise uses an
+installed Claude Code CLI, a fresh temporary home and a scripted Messages
+endpoint on loopback. It runs one fixed marker command in disposable
+directories and checks the result independently of hook output. No API key
+or live model is needed. See [host checks](docs/action-contract.md#host-checks)
+for the reference version and limitations.
+
+- [Action contract and operating modes](docs/action-contract.md)
 - [Two-team acceptance scenario](docs/two-team-pilot.md)

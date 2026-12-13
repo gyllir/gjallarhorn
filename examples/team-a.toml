@@ -1,0 +1,6 @@
+revision = "A1"
+
+[[rules]]
+id = "status"
+command = "git status"
+effect = "allow"

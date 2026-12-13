@@ -1,0 +1,3 @@
+mode = "enforce"
+policy = "team-a.toml"
+audit = "audit.jsonl"

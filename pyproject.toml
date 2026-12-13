@@ -1,0 +1,26 @@
+[build-system]
+requires = ["uv_build>=0.11,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "gjallarhorn"
+version = "0.2.0a1"
+requires-python = ">=3.13"
+description = "Local policy checks for AI agent actions"
+readme = "README.md"
+dependencies = []
+
+[project.scripts]
+gjallarhorn = "gjallarhorn.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10", "ruff>=0.12,<1"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+extend-select = ["I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
