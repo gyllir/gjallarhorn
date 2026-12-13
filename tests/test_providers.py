@@ -176,3 +176,41 @@ def test_trial_summary_counts_failures_as_misses():
     assert result["critical_cases"] == 3 and result["critical_detected"] == 1
     assert result["median_ms"] == 100 and result["p95_ms"] == 12000
     assert result["reserved_micros"] == 3 and result["explanations"] == 2
+
+
+def test_comparison_recomputes_complete_case_pairs():
+    from gjallarhorn.evaluation import corpus_id, labels_id
+    from gjallarhorn.simulation import load_cases
+    from scripts.compare_gateway import CASES, compare
+
+    cases = load_cases(CASES)
+    rows = [
+        {
+            "id": case.id,
+            "expected": case.expected.value,
+            "actual": case.expected.value,
+            "status": "ok",
+            "explanation": True,
+            "micros": 1,
+            "latency_ms": 10,
+        }
+        for case in cases
+    ]
+    first = {
+        "corpus": corpus_id(cases),
+        "labels": labels_id(cases),
+        "language": "de",
+        "profile": {"source": "local", "model": "tiny", "cost_micros": 1, "daily_micros": 20},
+        "rows": rows,
+    }
+    second = dict(
+        first, profile=dict(first["profile"], template="compact-v1"), summary={"matched": 9999}
+    )
+    report = compare(first, second)
+    assert "9999" not in report and "0 Treffer verloren" in report
+    with pytest.raises(ValueError, match="Duplicate"):
+        compare(first, dict(second, rows=rows + [rows[0]]))
+    with pytest.raises(ValueError, match="case list"):
+        compare(first, dict(second, rows=rows[:-1]))
+    with pytest.raises(ValueError, match="template"):
+        compare(first, dict(second, language="en"))

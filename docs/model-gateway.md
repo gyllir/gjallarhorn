@@ -59,7 +59,9 @@ effort selections. Keys and key paths stay outside the catalog and console.
    built-in system prompt. Store no secrets in guidance. Published revisions
    retain the full configuration and author. The built-in prompt follows the
    installed software version.
-2. Review and publish. In **Evaluation Lab**, compare saved profiles using up
+2. Review the effective destinations, fallback, disclosure and budget changes
+   for each listed team. Review the full configuration for changes such as
+   prompt guidance and canary membership. Publish. In **Evaluation Lab**, compare saved profiles using up
    to ten synthetic lines such as `allow git status --short`. Labels are
    independent expectations. No command runs. A command profile sends the
    entire sample upstream, even in evaluation. Evaluation uses the selected
@@ -223,3 +225,17 @@ Repeat with `--template standard` for comparison. Save the JSON with the
 software commit, model file digest, server build and hardware details.
 The script keeps labels, verdicts and timings. It omits generated prose.
 Use Evaluation Lab for a human reading test.
+
+To compare two templates offline, use the same local server build, model,
+language and sampling settings for both trials. Save the two reports to
+different private files. From the development checkout run the following.
+
+```sh
+python -m scripts.compare_gateway standard.json compact.json > comparison.html
+```
+
+The German report checks corpus and label digests, rejects duplicate or
+missing cases and recomputes the totals from individual records. It
+compares template names and checks other profile settings for equality.
+A matching model alias cannot establish that the same weights were
+loaded. The input reports are unsigned. Keep them with their provenance.

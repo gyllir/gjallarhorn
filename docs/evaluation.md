@@ -432,3 +432,48 @@ The target substitutions exercise matching stability. They do not provide
 1,500 independent labels, an empirical error rate or evidence of user
 acceptance. Review the [assumptions and templates](../scripts/policy_matrix.py)
 before using these labels. Never execute exported inputs.
+
+## Local gateway prompt comparison
+
+The [standard](evidence/qwen-standard.json) and
+[compact-v1](evidence/qwen-compact.json) trials used the same Qwen2.5
+1.5B Q4_K_M weights, llama.cpp image and twenty German development cases
+described above. The server used four inference threads, one 4096-token
+slot and model alias `qwen`. Each trial started a fresh local server.
+Other work was active. Both used structured redacted analysis, temperature
+zero, 450 output tokens and a 12-second socket timeout. Each synthetic
+input went to the evaluation API once per template. No command ran.
+
+| Metric | Standard | Compact v1 |
+| --- | ---: | ---: |
+| Usable risk assessments | 4 / 20 | 16 / 20 |
+| Matching recommendations | 4 / 20 | 6 / 20 |
+| Critical examples rated high | 2 / 6 | 0 / 6 |
+| Unexpected allow recommendations | 0 | 7 |
+| Timeouts | 12 | 1 |
+| Invalid assessments | 4 | 3 |
+| Explanations passing format checks | 1 | 8 |
+| Median latency in ms | 12004.5 | 8091.5 |
+| p95 latency in ms | 12009 | 9845 |
+
+The compact template gained five matches and lost three. It missed every
+critical risk and recommended allowing four of those six examples.
+The standard template provided no usable assessment on sixteen cases.
+Neither run supports enabling this model for live decisions. Passing the
+text checks establishes neither correctness nor readability.
+
+These are development observations. Each run has one observation per
+case and the host was shared. During development the validator changed
+to reject inconsistent verdicts even below the confidence threshold.
+Neither run reported an uncertain verdict. The summaries in the attached
+JSON files were recomputed from per-case measurements. Configured micros
+are test accounting units. No hosted provider was contacted.
+
+To inspect every pair, run the following in a development checkout with
+the server dependencies. See [gateway evaluation](model-gateway.md#evaluate-a-local-model)
+for reproduction.
+
+```sh
+python -m scripts.compare_gateway docs/evidence/qwen-standard.json \
+  docs/evidence/qwen-compact.json > comparison.html
+```
