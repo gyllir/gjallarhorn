@@ -8,6 +8,15 @@ import psycopg
 
 from ..policy import Policy, label
 
+MIGRATIONS = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql")
+
+
+def schema_current(db) -> bool:
+    row = db.execute(
+        "SELECT array_agg(version ORDER BY version) AS versions FROM gjallarhorn_migrations"
+    ).fetchone()
+    return row["versions"] == list(range(1, len(MIGRATIONS) + 1))
+
 
 def migrate(dsn: str) -> None:
     with psycopg.connect(dsn) as conn:
@@ -16,12 +25,11 @@ def migrate(dsn: str) -> None:
         installed = conn.execute(
             "SELECT version FROM gjallarhorn_migrations ORDER BY version"
         ).fetchall()
-        migrations = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql")
         if installed != [(i + 1,) for i in range(len(installed))] or len(installed) > len(
-            migrations
+            MIGRATIONS
         ):
             raise RuntimeError("Unknown schema version")
-        for version, filename in enumerate(migrations, 1):
+        for version, filename in enumerate(MIGRATIONS, 1):
             if version > len(installed):
                 conn.execute(files(__package__).joinpath(filename).read_text())
                 conn.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (version,))

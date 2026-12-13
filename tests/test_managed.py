@@ -711,3 +711,61 @@ def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
     assert report["last_24h"]["responses"]["block"] == 101
     assert counts(b)["last_24h"]["events"] == 0
     assert len(a.admin.request("GET", "/v1/teams/A/events")) == 100
+
+
+def test_upgrade_preserves_existing_device_and_policy(postgres):
+    from http.client import HTTPConnection
+    from importlib.resources import files
+    from urllib.parse import urlsplit
+
+    from gjallarhorn.server.store import MIGRATIONS, digest
+
+    url, container = postgres
+    old = url.rsplit("/", 1)[0] + "/upgrade"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "upgrade")
+    token = secrets.token_urlsafe(32)
+    with psycopg.connect(old) as db:
+        db.execute("CREATE TABLE gjallarhorn_migrations (version int PRIMARY KEY)")
+        for i in (1, 2):
+            db.execute(files("gjallarhorn.server").joinpath(f"{i:03}.sql").read_text())
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (i,))
+        db.execute("INSERT INTO organizations VALUES ('old')")
+        db.execute("INSERT INTO teams VALUES ('old','A')")
+        db.execute(
+            """INSERT INTO principals (organization,team,id,kind,token_digest) VALUES
+                   ('old','A','lead','admin',%s),('old','A','laptop','device',%s)""",
+            (digest(token), digest(secrets.token_urlsafe(32))),
+        )
+        db.execute(
+            """INSERT INTO revisions (organization,team,generation,revision,policy,author)
+                   VALUES ('old','A',1,'A1',%s,'lead')""",
+            (A,),
+        )
+        db.execute("""INSERT INTO device_reports (organization,team,device,generation)
+                   VALUES ('old','A','laptop',1)""")
+    with running_server(old) as (origin, _):
+
+        def probe():
+            conn = HTTPConnection("127.0.0.1", urlsplit(origin).port, timeout=5)
+            try:
+                conn.request("GET", "/health/ready")
+                response = conn.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+
+        client = Client(origin, token)
+        assert probe() == (503, {"detail": "Service unavailable"})
+        reject(503, client.request, "GET", "/v1/teams/A/policy")
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(migrate, [old, old]))
+        assert probe() == (200, {"ready": True})
+        assert client.request("GET", "/v1/teams/A/policy")["policy"] == A
+        report = client.request("GET", "/v1/teams/A/devices")[0]
+        assert report["id"] == "laptop" and report["status"] == "unverified"
+        assert publish(client, "A", B, 1)["generation"] == 2
+        with psycopg.connect(old) as db:
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (len(MIGRATIONS) + 1,))
+        assert probe()[0] == 503
+        with pytest.raises(RuntimeError, match="Unknown schema"):
+            migrate(old)

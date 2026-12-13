@@ -20,6 +20,33 @@ point and the differences from the newer state. A client with a newer
 snapshot refuses to install the older assignment. The drill replays the
 missing changes and checks that the original client can sync again.
 
+## Upgrade an existing pilot
+
+Before upgrading, capture a recovery point as described below. Keep the
+matching application build, key and configuration. Stop the previous API,
+install the updated server, run `gjallarhorn control migrate` with the
+operator connection and start the new API. Migrations serialize on an
+advisory lock and run in a single transaction. An unexpected or missing
+version in the recorded sequence prevents migration.
+
+Check `GET /health/ready` on loopback. A 200 response means PostgreSQL is
+reachable and the recorded migration versions match the running build.
+The endpoint requires no credentials and returns only a readiness flag.
+A connection failure or version mismatch yields 503. Requests to the team
+and device endpoints use the same schema check. A successful readiness
+probe cannot verify the actual table definitions, grants or issuer setup.
+Check a real client sync and an authenticated history read before rollout.
+
+The [upgrade test](../tests/test_managed.py) starts at schema 2 with
+a policy, two principals and an installation report. It checks refusal
+before migration, two simultaneous migrators, data preservation, a new
+publication and refusal of a newer schema. Legacy reports without key
+information show `unverified` until the next successful sync.
+
+Use a separate restored database with the matching previous build if an
+upgrade must be abandoned. Reconcile all post-backup changes. Editing
+migration rows to force a downgrade is unsupported.
+
 ## Prepare a recovery point
 
 1. Keep the signing key in a separate protected backup. Record the active

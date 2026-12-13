@@ -19,7 +19,7 @@ from . import reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .requests import json_body
-from .store import digest
+from .store import digest, schema_current
 
 
 class Publish(BaseModel):
@@ -41,7 +41,7 @@ def create_app(
     dsn: str, signing_key: Ed25519PrivateKey, federation: Federation | None = None
 ) -> FastAPI:
     public_key = signing_key.public_key().public_bytes_raw().hex()
-    app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request: Request, exc: RequestValidationError):
@@ -49,11 +49,27 @@ def create_app(
         return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
     def database():
-        with psycopg.connect(dsn, row_factory=dict_row, connect_timeout=3) as db:
-            yield db
+        unavailable = HTTPException(503, "Service unavailable")
+        try:
+            with psycopg.connect(
+                dsn,
+                row_factory=dict_row,
+                connect_timeout=3,
+                options="-c statement_timeout=3000 -c lock_timeout=1500",
+            ) as db:
+                if not schema_current(db):
+                    raise unavailable
+                yield db
+        except psycopg.Error:
+            # Connection strings and SQL parameters must stay out of HTTP errors.
+            raise unavailable from None
 
     # End the transaction before sending a successful response.
     connection = Depends(database, scope="function")
+
+    @app.get("/health/ready")
+    def ready(db=connection):
+        return {"ready": True}
 
     def identity(
         request: Request, authorization: Annotated[str | None, Header()] = None, db=connection
