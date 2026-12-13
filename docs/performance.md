@@ -8,32 +8,50 @@ three runs in each group warm the filesystem cache and are excluded.
 
 ## Reference run
 
-Linux x86-64, Python 3.14.10, 50 samples per configuration. Numbers include
-process launch, configuration and policy parsing, the decision and the audit
-append. Managed runs also verify the signed assignment. Times are milliseconds.
-The p95 is the nearest-rank 95th percentile.
+```sh
+.venv/bin/python scripts/benchmark.py --version 1 --version 2 --samples 50
+```
 
-| Profile | Team rules | Organization rules | Median | p95 |
-| --- | ---: | ---: | ---: | ---: |
-| Standalone | 1 | 0 | 85.02 | 102.78 |
-| Managed | 1 | 0 | 96.30 | 107.26 |
-| Bounded | 1 | 1 | 96.90 | 110.78 |
-| Standalone | 1,000 | 0 | 98.31 | 119.89 |
-| Managed | 1,000 | 0 | 111.64 | 130.21 |
-| Bounded | 1,000 | 1,000 | 150.61 | 164.11 |
+Linux x86-64, Python 3.14.10. Each profile uses 50 separate measured
+processes. Times include process launch, configuration and policy parsing,
+the decision and the audit append. Managed runs also verify the signed
+assignment. The p95 is the nearest-rank 95th percentile in milliseconds.
+With no version argument the script runs the v1 profiles.
 
-The bounded profile adds a second layer of organization-wide denials and
-an 8 MiB audit queue with a local lock and data flush. Each organization
-rule is a nonmatch, so each attempt scans both rule sets. The measurement
-checks the recorded baseline revision. It uses a temporary directory on
-the test host. Disk performance and temporary filesystem configuration
-can affect the flush cost.
+| Policy | Profile | Team rules | Organization rules | Median ms | p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | standalone | 1 | 0 | 115.20 | 120.09 |
+| 1 | managed | 1 | 0 | 128.58 | 137.20 |
+| 1 | bounded | 1 | 1 | 142.56 | 152.41 |
+| 1 | standalone | 1,000 | 0 | 137.27 | 144.88 |
+| 1 | managed | 1,000 | 0 | 157.26 | 162.41 |
+| 1 | bounded | 1,000 | 1,000 | 191.99 | 201.73 |
+| 2 | standalone | 1 | 0 | 114.58 | 119.09 |
+| 2 | managed | 1 | 0 | 132.73 | 145.39 |
+| 2 | bounded | 1 | 1 | 148.53 | 158.60 |
+| 2 | standalone | 1,000 | 0 | 151.13 | 155.84 |
+| 2 | managed | 1,000 | 0 | 164.30 | 171.83 |
+| 2 | bounded | 1,000 | 1,000 | 211.92 | 257.98 |
 
-The largest measured p95 was 164.11 ms. Verification remains enabled on
-every invocation. These figures describe a single client without competing
-writers or queue compaction. They do not measure model latency, end-to-end
-agent experience or server throughput. Recheck the relevant profiles on
-the target machine before setting a latency budget.
+Version 1 uses complete command strings. Version 2 uses literal argument
+arrays for the same decisions. The bounded profile adds a second layer of
+organization denials and an 8 MiB audit queue with a local lock and data
+flush. Each organization rule is a nonmatch. The measurement checks the
+recorded baseline revision and verdict.
+
+Structured rules store canonical words and operators. The engine now
+reuses that representation for fragment checks. The matching v2 bounded
+1,000 + 1,000 profile on the preceding engine (`e251b50`) measured
+224.73 ms median and 270.34 ms p95 with the same benchmark harness.
+Individual runs vary with local load. A separate 30-sample diagnostic
+that only parsed the two in-memory TOML documents and evaluated one
+action in Python dropped from 86.50 to 65.05 ms median. This narrower
+measurement excludes startup, I/O and signature verification.
+
+These are single-client observations without competing writers, queue
+compaction or model calls. They do not measure end-to-end agent latency
+or server throughput. Recheck on the target machine before setting a
+latency budget.
 
 ## Local managed rollout
 

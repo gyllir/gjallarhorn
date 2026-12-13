@@ -183,3 +183,48 @@ def test_host_supplies_cwd(tmp_path):
             config(tmp_path), json.dumps(dict(event, cwd=cwd)).encode(), source="claude_code"
         )
         assert result["verdict"] == expected
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["foo"] * 65,
+        ["x" * 4097],
+        ["A=B"],
+        ["case"],
+        ["x", "word with space"],
+        ["pwd", "a&&b"],
+        ["git", ""],
+        [None],
+        [["nested"]],
+        ["pwd", 1],
+    ],
+)
+def test_rule_word_limits(argv):
+    from gjallarhorn.shell import from_rule
+
+    with pytest.raises(ValueError):
+        from_rule({"argv": argv}, allow=True)
+
+
+def test_literal_rules_round_trip_through_host_parser():
+    from itertools import product
+
+    from gjallarhorn.shell import from_rule, parse
+
+    for argv in (["x" * 4096], ["x"] * 64, ["git", "--format=a", "./a-b", "=+", "--"], ["./if"]):
+        rule = from_rule({"argv": argv}, allow=True)
+        assert parse(rule.command).steps == (" ".join(argv),)
+    for operators in product((";", "&&", "||", "|"), repeat=3):
+        rule = from_rule(
+            {
+                "steps": [["pwd"], ["git", "status"], ["date"], ["whoami"]],
+                "operators": list(operators),
+            },
+            allow=True,
+        )
+        chain = parse(rule.command)
+        assert chain.render() == rule.command
+        assert chain.operators == operators
+        assert chain.steps == ("pwd", "git status", "date", "whoami")

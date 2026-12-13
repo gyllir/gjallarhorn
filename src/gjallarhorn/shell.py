@@ -45,6 +45,15 @@ class Chain:
                 yield Bash(self.render(start, start + size))
 
 
+def _valid_step(words: list) -> bool:
+    return (
+        1 <= len(words) <= 64
+        and all(isinstance(word, str) and _WORD.fullmatch(word) for word in words)
+        and words[0] not in _RESERVED
+        and "=" not in words[0]
+    )
+
+
 def parse(command: str) -> Chain | None:
     if len(command) > 4096:
         return None
@@ -54,12 +63,7 @@ def parse(command: str) -> Chain | None:
     steps = []
     for part in parts[::2]:
         words = re.split("[ \t]+", part.strip(" \t"))
-        if (
-            len(words) > 64
-            or words[0] in _RESERVED
-            or "=" in words[0]
-            or not all(_WORD.fullmatch(word) for word in words)
-        ):
+        if not _valid_step(words):
             return None
         steps.append(" ".join(words))
     return Chain(tuple(steps), tuple(parts[1::2]))
@@ -83,14 +87,10 @@ def from_rule(fields: dict, *, allow: bool) -> Bash:
     else:
         raise ValueError("Invalid shell rule")
     for step in steps:
-        if (
-            not isinstance(step, list)
-            or not step
-            or any(not isinstance(word, str) or not _WORD.fullmatch(word) for word in step)
-        ):
+        if not isinstance(step, list) or not _valid_step(step):
             raise ValueError("Expected literal argv")
     chain = Chain(tuple(" ".join(step) for step in steps), tuple(operators))
     command = chain.render()
-    if parse(command) != chain:
+    if len(command) > 4096:
         raise ValueError("Unsupported command")
     return Bash(command, cwd)

@@ -127,7 +127,7 @@ class Policy:
         return index
 
     @cached_property
-    def _structured_denials(self) -> dict[Action, Rule]:
+    def _legacy_denials(self) -> dict[Action, Rule]:
         # A legacy baseline may spell a denied command with different spacing.
         denied: dict[Action, Rule] = {}
         for rule in self.rules:
@@ -149,9 +149,11 @@ class Policy:
             if layer is None:
                 continue
             if chain:
+                # Structured rules already store canonical words and operators.
+                index = layer._index if layer.version == 2 else layer._legacy_denials
                 for fragment in chain.fragments():
-                    veto = layer._structured_denials.get(fragment)
-                    if veto:
+                    veto = index.get(fragment)
+                    if veto and veto.effect is Verdict.DENY:
                         return Decision(Verdict.DENY, reason, veto.id)
             else:
                 veto = layer._index.get(key)

@@ -18,10 +18,25 @@ from gjallarhorn.bundle import encoded, issue
 EVENT = (Path(__file__).parents[1] / "examples/status.json").read_bytes()
 
 
-def prepare(root, size, profile):
-    rules = [f'[[rules]]\nid="r{i}"\ncommand="sample {i}"\neffect="deny"' for i in range(size - 1)]
-    rules.append('[[rules]]\nid="status"\ncommand="git status"\neffect="allow"')
-    policy = 'revision="A1"\n' + "\n".join(rules)
+def _policy(size, version, baseline=False):
+    revision = "O1" if baseline else "A1"
+    lines = [f'revision="{revision}"']
+    if version == 2:
+        lines.append("version=2")
+    for i in range(size):
+        if baseline:
+            name, words, effect = f"d{i}", ["org", str(i)], "deny"
+        elif i == size - 1:
+            name, words, effect = "status", ["git", "status"], "allow"
+        else:
+            name, words, effect = f"r{i}", ["sample", str(i)], "deny"
+        match = f"argv={json.dumps(words)}" if version == 2 else f'command="{" ".join(words)}"'
+        lines.extend(("[[rules]]", f'id="{name}"', match, f'effect="{effect}"'))
+    return "\n".join(lines)
+
+
+def prepare(root, size, profile, version):
+    policy = _policy(size, version)
     config = 'mode="enforce"\npolicy="policy"\naudit="events.jsonl"\n'
     if profile != "standalone":
         if profile == "bounded":
@@ -42,13 +57,10 @@ public_key="{key.public_key().public_bytes_raw().hex()}"
             "generation": 1,
         }
         if profile == "bounded":
-            denials = [
-                f'[[rules]]\nid="d{i}"\ncommand="org {i}"\neffect="deny"' for i in range(size)
-            ]
             assignment["baseline"] = {
                 "revision": "O1",
                 "generation": 1,
-                "policy": 'revision="O1"\n' + "\n".join(denials),
+                "policy": _policy(size, version, baseline=True),
             }
         snapshot = issue(key, assignment)
         (root / "policy").write_bytes(encoded(snapshot))
@@ -57,10 +69,10 @@ public_key="{key.public_key().public_bytes_raw().hex()}"
     (root / "config.toml").write_text(config)
 
 
-def measure(size, profile, count):
+def measure(size, profile, count, version):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        prepare(root, size, profile)
+        prepare(root, size, profile, version)
         args: list[str | Path] = [
             Path(sys.executable).with_name("gjallarhorn"),
             "hook",
@@ -85,6 +97,7 @@ def measure(size, profile, count):
             raise RuntimeError("Missing or unexpected audit records")
         return {
             "profile": profile,
+            "policy_version": version,
             "managed": profile != "standalone",
             "organization_rules": size if profile == "bounded" else 0,
             "rules": size,
@@ -97,6 +110,13 @@ def measure(size, profile, count):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--samples", type=int, default=50)
+    parser.add_argument(
+        "--version",
+        choices=(1, 2),
+        type=int,
+        action="append",
+        help="Repeat to compare policy versions. Default is v1.",
+    )
     args = parser.parse_args()
     if not 1 <= args.samples <= 1000:
         parser.error("Choose between 1 and 1000 samples")
@@ -106,7 +126,8 @@ def main():
                 "python": platform.python_version(),
                 "machine": platform.machine(),
                 "results": [
-                    measure(size, profile, args.samples)
+                    measure(size, profile, args.samples, version)
+                    for version in args.version or [1]
                     for size in (1, 1000)
                     for profile in ("standalone", "managed", "bounded")
                 ],
