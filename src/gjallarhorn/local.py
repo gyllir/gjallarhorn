@@ -77,6 +77,10 @@ class Config:
         return self.audit.with_name(self.audit.name + ".budget")
 
     @property
+    def budget_guard(self):
+        return self.audit.with_name(self.audit.name + ".budget.lock")
+
+    @property
     def guard(self):
         return self.audit.with_name(self.audit.name + ".guard")
 
@@ -126,7 +130,7 @@ class Config:
         config = cls(Mode(data["mode"]), policy, audit, trust, limit, judge)
         paths = [path, policy, audit]
         if judge:
-            paths.append(config.budget)
+            paths.extend([config.budget, config.budget_guard])
         if limit is not None:
             paths.append(config.guard)
         if trust:

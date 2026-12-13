@@ -7,7 +7,6 @@ import subprocess
 import sys
 from contextlib import ExitStack
 from datetime import UTC, datetime
-from pathlib import Path
 
 from . import shell
 from .actions import Action, Bash
@@ -18,9 +17,14 @@ from .policy import JudgeRequest
 RISK = {"allow": "low", "review": "medium", "deny": "high"}
 
 
-def _reserve(path: Path, config: JudgeConfig) -> bool:
+def _reserve(device: Config, config: JudgeConfig) -> bool:
     # Never hold the ledger during a model call. Even failed attempts cost a slot.
     with ExitStack() as stack:
+        # Lock a stable sidecar before O_EXCL makes an empty ledger visible.
+        # Only the creator may initialize it. An existing empty file is damage.
+        guard = stack.enter_context(private_file(device.budget_guard, os.O_CREAT | os.O_RDWR))
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = device.budget
         try:
             fd = stack.enter_context(private_file(path, os.O_CREAT | os.O_EXCL | os.O_RDWR))
             fresh = True
@@ -79,7 +83,7 @@ def advise(config: Config, request: JudgeRequest, action: Action) -> dict | None
             "provider": local.provider,
             "action": _payload(action, request),
         }
-        if not _reserve(config.budget, local):
+        if not _reserve(config, local):
             return {"status": "budget"}
         # A socket timeout alone cannot bound a response arriving in tiny chunks.
         result = subprocess.run(

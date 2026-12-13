@@ -163,7 +163,9 @@ model name, port, timeout or spending limit on the device.
 - The private `.budget` file beside the audit log reserves a call and a
   fixed estimated cost in millionths of a US dollar before sending.
   Limits apply per audit path per UTC day across worker processes. This
-  example permits 30 attempts including failures. Lock contention,
+  example permits 30 attempts including failures. A private `.budget.lock`
+  serializes ledger creation and reservation. Upgrade all workers together.
+  The lock is released before calling the advisory process. Lock contention,
   damaged state or a backwards date prevent calls. The estimate cannot
   enforce provider billing. Deleting state or using another audit path
   resets the accounting boundary.

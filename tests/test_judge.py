@@ -217,3 +217,49 @@ def test_non_shell_data_stays_out_of_model_and_audit(tmp_path, stub, source, too
     assert result["response"] == "block"
     assert json.loads(stub.requests[0][1]["messages"][1]["content"]) == {"kind": result["kind"]}
     assert "secret" not in json.dumps(stub.requests) + (tmp_path / "events.jsonl").read_text()
+
+
+def test_budget_creator_keeps_exclusive_initialization(tmp_path, stub, monkeypatch):
+    """Stop the first writer between creating and locking the ledger."""
+    import os
+    from contextlib import contextmanager
+
+    from gjallarhorn import judge
+
+    path = configure(tmp_path, stub, max_calls_per_day=1)
+    budget = Config.load(path).budget
+    created = threading.Event()
+    proceed = threading.Event()
+    opened = []
+    original = judge.private_file
+
+    @contextmanager
+    def pause_creation(target, flags):
+        with original(target, flags) as fd:
+            if target == budget:
+                opened.append(flags)
+                if flags & os.O_EXCL:
+                    created.set()
+                    assert proceed.wait(5)
+            yield fd
+
+    monkeypatch.setattr(judge, "private_file", pause_creation)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(assess, path, RAW, source="action_json")
+        try:
+            assert created.wait(5)
+            competing = assess(path, RAW, source="action_json")
+            assert competing["advice"]["status"] == "error"
+            assert len(opened) == 1
+        finally:
+            proceed.set()
+        assert first.result()["advice"]["status"] == "ok"
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "budget"
+    assert len(stub.requests) == 1
+
+
+def test_budget_lock_cannot_alias_policy(tmp_path, stub):
+    path = configure(tmp_path, stub)
+    path.write_text(path.read_text().replace("rules.toml", "events.jsonl.budget.lock"))
+    with pytest.raises(ValueError, match="distinct"):
+        Config.load(path)
