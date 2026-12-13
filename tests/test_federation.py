@@ -60,3 +60,75 @@ def test_token_window_and_bad_inputs(issuer):
         assert config.authenticate(token) is None
     with pytest.raises(ValueError):
         replace(config, issuer="http://issuer.example.test")
+
+
+def test_overlapping_issuer_keys_do_not_change_membership(issuer):
+    from cryptography.hazmat.primitives import serialization
+
+    from gjallarhorn.server.federation import Federation
+
+    config, issue, path = issuer
+    second = generate_private_key(65537, 2048)
+    path.with_name("second.pem").write_bytes(
+        second.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    path.write_text(
+        path.read_text() + 'next_key_id="signing-2"\nnext_public_key_file="second.pem"\n'
+    )
+    overlap = Federation.load(path)
+    old = issue()
+    new = issue(signer=second, headers={"kid": "signing-2"})
+    assert config.authenticate(new) is None
+    assert (
+        overlap.authenticate(new).binding
+        == overlap.authenticate(old).binding
+        == config.authenticate(old).binding
+    )
+    assert overlap.authenticate(issue(signer=second)) is None
+    assert overlap.authenticate(issue(headers={"kid": "signing-2"})) is None
+    retired = replace(config, key=second.public_key(), key_id="signing-2")
+    assert retired.authenticate(new).binding == config.authenticate(old).binding
+    assert retired.authenticate(old) is None
+
+
+def test_bad_federation_options(issuer):
+    config, _, _ = issuer
+    for changes in [
+        {"profile": "generic"},
+        {"next_key_id": "other"},
+        {"next_key": config.key},
+        {"next_key_id": "copy", "next_key": config.key},
+        {"next_key_id": config.key_id, "next_key": generate_private_key(65537, 2048).public_key()},
+        {"profile": "keycloak", "client_id": config.audience},
+    ]:
+        with pytest.raises(ValueError):
+            replace(config, **changes)
+
+
+def test_separate_keycloak_profile(issuer):
+    config, issue, _ = issuer
+    kc = replace(config, profile="keycloak")
+    args = {
+        "headers": {"typ": "JWT"},
+        "typ": "Bearer",
+        "azp": config.client_id,
+        "omit": ["client_id"],
+    }
+    token = issue(**args)
+    assert config.authenticate(token) is None
+    assert kc.authenticate(token).binding == config.authenticate(issue()).binding
+    assert kc.authenticate(issue()) is None
+    for changes in [
+        {"azp": "other"},
+        {"omit": ["azp"]},
+        {"typ": "ID"},
+        {"typ": "Refresh"},
+        {"omit": ["typ"]},
+        {"client_id": "wrong", "omit": []},
+        {"aud": config.client_id},
+        {"aud": [config.audience, "account"]},
+        {"headers": {"typ": "at+jwt"}},
+    ]:
+        assert kc.authenticate(issue(**(args | changes))) is None

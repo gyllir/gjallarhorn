@@ -50,7 +50,7 @@ namespace before any pilot use.
 3. Provision the existing Secret named by `existingSecret`. The table below
    describes the keys. Keep secret values outside Git and Helm values.
 4. Optionally point `federationConfigMap` at a trusted ConfigMap containing
-   [federation.toml](federation.md) and its referenced public PEM. Protect
+   [federation.toml](federation.md) and all referenced public PEM files. Protect
    write access to this configuration as carefully as the trust store.
 5. The Service name equals the Helm release name. Use a DNS-compatible
    release name starting with a letter. Issue a certificate covering the

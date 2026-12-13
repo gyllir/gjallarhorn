@@ -189,11 +189,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, result)
 
 
-def serve(client: Client, port: int):
+def serve(client: Client, port: int, *, expires: int | None = None):
     client.request("GET", "/v1/memberships")
     with Console(client, port) as server:
+        if expires is not None:
+            server.deadline = min(server.deadline, time.monotonic() + expires - time.time())
+            if server.deadline <= time.monotonic():
+                raise ValueError("Token expired")
         print(f"Open {server.origin}/", file=sys.stderr, flush=True)
-        print(f"Session code (15 minutes): {server.key}", file=sys.stderr, flush=True)
+        print(f"Session code (up to 15 minutes): {server.key}", file=sys.stderr, flush=True)
         try:
             while time.monotonic() < server.deadline:
                 server.handle_request()

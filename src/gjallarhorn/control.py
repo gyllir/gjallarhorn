@@ -92,6 +92,14 @@ def parser():
     serve.add_argument("--tls-key", type=Path)
     serve.add_argument("--key", required=True, type=Path)
     serve.add_argument("--federation", type=Path)
+    login = sub.add_parser(
+        "login", help="Sign in with a browser and save a short-lived access token"
+    )
+    login.add_argument("--federation", type=Path, required=True)
+    login.add_argument("--ca-file", type=Path)
+    login.add_argument("--port", type=int, default=0)
+    login.add_argument("--scope", choices=("read", "admin"), default="read")
+    login.add_argument("--output", type=Path, required=True)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
     for option in ("team", "name", "subject"):
         bind.add_argument("--" + option, required=True)
@@ -138,7 +146,15 @@ def parser():
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
         op.add_argument("--ca-file", type=Path)
-        op.add_argument("--token-file", type=Path, required=True)
+        if cmd == "console":
+            auth = op.add_mutually_exclusive_group(required=True)
+            auth.add_argument("--token-file", type=Path)
+            auth.add_argument("--federation", type=Path)
+            op.add_argument("--login-port", type=int)
+            op.add_argument("--issuer-ca-file", type=Path)
+            op.add_argument("--scope", choices=("read", "admin"))
+        else:
+            op.add_argument("--token-file", type=Path, required=True)
         if cmd in ("sync", "upload", "refresh"):
             op.add_argument("--config", required=True, type=Path)
         elif cmd == "console":
@@ -277,11 +293,28 @@ def operator(args):
 def remote(args):
     from .client import Client, upload
 
-    client = Client(args.url, _credential(args.token_file), ca_file=args.ca_file)
+    expires = None
+    if args.cmd == "console" and args.federation:
+        from .login import login
+        from .server.federation import Federation
+
+        token, expires = login(
+            Federation.load(args.federation),
+            args.scope or "read",
+            args.login_port or 0,
+            args.issuer_ca_file,
+        )
+    else:
+        if args.cmd == "console" and any(
+            v is not None for v in (args.login_port, args.issuer_ca_file, args.scope)
+        ):
+            raise ValueError("Login options require federation")
+        token = _credential(args.token_file)
+    client = Client(args.url, token, ca_file=args.ca_file)
     if args.cmd == "console":
         from .console import serve
 
-        serve(client, args.port)
+        serve(client, args.port, expires=expires)
         return {"console": "closed"}
     if args.cmd in ("sync", "refresh"):
         config = Config.load(args.config)
@@ -364,6 +397,16 @@ def main(argv):
     try:
         from .client import Rejected
 
+        if args.cmd == "login":
+            from .login import login
+            from .server.federation import Federation
+
+            if os.path.lexists(args.output):
+                raise FileExistsError(args.output)
+            token, _ = login(Federation.load(args.federation), args.scope, args.port, args.ca_file)
+            _write(args.output, token)
+            print(json.dumps({"scope": args.scope, "output": str(args.output)}))
+            return 0
         if args.cmd == "reconcile-events":
             from .reconcile import reconcile
 

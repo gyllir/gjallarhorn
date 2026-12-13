@@ -60,13 +60,17 @@ gjallarhorn control memberships --token-file "$state/access.token"
 gjallarhorn control console --token-file "$state/access.token"
 ```
 
-Pass `--url` and `--ca-file` for a managed HTTPS origin. Use the printed
+For [browser sign-in](federation.md#browser-sign-in), replace `--token-file`
+with `--federation` and the operator's public configuration path. This
+mode keeps the access token in memory and requests read access by default.
+The console also closes on token expiry in this mode. Add `--scope admin`
+for policy work. Pass `--url` and `--ca-file` for a managed HTTPS origin. Use the printed
 loopback address and enter the session code from the terminal. The
 session ends after 15 minutes, on **End session** or when the process
 stops. Save drafts elsewhere before expiry. Restart to renew. A new
 issuer access token also requires a fresh process.
 
-- The CLI reads the API token from a private file and keeps it out of the
+- The CLI keeps the API token out of the
   browser. The browser sends the temporary code with each local request.
   Anyone with the code and access to that listener can exercise your
   permissions. Keep the terminal and browser private. Avoid sharing logs,
