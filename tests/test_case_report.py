@@ -96,3 +96,63 @@ def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path):
     assert flush(client, config) == {"sent": 1, "failed": 1, "pending": 1}
     assert calls == ["b" * 64] * 2
     assert len(list(tmp_path.glob("*.sealed"))) == 2
+
+
+def test_host_report_independent_of_review(tmp_path):
+    import subprocess
+    from uuid import uuid4
+
+    from gjallarhorn.evidence import digest
+    from gjallarhorn.execution import DOMAIN, inspect
+
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes_raw().hex()
+    event = {
+        "organization": "demo",
+        "team": "A",
+        "device": "test",
+        "request_id": str(uuid4()),
+        "kind": "shell.exec",
+    }
+    action = {"command": "pwd", "cwd": str(tmp_path)}
+    decision = {
+        "challenge": {"event": event, "action": action},
+        "result": {"outcome": "confirmed", "steps": [{"fields": {"timestamp_ns": time.time_ns()}}]},
+    }
+    # Fixed local process only. No user-supplied command or shell.
+    process = subprocess.run(["pwd"], cwd=tmp_path, check=True, capture_output=True)
+    observed = {
+        **event,
+        "action_sha256": digest(action),
+        "observed_at": datetime.now(UTC).isoformat(),
+        "state": "exited",
+        "exit_code": process.returncode,
+    }
+
+    def signed(**changes):
+        data = observed | changes
+        return {"observation": data, "signature": key.sign(DOMAIN + encoded(data)).hex()}
+
+    assert "Investigate" not in dict(inspect(signed(), public, decision, "continue"))
+    assert "Investigate" in dict(inspect(signed(), public, decision, "block"))
+    assert "Investigate" in dict(
+        inspect(signed(action_sha256="b" * 64), public, decision, "continue")
+    )
+    assert "Investigate" in dict(
+        inspect(signed(observed_at="2025-01-01T00:00:00+00:00"), public, decision, "continue")
+    )
+    assert "Investigate" not in dict(
+        inspect(signed(state="prevented", exit_code=None), public, decision, "block")
+    )
+    for changes in (
+        {"request_id": str(uuid4())},
+        {"team": "B"},
+        {"exit_code": False},
+        {"state": "started"},
+    ):
+        with pytest.raises(ValueError):
+            inspect(signed(**changes), public, decision, "continue")
+    tampered = signed()
+    tampered["observation"]["exit_code"] = 1
+    with pytest.raises(InvalidSignature):
+        inspect(tampered, public, decision, "continue")

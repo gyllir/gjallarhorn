@@ -102,8 +102,27 @@ def report(args):
     def safe(value):
         return escape(str(value))
 
+    host = [("Host execution", "Unknown")]
+    if bool(args.host_receipt) != bool(args.host_public):
+        raise ValueError("Supply both host receipt and key")
+    if args.host_receipt:
+        from .execution import inspect
+
+        if any(
+            bytes.fromhex(k) == bytes.fromhex(args.host_public)
+            for k in (args.registrar, args.reviewer, args.release_public)
+            if k
+        ):
+            raise ValueError("Use an independent host observer")
+        host = inspect(
+            decode_json(read(args.host_receipt)), args.host_public, document, event["response"]
+        )
+
     rows = [
         ("Request", event["request_id"]),
+        ("Device report time", event["timestamp"]),
+        ("Source", event["source"]),
+        ("Team", event["team"]),
         ("Disclosure granted", datetime.fromtimestamp(grant["issued"], UTC).isoformat()),
         ("Policy", event.get("revision") or "Unknown"),
         ("Organization policy", event.get("baseline_revision") or "None reported"),
@@ -112,7 +131,7 @@ def report(args):
         ("Enrolled account", account or "Unverified"),
         ("Reviewer decision", proof["outcome"]),
         ("Reported hook response", event["response"]),
-        ("Host execution", "Unknown"),
+        *host,
         ("Received", receipt.received_at),
         ("Challenge SHA-256", proof["challenge"]),
         ("Decision SHA-256", hashlib.sha256(encoded(document)).hexdigest()),

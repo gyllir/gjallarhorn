@@ -120,6 +120,8 @@ def parser():
     summary.add_argument("--receipt", type=Path, required=True)
     summary.add_argument("--binding", type=Path)
     summary.add_argument("--registrar")
+    summary.add_argument("--host-receipt", type=Path)
+    summary.add_argument("--host-public")
     summary.add_argument("--include-action", action="store_true")
     for option in ("reviewer", "case", "purpose"):
         summary.add_argument("--" + option, required=True)

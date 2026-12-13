@@ -141,3 +141,35 @@ For a sample, add `--report /absolute/new/path/case.html` to the
 [browser exercise](accountability.md#try-both-roles-in-a-browser).
 The synthetic report persists when the demo exits. Demo private keys
 and underlying records are disposable.
+
+## Correlate an independent host observation
+
+Without a host receipt the report states that execution is unknown. An
+integrator with a trusted host observer can add `--host-receipt observation.json`
+and `--host-public "$observer_public"` to `decision-report`. Pin an
+independent Ed25519 verification key. Keep the private key outside the hook,
+agent workspace, reviewer and custody environments.
+
+The UTF-8 envelope has exactly two fields, `observation` and a hex-encoded
+`signature`. The observation contains the following fields.
+
+| Field | Source |
+| --- | --- |
+| organization, team, device, request_id, kind | Trusted scope and correlation ID of the proposed action |
+| action_sha256 | Lowercase SHA-256 of the action reconstructed from the independent observation using the same normalized fields as the reviewer, including working directory where available |
+| observed_at | ISO 8601 timestamp with timezone from the host |
+| state | `started`, `prevented` or `exited` |
+| exit_code | Signed 32-bit process status for `exited`, otherwise JSON null |
+
+Sign the bytes `gjallarhorn:execution:v1` followed by one zero byte and
+`gjallarhorn.bundle.encoded(observation)`. The action fingerprint uses
+the same sorted, compact JSON encoding. Do not copy the proposed action
+into an execution report. If the observed action cannot be reconstructed
+or reliably correlated, leave the observation absent.
+
+Invalid signatures, another request or another device stop report creation.
+A different action fingerprint, execution following a block or an earlier
+host timestamp appears as a discrepancy. Clock skew is possible. Exit status
+alone never establishes the effect on a system. The observer remains an
+external trust boundary. The included test uses a fixed local working
+directory query. The shipping hook adapters do not issue host receipts.
