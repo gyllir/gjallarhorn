@@ -44,6 +44,17 @@ for count in 0 1.5 3; do
         exit 1
     fi
 done
+for invalid in \
+    'securityReaders=[{"organization":"pilot","team":"Security"}]' \
+    'securityReaders=[{"organization":"pilot","team":"*","id":"lead"}]' \
+    'securityReaders=[{"organization":"pilot","team":"Security","id":"lead","admin":true}]' \
+    'securityReaders=[{"organization":"pilot","team":"A","id":"x"},{"organization":"pilot","team":"A","id":"x"}]' \
+    'modelRegistrySecret=true' 'modelRegistrySecret="keys/production"' 'modelRegistrySecret="keys..prod"'; do
+    if "$helm_bin" template pilot "$chart" --set-json "$invalid" >/dev/null 2>&1; then
+        echo "Unexpected chart setting accepted: $invalid" >&2
+        exit 1
+    fi
+done
 if [[ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" != unix://* ||
       "${DOCKER_HOST:-unix:///var/run/docker.sock}" != unix://* ]]; then
     echo "Expected a local Docker daemon" >&2

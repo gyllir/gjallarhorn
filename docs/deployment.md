@@ -86,6 +86,24 @@ check certificate trust and hostname from a client, since Kubernetes
 [HTTPS probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 skip certificate verification.
 
+## Organization access and models
+
+An optional values file can enable [aggregate organization reports](organization-review.md)
+and mount the [model registry](model-gateway.md). Each reader needs an active
+membership. Specify the exact identifiers, without wildcards. The reader
+grant does not confer model administration rights.
+
+```yaml
+securityReaders:
+  - organization: pilot
+    team: Security
+    id: lead
+modelRegistrySecret: judge-credentials
+```
+
+The chart validates the grant list and Secret name locally. Verify that
+the Secret exists and contains the expected registry and keys before rollout.
+
 ## Two API replicas
 
 Set `replicaCount: 2` for a controlled redundancy trial. The default
