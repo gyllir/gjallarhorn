@@ -23,7 +23,13 @@ class Case:
 
 
 def load_cases(path: Path, *, typed: bool = False) -> list[Case]:
-    data = tomllib.loads(read_limited(path).decode("utf-8"))
+    return parse_cases(read_limited(path), typed=typed)
+
+
+def parse_cases(raw: bytes, *, typed: bool) -> list[Case]:
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Corpus too large")
+    data = tomllib.loads(raw.decode("utf-8"))
     if set(data) != {"cases"} or not isinstance(data["cases"], list) or not data["cases"]:
         raise ValueError("Expected at least one test case")
     cases = []

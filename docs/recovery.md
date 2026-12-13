@@ -25,7 +25,8 @@ missing changes and checks that the original client can sync again.
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop the previous API,
 install the updated server, run `gjallarhorn control migrate` with the
-operator connection and start the new API. Migrations serialize on an
+operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
+and start the new API. Migrations serialize on an
 advisory lock and run in a single transaction. An unexpected or missing
 version in the recorded sequence prevents migration.
 
@@ -68,7 +69,8 @@ pg_dump -Fc -f gjallarhorn.dump source
 
 3. Protect the archive, inventories and source files. The archive contains
    policy commands, audit events and credential digests. The inventory
-   lists identity status and SHA-256 digests of the exact policy bytes.
+   lists identity status, review settings, proposal and decision metadata,
+   and SHA-256 digests of the exact policy bytes.
    Save updated inventories after policy or credential changes to identify
    differences from the recovery point.
 
@@ -97,7 +99,10 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
 3. Reconcile both team and organization generations. Replay missing
    revisions in order with the original bytes and author identities.
    Changed content under a previously installed generation is rejected.
-   Preserve existing client caches during recovery.
+   Preserve existing client caches during recovery. Reconcile the independent
+   review setting, proposal IDs and decisions. A restored open proposal
+   might have been rejected after backup. Close disputed items and request
+   a fresh review before reopening publication.
 4. Start the isolated API with the trusted signing key. Verify an existing
    client, a revoked identity and the last installed generations. Compare
    inventories again. Reopen access only after discrepancies are resolved.

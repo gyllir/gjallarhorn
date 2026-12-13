@@ -199,6 +199,26 @@ def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
     report = counts(a)
     assert report["devices"]["behind"] == 1
     assert report["last_24h"]["events"] == 102
+    hours = report["last_24h"]["hours"]
+    assert len(hours) == 24 and sum(h["total"] for h in hours) == 102
+    assert sum(h["blocked"] for h in hours) == 101
+    from urllib.parse import urlencode
+
+    audit = "/v1/teams/A/audit"
+    reject(403, b.admin.request, "GET", audit)
+    reject(403, a.device.request, "GET", audit)
+    reject(422, a.admin.request, "GET", audit + "?last_device=client")
+    seen = set()
+    cursor = {}
+    for size in (50, 50, 2):
+        query = urlencode({"response": "block", "kind": "shell.exec", "device": "client", **cursor})
+        result = a.admin.request("GET", audit + "?" + query)
+        ids = {r["event"]["request_id"] for r in result["rows"]}
+        assert len(ids) == size and not ids.intersection(seen)
+        seen.update(ids)
+        cursor = result["after"]
+    assert cursor is None
+    assert a.admin.request("GET", audit + "?rule_id=absent")["rows"] == []
     assert report["last_24h"]["verdicts"]["deny"] == 102
     assert report["last_24h"]["responses"]["block"] == 101
     assert counts(b)["last_24h"]["events"] == 0

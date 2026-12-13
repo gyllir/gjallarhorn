@@ -195,7 +195,28 @@ def test_restricted_database_login(postgres, tmp_path):
         stats = team.admin.request("GET", "/v1/teams/A/metrics")
         assert stats["last_24h"]["events"] == 2
         assert stats["devices"]["current"] == 1
+        from gjallarhorn.planning import state_digest
+        from gjallarhorn.server.store import set_review
+
+        set_review(owner, "limited", "A", 0, True)
+        path = "/v1/teams/A"
+        state = team.admin.request("GET", path + "/policy/context")
+        request = team.admin.request(
+            "POST",
+            path + "/proposals",
+            {"expected_state": state_digest(state), "policy": B, "expected_generation": 1},
+        )
+        peer = Client(server[0], enroll(owner, "limited", "A", "peer", "admin"))
+        decision = peer.request(
+            "POST",
+            path + "/proposals/" + request["id"] + "/decision",
+            {"expected_state": state_digest(state), "decision": "approved"},
+        )
+        assert decision["generation"] == 2
     for statement in (
+        "UPDATE policy_proposals SET revision='other' WHERE false",
+        "DELETE FROM policy_reviews WHERE false",
+        "INSERT INTO review_settings (organization,team,generation,required) VALUES ('limited','A',2,false)",
         "DELETE FROM audit_events WHERE false",
         "UPDATE revisions SET policy='' WHERE false",
         "UPDATE principals SET active=true WHERE false",

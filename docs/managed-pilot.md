@@ -148,10 +148,11 @@ after any ambiguous result. Update both the server and the operator CLI
 before using this workflow. Older baseline writers use different locking.
 
 This workflow helps prevent accidental changes. A digest conveys no
-authority or reviewer identity. An admin can still publish directly with
-`control publish`. The client checks cases and coverage. The server enforces
-the credential, scope, revision uniqueness and supplied preconditions.
-No server-side two-person approval is implemented.
+authority or reviewer identity. In direct mode admins can publish with
+`control publish`. Enable [independent review](team-console.md#enforce-two-administrators)
+to require a second admin. Applying a plan then creates a pending proposal.
+The client checks cases and coverage. The API enforces the credential,
+scope, review requirement, revision uniqueness and supplied preconditions.
 
 ## Test HTTPS locally
 
@@ -203,8 +204,8 @@ psql -X -v runtime_role=pilot_runtime -f examples/runtime-grants.sql
 ```
 
 Set `GJALLARHORN_DATABASE_URL` for `control serve` to the runtime login.
-It can read the tables required by the API, append team revisions and
-audit rows, and insert or refresh device reports. It has no grant to
+It can read the tables required by the API, append proposals, reviews,
+team revisions and audit rows, and insert or refresh device reports. It has no grant to
 modify existing policy text, update principals, publish baselines, change
 the schema or delete audit rows. The service remains trusted across all
 organizations in its database. The application enforces team boundaries.
@@ -216,14 +217,15 @@ unsupported. Recheck grants after upgrades and restores.
 
 ## Team permissions
 
-Each credential belongs to one team. The operator uses the database for
+Each local credential belongs to one team. Federated subjects can hold several grants. The operator uses the database for
 enrollment, role grants, revocation, inventory and organization rules.
 
 | Operation | Reader | Admin | Device |
 | --- | --- | --- | --- |
 | View rollout, event metadata and revision history | Yes | Yes | No |
-| Generate a team dashboard | Yes | Yes | No |
-| Read policy command text or publish team rules | No | Yes | No |
+| Open the team console or generate a dashboard | Yes | Yes | No |
+| Inspect grants, policy content and review proposals | No | Yes | No |
+| Submit team rules and approve another admin's proposal | No | Yes | No |
 | Fetch the signed local assignment | No | No | Own assignment |
 | Report installation and submit events | No | No | Own identity |
 

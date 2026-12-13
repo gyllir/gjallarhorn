@@ -10,3 +10,5 @@
 !src/gjallarhorn/server/
 !src/gjallarhorn/server/*.py
 !src/gjallarhorn/server/*.sql
+!src/gjallarhorn/*.css
+!src/gjallarhorn/*.js

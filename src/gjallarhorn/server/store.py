@@ -20,6 +20,7 @@ MIGRATIONS = (
     "007.sql",
     "008.sql",
     "009.sql",
+    "010.sql",
 )
 
 
@@ -106,12 +107,35 @@ def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "
 
 def revoke(dsn: str, org: str, team: str, name: str) -> None:
     with psycopg.connect(dsn) as conn:
+        lock_team(conn, (label(org), label(team)))
         result = conn.execute(
             "UPDATE principals SET active=false WHERE organization=%s AND team=%s AND id=%s",
             (label(org), label(team), label(name)),
         )
         if result.rowcount != 1:
             raise ValueError("Principal not found")
+
+
+def lock_team(db, scope):
+    db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
+
+
+def set_review(dsn: str, org: str, team: str, expected: int, required: bool) -> dict:
+    scope = label(org), label(team)
+    with psycopg.connect(dsn) as db:
+        lock_team(db, scope)
+        row = db.execute(
+            "SELECT coalesce(max(generation),0) FROM review_settings WHERE organization=%s AND team=%s",
+            scope,
+        ).fetchone()
+        if not row or row[0] != expected:
+            raise ValueError("Stale review setting")
+        db.execute(
+            """INSERT INTO review_settings (organization,team,generation,required)
+                      VALUES (%s,%s,%s,%s)""",
+            (*scope, expected + 1, required),
+        )
+    return {"generation": expected + 1, "required": required}
 
 
 def lock_baseline(conn, org: str, *, shared: bool) -> None:
@@ -181,8 +205,22 @@ def inventory(dsn: str, org: str) -> dict:
                FROM baselines WHERE organization=%s ORDER BY generation""",
             (org,),
         ).fetchall()
+        settings = conn.execute(
+            "SELECT team,generation,required FROM review_settings WHERE organization=%s ORDER BY team,generation",
+            (org,),
+        ).fetchall()
+        proposals = conn.execute(
+            """SELECT p.team,p.id::text,p.revision,p.author,p.base_digest,
+                      encode(sha256(convert_to(p.policy,'UTF8')),'hex') AS sha256,
+                      r.reviewer,r.decision,r.generation
+               FROM policy_proposals p LEFT JOIN policy_reviews r USING (organization,team,id)
+               WHERE p.organization=%s ORDER BY p.team,p.id""",
+            (org,),
+        ).fetchall()
         return {
             "organization": org,
+            "review_settings": settings,
+            "proposals": proposals,
             "principals": principals,
             "revisions": revisions,
             "baselines": baselines,

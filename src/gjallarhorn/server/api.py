@@ -1,6 +1,7 @@
 """Small team-scoped pilot API. Every role and scope comes from the credential."""
 
 import time
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -15,20 +16,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from ..planning import state_digest
-from ..policy import Policy
 from . import reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
+from .publication import Publish, Resolution, current, policy_state, proposals, resolve, submit
 from .requests import json_body
-from .store import digest, lock_baseline, schema_current
-
-
-class Publish(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    expected_generation: int = Field(ge=0)
-    expected_state: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
-    policy: str = Field(max_length=1024 * 1024)
+from .store import digest, schema_current
 
 
 class EventBatch(BaseModel):
@@ -83,7 +76,7 @@ def create_app(
     def ready(db=connection):
         return {"ready": True}
 
-    def identity(
+    def grants(
         request: Request, authorization: Annotated[str | None, Header()] = None, db=connection
     ):
         scheme, _, key = (authorization or "").partition(" ")
@@ -103,24 +96,40 @@ def create_app(
             access = federation.authenticate(key)
             if not access:
                 raise unauthorized
-            row = db.execute(
+            rows = db.execute(
                 """SELECT organization,team,id,kind FROM principals
-                   WHERE active AND kind IN ('admin','reader') AND organization=%s AND team=%s AND external_subject=%s""",
-                (federation.organization, request.path_params.get("team"), access.binding),
-            ).fetchone()
-            if not row:
+                   WHERE active AND kind IN ('admin','reader') AND organization=%s
+                     AND external_subject=%s ORDER BY team""",
+                (federation.organization, access.binding),
+            ).fetchall()
+            if not rows:
                 raise HTTPException(403, "Forbidden")
-            # A token can only narrow the operator's explicit grant.
             if not access.admin:
-                row["kind"] = "reader"
-            return row
+                for grant in rows:
+                    grant["kind"] = "reader"
+            return rows
         row = db.execute(
             "SELECT organization,team,id,kind FROM principals WHERE active AND token_digest=%s",
             (digest(key),),
         ).fetchone()
         if not row:
             raise unauthorized
-        return row
+        return [row]
+
+    memberships = Depends(grants, scope="function")
+
+    @app.get("/v1/memberships")
+    def list_teams(rows=memberships):
+        if rows[0]["kind"] == "device":
+            raise HTTPException(403, "Forbidden")
+        return rows
+
+    def identity(request: Request, rows=memberships):
+        team = request.path_params.get("team")
+        for row in rows:
+            if row["team"] == team or (team is None and row["kind"] == "device"):
+                return row
+        raise HTTPException(403, "Forbidden")
 
     authenticated = Depends(identity, scope="function")
 
@@ -129,78 +138,66 @@ def create_app(
             raise HTTPException(403, "Forbidden")
         return (principal["organization"], team)
 
-    def current(db, scope):
-        # Read both layers from a single PostgreSQL statement snapshot.
-        layers = db.execute(
-            """SELECT
-                (SELECT row_to_json(t) FROM (
-                    SELECT revision, generation, policy FROM revisions
-                    WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 1
-                ) t) AS team,
-                (SELECT row_to_json(b) FROM (
-                    SELECT revision, generation, policy FROM baselines
-                    WHERE organization=%s ORDER BY generation DESC LIMIT 1
-                ) b) AS baseline""",
-            (*scope, scope[0]),
-        ).fetchone()
-        result = layers["team"] or {"generation": 0}
-        if layers["baseline"]:
-            result["baseline"] = layers["baseline"]
-        return result
+    @app.get("/v1/teams/{team}/members")
+    def members(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin")
+        return db.execute(
+            """SELECT id,kind,active,
+            CASE WHEN external_subject IS NULL THEN 'local' ELSE 'federated' END AS source
+            FROM principals WHERE organization=%s AND team=%s AND kind IN ('reader','admin')
+            ORDER BY id""",
+            scope,
+        ).fetchall()
 
     @app.get("/v1/teams/{team}/policy")
     def read_policy(team: str, principal=authenticated, db=connection):
         return current(db, check(principal, team, "admin"))
-
-    def policy_state(db, scope):
-        return {"organization": scope[0], "team": scope[1], **current(db, scope)}
 
     @app.get("/v1/teams/{team}/policy/context")
     def read_context(team: str, principal=authenticated, db=connection):
         return policy_state(db, check(principal, team, "admin"))
 
     publication = Depends(json_body(Publish, 8 * 1024 * 1024))
+    resolution = Depends(json_body(Resolution, 4096))
     report_body = Depends(json_body(Installed, 4096))
     event_body = Depends(json_body(Event, 4096))
     batch_body = Depends(json_body(EventBatch, 42 * 1024))
 
     @app.put("/v1/teams/{team}/policy", status_code=201)
     def publish(team: str, body: Publish = publication, principal=authenticated, db=connection):
+        return submit(db, check(principal, team, "admin"), principal["id"], body, propose=False)
+
+    @app.post("/v1/teams/{team}/proposals", status_code=201)
+    def propose(team: str, body: Publish = publication, principal=authenticated, db=connection):
+        return submit(db, check(principal, team, "admin"), principal["id"], body, propose=True)
+
+    @app.get("/v1/teams/{team}/proposals")
+    def queue(team: str, principal=authenticated, db=connection):
+        return proposals(db, check(principal, team, "admin"))
+
+    @app.get("/v1/teams/{team}/proposals/{key}")
+    def detail(team: str, key: UUID, principal=authenticated, db=connection):
+        return proposals(db, check(principal, team, "admin"), key=key)
+
+    @app.post("/v1/teams/{team}/proposals/{key}/decision")
+    def review(
+        team: str, key: UUID, body: Resolution = resolution, principal=authenticated, db=connection
+    ):
+        return resolve(db, check(principal, team, "admin"), key, principal["id"], body)
+
+    @app.get("/v1/teams/{team}/history/{generation}")
+    def historical_policy(team: str, generation: int, principal=authenticated, db=connection):
         scope = check(principal, team, "admin")
-        try:
-            raw = body.policy.encode()
-            if len(raw) > 1024 * 1024:
-                raise ValueError
-            policy = Policy.parse(raw)
-        except (ValueError, TypeError, RecursionError):
-            raise HTTPException(422, "Invalid policy") from None
-        # Serialize writers per team without granting UPDATE on team identities.
-        # A hash collision can only serialize unrelated transactions. All data
-        # queries still use both original scope fields.
-        db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
-        # A reviewed baseline replacement also depends on direct team publications.
-        lock_baseline(db, scope[0], shared=True)
-        if body.expected_state is not None:
-            state = policy_state(db, scope)
-            if state_digest(state) != body.expected_state:
-                raise HTTPException(409, "Policy context changed")
-            generation = state["generation"]
-        else:
-            generation = db.execute(
-                "SELECT coalesce(max(generation),0) AS generation FROM revisions WHERE organization=%s AND team=%s",
-                scope,
-            ).fetchone()["generation"]
-        if generation != body.expected_generation:
-            raise HTTPException(409, "Stale generation")
-        try:
-            db.execute(
-                """INSERT INTO revisions (organization,team,generation,revision,policy,author)
-                   VALUES (%s,%s,%s,%s,%s,%s)""",
-                (*scope, generation + 1, policy.revision, body.policy, principal["id"]),
-            )
-        except psycopg.errors.UniqueViolation:
-            raise HTTPException(409, "Revision already used") from None
-        return {"revision": policy.revision, "generation": generation + 1}
+        if not 1 <= generation < 2**63:
+            raise HTTPException(404, "Unknown generation")
+        row = db.execute(
+            """SELECT revision,author,created_at,policy,generation FROM revisions
+               WHERE organization=%s AND team=%s AND generation=%s""",
+            (*scope, generation),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Unknown generation")
+        return row
 
     @app.get("/v1/teams/{team}/history")
     def history(team: str, principal=authenticated, db=connection):
@@ -327,6 +324,41 @@ def create_app(
     def events(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
         return reporting.events(db, scope)
+
+    @app.get("/v1/teams/{team}/audit")
+    def audit_page(
+        team: str,
+        device: Identifier | None = None,
+        verdict: Identifier | None = None,
+        kind: Identifier | None = None,
+        rule_id: Identifier | None = None,
+        response: Identifier | None = None,
+        mode: Identifier | None = None,
+        before: datetime | None = None,
+        last_device: Identifier | None = None,
+        last_id: UUID | None = None,
+        principal=authenticated,
+        db=connection,
+    ):
+        scope = check(principal, team, "admin", "reader")
+        cursor = None
+        if before or last_device or last_id:
+            if not (before and before.tzinfo and last_device and last_id):
+                raise HTTPException(422, "Incomplete cursor")
+            cursor = (before, last_device, last_id)
+        return reporting.search(
+            db,
+            scope,
+            {
+                "device": device,
+                "verdict": verdict,
+                "kind": kind,
+                "rule_id": rule_id,
+                "response": response,
+                "mode": mode,
+            },
+            cursor,
+        )
 
     @app.get("/v1/teams/{team}/events/{device}/{request_id}")
     def trace(

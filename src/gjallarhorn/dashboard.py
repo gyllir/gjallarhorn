@@ -117,7 +117,8 @@ def render(team: str, report: dict) -> str:
         for e in [r["event"]]
     )
     history_rows = (
-        (r["generation"], r["revision"], r["author"], _time(r["created_at"])) for r in history
+        (r["generation"], r["revision"], r["author"], r.get("reviewer"), _time(r["created_at"]))
+        for r in history
     )
     return template.substitute(
         team=label(team),
@@ -159,6 +160,6 @@ def render(team: str, report: dict) -> str:
             (4, 5),
         ),
         history_table=_table(
-            ("Generation", "Revision", "Published by", "Published at"), history_rows
+            ("Generation", "Revision", "Author", "Reviewer", "Published at"), history_rows
         ),
     )

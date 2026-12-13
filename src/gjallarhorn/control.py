@@ -65,6 +65,11 @@ def parser():
     baseline.add_argument("--org", required=True)
     baseline.add_argument("--policy", required=True, type=Path)
     baseline.add_argument("--expected-generation", required=True, type=int)
+    review = sub.add_parser("review-mode", help="Set the team publication requirement")
+    for option in ("org", "team"):
+        review.add_argument("--" + option, required=True)
+    review.add_argument("--expected-generation", type=int, required=True)
+    review.add_argument("--mode", choices=("independent", "direct"), required=True)
     gen = sub.add_parser("keygen", help="Create a signing key and display its public key")
     gen.add_argument("--key", required=True, type=Path)
     serve = sub.add_parser("serve", help="Serve the API, using IPv4 loopback by default")
@@ -106,6 +111,15 @@ def parser():
         "devices",
         "history",
         "dashboard",
+        "console",
+        "memberships",
+        "members",
+        "proposals",
+        "proposal",
+        "review",
+        "reject",
+        "withdraw",
+        "revision",
     ):
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
@@ -113,8 +127,14 @@ def parser():
         op.add_argument("--token-file", type=Path, required=True)
         if cmd in ("sync", "upload", "refresh"):
             op.add_argument("--config", required=True, type=Path)
-        else:
+        elif cmd == "console":
+            op.add_argument("--port", default=0, type=int)
+        elif cmd != "memberships":
             op.add_argument("--team", required=True)
+        if cmd in ("proposal", "review", "reject", "withdraw"):
+            op.add_argument("--id", type=UUID, required=True)
+        if cmd == "revision":
+            op.add_argument("--generation", type=int, required=True)
         if cmd in ("upload", "refresh"):
             op.add_argument("--batch-size", type=int, choices=range(1, 11), default=1)
         if cmd == "trace":
@@ -124,10 +144,10 @@ def parser():
             op.add_argument("--output", required=True, type=Path)
         if cmd in ("plan", "publish"):
             op.add_argument("--policy", required=True, type=Path)
-        if cmd == "plan":
+        if cmd in ("plan", "review"):
             op.add_argument("--cases", required=True, type=Path)
             op.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
-            op.add_argument("--apply", metavar="PLAN", help="Publish the reviewed plan")
+            op.add_argument("--apply", metavar="PLAN", help="Apply the reviewed plan")
         if cmd == "publish":
             op.add_argument("--expected-generation", required=True, type=int)
     return root
@@ -172,6 +192,14 @@ def operator(args):
             args.name,
             federation.binding(args.subject),
             args.kind,
+        )
+    elif args.cmd == "review-mode":
+        print(
+            json.dumps(
+                store.set_review(
+                    dsn, args.org, args.team, args.expected_generation, args.mode == "independent"
+                )
+            )
         )
     elif args.cmd == "migrate":
         store.migrate(dsn)
@@ -231,6 +259,11 @@ def remote(args):
     from .client import Client, upload
 
     client = Client(args.url, _credential(args.token_file), ca_file=args.ca_file)
+    if args.cmd == "console":
+        from .console import serve
+
+        serve(client, args.port)
+        return {"console": "closed"}
     if args.cmd in ("sync", "refresh"):
         config = Config.load(args.config)
         snapshot = client.sync(config)
@@ -252,7 +285,36 @@ def remote(args):
         return {
             "acknowledged": upload(client, Config.load(args.config), batch_size=args.batch_size)
         }
+    if args.cmd == "memberships":
+        return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
+    if args.cmd == "revision":
+        return client.request("GET", f"{path}/history/{args.generation}")
+    if args.cmd in ("proposal", "reject", "withdraw"):
+        url = f"{path}/proposals/{args.id}"
+        row = client.request("GET", url)
+        if args.cmd == "proposal":
+            return row
+        return client.request(
+            "POST",
+            url + "/decision",
+            {
+                "decision": "withdrawn" if args.cmd == "withdraw" else "rejected",
+                "expected_state": row["base_digest"],
+            },
+        )
+    if args.cmd == "review":
+        from .planning import plan_bytes
+
+        return plan_bytes(
+            client,
+            args.team,
+            None,
+            read_limited(args.cases),
+            args.mode,
+            args.apply,
+            proposal=args.id,
+        )
     if args.cmd == "plan":
         from .planning import plan
 
@@ -292,7 +354,7 @@ def main(argv):
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
-            if args.cmd == "plan" and not result["plan"]:
+            if args.cmd in ("plan", "review") and not result["plan"]:
                 return 1
         else:
             operator(args)

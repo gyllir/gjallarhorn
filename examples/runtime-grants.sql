@@ -6,12 +6,15 @@ GRANT USAGE ON SCHEMA public TO :"runtime_role";
 GRANT SELECT ON
     public.gjallarhorn_migrations,
     public.principals,
+    public.review_settings,
+    public.policy_proposals,
+    public.policy_reviews,
     public.revisions,
     public.baselines,
     public.device_reports,
     public.audit_events
 TO :"runtime_role";
-GRANT INSERT ON public.revisions, public.audit_events, public.device_reports
+GRANT INSERT ON public.policy_proposals, public.policy_reviews, public.revisions, public.audit_events, public.device_reports
 TO :"runtime_role";
 GRANT UPDATE (generation, baseline_generation, signer, expires_at, last_report)
 ON public.device_reports TO :"runtime_role";

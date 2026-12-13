@@ -42,8 +42,16 @@ def metrics(db, scope, public_key):
             WHERE organization=%s AND team=%s
               AND event IS NOT NULL
               AND received_at >= transaction_timestamp() - interval '24 hours'
+              AND received_at <= transaction_timestamp()
+        ), hourly AS (
+            SELECT least(23, floor(extract(epoch FROM transaction_timestamp()-received_at)/3600)::int) AS age,
+                   count(*) AS total,count(*) FILTER (WHERE response='block') AS blocked
+            FROM recent GROUP BY 1
         )
         SELECT transaction_timestamp() AS as_of,
+               (SELECT jsonb_agg(jsonb_build_object('total',coalesce(h.total,0),
+                     'blocked',coalesce(h.blocked,0)) ORDER BY n DESC)
+                FROM generate_series(0,23) n LEFT JOIN hourly h ON h.age=n) AS hours,
                (SELECT jsonb_object_agg(status,total) FROM
                    (SELECT status, count(*) AS total FROM fleet GROUP BY status) counts) AS devices,
                count(*) AS events,
@@ -76,6 +84,7 @@ def metrics(db, scope, public_key):
             )
         },
         "last_24h": {
+            "hours": row["hours"],
             "events": row["events"],
             "kiro_replays": row["kiro_replays"],
             "latest_receipt": row["latest_receipt"],
@@ -99,13 +108,15 @@ def trace(db, scope, device, request_id):
     """Resolve the reported historical revisions even after a team has moved on."""
     return db.execute(
         """SELECT e.organization,e.team,e.device,e.received_at,e.event,
-                  r.generation AS team_generation,r.author AS team_author,
+                  r.generation AS team_generation,r.author AS team_author,pr.reviewer AS team_reviewer,
                   r.created_at AS team_published_at,b.generation AS baseline_generation,
                   b.created_at AS baseline_published_at
            FROM audit_events e
            LEFT JOIN revisions r
              ON r.organization=e.organization AND r.team=e.team
              AND r.revision=e.event->>'revision'
+           LEFT JOIN policy_reviews pr
+             ON (pr.organization,pr.team,pr.generation)=(r.organization,r.team,r.generation)
            LEFT JOIN baselines b
              ON b.organization=e.organization AND b.revision=e.event->>'baseline_revision'
            WHERE e.organization=%s AND e.team=%s AND e.device=%s AND e.request_id=%s
@@ -116,8 +127,9 @@ def trace(db, scope, device, request_id):
 
 def history(db, scope):
     return db.execute(
-        """SELECT generation,revision,author,created_at FROM revisions
-           WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 100""",
+        """SELECT v.generation,v.revision,v.author,v.created_at,r.reviewer
+           FROM revisions v LEFT JOIN policy_reviews r USING (organization,team,generation)
+           WHERE v.organization=%s AND v.team=%s ORDER BY v.generation DESC LIMIT 100""",
         scope,
     ).fetchall()
 
@@ -128,3 +140,31 @@ def events(db, scope):
            WHERE organization=%s AND team=%s AND event IS NOT NULL ORDER BY received_at DESC LIMIT 100""",
         scope,
     ).fetchall()
+
+
+def search(db, scope, filters, cursor):
+    """Keyset page in receipt order. Equal timestamps remain deterministic."""
+    clauses = ["organization=%s", "team=%s", "event IS NOT NULL"]
+    values = list(scope)
+    for name in ("device", "verdict", "kind", "rule_id", "response", "mode"):
+        if filters.get(name):
+            clauses.append("device=%s" if name == "device" else f"event->>'{name}'=%s")
+            values.append(filters[name])
+    if cursor:
+        clauses.append("(received_at,device,request_id) < (%s,%s,%s)")
+        values.extend(cursor)
+    rows = db.execute(
+        f"""SELECT organization,team,device,received_at,event
+        FROM audit_events WHERE {" AND ".join(clauses)}
+        ORDER BY received_at DESC,device DESC,request_id DESC LIMIT 51""",
+        values,
+    ).fetchall()
+    after = None
+    if len(rows) > 50:
+        last = rows[49]
+        after = {
+            "before": last["received_at"],
+            "last_device": last["device"],
+            "last_id": last["event"]["request_id"],
+        }
+    return {"rows": rows[:50], "after": after}

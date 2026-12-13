@@ -61,7 +61,14 @@ def test_explicit_federated_memberships(database, server, tmp_path, issuer):
         reject(403, Client(origin, issue(sub="unknown")).request, "GET", "/v1/teams/A/policy")
         bind(database, org, "B", "second-role", binding)
         publish(client, "B", B)
+        assert [r["team"] for r in client.request("GET", "/v1/memberships")] == ["A", "B"]
+        readonly = Client(origin, issue(scope="gjallarhorn:read"))
+        assert [r["kind"] for r in readonly.request("GET", "/v1/memberships")] == [
+            "reader",
+            "reader",
+        ]
         revoke(database, org, "A", "operator")
+        assert [r["team"] for r in client.request("GET", "/v1/memberships")] == ["B"]
         reject(403, client.request, "GET", "/v1/teams/A/policy")
         token_file = tmp_path / "access.token"
         token_file.write_text(token)

@@ -4,11 +4,12 @@ import hashlib
 import secrets
 from dataclasses import asdict, replace
 from pathlib import Path
+from uuid import UUID
 
 from .bundle import encoded
 from .local import read_limited
 from .policy import Mode, Policy, label
-from .simulation import load_cases, simulate
+from .simulation import parse_cases, simulate
 
 
 def state_digest(state: dict) -> str:
@@ -16,7 +17,22 @@ def state_digest(state: dict) -> str:
 
 
 def plan(client, team: str, candidate: Path, cases: Path, mode: Mode, apply: str | None) -> dict:
-    path = f"/v1/teams/{label(team)}/policy"
+    return plan_bytes(client, team, read_limited(candidate), read_limited(cases), mode, apply)
+
+
+def plan_bytes(
+    client,
+    team: str,
+    raw: bytes | None,
+    cases: bytes,
+    mode: Mode,
+    apply: str | None,
+    *,
+    proposal: UUID | None = None,
+    base_digest: str | None = None,
+) -> dict:
+    root = f"/v1/teams/{label(team)}"
+    path = root + "/policy"
     state = client.request("GET", path + "/context")
     if state["team"] != team:
         raise ValueError("Unexpected team")
@@ -26,11 +42,28 @@ def plan(client, team: str, candidate: Path, cases: Path, mode: Mode, apply: str
     baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
     # An empty revision is an internal sentinel outside the allowed identifier syntax.
     current = Policy.parse(state["policy"].encode()) if generation else Policy("", ())
-    raw = read_limited(candidate)
+    context = state_digest(state)
+    if base_digest is not None and context != base_digest:
+        raise ValueError("Reload the current policy")
+    action = "propose" if state.get("review", {}).get("required") else "publish"
+    if proposal is not None:
+        if raw is not None:
+            raise ValueError("Cannot replace a proposal")
+        row = client.request("GET", f"{root}/proposals/{proposal}")
+        if (
+            row["status"] != "pending"
+            or row["base_digest"] != context
+            or row["id"] != str(proposal)
+        ):
+            raise ValueError("Stale proposal")
+        raw = row["policy"].encode()
+        action = "approve"
+    if raw is None or len(raw) > 1024 * 1024:
+        raise ValueError("Expected bounded policy")
     proposed = Policy.parse(raw)
     if current.revision == proposed.revision:
         raise ValueError("Choose a fresh revision")
-    corpus = load_cases(cases, typed=True)
+    corpus = parse_cases(cases, typed=True)
     report = simulate(
         replace(current, baseline=baseline), replace(proposed, baseline=baseline), corpus, mode
     )
@@ -41,6 +74,8 @@ def plan(client, team: str, candidate: Path, cases: Path, mode: Mode, apply: str
         team=team,
         generation=generation,
         baseline_generation=layer["generation"] if layer else 0,
+        action=action,
+        proposal_id=str(proposal) if proposal else None,
         applied=False,
         plan=None,
     )
@@ -48,7 +83,6 @@ def plan(client, team: str, candidate: Path, cases: Path, mode: Mode, apply: str
         return report
     # Bind the actual candidate, case inputs, labels and observed verdicts.
     # Only the policy and the state precondition are sent in the PUT.
-    context = state_digest(state)
     body = {
         "expected_generation": generation,
         "expected_state": context,
@@ -65,6 +99,15 @@ def plan(client, team: str, candidate: Path, cases: Path, mode: Mode, apply: str
     if apply is not None:
         if not secrets.compare_digest(fingerprint, apply):
             raise ValueError("Plan mismatch")
-        report["publication"] = client.request("PUT", path, body)
+        if proposal is not None:
+            report["publication"] = client.request(
+                "POST",
+                f"{root}/proposals/{proposal}/decision",
+                {"decision": "approved", "expected_state": context},
+            )
+        elif action == "propose":
+            report["proposal"] = client.request("POST", root + "/proposals", body)
+        else:
+            report["publication"] = client.request("PUT", path, body)
         report["applied"] = True
     return report

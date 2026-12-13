@@ -102,6 +102,15 @@ Team readers and admins can export a [local dashboard](docs/managed-pilot.md#exp
 with device rollout, recent hook responses and policy history. The report
 opens offline in a browser.
 
+Use the [interactive team console](docs/team-console.md) to filter audit
+events, trace decisions, inspect rollout and review policy changes. Teams
+can require approval by a second administrator. Try the three-role
+exercise with a disposable database.
+
+```sh
+uv run --locked --extra server python -m scripts.console_demo
+```
+
 ## Development
 
 Run `scripts/check.sh` from the checkout. It installs the locked server
