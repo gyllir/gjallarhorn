@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import secrets
+import select
 import socket
 import stat
 import sys
@@ -149,10 +150,16 @@ def verify_receipt(event: dict):
         raise ValueError("Invalid confirmation") from None
 
 
-def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
+def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = None) -> dict:
     challenge = decode_json(raw)
     count = challenge["count"]
-    if type(count) is not int or count not in (1, 2) or challenge["expires"] <= time.time():
+    expires = challenge["expires"]
+    if (
+        type(expires) is not int
+        or type(count) is not int
+        or count not in (1, 2)
+        or not time.time() < expires <= time.time() + 60
+    ):
         raise ValueError("Invalid request")
     # JSON escapes terminal control characters and Unicode direction overrides.
     from .hook import explain_text
@@ -201,7 +208,36 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
             "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
         )
     print(summary, file=sys.stderr, flush=True)
-    outcome = "confirmed"
+    if prompt is None:
+        prompt = _terminal_prompt(time.monotonic() + max(0, expires - time.time()))
+    if view is not None:
+        from .review_page import preview
+
+        with preview(view, challenge, summary, text) as url:
+            print(url, file=sys.stderr, flush=True)
+            outcome = _confirm(count, de, prompt)
+    else:
+        outcome = _confirm(count, de, prompt)
+    if challenge["expires"] <= time.time():
+        raise TimeoutError
+    signature = key.sign(
+        statement(hashlib.sha256(raw).digest(), challenge["event"], outcome, count)
+    )
+    return {"outcome": outcome, "signature": signature.hex()}
+
+
+def _terminal_prompt(deadline: float):
+    def ask(message: str):
+        print(message, end="", file=sys.stderr, flush=True)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
+            raise TimeoutError
+        return input()
+
+    return ask
+
+
+def _confirm(count: int, de: bool, prompt) -> str:
     for index in range(count):
         code = secrets.token_hex(3)
         if (
@@ -212,14 +248,8 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
             )
             != code
         ):
-            outcome = "declined"
-            break
-    if challenge["expires"] <= time.time():
-        raise TimeoutError
-    signature = key.sign(
-        statement(hashlib.sha256(raw).digest(), challenge["event"], outcome, count)
-    )
-    return {"outcome": outcome, "signature": signature.hex()}
+            return "declined"
+    return "confirmed"
 
 
 def private_directory(path: Path):
@@ -233,7 +263,7 @@ def private_directory(path: Path):
         raise ValueError("Use a private runtime directory")
 
 
-def serve(path: Path, key_file: Path):
+def serve(path: Path, key_file: Path, *, browser_view: bool = False):
     if not sys.stdin.isatty() or not sys.stderr.isatty() or not sys.stdout.isatty():
         raise ValueError("A trusted interactive terminal is required")
     private_directory(path)
@@ -249,7 +279,8 @@ def serve(path: Path, key_file: Path):
                     try:
                         authenticate(connection, key)
                         raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
-                        connection.sendall(encoded(respond(raw, key, input)))
+                        reply = respond(raw, key, None, view=path.parent if browser_view else None)
+                        connection.sendall(encoded(reply))
                     except (TimeoutError, KeyError, ValueError, OSError, TypeError, RecursionError):
                         print("Expired or invalid request", file=sys.stderr)
         finally:

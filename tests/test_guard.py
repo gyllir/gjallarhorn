@@ -308,7 +308,8 @@ def test_guard_example_corpus():
     assert not report["coverage"]["uncovered_new_allows"]
 
 
-def test_terminal_reviewer_roundtrip(tmp_path):
+@pytest.mark.parametrize("browser_view", [False, True])
+def test_terminal_reviewer_roundtrip(tmp_path, browser_view):
     """Use a disposable pty and the installed entry points. Never run the test command."""
     pytest.importorskip("cryptography")
     import os
@@ -334,7 +335,8 @@ def test_terminal_reviewer_roundtrip(tmp_path):
         master, slave = pty.openpty()
         try:
             with subprocess.Popen(
-                [cli, "reviewer", "--socket", path, "--key", key],
+                [cli, "reviewer", "--socket", path, "--key", key]
+                + (["--browser-view"] if browser_view else []),
                 stdin=slave,
                 stdout=slave,
                 stderr=slave,
@@ -365,8 +367,17 @@ def test_terminal_reviewer_roundtrip(tmp_path):
                                         assert select.select([master], [], [], 5)[0]
                                         screen += os.read(master, 4096)
                                     assert f"Step {i + 1}/{count}".encode() in screen
+                                    pages = list(path.parent.glob("review-*/request.html"))
+                                    if browser_view:
+                                        [page] = pages
+                                        assert page.stat().st_mode & 0o777 == 0o600
+                                        assert text in page.read_text()
+                                        assert b"Type " + match[1] not in page.read_bytes()
+                                    else:
+                                        assert not pages
                                     os.write(master, match[1] + b"\n")
                                 assert client.wait(timeout=5) == 0
+                                assert not list(path.parent.glob("review-*"))
                                 assert (
                                     json.loads(client.stdout.read())["confirmation"]["count"]
                                     == count
@@ -505,3 +516,28 @@ def test_advise_preview_counts_judge_fallback():
 )
 def test_restrictive_class_with_common_options(command, expected):
     assert expected in categories(Bash(command))
+
+
+def test_private_review_page_escapes_all_action_text_and_cleans_up(tmp_path):
+    import time
+
+    from gjallarhorn.review_page import preview
+
+    challenge = {
+        "action": {"command": "</pre><script>alert(1)</script>"},
+        "event": {"reason": "judge_review"},
+        "expires": int(time.time()) + 15,
+        "details": {"language": "de"},
+    }
+    with (
+        pytest.raises(TimeoutError),
+        preview(tmp_path, challenge, "<img src=x>", "</section><a href='x'>") as url,
+    ):
+        [page] = tmp_path.glob("review-*/request.html")
+        assert url == page.as_uri()
+        html = page.read_text()
+        assert "<script" not in html and "<img" not in html and "<a " not in html
+        assert "Freigabe prüfen" in html and "default-src 'none'" in html
+        assert "&lt;script&gt;" in html
+        raise TimeoutError
+    assert not list(tmp_path.iterdir())

@@ -363,6 +363,14 @@ def _static_text(details: dict) -> str:
             ]
         )
 
-    if details.get("language") == "de":
-        return f"{details['action']}. {details['risk']}. Umkehrbarkeit ({details['reversible']}). {details['alternative']}."
-    return f"{details['action']}. {details['risk']}. Recovery depends on the action ({details['reversible']}). {details['alternative']}."
+    plain_labels = (
+        ("Was passiert?", "Was kann schiefgehen?", "Umkehrbarkeit ·", "Alternative ·")
+        if details.get("language") == "de"
+        else ("What happens?", "What could go wrong?", "Recovery ·", "Safer next step ·")
+    )
+    return "\n".join(
+        f"{label} {details[key]}."
+        for label, key in zip(
+            plain_labels, ("action", "risk", "reversible", "alternative"), strict=True
+        )
+    )

@@ -26,7 +26,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 with ZipFile(next(Path(sys.argv[1]).glob("*.whl"))) as wheel:
-    for asset in ("dashboard.html","organization.html","dashboard.css","console.js","console.css","console.html"):
+    for asset in ("dashboard.html","organization.html","review.html","dashboard.css","console.js","console.css","console.html"):
         assert wheel.read("gjallarhorn/"+asset) == Path("src/gjallarhorn",asset).read_bytes()
     for migration in Path("src/gjallarhorn/server").glob("*.sql"):
         assert wheel.read(str(migration.relative_to("src"))) == migration.read_bytes()

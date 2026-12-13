@@ -38,6 +38,11 @@ def main() -> int:
     reviewer = sub.add_parser("reviewer", help="Listen for one-shot action confirmations")
     reviewer.add_argument("--socket", type=Path, required=True)
     reviewer.add_argument("--key", type=Path, required=True)
+    reviewer.add_argument(
+        "--browser-view",
+        action="store_true",
+        help="Also write a temporary private HTML view beside the reviewer socket",
+    )
     stat_parser = sub.add_parser("judge-stats")
     stat_parser.add_argument("--config", type=Path, required=True)
     evaluation = sub.add_parser("evaluate", help="Score recorded advisory runs offline")
@@ -116,7 +121,7 @@ def main() -> int:
         try:
             from .confirmation import serve
 
-            serve(args.socket, args.key)
+            serve(args.socket, args.key, browser_view=args.browser_view)
         except KeyboardInterrupt:
             return 0
         except (ImportError, ValueError, OSError, EOFError):

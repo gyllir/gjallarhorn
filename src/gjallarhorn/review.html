@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="$language">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gjallarhorn · $title</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:24px;max-width:820px;background:#f2f5f8;color:#14263b;font:16px/1.55 system-ui,sans-serif}
+header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px;color:#425874}
+header strong{color:#006556}h1{font-size:30px;letter-spacing:-.7px;margin:20px 0 12px}
+h2{font-size:16px;margin:0 0 8px}article,section{background:white;border:1px solid #dae2eb;border-radius:12px;padding:20px;margin-top:16px}
+aside{background:#fff1d2;border-left:4px solid #b2720f;padding:14px;color:#623d08;font-weight:600}
+pre,section{white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}
+pre{margin:0;font:14px/1.55 ui-monospace,monospace}
+footer{padding-block:18px;color:#40566a;font-size:14px}
+</style>
+</head>
+<body>
+<header><strong>Gjallarhorn</strong><span>$expiry $expires</span></header>
+<h1>$title</h1>
+<aside>$summary</aside>
+<article><h2>$action_title</h2><pre>$action</pre></article>
+<section>$text</section>
+<article><h2>$context_title</h2><pre>$event</pre></article>
+<footer>$note</footer>
+</body></html>

@@ -136,6 +136,24 @@ decline with any other input. Both steps share the timeout and may be
 performed by one person. Two independent custodians are required for
 [opening sealed evidence](audit-learning.md), a separate operation.
 
+### Optional private browser view
+
+Add `--browser-view` to the reviewer command above to print a temporary
+`file://` URL for each request. Open it in a trusted, isolated browser.
+The page shows the exact proposed action, policy details, assessment and
+expiration time. It contains no signature, confirmation code, executable
+script or network resources. Enter each code in the original protected
+terminal. The page cannot submit an answer. The reviewer now stops waiting
+when the challenge expires.
+
+This opt-in writes sensitive request data in clear text next to the socket
+in a private temporary directory (0700, file 0600). Prefer a private
+memory-backed runtime directory. The reviewer removes the view on normal
+completion, rejection and timeout. A crash can leave a file behind, and
+an open tab, browser history or extensions may retain content. Close the
+tab after deciding. Keep the default terminal-only workflow when those
+risks are unacceptable.
+
 ## Host adapters
 
 Generate a fragment and review it in an isolated profile. Commands print
