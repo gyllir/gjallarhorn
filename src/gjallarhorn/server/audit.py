@@ -1,0 +1,45 @@
+"""Validate historical rule claims without receiving the original action."""
+
+from dataclasses import replace
+
+from fastapi import HTTPException
+
+from ..event import Event
+from ..policy import Decision, Policy, Verdict
+
+
+def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
+    # The rule identifies the exact action for this version of the policy language.
+    # Re-evaluate it to account for precedence and overlapping rules in either layer.
+    source = baseline if event.reason == "organization_deny" else team
+    if not source:
+        return False
+    rule = next((r for r in source.rules if r.id == event.rule_id), None)
+    if not rule:
+        return False
+    actual = replace(team, baseline=baseline).evaluate(rule.action)
+    return actual == Decision(Verdict(event.verdict), event.reason, event.rule_id)
+
+
+def validate_event(db, scope, event: Event) -> None:
+    if not event.revision:
+        return
+    row = db.execute(
+        "SELECT policy FROM revisions WHERE organization=%s AND team=%s AND revision=%s",
+        (*scope, event.revision),
+    ).fetchone()
+    if not row:
+        raise HTTPException(422, "Unknown revision")
+    layer = None
+    if event.baseline_revision:
+        layer = db.execute(
+            "SELECT policy FROM baselines WHERE organization=%s AND revision=%s",
+            (scope[0], event.baseline_revision),
+        ).fetchone()
+        if not layer:
+            raise HTTPException(422, "Unknown baseline revision")
+    if event.rule_id:
+        team = Policy.parse(row["policy"].encode())
+        baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
+        if not matches(event, team, baseline):
+            raise HTTPException(422, "Invalid match")

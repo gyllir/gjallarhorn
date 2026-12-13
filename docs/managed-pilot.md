@@ -285,9 +285,12 @@ replacement. Reserve space and monitor errors separately.
   enforcement and delegation and produce an error event in observation.
 - The pilot uploads events from a private JSONL file and the server
   accepts identical retries. The last 100 events are visible via the API.
-  Event claims come from the client. The server checks internal consistency
-  but cannot prove execution. It stores policy rules including their exact
-  commands. Use synthetic rules and opaque identifiers.
+  Event claims come from the client. For rule matches the server recovers
+  the action from the reported rule ID and re-evaluates the reported team
+  and organization revisions, including deny precedence. It cannot verify
+  the original input, an omitted baseline, a no-match claim or execution.
+  The database stores policy rules including their exact commands. Use
+  synthetic rules and opaque identifiers.
 - Protect secrets and the audit directory. The server has no automatic
   retention policy, high availability or production ingress configuration. Keep
   untrusted traffic away from this pilot. See the [local contract](action-contract.md)

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
 from ..policy import Policy
+from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .store import digest
 
@@ -244,28 +245,7 @@ def create_app(
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
-        if event.revision:
-            row = db.execute(
-                "SELECT policy FROM revisions WHERE organization=%s AND team=%s AND revision=%s",
-                (*scope, event.revision),
-            ).fetchone()
-            if not row:
-                raise HTTPException(422, "Unknown revision")
-            if event.baseline_revision:
-                layer = db.execute(
-                    "SELECT policy FROM baselines WHERE organization=%s AND revision=%s",
-                    (scope[0], event.baseline_revision),
-                ).fetchone()
-                if not layer:
-                    raise HTTPException(422, "Unknown baseline revision")
-                if event.reason == "organization_deny":
-                    row = layer
-            if event.rule_id:
-                rules = Policy.parse(
-                    row["policy"].encode(), deny_only=event.reason == "organization_deny"
-                ).rules
-                if not any(r.id == event.rule_id and r.effect == event.verdict for r in rules):
-                    raise HTTPException(422, "Invalid match")
+        validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
         if event.baseline_revision is None:

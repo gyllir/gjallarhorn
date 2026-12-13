@@ -52,6 +52,8 @@ class Event(BaseModel):
             if self.verdict != "deny" or not self.baseline_revision or not self.rule_id:
                 raise ValueError("Invalid organization denial")
         elif self.verdict == "error":
+            if (self.reason == "engine_failure") != (self.revision is not None):
+                raise ValueError("Inconsistent failure stage")
             if self.reason in ("matched", "no_match") or self.rule_id is not None:
                 raise ValueError("Invalid failure")
         elif self.revision is None:

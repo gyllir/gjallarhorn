@@ -419,6 +419,7 @@ def test_organization_denials(database, server, tmp_path):
         {"baseline_revision": "unknown"},
         {"rule_id": "status"},
         {"reason": "matched"},
+        {"reason": "matched", "rule_id": "status", "verdict": "allow", "response": "continue"},
     ):
         reject(422, a.device.request, "POST", "/v1/events", dict(ev, **change))
     for generation in (0, 99):
