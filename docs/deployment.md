@@ -88,7 +88,7 @@ skip certificate verification.
 
 ## Organization access and models
 
-An optional values file can enable [aggregate organization reports](organization-review.md)
+An optional values file can enable [aggregate organization reports](audit-learning.md#central-security-console)
 and mount the [model registry](model-gateway.md). Each reader needs an active
 membership. Specify the exact identifiers, without wildcards. The reader
 grant does not confer model administration rights.

@@ -51,6 +51,36 @@ low, medium and high reasoning effort in `effort_models`. Temperature is
 disabled for these entries. The API rejects unlisted models and unsupported
 effort selections. Keys and key paths stay outside the catalog and console.
 
+## Check a registry before rollout
+
+As the service account, use the intended credential mounts, the target
+database in `GJALLARHORN_DATABASE_URL` and a trusted candidate registry.
+
+```sh
+gjallarhorn control model-check --model-registry /keys/models/models.toml
+```
+
+The check reads a consistent PostgreSQL snapshot and checks local key files.
+It sends no inference requests and writes no configuration. Exit 0 means the
+checks passed. Exit 1 means a finding or an execution error. Read `issues` in
+the JSON report, or stderr if the registry could not load or the database
+was unavailable.
+
+| Finding | Operator action |
+| --- | --- |
+| `schema_mismatch` | Follow the database upgrade procedure. |
+| `credentials_unavailable` | Check ownership, permissions and token format for the source aliases in `credential_errors`. |
+| `unavailable_admins`, `no_independent_pair` | Reconcile active administrator grants and distinct identities. |
+| `no_catalog` | Publish an initial configuration. Expected on an empty installation. |
+| `approval_required` | Schedule a pause and have two administrators approve the catalog against the new registry. |
+| `invalid_routing` | Reconcile models, capabilities, team grants and active canary devices. |
+| `stale_proposal` | Reject or withdraw the old proposal before submitting another. |
+
+The result describes the supplied file. It cannot verify the settings in
+other running processes, remote credentials, connectivity, provider behavior
+or available budget. Keep this check separate from pod readiness so operators
+can still reach the console to resolve a pending approval.
+
 ## Require independent review
 
 A model change can redirect analysis or eligible command text to another

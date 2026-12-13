@@ -252,11 +252,17 @@ def _validate(db, registry: Registry, update: Update):
     gen = record["generation"] if record else 0
     if gen != update.expected_generation:
         raise HTTPException(409, "Reload model configuration")
+    validate_catalog(db, registry, update.config)
+    return gen
+
+
+def validate_catalog(db, registry: Registry, config: Catalog):
+    org = registry.organization
     try:
-        update.config.validate_routes(registry)
+        config.validate_routes(registry)
     except ValueError:
         raise HTTPException(422, "Invalid model routing") from None
-    if not update.config.teams.keys() <= set(_teams(db, org)):
+    if not config.teams.keys() <= set(_teams(db, org)):
         raise HTTPException(422, "Unknown team")
     devices = {
         (r["team"], r["id"])
@@ -265,9 +271,8 @@ def _validate(db, registry: Registry, update: Update):
             (org,),
         )
     }
-    if any((t, d) not in devices for t, a in update.config.teams.items() for d in a.devices):
+    if any((t, d) not in devices for t, a in config.teams.items() for d in a.devices):
         raise HTTPException(422, "Unknown canary device")
-    return gen
 
 
 def save(db, registry, principal, update, *, propose=False):

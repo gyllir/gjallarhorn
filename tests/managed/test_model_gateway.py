@@ -351,6 +351,8 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
 
 
 def test_independent_model_review(database, tmp_path, monkeypatch):
+    from gjallarhorn.server.model_check import check
+
     org = "ai-review"
     data = registry(org).model_dump()
     data["independent_review"] = True
@@ -360,6 +362,16 @@ def test_independent_model_review(database, tmp_path, monkeypatch):
     models = Registry.model_validate(data)
     with running_server(database, models=models) as server:
         team = Team(database, server, tmp_path, org, "A")
+        assert set(check(database, models)["issues"]) == {
+            "unavailable_admins",
+            "no_independent_pair",
+            "credentials_unavailable",
+            "no_catalog",
+        }
+        key = tmp_path / "test-provider-key"
+        key.write_text("demo-token")
+        key.chmod(0o600)
+        models.sources["east"].key_file = str(key)
         peer = Client(server[0], enroll(database, org, "A", "peer", "admin"))
         update = {"expected_generation": 0, "config": CONFIG}
         path = ROOT + "/proposals"
@@ -379,6 +391,7 @@ def test_independent_model_review(database, tmp_path, monkeypatch):
         models.sources["east"].region = "other"
         state = peer.request("GET", ROOT)
         assert state["pending"]["stale"] and state["generation"] == 0
+        assert check(database, models)["proposal"] == "stale"
         assert "/private" not in json.dumps(state)
         reject(409, peer.request, "POST", url, approve)
         peer.request("POST", url, {"decision": "rejected"})
@@ -398,8 +411,12 @@ def test_independent_model_review(database, tmp_path, monkeypatch):
         assert [d["decision"] for d in state["decisions"]] == ["approved", "rejected", "withdrawn"]
         assert state["decisions"][0]["reviewer"] == "peer"
         assert not state["paused"]
+        report = check(database, models)
+        assert report["ok"] and report["generation"] == 1
+        assert str(key) not in json.dumps(report) and "demo-token" not in json.dumps(report)
         models.sources["east"].origin = "https://replacement.invalid"
         assert peer.request("GET", ROOT)["paused"]
+        assert check(database, models)["issues"] == ["approval_required"]
         sample = {"generation": 1, "profile": "primary", "command": "echo test"}
         reject(409, peer.request, "POST", ROOT + "/evaluate", sample)
         assert not peer.request("GET", ROOT)["usage"]
@@ -439,6 +456,13 @@ def test_model_review_separates_people_across_teams(database, tmp_path):
                 (b"x" if admin["id"] == "peer" else b"a") * 32,
             )
         owner, alias, peer = [dict(a, organization=org, kind="admin") for a in admins]
+        from gjallarhorn.server.model_check import check
+
+        assert "no_independent_pair" not in check(database, models)["issues"]
+        assert (
+            "no_independent_pair"
+            in check(database, models.model_copy(update={"admins": models.admins[:2]}))["issues"]
+        )
         with psycopg.connect(database, row_factory=dict_row, autocommit=True) as db:
             with db.transaction():
                 gateway.save(

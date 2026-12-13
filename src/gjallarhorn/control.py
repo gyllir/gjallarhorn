@@ -106,6 +106,10 @@ def parser():
         step.add_argument("--case", required=True)
         for option in ("key", "access-log", "output"):
             step.add_argument("--" + option, type=Path, required=True)
+    model_check = sub.add_parser(
+        "model-check", help="Check model deployment without running inference"
+    )
+    model_check.add_argument("--model-registry", type=Path, required=True)
     inventory = sub.add_parser(
         "inventory", help="List principals and policy digests for disaster recovery"
     )
@@ -688,6 +692,15 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, Rejected
 
+        if args.cmd == "model-check":
+            from .server.model_check import check
+            from .server.providers import Registry
+
+            report = check(
+                os.environ["GJALLARHORN_DATABASE_URL"], Registry.load(args.model_registry)
+            )
+            print(json.dumps(report, indent=2))
+            return 0 if report["ok"] else 1
         if args.cmd == "git-check":
             from .git_policy import offline
 
