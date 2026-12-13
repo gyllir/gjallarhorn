@@ -164,7 +164,10 @@ model name, port, timeout or spending limit on the device.
   fixed estimated cost in millionths of a US dollar before sending.
   Limits apply per audit path per UTC day across worker processes. This
   example permits 30 attempts including failures. A private `.budget.lock`
-  serializes ledger creation and reservation. Upgrade all workers together.
+  serializes reservations. Workers replace the ledger atomically before
+  each call. Upgrade all workers together. An existing empty or damaged
+  ledger still disables advice. Restore trusted accounting or wait until
+  the next UTC day before archiving the damaged file with workers stopped.
   The lock is released before calling the advisory process. Lock contention,
   damaged state or a backwards date prevent calls. The estimate cannot
   enforce provider billing. Deleting state or using another audit path

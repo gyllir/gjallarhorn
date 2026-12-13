@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 import time
 import tomllib
 from contextlib import contextmanager
@@ -172,6 +173,23 @@ def append_event(config: Config, event: dict) -> None:
             raise OSError("Short audit write")
         if limit is not None:
             os.fdatasync(fd)
+
+
+def atomic_write(target: Path, raw: bytes):
+    # Same-filesystem rename lets a concurrent hook read one complete version.
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        try:
+            tmp.write(raw)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, target)
+            directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
 
 
 @contextmanager

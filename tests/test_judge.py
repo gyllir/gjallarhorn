@@ -220,37 +220,29 @@ def test_non_shell_data_stays_out_of_model_and_audit(tmp_path, stub, source, too
 
 
 def test_budget_creator_keeps_exclusive_initialization(tmp_path, stub, monkeypatch):
-    """Stop the first writer between creating and locking the ledger."""
-    import os
-    from contextlib import contextmanager
-
+    """Pause the first writer before making its reservation visible."""
     from gjallarhorn import judge
 
     path = configure(tmp_path, stub, max_calls_per_day=1)
     budget = Config.load(path).budget
     created = threading.Event()
     proceed = threading.Event()
-    opened = []
-    original = judge.private_file
+    original = judge.atomic_write
 
-    @contextmanager
-    def pause_creation(target, flags):
-        with original(target, flags) as fd:
-            if target == budget:
-                opened.append(flags)
-                if flags & os.O_EXCL:
-                    created.set()
-                    assert proceed.wait(5)
-            yield fd
+    def pause_creation(target, raw):
+        assert target == budget
+        created.set()
+        assert proceed.wait(5)
+        original(target, raw)
 
-    monkeypatch.setattr(judge, "private_file", pause_creation)
+    monkeypatch.setattr(judge, "atomic_write", pause_creation)
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(assess, path, RAW, source="action_json")
         try:
             assert created.wait(5)
             competing = assess(path, RAW, source="action_json")
             assert competing["advice"]["status"] == "error"
-            assert len(opened) == 1
+            assert not budget.exists()
         finally:
             proceed.set()
         assert first.result()["advice"]["status"] == "ok"
@@ -263,3 +255,53 @@ def test_budget_lock_cannot_alias_policy(tmp_path, stub):
     path.write_text(path.read_text().replace("rules.toml", "events.jsonl.budget.lock"))
     with pytest.raises(ValueError, match="distinct"):
         Config.load(path)
+
+
+def test_interrupted_budget_reservation_preserves_previous_state(tmp_path, stub, monkeypatch):
+    import os
+
+    path = configure(tmp_path, stub, max_calls_per_day=2)
+    budget = Config.load(path).budget
+
+    def interrupt(*args):
+        raise OSError("reservation interrupted")
+
+    for index in range(2):
+        before = budget.read_bytes() if index else None
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", interrupt)
+            assert assess(path, RAW, source="action_json")["advice"]["status"] == "error"
+        assert (budget.read_bytes() if budget.exists() else None) == before
+        assert len(stub.requests) == index
+        assert assess(path, RAW, source="action_json")["advice"]["status"] == "ok"
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "budget"
+    assert len(stub.requests) == 2
+
+
+def test_isolated_worker_uses_parent_package_without_site_packages(tmp_path, stub):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    path = configure(tmp_path, stub)
+    package_root = Path(__file__).resolve().parents[1] / "src"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-S",
+            "-c",
+            (
+                "import sys, pathlib; from gjallarhorn.hook import assess; "
+                "print(assess(pathlib.Path(sys.argv[1]), sys.stdin.buffer.read(), source='action_json')['advice']['status'])"
+            ),
+            path,
+        ],
+        cwd=tmp_path,
+        env={"PYTHONPATH": os.fspath(package_root)},
+        input=RAW,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    assert result.stdout.strip() == b"ok"
