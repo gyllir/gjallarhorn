@@ -146,7 +146,11 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    distinct inputs each profile would receive. If conflicting labels share
    one input, review the [limits of redaction](evaluation.md#when-redaction-hides-the-distinction).
    The preview runs inside the local console process. It sends no samples
-   upstream. Use matching console and server versions for accurate previews.
+   upstream. Select **Sample line** and **Inspect action data** to compare
+   the exact action objects for the selected profiles. A full command
+   profile shows the original input in the dialog. Protect screen shares
+   and screenshots. This preview excludes the system prompt and transport
+   metadata. Use matching console and server versions for accurate previews.
    The same check runs before the evaluation confirmation.
    No command runs. During evaluation the collector receives every
    complete sample. Before confirming, check each profile's hostname,

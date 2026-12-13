@@ -67,6 +67,10 @@ def dispatch(client: Client, data: dict):
         )
     if operation == "saveModels":
         return client.request("PUT", root + "/models", data["update"])
+    if operation == "previewAction":
+        from .model_sample import sample_action
+
+        return sample_action(data["command"], data["language"], data["disclosure"])
     if operation == "previewSamples":
         from .model_sample import preview
 

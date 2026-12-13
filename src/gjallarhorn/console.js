@@ -1245,6 +1245,15 @@ async function models() {
         .map((x) => x.match(/^(allow|review|deny)\s+(.+)$/));
       if (lines.length > 10 || lines.some((x) => !x))
         throw Error("Use up to ten lines. Start each with allow, review or deny and a space.");
+      if (
+        lines.some(
+          ([, , command]) =>
+            !command.trim() ||
+            command.includes("\0") ||
+            new TextEncoder().encode(command).length > 4096,
+        )
+      )
+        throw Error("Each command must contain text and fit within 4,096 UTF-8 bytes.");
       const selected = [...new Set([a.value, b.value].filter(Boolean))];
       return { lines, selected };
     }
@@ -1276,6 +1285,37 @@ async function models() {
     const preview = btn("Check inputs locally", async () => {
       const { lines, selected } = inputs();
       const summaries = await inspectSamples(lines, selected);
+      const sampleIndex = select(lines.map((_, i) => String(i + 1)));
+      const objects = div("stack");
+      const inspect = btn("Inspect action data", async () => {
+        const index = sampleIndex.value;
+        const command = lines[Number(index) - 1][2];
+        const cards = [];
+        for (const name of selected) {
+          const profile = state.config.profiles[name];
+          const language = profile.language === "device" ? lang.value : profile.language;
+          const action = await rpc("previewAction", {
+            command,
+            language,
+            disclosure: profile.disclosure,
+          });
+          const target = sources[profile.source];
+          cards.push(
+            div(
+              "stack",
+              title(
+                name +
+                  " · " +
+                  (profile.disclosure === "command" ? "Full command" : "Reduced analysis"),
+              ),
+              small([target?.origin || "Unavailable", profile.model, language].join(" · ")),
+              el("pre", "", JSON.stringify(action, null, 2)),
+            ),
+          );
+        }
+        if (dialog.open && sampleIndex.value === index) objects.replaceChildren(...cards);
+      });
+      sampleIndex.onchange = () => objects.replaceChildren();
       modal(
         "Local input check",
         txt(
@@ -1285,6 +1325,11 @@ async function models() {
         txt(
           "Identical inputs with different expected verdicts cannot be distinguished reliably. Review the labels and missing context before spending budget.",
         ),
+        div("tools", field("Sample line", sampleIndex), inspect),
+        small(
+          "Preview the action object only. Full command profiles show the original input. The system prompt and provider request envelope are separate.",
+        ),
+        objects,
       );
     });
     const run = btn(

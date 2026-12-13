@@ -123,3 +123,21 @@ def test_sample_check_stays_local(console):
     assert send() == (200, {"distinct": 2, "conflicts": []})
     sample["lines"] *= 6
     assert send()[0] == 422
+
+
+@pytest.mark.parametrize("disclosure", ["command", "analysis"])
+def test_action_preview_shares_no_data_with_upstream(console, disclosure):
+    cmd = "git restore --staged private-name"
+    data = {
+        "op": "previewAction",
+        "team": "A",
+        "language": "de",
+        "disclosure": disclosure,
+        "command": cmd,
+    }
+    status, raw = request(console, json.dumps(data).encode())
+    assert status == 200 and not console.client.paths
+    assert (b"private-name" in raw) == (disclosure == "command")
+    action = json.loads(raw)
+    assert action["tree"]["hints"]["restore_targets"] == ["staging_area"]
+    assert action.get("command") == (cmd if disclosure == "command" else None)

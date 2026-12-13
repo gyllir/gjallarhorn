@@ -135,6 +135,14 @@ const { origin, code, output, reviewer, exportPath } = JSON.parse(fs.readFileSyn
       .waitFor();
     await modal.getByText(/standard · 2 distinct inputs for 2 cases/).waitFor();
     if (output) await p.screenshot({ path: output + "/overlap.png" });
+    await click("Inspect action data");
+    await modal.locator("pre").nth(1).waitFor();
+    assert(!(await modal.locator("pre").first().innerText()).includes("one.txt"));
+    assert.equal(JSON.parse(await modal.locator("pre").nth(1).innerText()).command, "cat one.txt");
+    await modal.getByLabel("Sample line").selectOption("2");
+    assert.equal(await modal.locator("pre").count(), 0);
+    await click("Inspect action data");
+    await modal.getByText(/cat two.txt/).waitFor();
     await click("Close dialog");
     await inputs.fill(initial);
     await click("Evaluate saved profiles");
