@@ -49,6 +49,10 @@ test conflicting updates and inspect team-scoped audit events. The optional
 server uses FastAPI and PostgreSQL. Install the `managed` extra for a client
 or `server` for both roles. Standalone use needs neither.
 
+Team admins can export a [local dashboard](docs/managed-pilot.md#export-a-team-dashboard)
+with device rollout, recent hook responses and policy history. The report
+opens offline in a browser.
+
 ## Development
 
 Run `scripts/check.sh` from the checkout. It installs the locked server

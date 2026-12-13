@@ -25,6 +25,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 with ZipFile(next(Path(sys.argv[1]).glob("*.whl"))) as wheel:
+    assert wheel.read("gjallarhorn/dashboard.html") == Path("src/gjallarhorn/dashboard.html").read_bytes()
     for migration in Path("src/gjallarhorn/server").glob("*.sql"):
         assert wheel.read(str(migration.relative_to("src"))) == migration.read_bytes()
 PY

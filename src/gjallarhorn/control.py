@@ -20,7 +20,7 @@ def _credential(path: Path) -> str:
 
 def _write(path: Path, value: str):
     with private_file(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as fd:
-        raw = value.encode("ascii")
+        raw = value.encode("utf-8")
         if os.write(fd, raw) != len(raw):
             raise OSError("Short write")
         os.fsync(fd)
@@ -47,7 +47,17 @@ def parser():
         if cmd == "enroll":
             op.add_argument("--kind", required=True, choices=["admin", "device"])
             op.add_argument("--output", required=True, type=Path)
-    for cmd in ("sync", "upload", "refresh", "publish", "show", "events", "devices", "history"):
+    for cmd in (
+        "sync",
+        "upload",
+        "refresh",
+        "publish",
+        "show",
+        "events",
+        "devices",
+        "history",
+        "dashboard",
+    ):
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
         op.add_argument("--token-file", type=Path, required=True)
@@ -55,6 +65,8 @@ def parser():
             op.add_argument("--config", required=True, type=Path)
         else:
             op.add_argument("--team", required=True)
+        if cmd == "dashboard":
+            op.add_argument("--output", required=True, type=Path)
         if cmd == "publish":
             op.add_argument("--policy", required=True, type=Path)
             op.add_argument("--expected-generation", required=True, type=int)
@@ -134,6 +146,15 @@ def remote(args):
                 "policy": read_limited(args.policy).decode("utf-8"),
             },
         )
+    if args.cmd == "dashboard":
+        from .dashboard import render
+
+        report = render(
+            args.team,
+            *(client.request("GET", f"{path}/{name}") for name in ("devices", "history", "events")),
+        )
+        _write(args.output, report)
+        return {"team": args.team, "output": str(args.output)}
     resource = "policy" if args.cmd == "show" else args.cmd
     return client.request("GET", f"{path}/{resource}")
 

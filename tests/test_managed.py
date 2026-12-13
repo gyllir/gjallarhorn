@@ -335,6 +335,14 @@ public_key="{public_key}"
         assert json.loads(control("events", *admin))[0]["event"]["revision"] == "A1"
         assert json.loads(control("devices", *admin))[0]["status"] == "current"
         assert json.loads(control("history", *admin))[0]["author"] == "admin"
+        report = tmp_path / "dashboard.html"
+        control("dashboard", *admin, "--output", report)
+        assert report.stat().st_mode & 0o777 == 0o600
+        html = report.read_text()
+        assert "A1" in html and "git status" not in html
+        assert (tmp_path / "admin.token").read_text() not in html
+        control("dashboard", *admin, "--output", report, expected=1)
+        assert report.read_text() == html
         publication = control(
             "baseline",
             "--org",

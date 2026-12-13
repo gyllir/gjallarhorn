@@ -160,6 +160,26 @@ reporting. The report is a client claim and cannot prove enforcement.
 | `behind` | Team or organization generation is behind target |
 | `current` | Both generations and signing key match, expiry is in the future |
 
+## Export a team dashboard
+
+From the team admin shell in the example above, create a private HTML file.
+
+```sh
+gjallarhorn control dashboard --team A --token-file "$state/lead.token" --output "$state/team-a.html"
+```
+
+Open the file locally. Choose a new output name for each export. The CLI
+refuses to overwrite an existing file. It reads devices, history and events
+in three successive requests, so a concurrent update can appear in only
+part of the report. The generated time is in UTC. Counts cover active
+devices and up to 100 recent events. Block counts use the actual hook
+response, which can differ from the verdict.
+
+The page contains no scripts, external resources, authentication credentials,
+signing keys or command fields. It contains device names, timestamps, rule
+IDs and publisher IDs. Treat it as team data. Revoking a token cannot
+withdraw an exported file.
+
 ## Rotate the signing key
 
 This procedure assumes the existing key is still trusted. Upgrade the
