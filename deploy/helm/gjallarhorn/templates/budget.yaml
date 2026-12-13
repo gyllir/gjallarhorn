@@ -1,0 +1,13 @@
+{{- if eq (int .Values.replicaCount) 2 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "gjallarhorn.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "gjallarhorn.labels" . | nindent 6 }}
+{{- end }}

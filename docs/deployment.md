@@ -2,7 +2,8 @@
 
 The [Dockerfile](../Dockerfile) builds the API and command-line client from
 the locked server dependencies. The [Helm chart](../deploy/helm/gjallarhorn/Chart.yaml)
-describes one API replica, a ClusterIP service and an ingress NetworkPolicy.
+defaults to one API replica, a ClusterIP service and an ingress NetworkPolicy.
+An optional [two-replica configuration](#two-api-replicas) adds a disruption budget.
 PostgreSQL and credentials are external. There is no public ingress,
 registry publication, cluster installation or automatic migration step.
 
@@ -23,9 +24,10 @@ same name.
 UV_PYTHON="$(command -v python3)" nix shell nixpkgs#kubernetes-helm nixpkgs#kubeconform --command scripts/check-deployment.sh
 ```
 
-The check lints and renders the chart with and without federation, validates
-the resources against Kubernetes 1.35 schemas, builds the local image and
-tests it against an isolated PostgreSQL instance. The container runs as UID
+The check lints the chart, renders the default, federated and replicated
+configurations, rejects unsupported replica counts and validates the
+resources against Kubernetes 1.35 schemas. It also builds the local image
+and tests it against an isolated PostgreSQL instance. The container runs as UID
 65532 with a read-only root filesystem and all Linux capabilities dropped.
 The test exercises the chart's key staging code, TLS readiness and an
 authenticated metrics request. No API port is published on the host.
@@ -80,3 +82,53 @@ readiness checks database connectivity and schema versions. Independently
 check certificate trust and hostname from a client, since Kubernetes
 [HTTPS probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 skip certificate verification.
+
+## Two API replicas
+
+Set `replicaCount: 2` for a controlled redundancy trial. The default
+`replicaCount: 1` keeps the original Recreate strategy. The chart accepts
+only these two counts. Inspect the result without contacting a cluster.
+
+```sh
+helm template pilot deploy/helm/gjallarhorn --set replicaCount=2
+```
+
+- Both replicas must use the **same** PostgreSQL database, policy signer,
+  issuer configuration, trust roots and compatible API and schema versions.
+  Keep clocks synchronized. Budget connections for both processes and
+  temporary overlap during replacement. The clients retain a single
+  Service address. Recheck a policy generation before retrying a write
+  whose outcome is unknown.
+- The [Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+  requests zero unavailable pods, one surge pod and ten seconds of
+  readiness before a replacement counts as available. Allow capacity
+  for a third pod. These settings apply to compatible rollouts only.
+  Stop all old writers for a schema change or signer switch. Follow the
+  [upgrade drill](recovery.md#upgrade-an-existing-pilot). A rolling
+  transition between two different active policy signers can cause
+  mismatched device reports and refused snapshots.
+- The scheduler constraint uses hostnames, a maximum skew of one and
+  two minimum domains. Provide at least two eligible nodes. A pod may
+  remain pending if only one node qualifies. Check placement again after
+  scaling or replacement. The [disruption budget](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
+  asks for one available pod during voluntary evictions. It cannot
+  prevent a machine failure or enforce the rollout strategy.
+- Before a trial, check Service routing to each pod, readiness after
+  a database outage, the effect of withdrawing one endpoint and the
+  ability to reconcile any unacknowledged writes. Keep an independent
+  recovery plan for PostgreSQL, credentials and policy keys.
+
+### Local process failure drill
+
+```sh
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/managed/test_replicas.py
+```
+
+The [test](../tests/managed/test_replicas.py) starts two separate TLS
+API processes on loopback with one signing key and a disposable database.
+Two writes target the same generation. Exactly one succeeds. The test
+stops one process abruptly after a committed event, replays that event
+against the survivor and checks for a single receipt. It then verifies
+a new revision and revocation on the survivor and checks the state of a
+replacement process. Clients select the endpoints explicitly. Kubernetes
+routing, failover timing and PostgreSQL availability remain unmeasured.

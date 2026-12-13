@@ -5,13 +5,33 @@ cd "$(dirname "$0")/.."
 chart=deploy/helm/gjallarhorn
 export KUBECONFIG=/dev/null
 helm lint --strict "$chart"
-for variant in default federated; do
+for variant in default federated replicated; do
     options=()
-    if [[ "$variant" == federated ]]; then
+    if [[ "$variant" != default ]]; then
         options=(--set federationConfigMap=pilot-federation --set databaseCaConfigMap=pilot-database-ca --set 'imagePullSecrets[0].name=registry')
     fi
-    helm template pilot "$chart" "${options[@]}" |
-        kubeconform -strict -summary -kubernetes-version 1.35.0
+    if [[ "$variant" == replicated ]]; then
+        options+=(--set replicaCount=2)
+    fi
+    rendered=$(helm template pilot "$chart" "${options[@]}")
+    if [[ "$variant" == replicated ]]; then
+        grep -qx '  replicas: 2' <<< "$rendered"
+        grep -qx '    type: RollingUpdate' <<< "$rendered"
+        grep -qx '      maxUnavailable: 0' <<< "$rendered"
+        grep -qx '          minDomains: 2' <<< "$rendered"
+        grep -qx 'kind: PodDisruptionBudget' <<< "$rendered"
+    else
+        grep -qx '  replicas: 1' <<< "$rendered"
+        grep -qx '    type: Recreate' <<< "$rendered"
+        if grep -qx 'kind: PodDisruptionBudget' <<< "$rendered"; then exit 1; fi
+    fi
+    kubeconform -strict -summary -kubernetes-version 1.35.0 <<< "$rendered"
+done
+for count in 0 1.5 3; do
+    if helm template pilot "$chart" --set-json "replicaCount=$count" >/dev/null 2>&1; then
+        echo "Unexpected replica count accepted: $count" >&2
+        exit 1
+    fi
 done
 if [[ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" != unix://* ||
       "${DOCKER_HOST:-unix:///var/run/docker.sock}" != unix://* ]]; then
