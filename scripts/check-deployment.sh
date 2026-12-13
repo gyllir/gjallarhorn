@@ -18,6 +18,7 @@ for variant in default federated replicated; do
         grep -qx '  replicas: 2' <<< "$rendered"
         grep -qx '    type: RollingUpdate' <<< "$rendered"
         grep -qx '      maxUnavailable: 0' <<< "$rendered"
+        grep -A1 -x '          matchLabelKeys:' <<< "$rendered" | grep -qx '            - pod-template-hash'
         grep -qx '          minDomains: 2' <<< "$rendered"
         grep -qx 'kind: PodDisruptionBudget' <<< "$rendered"
     else

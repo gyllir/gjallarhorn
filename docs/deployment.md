@@ -108,7 +108,10 @@ helm template pilot deploy/helm/gjallarhorn --set replicaCount=2
   transition between two different active policy signers can cause
   mismatched device reports and refused snapshots.
 - The scheduler constraint uses hostnames, a maximum skew of one and
-  two minimum domains. Provide at least two eligible nodes. A pod may
+  two minimum domains. [Revision matching](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
+  uses `matchLabelKeys` with `pod-template-hash` so old pods do not count
+  towards the distribution of their replacements. Check that the cluster
+  supports this field and provide at least two eligible nodes. A pod may
   remain pending if only one node qualifies. Check placement again after
   scaling or replacement. The [disruption budget](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
   asks for one available pod during voluntary evictions. It cannot

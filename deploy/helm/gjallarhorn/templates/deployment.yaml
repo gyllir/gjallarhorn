@@ -35,6 +35,8 @@ spec:
           minDomains: 2
           maxSkew: 1
           whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys:
+            - pod-template-hash
           labelSelector:
             matchLabels:
               {{- include "gjallarhorn.labels" . | nindent 14 }}
