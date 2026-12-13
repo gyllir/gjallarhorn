@@ -655,3 +655,14 @@ def test_reader_grants_are_team_scoped_and_only_return_metadata(database, server
         publish(Client(origin, issue(sub="full")), "Readers", B, 1)
         revoke(database, org, "Readers", "auditor")
         reject(401, Client(origin, opaque).request, "GET", "/v1/teams/Readers/devices")
+
+
+def test_http_request_limits(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "requests", "A")
+    reject(413, a.device.request, "POST", "/v1/events", {"unexpected": "x" * 4096})
+    reject(413, a.device.request, "POST", "/v1/installed", {"unexpected": "x" * 4096})
+    # The policy wire limit leaves room for escaped Unicode. The decoded
+    # policy still has its own independent byte limit.
+    reject(422, publish, a.admin, "A", A + "#" + "å" * 524288)
+    assert publish(a.admin, "A", A + "#" + "å" * 3000)["generation"] == 1
+    assert a.sync().generation == 1

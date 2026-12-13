@@ -269,6 +269,17 @@ so an event can be missed. Restore connectivity and repeat `refresh` to
 drain the backlog. A full filesystem can prevent cursor writes or file
 replacement. Reserve space and monitor errors separately.
 
+## HTTP input limits
+
+The write endpoints require uncompressed UTF-8 JSON. They reject duplicate
+fields and invalid numeric constants. Event and installation report bodies
+are limited to 4 KiB each. Policy publication allows up to 8 MiB on the wire
+for JSON escaping. Decoded policy text is limited to 1 MiB. The server
+counts bytes as the request streams in and allows five seconds to receive
+the body. It returns 413 for a size violation, 415 for an unsupported media
+type, 408 for a body timeout and 422 for an invalid document. These checks
+do not limit the number of simultaneous connections.
+
 ## Trust boundaries and limitations
 
 - The operator controls the signing key, database and enrollment. Each

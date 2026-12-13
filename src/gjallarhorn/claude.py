@@ -2,28 +2,16 @@
 
 import json
 
+from .json_input import decode_json
 from .policy import Bash, Response
 
 MAX_EVENT = 1024 * 1024
 
 
-def _unique(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("Duplicate JSON field")
-    return fields
-
-
-def _invalid_constant(value):
-    raise ValueError("Invalid JSON number")
-
-
 def decode(raw: bytes) -> Bash:
     if len(raw) > MAX_EVENT:
         raise ValueError("Oversized event")
-    event = json.loads(
-        raw.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_invalid_constant
-    )
+    event = decode_json(raw)
     if not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse":
         raise ValueError("Unexpected event")
     tool = event.get("tool_input")

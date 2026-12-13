@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .json_input import decode_json
 from .policy import Mode, Policy
 
 if TYPE_CHECKING:
@@ -101,7 +102,7 @@ class Config:
         if self.trust:
             from .bundle import MAX_BUNDLE
 
-            envelope = json.loads(read_limited(self.policy, MAX_BUNDLE))
+            envelope = decode_json(read_limited(self.policy, MAX_BUNDLE))
             return self.trust.verify(envelope).policy
         return Policy.parse(read_limited(self.policy))
 

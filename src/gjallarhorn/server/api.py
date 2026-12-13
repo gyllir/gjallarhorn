@@ -17,6 +17,7 @@ from ..event import Event, Identifier
 from ..policy import Policy
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
+from .requests import json_body
 from .store import digest
 
 
@@ -120,8 +121,12 @@ def create_app(
     def read_policy(team: str, principal=authenticated, db=connection):
         return current(db, check(principal, team, "admin"))
 
+    publication = Depends(json_body(Publish, 8 * 1024 * 1024))
+    report_body = Depends(json_body(Installed, 4096))
+    event_body = Depends(json_body(Event, 4096))
+
     @app.put("/v1/teams/{team}/policy", status_code=201)
-    def publish(team: str, body: Publish, principal=authenticated, db=connection):
+    def publish(team: str, body: Publish = publication, principal=authenticated, db=connection):
         scope = check(principal, team, "admin")
         try:
             raw = body.policy.encode()
@@ -157,7 +162,7 @@ def create_app(
         ).fetchall()
 
     @app.post("/v1/installed")
-    def installed(report: Installed, principal=authenticated, db=connection):
+    def installed(report: Installed = report_body, principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
         if (report.signer is None) != (report.expires is None):
             raise HTTPException(422, "Incomplete signature metadata")
@@ -241,7 +246,7 @@ def create_app(
         )
 
     @app.post("/v1/events")
-    def record(event: Event, principal=authenticated, db=connection):
+    def record(event: Event = event_body, principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")

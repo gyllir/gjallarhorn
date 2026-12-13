@@ -2,7 +2,6 @@
 
 import fcntl
 import hashlib
-import json
 import os
 import tempfile
 from http.client import HTTPConnection, HTTPSConnection
@@ -10,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .bundle import MAX_BUNDLE, encoded
+from .json_input import decode_json
 from .local import Config, private_file, read_limited
 
 
@@ -55,7 +55,7 @@ class Client:
             raw = response.read(MAX_BUNDLE + 1)
             if len(raw) > MAX_BUNDLE:
                 raise ValueError("Response too large")
-            return json.loads(raw)
+            return decode_json(raw)
         finally:
             conn.close()
 
@@ -90,7 +90,7 @@ def activate(config: Config, envelope: dict):
         except FileNotFoundError:
             pass
         else:
-            old = trust.verify(json.loads(previous), allow_expired=True)
+            old = trust.verify(decode_json(previous), allow_expired=True)
             if not new.supersedes(old, trust.next_public_key):
                 raise ValueError("Stale or conflicting snapshot")
         atomic_write(target, encoded(envelope))
@@ -119,7 +119,7 @@ def _send(client: Client, config: Config, line: bytes):
 
     if len(line) > 4096 or not line.endswith(b"\n"):
         raise ValueError("Invalid audit line")
-    event = Event.model_validate_json(line)
+    event = Event.model_validate(decode_json(line))
     trust = config.trust
     if not trust or (event.organization, event.team, event.device) != (
         trust.organization,
@@ -151,7 +151,7 @@ def _cursor(stream, origin: str) -> dict:
 def _resume(stream, path: Path, origin: str):
     try:
         with private_file(path, os.O_RDONLY) as fd:
-            prior = json.loads(os.read(fd, 1024))
+            prior = decode_json(os.read(fd, 1024))
         offset = prior["offset"]
         if type(offset) is int and 0 <= offset <= os.fstat(stream.fileno()).st_size:
             stream.seek(offset)
