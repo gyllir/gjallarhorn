@@ -150,6 +150,18 @@ def _digest(registry):
     ).hexdigest()
 
 
+def _paused(db, registry, record):
+    if not record or not registry.independent_review:
+        return False
+    approval = db.execute(
+        """SELECT p.registry_digest FROM model_decisions d
+        JOIN model_proposals p USING(organization,id)
+        WHERE d.organization=%s AND d.generation=%s""",
+        (registry.organization, record["generation"]),
+    ).fetchone()
+    return not approval or approval["registry_digest"] != _digest(registry)
+
+
 def _pending(db, registry, principal, generation):
     row = db.execute(
         """SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
@@ -205,6 +217,7 @@ def view(db, registry, principal, generation=None):
     return {
         "managed": True,
         "independent_review": registry.independent_review,
+        "paused": _paused(db, registry, record),
         "pending": _pending(db, registry, principal, record["generation"] if record else 0),
         "decisions": db.execute(
             """SELECT p.id,p.team,p.author,p.base_generation,d.reviewer_team,d.reviewer,d.decision,d.generation,d.decided_at
@@ -493,6 +506,8 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
     row = _head(db, org)
     if not row:
         raise HTTPException(409, "No configuration")
+    if _paused(db, registry, row):
+        raise HTTPException(409, "Registry requires model approval")
     gen = row["generation"]
     catalog = Catalog.model_validate(row["config"])
     try:
@@ -617,6 +632,7 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
             if (
                 not row
                 or row["generation"] != generation
+                or _paused(db, registry, row)
                 or not db.execute(
                     """SELECT 1 FROM principals WHERE organization=%s AND team=%s
                 AND id=%s AND active AND kind='device'""",

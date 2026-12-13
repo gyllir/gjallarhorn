@@ -71,6 +71,14 @@ The operator still controls the registry, credentials and network. Protect
 those separately. Stop old writers before changing the review requirement.
 A replica with direct publishing enabled can still publish.
 
+Enabling review pauses a previously direct catalog until two administrators
+submit and approve it. Any change to the parsed registry, including changes
+to the administrator list, also pauses live, shadow and evaluation calls on
+replicas using the changed file. **Review changes** remains available even
+without catalog edits. Verify destinations before resubmitting. Plan for
+the interruption and check the approval status on all replicas. Running
+requests may finish. An older replica can still use its previous settings.
+
 1. In **AI & Models**, choose **Review changes** and **Submit for review**.
    Only one proposal can be open per organization. Routing stays unchanged.
 2. A second administrator opens **Review proposal**, checks the destinations,
@@ -90,7 +98,7 @@ configuration and the last 50 decisions. POST a single `decision` field
 the stored proposal UUID. No replacement configuration is accepted.
 
 Try `python -m scripts.model_demo --review` to open two local sessions with
-separate temporary codes. The demo seeds revision 1 before enabling review.
+separate temporary codes. The demo approves revision 1 using both accounts.
 
 ## Publish and compare
 

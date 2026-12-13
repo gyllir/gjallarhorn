@@ -350,7 +350,7 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
         assert team.admin.request("GET", ROOT)["usage"][0]["successes"] == 0
 
 
-def test_independent_model_review(database, tmp_path):
+def test_independent_model_review(database, tmp_path, monkeypatch):
     org = "ai-review"
     data = registry(org).model_dump()
     data["independent_review"] = True
@@ -397,6 +397,17 @@ def test_independent_model_review(database, tmp_path):
         assert not state["pending"] and state["generation"] == 1
         assert [d["decision"] for d in state["decisions"]] == ["approved", "rejected", "withdrawn"]
         assert state["decisions"][0]["reviewer"] == "peer"
+        assert not state["paused"]
+        models.sources["east"].origin = "https://replacement.invalid"
+        assert peer.request("GET", ROOT)["paused"]
+        sample = {"generation": 1, "profile": "primary", "command": "echo test"}
+        reject(409, peer.request, "POST", ROOT + "/evaluate", sample)
+        assert not peer.request("GET", ROOT)["usage"]
+        update["expected_generation"] = 1
+        peer.request("POST", submit(), approve)
+        assert not peer.request("GET", ROOT)["paused"]
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", lambda *a: ANSWER.copy())
+        peer.request("POST", ROOT + "/evaluate", dict(sample, generation=2))
 
 
 def test_model_review_separates_people_across_teams(database, tmp_path):

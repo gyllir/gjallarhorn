@@ -1473,7 +1473,7 @@ async function models() {
     const rows = [...new Set([...Object.keys(before?.teams || {}), ...Object.keys(after.teams)])]
       .sort()
       .map((t) => {
-        const old = route(before, t),
+        const old = state.paused ? "Paused pending registry review" : route(before, t),
           next = route(after, t);
         return [t, old, next];
       })
@@ -1557,6 +1557,13 @@ async function models() {
       panel(
         "Independent review",
         r ? btn("Review proposal", inspect) : "",
+        ...(state.paused
+          ? [
+              txt(
+                "Gateway paused. The current registry has no approval for this revision. Check every destination and submit the catalog again.",
+              ),
+            ]
+          : []),
         txt(
           r
             ? "Awaiting decision · " + r.team + " / " + r.author + (r.stale ? " · Stale" : "")
@@ -1587,7 +1594,7 @@ async function models() {
       () => {
         if (state.independent_review && state.pending)
           throw Error("Resolve the current proposal first.");
-        if (!dirty) throw Error("There are no pending edits.");
+        if (!dirty && !state.paused) throw Error("There are no pending edits.");
         modal(
           state.independent_review
             ? "Propose organization settings"
@@ -1622,7 +1629,7 @@ async function models() {
       dirty = true;
       save.disabled = false;
     }
-    save.disabled = !dirty;
+    save.disabled = !dirty && !state.paused;
     route.oninput = () => {
       draft.route = route.value;
       mark();

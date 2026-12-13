@@ -100,7 +100,7 @@ const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8")
     await q.close();
     await click("Audit");
     await click("AI & Models");
-    await p.getByText("approved", { exact: true }).waitFor();
+    await p.getByText("approved", { exact: true }).first().waitFor();
     await p.getByLabel("Compare with").selectOption("standard");
     await p.getByLabel("First profile").selectOption("critical");
     await click("Evaluate saved profiles");

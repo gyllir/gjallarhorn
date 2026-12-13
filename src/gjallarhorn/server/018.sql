@@ -26,3 +26,5 @@ CREATE TABLE model_decisions (
     FOREIGN KEY (organization,generation) REFERENCES judge_catalogs,
     FOREIGN KEY (organization,reviewer_team,reviewer) REFERENCES principals
 );
+CREATE UNIQUE INDEX model_decisions_revision ON model_decisions(organization,generation)
+    WHERE generation IS NOT NULL;

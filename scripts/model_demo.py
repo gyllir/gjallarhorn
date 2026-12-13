@@ -167,11 +167,17 @@ def main():
                 "Payments": {"profile": "private", "daily_micros": 5000000},
             },
         }
-        team.admin.request(
-            "PUT", team.base + "/models", {"expected_generation": 0, "config": config}
-        )
         peer = Client(team.admin.origin, enroll(dsn, "demo", "Security", "peer", "admin"))
         registry.independent_review = args.browser_test or args.review
+        update = {"expected_generation": 0, "config": config}
+        if registry.independent_review:
+            path = team.base + "/models/proposals"
+            proposal = team.admin.request("POST", path, update)
+            peer.request(
+                "POST", path + "/" + proposal["proposal"] + "/decision", {"decision": "approved"}
+            )
+        else:
+            team.admin.request("PUT", team.base + "/models", update)
         with Console(team.admin) as console, Console(peer) as reviewer:
             thread = Thread(target=console.serve_forever, daemon=True)
             thread.start()
