@@ -130,9 +130,14 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         if policy.baseline:
             baseline_revision = policy.baseline.revision
         failure = "engine_failure"
-        decision = policy.evaluate(action)
+        decision = (
+            Decision(Verdict.DENY, "agent_scope")
+            if policy.agent and not policy.agent.permits(source, kind)
+            else policy.evaluate(action)
+        )
         if (
-            source != "kiro_replay"
+            decision.reason != "agent_scope"
+            and source != "kiro_replay"
             and policy.judge
             and config.judge
             and (

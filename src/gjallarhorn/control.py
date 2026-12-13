@@ -186,6 +186,9 @@ def parser():
         if cmd == "rotate":
             op.add_argument("--expected-generation", required=True, type=int)
         if cmd == "enroll":
+            op.add_argument(
+                "--agent-file", type=Path, help="Immutable agent registration TOML for a new device"
+            )
             op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
@@ -477,7 +480,16 @@ def operator(args):
             _write(args.output, token)
 
         if args.cmd == "enroll":
-            store.enroll(dsn, args.org, args.team, args.name, args.kind, persist=persist)
+            agent = None
+            if args.agent_file:
+                import tomllib
+
+                from .agent import Agent
+
+                agent = Agent.parse(tomllib.loads(read_limited(args.agent_file).decode()))
+            store.enroll(
+                dsn, args.org, args.team, args.name, args.kind, persist=persist, agent=agent
+            )
         else:
             store.rotate(dsn, args.org, args.team, args.name, args.expected_generation, persist)
 

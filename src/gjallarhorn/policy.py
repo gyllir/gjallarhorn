@@ -9,6 +9,7 @@ from functools import cached_property
 
 from . import shell
 from .actions import Action, Bash, label, parse_action
+from .agent import Agent
 from .catalog import CATALOG, categories
 
 
@@ -155,6 +156,7 @@ class Policy:
     personal: "Policy | None" = None
     reviewer_keys: tuple[str, ...] | None = None
     command_judge: JudgeEndpoint | None = None
+    agent: Agent | None = None
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
@@ -274,11 +276,15 @@ class Policy:
         return decision
 
     def check_mode(self, mode: Mode):
+        if self.agent and mode not in (Mode.ENFORCE, Mode.GUARD):
+            raise MinimumError("Registered agents require enforcement")
         minimum = self.baseline.minimum if self.baseline else None
         if minimum and mode not in (Mode.ENFORCE, minimum):
             raise MinimumError("Below signed minimum mode")
 
     def evaluate(self, action: Action) -> Decision:
+        if self.agent and action.kind not in self.agent.kinds:
+            return Decision(Verdict.DENY, "agent_scope")
         result = self._evaluate(action)
         if self.personal and result.reason not in ("organization_deny", "organization_class"):
             restriction = self.personal._evaluate(action)

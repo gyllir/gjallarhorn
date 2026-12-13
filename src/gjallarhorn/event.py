@@ -101,6 +101,7 @@ class Event(BaseModel):
         "class_rule",
         "organization_class",
         "review_rule",
+        "agent_scope",
         "personal_deny",
         "minimum_mode",
         "no_match",
@@ -213,7 +214,15 @@ class Event(BaseModel):
             raise ValueError("Missing team revision")
         if judged:
             return self
-        if self.reason == "personal_deny":
+        if self.reason == "agent_scope":
+            if (
+                self.verdict != "deny"
+                or self.rule_id
+                or not self.revision
+                or self.mode not in ("enforce", "guard")
+            ):
+                raise ValueError("Invalid delegation restriction")
+        elif self.reason == "personal_deny":
             if self.verdict != "deny" or self.rule_id or not self.revision:
                 raise ValueError("Bad personal restriction")
         elif self.reason in ("organization_deny", "organization_class"):

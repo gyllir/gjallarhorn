@@ -35,6 +35,7 @@ def seed_reviews(team, dsn):
     """Drive real hooks and receipt verification with ephemeral simulated reviewers."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+    from gjallarhorn.agent import Agent
     from gjallarhorn.client import Client, upload
     from gjallarhorn.confirmation import Reviewer, statement
     from gjallarhorn.hook import assess
@@ -45,7 +46,17 @@ def seed_reviews(team, dsn):
     for number in range(3):
         device = f"pilot-{number}"
         key = Ed25519PrivateKey.generate()
-        client = Client(team.admin.origin, enroll(dsn, "demo", team.name, device, "device"))
+        agent = Agent(
+            "action_json",
+            "demo-fast",
+            "checkout",
+            "review",
+            ("shell.exec",),
+            parent="pilot-0" if number else None,
+        )
+        client = Client(
+            team.admin.origin, enroll(dsn, "demo", team.name, device, "device", agent=agent)
+        )
         root = team.root / device
         root.mkdir()
         path = root / "config.toml"

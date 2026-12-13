@@ -357,6 +357,16 @@ function decisions(rows) {
     "No matching decisions.",
   );
 }
+function agentDetails(agent) {
+  return {
+    Adapter: agent.host,
+    "Registered model": agent.model,
+    "Repository label": agent.repository,
+    "Task label": agent.task,
+    "Parent agent": agent.parent || "Independent",
+    "Tool scope": agent.kinds.join(", "),
+  };
+}
 async function trace(e) {
   const r = await rpc("trace", { id: e.request_id, device: e.device });
   modal(
@@ -364,6 +374,7 @@ async function trace(e) {
     details({
       Request: e.request_id,
       Device: e.device,
+      ...(r.agent ? agentDetails(r.agent) : {}),
       Source: e.source,
       Action: e.kind,
       Received: ts(r.received_at),
@@ -500,7 +511,10 @@ async function devices() {
       table(
         ["Device", "Status", "Integrity", "Revision", "Team gen.", "Org gen.", "Last report", "Expires"],
         rows.map((d) => [
-          d.id,
+          d.agent
+            ? btn(d.id, () => modal("Registered agent · " + d.id, details(agentDetails(d.agent)),
+                txt("The operator supplied these labels at enrollment. They cannot verify the running model or repository.")))
+            : d.id,
           badge(d.status),
           health.has(d.id) ? badge(health.get(d.id).status) : "—",
           d.revision ?? "—",

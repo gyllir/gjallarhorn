@@ -31,7 +31,18 @@ WHERE p.organization=%s AND p.team=%s AND p.kind='device'
 
 
 def devices(db, scope, public_key):
-    return db.execute(ROLLOUT + " ORDER BY p.id", (*scope, scope[0], public_key, *scope)).fetchall()
+    rows = db.execute(ROLLOUT + " ORDER BY p.id", (*scope, scope[0], public_key, *scope)).fetchall()
+    agents = {
+        r["device"]: r["registration"]
+        for r in db.execute(
+            "SELECT device,registration FROM agent_registrations WHERE organization=%s AND team=%s",
+            scope,
+        )
+    }
+    for row in rows:
+        if row["id"] in agents:
+            row["agent"] = agents[row["id"]]
+    return rows
 
 
 def metrics(db, scope, public_key):

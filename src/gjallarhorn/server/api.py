@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..agent import Agent
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
 from . import canary, gateway, integrity, learning, reporting
@@ -31,7 +32,7 @@ from .publication import (
     submit,
 )
 from .requests import json_body
-from .store import digest, schema_current
+from .store import digest, registration, schema_current
 
 
 class EventBatch(BaseModel):
@@ -371,6 +372,8 @@ def create_app(
         row = current(db, scope, principal["id"])
         if not row["generation"]:
             raise HTTPException(404, "No policy assigned")
+        if agent := registration(db, scope, principal["id"]):
+            row = dict(row, agent=agent)
         return issue(
             signing_key,
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
@@ -391,6 +394,13 @@ def create_app(
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
+        if event.verdict != "error":
+            agent = registration(db, scope, event.device)
+            outside = bool(agent and not Agent.parse(agent).permits(event.source, event.kind))
+            if outside != (event.reason == "agent_scope") or (
+                agent and event.mode not in ("guard", "enforce")
+            ):
+                raise HTTPException(422, "Invalid agent scope")
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
@@ -479,6 +489,8 @@ def create_app(
         found = reporting.trace(db, scope, device, request_id)
         if not found:
             raise HTTPException(404, "Event unavailable")
+        if agent := registration(db, scope, device):
+            found["agent"] = agent
         reporting.attach_guidance(db, scope, [found])
         return found
 

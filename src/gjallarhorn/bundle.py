@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from .agent import Agent
 from .policy import Policy, label
 
 LIFETIME = 3600
@@ -48,6 +49,7 @@ class Snapshot:
                     and self.baseline_text == old.baseline_text
                 )
             )
+            and self.policy.agent == old.policy.agent
             and self.expires >= old.expires
             and (self.signer == old.signer or self.signer == next_key)
         )
@@ -111,7 +113,7 @@ class Trust:
             "issued",
             "expires",
         }
-        if not isinstance(p, dict) or set(p) not in (required, required | {"baseline"}):
+        if not isinstance(p, dict) or set(p) - {"agent"} not in (required, required | {"baseline"}):
             raise ValueError("Invalid payload")
         signer = self._signer(bytes.fromhex(envelope["signature"]), CONTEXT + encoded(p))
         if (p["organization"], p["team"], p["device"]) != (
@@ -128,6 +130,8 @@ class Trust:
         if not allow_expired and now >= p["expires"]:
             raise ValueError("Expired policy")
         team = _parse_layer(p)
+        if "agent" in p:
+            team = replace(team, agent=Agent.parse(p["agent"]))
         if "baseline" not in p:
             return Snapshot(p["generation"], p["expires"], team, p["policy"], signer)
         layer = p["baseline"]

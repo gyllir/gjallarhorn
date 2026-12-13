@@ -185,8 +185,18 @@ def test_restricted_database_login(postgres, tmp_path):
         input=(EXAMPLES / "runtime-grants.sql").read_text(),
     )
     restricted = make_conninfo(owner, user="pilot_runtime", password=password)
-    with running_server(restricted) as server:
+    from .test_model_gateway import CONFIG, registry
+
+    with running_server(restricted, models=registry("limited")) as server:
         team = Team(owner, server, tmp_path, "limited", "A")
+        assert team.admin.request("GET", "/v1/teams/A/intelligence")["actions"] == []
+        assert (
+            team.admin.request(
+                "PUT", "/v1/teams/A/models", {"expected_generation": 0, "config": CONFIG}
+            )["generation"]
+            == 1
+        )
+        assert team.admin.request("GET", "/v1/teams/A/models")["generation"] == 1
         publish(team.admin, "A", A)
         team.sync()
         team.invoke("A1", "allow", True)
@@ -240,6 +250,9 @@ def test_restricted_database_login(postgres, tmp_path):
         assert result["generation"] == 4
         assert team.sync().policy.revision == "B3"
     for statement in (
+        "UPDATE organizations SET id='other' WHERE false",
+        "UPDATE judge_catalogs SET config='{}' WHERE false",
+        "DELETE FROM agent_registrations WHERE false",
         "UPDATE policy_proposals SET revision='other' WHERE false",
         "DELETE FROM policy_reviews WHERE false",
         "DELETE FROM canary_decisions WHERE false",

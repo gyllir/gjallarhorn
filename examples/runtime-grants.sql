@@ -6,6 +6,12 @@ GRANT USAGE ON SCHEMA public TO :"runtime_role";
 GRANT SELECT ON
     public.gjallarhorn_migrations,
     public.principals,
+    public.organizations,
+    public.teams,
+    public.agent_registrations,
+    public.judge_catalogs,
+    public.judge_usage,
+    public.judge_comparisons,
     public.review_settings,
     public.policy_proposals,
     public.policy_reviews,
@@ -26,4 +32,7 @@ TO :"runtime_role";
 GRANT UPDATE (generation, baseline_generation, signer, expires_at, last_report)
 ON public.device_reports TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE ON public.audit_heads, public.audit_rates TO :"runtime_role";
+GRANT INSERT ON public.judge_catalogs, public.judge_usage, public.judge_comparisons TO :"runtime_role";
+GRANT UPDATE (calls, units, successes, elapsed_ms) ON public.judge_usage TO :"runtime_role";
+GRANT UPDATE (attempts) ON public.judge_comparisons TO :"runtime_role";
 COMMIT;

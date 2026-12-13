@@ -20,6 +20,7 @@ from ..policy import Policy
 from . import providers
 from .providers import Profile, Registry, Strict
 from .publication import current
+from .store import registration
 
 
 class Assignment(Strict):
@@ -126,7 +127,7 @@ def _head(db, org):
 
 
 def _lock(db, org):
-    db.execute("SELECT id FROM organizations WHERE id=%s FOR UPDATE", (org,))
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 9081573))", (org,))
 
 
 def _teams(db, org):
@@ -314,6 +315,9 @@ def _live(db, principal, query, catalog):
     row = current(db, (org, team), device)
     base = row.get("baseline")
     denied = HTTPException(403, "Gateway not assigned")
+    agent = registration(db, (org, team), device)
+    if agent and "shell.exec" not in agent["kinds"]:
+        raise denied
     if (
         not row["generation"]
         or query.revision != f"{row['revision']}/{base['revision'] if base else None}"

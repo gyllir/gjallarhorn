@@ -70,6 +70,9 @@ proceed after one explicit confirmation. A team denial takes two.
 Organization denials cannot be overridden. Without a reviewer, guard
 and enforce block both grey and denied actions.
 
+[Register managed agents](docs/agent-identity.md) with separate credentials,
+signed tool restrictions and a parent for delegated work.
+
 The audit preserves the original verdict even after a confirmation.
 A policy maintainer can [review recurring exceptions](docs/audit-learning.md)
 without receiving account names or raw requests. The operator can
