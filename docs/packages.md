@@ -140,7 +140,8 @@ count, which can include files. Inspect the root properties for the
 image ID and platform. This inventory includes detected OS packages
 and Python distributions. Scanner results and coverage can vary.
 
-Record the deployment registry digest separately. A Docker image ID
-identifies the local image configuration. A registry manifest or
-multi-platform index has its own digest. Sign or approve the image
+Record the deployment registry digest and platform separately. The local
+ID is the value returned by Docker inspection. It can identify an image
+index even when only one platform was scanned. Never infer coverage of
+other platforms from a matching index digest. Sign or approve the image
 inventory separately and repeat the scan after rebuilding an image.
