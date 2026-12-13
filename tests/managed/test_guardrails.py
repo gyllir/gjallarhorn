@@ -303,6 +303,9 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
     assert calls == [2, 1]
     assert upload(team.device, team.config) == 6
+    activity = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]["review_activity"]
+    assert activity["confirmed"] == 2 and activity["exceptions"] == 1
+    assert activity["unavailable"] == 2 and activity["declined"] == 0
 
 
 def test_historical_rule_guidance(database, server, tmp_path):

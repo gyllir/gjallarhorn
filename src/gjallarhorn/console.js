@@ -379,7 +379,9 @@ async function trace(e) {
       "Published at": ts(r.team_published_at),
       "Organization revision": e.baseline_revision,
       Judge: e.advice?.status,
-      "Advisory risk": e.advice?.risk,
+      "Model risk": e.advice?.risk,
+      "Human review": e.confirmation?.outcome,
+      "Confirmed steps": e.confirmation?.count,
     }),
     txt("This record describes a requested response. The host controls execution."),
   );
@@ -442,7 +444,7 @@ async function overview() {
   function card(label, value, note) {
     return div("panel stat", el("span", "", label), el("strong", "", value), small(note));
   }
-  const latest = r.history[0];
+  const latest = r.history[0], reviews = m.review_activity;
   root.append(
     div(
       "stats",
@@ -458,6 +460,14 @@ async function overview() {
     ),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
+    ...(reviews ? [
+      div("stats",
+        card("Confirmed · 24h", count(reviews.confirmed), count(reviews.exceptions) + " confirmed twice"),
+        card("Declined · 24h", count(reviews.declined), count(reviews.unavailable) + " reviewer unavailable"),
+        card("Valid assessments · 24h", count(reviews.assessed), "Includes cache hits · " + count(reviews.fallback) + " without usable advice"),
+        card("Escalated · 24h", count(reviews.escalations), "High model risk, including observation"),
+      ),
+    ] : []),
     panel(
       "Recent decisions",
       btn("Decision log →", () => go("Audit"), "text"),

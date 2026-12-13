@@ -140,3 +140,15 @@ max_cost_per_day_micros=0
     assert {row["event"]["reason"] for row in rows} == {"judge_review", "judge_escalation"}
     forged = dict(rows[0]["event"], request_id=str(uuid4()), reason="no_match", verdict="review")
     reject(422, team.device.request, "POST", "/v1/events", forged)
+    report = team.admin.request("GET", "/v1/teams/A/report")
+    activity = report["metrics"]["last_24h"]["review_activity"]
+    assert activity == {
+        "assessed": 1,
+        "fallback": 1,
+        "escalations": 1,
+        "confirmed": 0,
+        "exceptions": 0,
+        "declined": 0,
+        "unavailable": 0,
+    }
+    assert "High-risk escalations" in render("A", report)

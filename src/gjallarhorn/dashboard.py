@@ -112,6 +112,8 @@ def render(team: str, report: dict) -> str:
             e.get("kind"),
             (e.get("advice") or {}).get("status"),
             (e.get("advice") or {}).get("risk"),
+            (e.get("confirmation") or {}).get("outcome"),
+            (e.get("confirmation") or {}).get("count"),
         )
         for r in records
         for e in [r["event"]]
@@ -142,7 +144,29 @@ def render(team: str, report: dict) -> str:
             notes[key] = (
                 f"<details open><summary><b>{_text(rev)} / {_text(e['rule_id'])}</b></summary>{fields}</details>"
             )
+    activity = ""
+    if stats := recent.get("review_activity"):
+        activity = (
+            "<section><h2>Human review and model assessments · 24h</h2>"
+            + _table(
+                ("Measure", "Events"),
+                (
+                    (name, _count(stats[key]))
+                    for key, name in (
+                        ("confirmed", "Confirmed"),
+                        ("exceptions", "Of those, confirmed twice"),
+                        ("declined", "Declined"),
+                        ("unavailable", "Reviewer unavailable"),
+                        ("assessed", "Valid model assessments including cache hits"),
+                        ("fallback", "No usable assessment"),
+                        ("escalations", "High-risk escalations"),
+                    )
+                ),
+            )
+            + "<p>Escalations include observation. Only explicit human answers count as confirmed or declined.</p></section>"
+        )
     return template.substitute(
+        activity=activity,
         guidance="<section><h2>Rule explanations</h2>" + "".join(notes.values()) + "</section>"
         if notes
         else "",
@@ -179,7 +203,9 @@ def render(team: str, report: dict) -> str:
                 "Reason",
                 "Action",
                 "Judge status",
-                "Advisory risk",
+                "Model risk",
+                "Human review",
+                "Confirmed steps",
             ),
             event_rows,
             (4, 5),

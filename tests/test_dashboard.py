@@ -130,3 +130,25 @@ def test_dashboard_rejects_invalid_counts(value):
     report["metrics"]["last_24h"]["verdicts"]["allow"] = value
     with pytest.raises(ValueError):
         render("Platform", report)
+
+
+def test_human_review_breakdown():
+    report = sample()
+    report["metrics"]["last_24h"]["review_activity"] = {
+        "assessed": 2,
+        "fallback": 1,
+        "escalations": 1,
+        "confirmed": 1,
+        "exceptions": 1,
+        "declined": 1,
+        "unavailable": 0,
+    }
+    report["events"][0]["event"]["confirmation"] = {
+        "outcome": "confirmed",
+        "count": 2,
+        "signature": "hidden-signature",
+    }
+    html = render("Platform", report)
+    assert "High-risk escalations" in html and "Of those, confirmed twice" in html
+    assert "hidden-signature" not in html
+    assert 'data-label="Human review">confirmed' in html

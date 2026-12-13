@@ -41,7 +41,11 @@ def metrics(db, scope, public_key):
         WITH fleet AS ({ROLLOUT}),
         recent AS (
             SELECT received_at, event->>'source' AS source, event->>'verdict' AS verdict,
-                   event->>'response' AS response, event->>'mode' AS mode
+                   event->>'response' AS response, event->>'mode' AS mode,
+                   event->>'reason' AS reason,
+                   event->'advice'->>'status' AS advice,
+                   event->'confirmation'->>'outcome' AS answer,
+                   event->'confirmation'->>'count' AS steps
             FROM audit_events
             WHERE organization=%s AND team=%s
               AND event IS NOT NULL
@@ -59,6 +63,13 @@ def metrics(db, scope, public_key):
                (SELECT jsonb_object_agg(status,total) FROM
                    (SELECT status, count(*) AS total FROM fleet GROUP BY status) counts) AS devices,
                count(*) AS events,
+               count(*) FILTER (WHERE advice IN ('ok','cached')) AS assessed,
+               count(*) FILTER (WHERE advice IS NOT NULL AND advice NOT IN ('ok','cached')) AS fallback,
+               count(*) FILTER (WHERE reason='judge_escalation') AS escalations,
+               count(*) FILTER (WHERE answer='confirmed') AS confirmed,
+               count(*) FILTER (WHERE answer='confirmed' AND steps='2') AS exceptions,
+               count(*) FILTER (WHERE answer='declined') AS declined,
+               count(*) FILTER (WHERE answer='unavailable') AS unavailable,
                count(*) FILTER (WHERE source='kiro_replay') AS kiro_replays,
                max(received_at) AS latest_receipt,
                count(*) FILTER (WHERE verdict='allow') AS allowed,
@@ -88,6 +99,18 @@ def metrics(db, scope, public_key):
             )
         },
         "last_24h": {
+            "review_activity": {
+                key: row[key]
+                for key in (
+                    "assessed",
+                    "fallback",
+                    "escalations",
+                    "confirmed",
+                    "exceptions",
+                    "declined",
+                    "unavailable",
+                )
+            },
             "hours": row["hours"],
             "events": row["events"],
             "kiro_replays": row["kiro_replays"],
