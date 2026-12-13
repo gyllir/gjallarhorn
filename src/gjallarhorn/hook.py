@@ -142,6 +142,18 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         if action
         else None
     )
+    if description and decision.reason in (
+        "matched",
+        "review_rule",
+        "organization_deny",
+        "personal_deny",
+    ):
+        layer = {"organization_deny": policy.baseline, "personal_deny": policy.personal}.get(
+            decision.reason, policy
+        )
+        if layer and (info := layer.guidance_for(decision.rule_id)):
+            description["guidance"] = info
+            description["revision"] = layer.revision
     event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
@@ -248,6 +260,32 @@ def format_reason(result: dict) -> str:
 
 
 def explain_text(details: dict) -> str:
+    if info := details.get("guidance"):
+        de = details.get("language") == "de"
+        labels = (
+            ("Aktion", "Begründung", "Auswirkung", "Alternative", "Verantwortlich")
+            if de
+            else ("Action", "Reason", "Impact", "Alternative", "Owner")
+        )
+        values = (
+            info.get("description", details["action"]),
+            info.get("rationale"),
+            info.get("impact", details["risk"]),
+            info.get("alternative", details["alternative"]),
+            info.get("owner"),
+        )
+        return "\n".join(
+            [
+                f"Policy {details['revision']}",
+                ("Umkehrbarkeit" if de else "Recovery") + " · " + details["reversible"],
+                *(
+                    f"{label} · {value}"
+                    for label, value in zip(labels, values, strict=True)
+                    if value
+                ),
+            ]
+        )
+
     if details.get("language") == "de":
         return f"{details['action']}. {details['risk']}. Umkehrbarkeit ({details['reversible']}). {details['alternative']}."
     return f"{details['action']}. {details['risk']}. Recovery depends on the action ({details['reversible']}). {details['alternative']}."

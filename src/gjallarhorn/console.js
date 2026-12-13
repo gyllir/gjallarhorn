@@ -366,6 +366,13 @@ async function trace(e) {
       Response: badge(e.response),
       Reason: e.reason,
       Rule: e.rule_id,
+      ...(r.guidance ? {
+        Description: r.guidance.description,
+        Rationale: r.guidance.rationale,
+        Impact: r.guidance.impact,
+        Alternative: r.guidance.alternative,
+        Owner: r.guidance.owner,
+      } : {}),
       "Team revision": e.revision,
       "Authored by": r.team_author,
       "Reviewed by": r.team_reviewer,

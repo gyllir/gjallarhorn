@@ -128,7 +128,24 @@ def render(team: str, report: dict) -> str:
         )
         for r in history
     )
+    notes = {}
+    for row in records:
+        if info := row.get("guidance"):
+            e = row["event"]
+            rev = e["baseline_revision"] if e["reason"] == "organization_deny" else e["revision"]
+            key = (rev, e["rule_id"], e["reason"])
+            fields = "".join(
+                f"<p><b>{k.title()}</b> · {_text(info[k])}</p>"
+                for k in ("description", "rationale", "impact", "alternative", "owner")
+                if k in info
+            )
+            notes[key] = (
+                f"<details open><summary><b>{_text(rev)} / {_text(e['rule_id'])}</b></summary>{fields}</details>"
+            )
     return template.substitute(
+        guidance="<section><h2>Rule explanations</h2>" + "".join(notes.values()) + "</section>"
+        if notes
+        else "",
         team=label(team),
         organization=label(report["organization"]),
         generated=_time(metrics["as_of"]),
