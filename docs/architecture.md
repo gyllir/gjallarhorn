@@ -4,7 +4,8 @@ Gjallarhorn answers a narrow question for a coding agent. Given the exact
 foreground shell command supplied by a registered host hook, which policy
 rule applies, and what should the hook tell the host? The pilot supports
 one live integration, Claude Code on Linux. Kiro has a separate synthetic
-[replay](kiro-replay.md). The live hook never contacts a model.
+[replay](kiro-replay.md). The [typed JSON interface](policy-v2.md)
+also accepts file, HTTP and MCP actions.
 
 ## One request, two time scales
 
@@ -14,6 +15,8 @@ flowchart LR
         H[Host] -->|PreToolUse| L[Local hook]
         L -->|Response| H
         F[Local file or signed cache] --> L
+        L -->|Optional review only| J[Loopback judge]
+        J -->|Advisory risk| L
         L -->|Decision metadata| Q[Private audit log]
         Q --> C[Managed client]
         C -->|Verified replacement| F
@@ -31,7 +34,8 @@ flowchart LR
 The host waits only for local work. Each hook process reads its configuration,
 decodes one event, loads the current policy and appends a decision record.
 An invalid configuration blocks before an audit path can be trusted.
-A separate client handles network requests and cache replacement. Standalone
+A separate client handles API requests and cache replacement. Only matching
+team and device configurations enable a bounded loopback request for advice. Standalone
 installations use a local TOML policy and require only the Python standard
 library. They have no distribution or central reporting.
 
@@ -58,7 +62,7 @@ uses an execution check. The disposable demo only replays inputs.
 
 | Decision | Consequence for the pilot |
 | --- | --- |
-| Compare complete strings | Extra shell syntax cannot inherit an allow for a shorter command. Benign variations may need a new rule. Identical strings can resolve to different programs or effects in different workspaces. |
+| Match complete actions | Extra shell syntax cannot inherit an allow for a shorter command. Benign variations may need a new rule. Identical strings can resolve to different programs or effects in different workspaces. |
 | Separate verdict and host response | A review blocks in enforcement and delegation. Observation records it and continues. Only delegation can produce explicit approval. The host can still apply its own rules. |
 | One active team per device | Each signed assignment binds one organization, team and device. A person can hold multiple explicit team grants. A device transfer requires fresh local state. |
 | Separate organization and team generations | A team cannot remove a shared denial. Each layer advances independently. Reusing an old revision for a rollback would erase the distinction between two deployments. |
@@ -69,11 +73,10 @@ uses an execution check. The disposable demo only replays inputs.
 
 Start at the [hook](../src/gjallarhorn/hook.py) and the [policy
 engine](../src/gjallarhorn/policy.py). Inspect the [adapter contract](action-contract.md)
-before changing accepted input or permission semantics. Any extension beyond
-exact matching also needs a new review of the [offline comparison](../src/gjallarhorn/simulation.py),
+before changing accepted input or permission semantics. Review changes to matching alongside the [offline comparison](../src/gjallarhorn/simulation.py),
 [baseline impact](../src/gjallarhorn/server/impact.py) and [historical rule
-checks](../src/gjallarhorn/server/audit.py). All three depend on the exact
-action encoded by a rule.
+checks](../src/gjallarhorn/server/audit.py). All three evaluate representative rule inputs. A denial may also
+match a fragment of a larger shell action.
 
 For managed installations, follow the [API](../src/gjallarhorn/server/api.py)
 through [assignment verification](../src/gjallarhorn/bundle.py) and

@@ -5,8 +5,12 @@ a local check to Claude Code's `PreToolUse` hook for Bash. A policy can deny
 an action, leave the host's checks in place or explicitly approve a matching
 command when delegation is enabled.
 
-**Experimental.** The current rules compare exact command strings. They
-cannot determine what a program, repository, environment or shell will do.
+[Policy v2](docs/policy-v2.md) adds literal argument lists, explicit command
+chains and directory constraints. The `check` CLI also accepts file, HTTP
+and MCP actions. The optional local judge can annotate a review. Only the
+policy decides whether an action qualifies for approval.
+
+**Experimental.** Rules cannot determine what a program, repository, environment or shell will do.
 Keep the host's permissions and OS isolation in place.
 See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
 
@@ -62,7 +66,7 @@ without raw commands. A mismatch returns exit code 1. Invalid inputs return
 2. Use `--mode observe` or `--mode delegate` to compare response behavior.
 
 The summary counts labeled cases. The separate `coverage` section lists
-effective verdict changes for exact strings outside the corpus, including
+effective verdict changes for rule inputs outside the corpus, including
 removed denials. With `--require-allow-coverage` a new allow without a
 labeled case also returns exit code 1. Organization denials and team rule
 precedence still apply. The labels describe the intended pilot policy.

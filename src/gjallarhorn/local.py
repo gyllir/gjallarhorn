@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 import stat
 import time
 import tomllib
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .json_input import decode_json
-from .policy import Mode, Policy
+from .policy import Mode, Policy, label
 
 if TYPE_CHECKING:
     from .bundle import Trust
@@ -30,12 +31,50 @@ def read_limited(path: Path, limit: int = 1024 * 1024) -> bytes:
 
 
 @dataclass(frozen=True)
+class JudgeConfig:
+    profile: str
+    provider: str
+    port: int
+    model: str
+    timeout_ms: int
+    max_calls_per_day: int
+    cost_per_call_micros: int
+    max_cost_per_day_micros: int
+    allow_command: bool = False
+
+    def __post_init__(self):
+        label(self.profile)
+        if self.provider not in ("openai_chat", "ollama_chat"):
+            raise ValueError("Unsupported judge")
+        if not isinstance(self.model, str) or not re.fullmatch(
+            r"[a-zA-Z0-9._:/-]{1,128}", self.model
+        ):
+            raise ValueError("Invalid model")
+        if type(self.allow_command) is not bool:
+            raise TypeError("Expected boolean")
+        for value, minimum, maximum in (
+            (self.port, 1, 65535),
+            (self.timeout_ms, 1, 2000),
+            (self.max_calls_per_day, 1, 1000000),
+            (self.cost_per_call_micros, 0, 10**12),
+            (self.max_cost_per_day_micros, 0, 10**12),
+        ):
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ValueError("Invalid judge limit")
+
+
+@dataclass(frozen=True)
 class Config:
     mode: Mode
     policy: Path
     audit: Path
     trust: "Trust | None" = None
     audit_queue_bytes: int | None = None
+    judge: JudgeConfig | None = None
+
+    @property
+    def budget(self):
+        return self.audit.with_name(self.audit.name + ".budget")
 
     @property
     def guard(self):
@@ -64,6 +103,7 @@ class Config:
         if not path.is_absolute():
             raise ValueError("Use an absolute config path")
         data = tomllib.loads(read_limited(path, 16384).decode("utf-8"))
+        judge = JudgeConfig(**data.pop("judge")) if "judge" in data else None
         trust = None
         if "managed" in data:
             try:
@@ -83,8 +123,10 @@ class Config:
                 raise ValueError("Invalid path")
         policy = path.parent / data["policy"]
         audit = path.parent / data["audit"]
-        config = cls(Mode(data["mode"]), policy, audit, trust, limit)
+        config = cls(Mode(data["mode"]), policy, audit, trust, limit, judge)
         paths = [path, policy, audit]
+        if judge:
+            paths.append(config.budget)
         if limit is not None:
             paths.append(config.guard)
         if trust:

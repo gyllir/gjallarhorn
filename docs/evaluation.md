@@ -2,7 +2,9 @@
 
 Use this offline experiment to compare a policy, recorded model verdicts
 and a hypothetical combination of the two. The live hook never reads a run
-file, calls a model or delegates a decision to these recommendations.
+file. Its optional [local advice](policy-v2.md#optional-advisory-judge)
+uses a separate response contract and cannot change a decision. This
+offline experiment accepts command-only cases.
 
 ## Reproduce the fixture
 

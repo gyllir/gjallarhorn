@@ -1,0 +1,100 @@
+import json
+
+import pytest
+
+pytest.importorskip("psycopg")
+from gjallarhorn.client import upload
+from gjallarhorn.dashboard import render
+from gjallarhorn.hook import assess
+from gjallarhorn.planning import plan
+from gjallarhorn.policy import Mode
+from gjallarhorn.server.impact import impact
+from gjallarhorn.server.store import publish_baseline
+
+from .support import EXAMPLES, Team, reject
+
+
+def test_typed_plan_distribution_impact_and_receipts(database, server, tmp_path):
+    org = "typed"
+    team = Team(database, server, tmp_path, org, "A")
+    policy = tmp_path / "policy.toml"
+    policy.write_text(
+        (EXAMPLES / "actions.toml").read_text() + '\n[judge]\nprofile="demo"\nshare="shape"\n'
+    )
+    cases = EXAMPLES / "action-cases.toml"
+    args = team.admin, "A", policy, cases, Mode.ENFORCE
+    preview = plan(*args, None)
+    assert preview["judge"]["after"] == {"profile": "demo", "share": "shape"}
+    assert "workspace" not in json.dumps(preview)
+    assert plan(*args, preview["plan"])["applied"]
+    freeze = (
+        b'version=2\nrevision="org1"\nrules=[{id="freeze",effect="deny",argv=["git","status"]}]'
+    )
+    report = impact(database, org, freeze)
+    assert report["teams"][0]["allow_to_deny"] == ["inspect"]
+    publish_baseline(database, org, freeze, 0, reviewed=report["plan"])
+    team.path.write_text(
+        team.path.read_text()
+        + """
+[judge]
+profile="different"
+model="fake"
+port=1
+provider="ollama_chat"
+timeout_ms=1000
+max_calls_per_day=1
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    snapshot = team.sync()
+    assert snapshot.policy.version == 2 and snapshot.policy.judge.profile == "demo"
+    shell = b'{"kind":"shell.exec","command":"pwd&&git status"}'
+    assert assess(team.path, shell, source="action_json")["reason"] == "organization_deny"
+    file = b'{"kind":"file.read","path":"/workspace/README.md"}'
+    assert assess(team.path, file, source="action_json")["verdict"] == "allow"
+    assert assess(team.path, file.replace(b"README", b"private"), source="action_json")[
+        "advice"
+    ] == {"status": "disabled"}
+    assert assess(team.path, b"{}", source="action_json")["kind"] == "unknown"
+    assert upload(team.device, team.config, batch_size=4) == 4
+    assert upload(team.device, team.config) == 4
+    rows = team.admin.request("GET", "/v1/teams/A/events")
+    assert len(rows) == 4 and "workspace" not in json.dumps(rows)
+    html = render("A", team.admin.request("GET", "/v1/teams/A/report"))
+    assert "file.read" in html and "disabled" in html
+    events = {r["event"]["verdict"]: r["event"] for r in rows}
+    for forged in (
+        dict(events["allow"], kind="file.write"),
+        dict(events["allow"], advice={"status": "disabled"}),
+        dict(events["review"], advice={"status": "ok", "verdict": "allow", "risk": "high"}),
+        dict(events["review"], advice={"status": "error", "raw": "secret"}),
+    ):
+        reject(422, team.device.request, "POST", "/v1/events", forged)
+    release = impact(database, org, b'version=2\nrevision="org2"\nrules=[]')
+    assert release["new_allows"] == 1 and release["teams"][0]["deny_to_allow"] == ["inspect"]
+
+
+def test_installed_host_respects_scoped_policy(database, server, tmp_path):
+    import os
+
+    from .support import publish
+
+    if os.getenv("GJALLARHORN_HOST_TEST") != "1":
+        pytest.skip("Requires isolated Claude Code host probe")
+    team = Team(database, server, tmp_path, "scoped", "A")
+    for generation, cwd in enumerate((team.work, team.root)):
+        revision = f"scope-{generation}"
+        text = f'''version=2
+revision="{revision}"
+[[rules]]
+id="status"
+argv=["git","status"]
+cwd={json.dumps(str(cwd.resolve()))}
+effect="allow"
+'''
+        publish(team.admin, "A", text, generation)
+        team.sync()
+        allowed = cwd == team.work
+        team.invoke(revision, "allow" if allowed else "review", allowed)
+    assert upload(team.device, team.config) == 2

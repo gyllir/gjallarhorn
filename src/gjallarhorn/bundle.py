@@ -1,8 +1,8 @@
-"""Authenticated, device-scoped policy snapshots. Local hooks never contact a server."""
+"""Authenticated, device-scoped policy snapshots. Local verification requires no API connection."""
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -137,7 +137,7 @@ class Trust:
         return Snapshot(
             p["generation"],
             p["expires"],
-            Policy(team.revision, team.rules, baseline),
+            replace(team, baseline=baseline),
             p["policy"],
             signer,
             layer["generation"],

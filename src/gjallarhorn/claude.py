@@ -30,7 +30,9 @@ def decode(raw: bytes) -> Bash:
     command = tool.get("command")
     if not isinstance(command, str):
         raise TypeError("Expected command text")
-    return Bash(command)
+    if "cwd" in event and not isinstance(event["cwd"], str):
+        raise ValueError("Invalid cwd")
+    return Bash(command, event.get("cwd"))
 
 
 def encode(response: Response, reason: str) -> str:

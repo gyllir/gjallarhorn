@@ -1,4 +1,4 @@
-"""Shared local policy and audit boundary for shell hooks."""
+"""Shared local policy and audit boundary for action adapters."""
 
 import sys
 from datetime import UTC, datetime
@@ -7,20 +7,35 @@ from typing import Literal
 from uuid import uuid4
 
 from . import claude, kiro
+from .actions import parse_action
+from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
 from .policy import Decision, Mode, Response, Verdict
 
 
-def process(
-    config_path: Path, raw: bytes, *, source: Literal["claude_code", "kiro_replay"]
-) -> tuple[Response, str]:
+def assess(
+    config_path: Path, raw: bytes, *, source: Literal["claude_code", "kiro_replay", "action_json"]
+) -> dict:
     request_id = str(uuid4())
+    kind = "unknown" if source == "action_json" else "shell.exec"
+
+    def failure_result(reason: str) -> dict:
+        return {
+            "response": Response.BLOCK,
+            "verdict": Verdict.ERROR,
+            "reason": reason,
+            "request_id": request_id,
+            "kind": kind,
+            "rule_id": None,
+        }
+
     try:
         config = Config.load(config_path)
     except (OSError, ValueError, TypeError, RecursionError):
         # There is no trusted audit path or observation mode at this point.
-        return Response.BLOCK, "invalid_config"
+        return failure_result("invalid_config")
 
+    advice = None
     revision = None
     baseline_revision = None
     failure = "invalid_event"
@@ -28,7 +43,13 @@ def process(
         if source == "kiro_replay" and config.mode is Mode.DELEGATE:
             failure = "unsupported_mode"
             raise ValueError("No delegated approval in replay")
-        action = claude.decode(raw) if source == "claude_code" else kiro.decode(raw)
+        if source == "action_json":
+            if len(raw) > MAX_EVENT:
+                raise ValueError("Oversized action")
+            action = parse_action(decode_json(raw))
+            kind = action.kind
+        else:
+            action = claude.decode(raw) if source == "claude_code" else kiro.decode(raw)
         failure = "invalid_policy"
         policy = config.load_policy()
         revision = policy.revision
@@ -36,16 +57,25 @@ def process(
             baseline_revision = policy.baseline.revision
         failure = "engine_failure"
         decision = policy.evaluate(action)
+        if (
+            decision.verdict is Verdict.REVIEW
+            and source != "kiro_replay"
+            and policy.judge
+            and config.judge
+        ):
+            from .judge import advise
+
+            advice = advise(config, policy.judge, action)
     except Exception:  # noqa: BLE001 - contain engine failures at the hook boundary
         # Even exception text may contain the full command or other secrets.
         decision = Decision(Verdict.ERROR, failure)
 
     response = decision.response(config.mode)
-    event = {
+    event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
         "source": source,
-        "kind": "shell.exec",
+        "kind": kind,
         "mode": config.mode,
         "revision": revision,
         "verdict": decision.verdict,
@@ -53,6 +83,8 @@ def process(
         "reason": decision.reason,
         "response": response,
     }
+    if advice:
+        event["advice"] = advice
     if baseline_revision:
         event["baseline_revision"] = baseline_revision
     if config.trust:
@@ -66,8 +98,19 @@ def process(
     except (OSError, ValueError, TypeError, RecursionError):
         print("Gjallarhorn: audit_unavailable", file=sys.stderr)
         if config.mode is not Mode.OBSERVE:
-            return Response.BLOCK, "audit_unavailable"
-    reason = decision.reason
-    if decision.rule_id:
-        reason += f" rule {decision.rule_id}"
-    return response, f"{reason} ({request_id})"
+            return failure_result("audit_unavailable")
+    return {
+        key: event[key]
+        for key in ("request_id", "kind", "verdict", "reason", "rule_id", "response", "advice")
+        if key in event
+    }
+
+
+def process(
+    config_path: Path, raw: bytes, *, source: Literal["claude_code", "kiro_replay"]
+) -> tuple[Response, str]:
+    result = assess(config_path, raw, source=source)
+    reason = result["reason"]
+    if result["rule_id"]:
+        reason += f" rule {result['rule_id']}"
+    return result["response"], f"{reason} ({result['request_id']})"

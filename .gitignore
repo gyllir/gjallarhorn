@@ -19,3 +19,4 @@ snapshot.json.lock
 *.jsonl.cursor
 
 *.jsonl.guard
+*.jsonl.budget

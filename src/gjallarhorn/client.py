@@ -225,7 +225,7 @@ def upload(
             events: list[dict] = []
             size = min(100 - count, batch_size) if incremental else batch_size
             while stream.tell() < end and len(events) < size:
-                events.append(_event(config, stream.readline(4097)).model_dump())
+                events.append(_event(config, stream.readline(4097)).model_dump(exclude_unset=True))
             _send(client, events)
             count += len(events)
             if incremental:

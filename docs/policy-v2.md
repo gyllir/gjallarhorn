@@ -1,0 +1,186 @@
+# Structured policies and local advice
+
+The default configuration stays offline. A v2 policy can describe five
+action kinds. Claude Code supplies foreground Bash events. For the other
+kinds a trusted integration must call `check`, interpret its response and
+enforce the decision against the same immutable input.
+
+## Try a decision
+
+Use the [sample rules](../examples/actions.toml) and
+[labeled actions](../examples/action-cases.toml) in a disposable checkout.
+
+```sh
+printf '%s\n' '{"kind":"file.read","path":"/workspace/README.md"}' |
+  .venv/bin/gjallarhorn check --config "$PWD/examples/actions-local.toml"
+.venv/bin/gjallarhorn compare --current examples/team-a.toml \
+  --candidate examples/actions.toml --cases examples/action-cases.toml \
+  --require-allow-coverage
+```
+
+`check` reads one UTF-8 JSON object up to 1 MiB and writes one decision
+containing `request_id`, `kind`, `verdict`, `reason`, `rule_id` and `response`.
+It appends a local audit record. It performs no proposed action. Inspect
+`response` and treat missing, malformed or inconsistent output as a block.
+
+| Response | Exit | Host behavior |
+| --- | --- | --- |
+| `block` | 2 | Stop this action. |
+| `continue` | 0 | Run the host's normal permission checks. In observation mode even errors continue. |
+| `approve` | 0 | Explicit approval in delegation mode only. Keep delegation confined to isolated tests. |
+
+## Matching
+
+Keep existing unversioned policies for exact strings. To opt in, set
+`version = 2` at the top of a new policy revision. Rules still need unique
+IDs and an `effect` of `allow` or `deny`. Use one of these forms per rule.
+
+```toml
+version = 2
+revision = "example-2"
+
+[[rules]]
+id = "status"
+effect = "allow"
+argv = ["git", "status", "--short"]
+cwd = "/workspace"
+
+[[rules]]
+id = "inspect"
+effect = "allow"
+steps = [["pwd"], ["git", "status"]]
+operators = ["&&"]
+
+[[rules]]
+id = "read"
+effect = "allow"
+action = { kind = "file.read", path = "/workspace/README.md" }
+```
+
+Shell input has `kind = "shell.exec"`, `command` and optional `cwd`. Hosts
+must supply a trustworthy current directory. For Claude Code it comes
+from the top-level `cwd`. Missing `cwd` cannot satisfy a scoped allow.
+Only single-step allows may specify a directory. An unscoped allow still
+applies everywhere, so remove broad rules when introducing a restriction.
+
+- One to eight steps, up to 64 words per step and 4096 characters total.
+  Literal words use ASCII letters, digits and `_./:@+,=-`. The program
+  word excludes assignments and shell control keywords. Spaces and tabs
+  between words are equivalent. Leading and trailing spaces and tabs are
+  ignored. Quotes, expansion, escaping, redirection, comments, newlines
+  and unsupported syntax go to review.
+- Use `&&`, `||`, `|` or `;` between steps. Every argument, position, step
+  and operator of an allow must match. Individual allows never compose.
+  A denial wins for any matching contiguous sequence, including a single
+  step. This is a lexical comparison. Branch reachability is irrelevant.
+- Organization denials win over team denials. Within each layer the
+  longest matching denial wins, then the leftmost, then the first
+  declaration. A scoped allow takes precedence over an unscoped allow.
+  The last identical allow wins. An unmatched action requires review.
+- With either layer at v2, the structured shell checks apply to both.
+  Legacy denials also cover recognized spacing variants and fragments.
+  Legacy allows still require exact spelling. An unsupported shell string
+  can only get an exact legacy denial or review. With both layers at v1
+  the original whole-string decisions apply.
+- No shell is started for parsing. The caller still controls executable
+  lookup, aliases, environment and the files on disk. A matching command
+  can have different effects in different workspaces.
+
+Non-shell rules and labeled cases use `action = { ... }` with the same
+fields as the JSON adapter. All fields are matched exactly. Unknown fields
+and duplicate JSON keys are errors.
+
+| Kind | Required fields besides `kind` | Boundary |
+| --- | --- | --- |
+| `file.read` | `path` | Literal absolute path |
+| `file.write` | `path`, `sha256` | Lowercase digest of the proposed bytes |
+| `http.request` | `method`, `url` | GET or HEAD with a literal HTTPS URL, lowercase ASCII host and simple path. No credentials, port, query or fragment. |
+| `mcp.call` | `server`, `tool`, `arguments` | Two identifiers and an object. Key order is ignored. Array order and value types matter. No floating point. TOML cannot represent null. |
+
+Paths exclude empty, dot and parent components. The checker cannot
+establish filesystem identity, inspect file content, bind a connection
+to a destination or verify an MCP server. The integration must compute
+the digest, prevent changes after assessment, check redirects separately
+and reject unmodeled execution options. These checks do not intercept
+arbitrary filesystem, HTTP or tool activity on the machine.
+
+## Optional advisory judge
+
+Only a deterministic `review` can request advice. A recommendation,
+including `allow`, leaves the original verdict and host response intact.
+Enforcement and delegation still block a review. Observation continues.
+The Kiro replay, policy comparison and rollout preview never call a judge.
+
+Add a team request to a v2 policy. A managed device verifies this as part
+of the signed assignment. Organization baselines cannot request advice.
+
+```toml
+[judge]
+profile = "local-review"
+share = "shape"
+```
+
+Separately add a matching profile to the trusted device config only after
+reviewing the local service and its own logging, forwarding and retention.
+Use a private state directory. This example assumes a compatible service
+already running on the device.
+
+```toml
+[judge]
+profile = "local-review"
+provider = "openai_chat"
+model = "local-model"
+port = 8080
+timeout_ms = 1200
+max_calls_per_day = 50
+cost_per_call_micros = 100
+max_cost_per_day_micros = 3000
+allow_command = false
+```
+
+Both tables are optional. Without either side there is no call. A profile
+mismatch or refused disclosure records `disabled`. Teams cannot set a URL,
+model name, port, timeout or spending limit on the device.
+
+- `shape` sends the action kind and, for recognized shell input, word
+  counts and operators. It cannot convey most command semantics.
+  `share = "command"` requires local `allow_command = true` and sends
+  the complete shell string up to 4096 UTF-8 bytes. That string can
+  contain secrets. Other kinds send just the kind. The adapter omits
+  separate cwd, identifiers, conversation, descriptions and tool payloads.
+- A short-lived worker sends one POST to `127.0.0.1`. `openai_chat` uses
+  `/v1/chat/completions` and `ollama_chat` uses `/api/chat`. No redirects,
+  proxy settings, credentials or retry. A local service could itself
+  contact external systems. The worker timeout includes Python startup
+  and is capped at two seconds. Local disk work is outside this limit.
+- Responses must complete normally, fit in 64 KiB and contain a single
+  JSON recommendation such as `{"verdict":"review","risk":"medium"}`.
+  The only pairs are `allow/low`, `review/medium` and `deny/high`.
+  Audit records contain an optional `advice` with a status of `ok` plus
+  the validated pair, or just `disabled`, `budget`, `timeout` or `error`.
+  No model explanation or raw reply is stored.
+- The private `.budget` file beside the audit log reserves a call and a
+  fixed estimated cost in millionths of a US dollar before sending.
+  Limits apply per audit path per UTC day across worker processes. This
+  example permits 30 attempts including failures. Lock contention,
+  damaged state or a backwards date prevent calls. The estimate cannot
+  enforce provider billing. Deleting state or using another audit path
+  resets the accounting boundary.
+
+## Rollout and evidence
+
+Upgrade the service, operator tools and clients before enabling v2.
+Older clients reject the new syntax and may keep a previous valid cache
+until expiry. Check rollout reports. Use `compare` or `control plan` with
+typed cases and inspect the `judge` change separately. The preview checks
+the rule actions in both revisions plus the labeled inputs. Supply a
+canonical case for each new allow, including v1 to v2 shell migrations.
+Add negative cases for extra arguments, different directories and chains.
+Coverage cannot enumerate all possible inputs. A receipt can establish
+that the reported rule could win for a representative input. It cannot
+reconstruct the actual action.
+
+See [action tests](../tests/test_actions.py), [loopback fixtures](../tests/test_judge.py)
+and [managed checks](../tests/managed/test_actions.py). The provider tests
+use synthetic responses. Model quality and compatibility with a particular
+installed model remain unmeasured.

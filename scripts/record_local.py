@@ -95,7 +95,7 @@ def record(args):
             out.write(f'provider = "{provider}"\ncorpus_sha256 = "{corpus_id(cases)}"\n')
             for case in cases:
                 start = time.monotonic_ns()
-                result = ask(args.port, args.model, brief, case.action.command)
+                result = ask(args.port, args.model, brief, case.command)
                 elapsed = (time.monotonic_ns() - start) // 1_000_000
                 errors += result is Verdict.ERROR
                 out.write(

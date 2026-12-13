@@ -11,6 +11,26 @@ from .policy import Decision, Mode, Verdict
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")]
 
 
+class Advice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    status: Literal["ok"]
+    verdict: Literal["allow", "deny", "review"]
+    risk: Literal["low", "medium", "high"]
+
+    @model_validator(mode="after")
+    def consistent(self):
+        from .judge import RISK
+
+        if RISK[self.verdict] != self.risk:
+            raise ValueError("Invalid risk")
+        return self
+
+
+class Unavailable(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    status: Literal["disabled", "budget", "timeout", "error"]
+
+
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     organization: Identifier
@@ -18,8 +38,9 @@ class Event(BaseModel):
     device: Identifier
     request_id: str = Field(max_length=36)
     timestamp: str = Field(max_length=40)
-    source: Literal["claude_code", "kiro_replay"]
-    kind: Literal["shell.exec"]
+    source: Literal["claude_code", "kiro_replay", "action_json"]
+    kind: Literal["shell.exec", "file.read", "file.write", "http.request", "mcp.call", "unknown"]
+    advice: Advice | Unavailable | None = None
     mode: Literal["observe", "enforce", "delegate"]
     revision: Identifier | None
     baseline_revision: Identifier | None = None
@@ -38,6 +59,14 @@ class Event(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.source != "action_json" and self.kind != "shell.exec":
+            raise ValueError("Unexpected action kind")
+        if self.source == "action_json" and (self.kind == "unknown") != (
+            self.reason == "invalid_event"
+        ):
+            raise ValueError("Invalid action kind")
+        if self.advice and (self.verdict != "review" or self.source == "kiro_replay"):
+            raise ValueError("Unexpected advice")
         uid = uuid.UUID(self.request_id)
         if str(uid) != self.request_id or uid.version != 4:
             raise ValueError("Invalid request ID")

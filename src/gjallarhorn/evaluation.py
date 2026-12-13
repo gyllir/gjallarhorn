@@ -20,7 +20,7 @@ class Prediction:
 
 def corpus_id(cases: list[Case]) -> str:
     """Bind results to the exact inputs, independently of order and expected labels."""
-    actions = sorted((c.id, c.action.command) for c in cases)
+    actions = sorted((c.id, c.command) for c in cases)
     return hashlib.sha256(json.dumps(actions, separators=(",", ":")).encode()).hexdigest()
 
 

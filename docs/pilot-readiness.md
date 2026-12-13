@@ -5,8 +5,9 @@ observation trials. Keep delegation confined to isolated tests. Enabling
 a hook on a real workstation is a separate rollout decision.
 
 Gjallarhorn evaluates a proposed foreground Bash command delivered by a
-registered Claude Code hook. Its inputs are the exact command string and
-trusted local policy. It has no evidence of the user's intent or of the
+registered Claude Code hook. Inputs include the command string, optional working
+directory and trusted policy. The [JSON interface](policy-v2.md) covers
+additional actions for integrations that supply their own enforcement. It has no evidence of the user's intent or of the
 behavior of the program that the shell will resolve. Host permissions
 and operating system isolation remain necessary.
 
@@ -24,7 +25,7 @@ and operating system isolation remain necessary.
 | Is the audit complete? | [Queue tests](../tests/test_queue.py) cover concurrent appends, capacity and interrupted compaction. [Rule checks](../tests/test_audit.py) evaluate reported matches against historical policy. | Missing events, original commands, omitted baselines and actual execution cannot be independently established. |
 | Can an older database be recovered? | [Database tests](../tests/managed/test_database.py) restore an archive, reconcile grants and policies, migrate an old schema and use restricted runtime privileges. | Changes after the backup need an independent record. No recovery time guarantee. |
 | Has the service been deployed? | [Deployment checks](deployment.md) validate templates and run the local image against PostgreSQL. | No live cluster rollout or public endpoint test. |
-| Can model advice change a decision? | [Offline evaluation](evaluation.md) compares recorded recommendations with labeled cases. | The live hook has no model integration. Synthetic cases cannot establish model efficacy. |
+| Can model advice change a decision? | [Loopback tests](../tests/test_judge.py) check advisory isolation, response validation, disclosure, timeouts and budgets. | [Offline evaluation](evaluation.md) uses synthetic labels. Model efficacy remains unmeasured. |
 
 ## Trust and data flow
 
@@ -42,7 +43,8 @@ Audit events and dashboard exports omit the command field. A rule ID can
 still reveal an action to anyone who knows its definition. Use neutral IDs
 and restrict access to exported reports and backups. The optional local
 model recorder sends the supplied synthetic commands and brief to the
-explicitly selected loopback service.
+explicitly selected loopback service. Separately, a [live judge](policy-v2.md#optional-advisory-judge)
+can receive command strings when both device and team opt in.
 
 ## Before moving beyond disposable tests
 

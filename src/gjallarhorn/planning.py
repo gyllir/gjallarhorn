@@ -2,7 +2,7 @@
 
 import hashlib
 import secrets
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from .bundle import encoded
@@ -30,7 +30,7 @@ def plan(client, team: str, candidate: Path, cases: Path, mode: Mode, apply: str
     proposed = Policy.parse(raw)
     if current.revision == proposed.revision:
         raise ValueError("Choose a fresh revision")
-    corpus = load_cases(cases)
+    corpus = load_cases(cases, typed=True)
     report = simulate(
         replace(current, baseline=baseline), replace(proposed, baseline=baseline), corpus, mode
     )
@@ -57,7 +57,7 @@ def plan(client, team: str, candidate: Path, cases: Path, mode: Mode, apply: str
     review = {
         "server": client.origin,
         "body": body,
-        "cases": [[c.id, c.action.command, c.expected] for c in corpus],
+        "cases": [[c.id, c.action.kind, asdict(c.action), c.expected] for c in corpus],
         "report": report,
     }
     fingerprint = hashlib.sha256(b"gjallarhorn:plan:v1\0" + encoded(review)).hexdigest()

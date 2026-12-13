@@ -32,7 +32,7 @@ def packet(cases: list[Case], brief: str) -> dict:
         "brief": brief,
         "corpus_sha256": corpus_id(cases),
         "reviewer": "",
-        "cases": [{"id": c.id, "command": c.action.command, "verdict": None} for c in cases],
+        "cases": [{"id": c.id, "command": c.command, "verdict": None} for c in cases],
     }
 
 
@@ -84,10 +84,10 @@ def _toml(cases: list[Case]) -> str:
         return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
     text = "".join(
-        f'[[cases]]\nid = "{c.id}"\ncommand = {quote(c.action.command)}\nexpected = "{c.expected}"\n\n'
+        f'[[cases]]\nid = "{c.id}"\ncommand = {quote(c.command)}\nexpected = "{c.expected}"\n\n'
         for c in cases
     )
-    if [r["command"] for r in tomllib.loads(text)["cases"]] != [c.action.command for c in cases]:
+    if [r["command"] for r in tomllib.loads(text)["cases"]] != [c.command for c in cases]:
         raise ValueError("Lossy output")
     return text
 

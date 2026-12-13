@@ -293,6 +293,8 @@ def create_app(
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
+        if event.advice is None:
+            payload.pop("advice")
         if event.baseline_revision is None:
             payload.pop("baseline_revision")  # Keep pre-migration receipts idempotent.
         result = db.execute(

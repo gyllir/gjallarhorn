@@ -14,7 +14,7 @@ to the local engine. The following is a conceptual view of the request. The Pyth
   "source": "claude_code",
   "action": {
     "kind": "shell.exec",
-    "shell": "bash",
+    "cwd": "/workspace",
     "command": "git status"
   }
 }
@@ -24,13 +24,15 @@ The adapter expects `hook_event_name=PreToolUse`, `tool_name=Bash` and a
 nonblank string at `tool_input.command`. Only foreground calls are supported.
 Optional fields are a description string, a positive integer timeout and
 `run_in_background = false`. Unknown tool options produce an input error.
-Keep the command intact. The pilot
-matches the entire string and never executes it inside the adapter. A command
+Keep the command intact. Unversioned policies match the entire string.
+[Policy v2](policy-v2.md) recognizes literal argument lists and chains.
+The adapter forwards the optional top-level `cwd` and never executes the input. A command
 with extra shell syntax cannot inherit the rule for a shorter command.
 
-The hook registration selects Bash. Other tools stay outside the pilot.
+The hook registration selects Bash. Other tools stay outside this registration.
 If an unexpected payload reaches that dedicated handler, treat it as an
-input error. File edits and MCP calls will need their own typed payloads.
+input error. The [JSON adapter](policy-v2.md) accepts separate typed payloads
+for file operations, HTTP requests and MCP calls.
 
 Load the mode and policy from trusted local configuration. In the managed
 pilot, take the team and client identity from the authenticated assignment.
@@ -89,15 +91,16 @@ mode 0600 and rejects symlinks, multiple links, other owners and access by
 group or others. The log is append-only by convention. A user who controls
 the file or the hook can change or remove it.
 
-The standalone config requires precisely three TOML fields, as shown in
+The standalone config requires three TOML fields, as shown in
 [local.toml](../examples/local.toml). The mode is one of `enforce`, `observe`
 or `delegate`. Use a unique revision for each policy change. A policy requires
 at least one rule. The [managed pilot](managed-pilot.md) adds a trust table and a signed cache.
-Every rule has a unique ID, a command and an effect of
+An optional [judge table](policy-v2.md#optional-advisory-judge) configures
+loopback advice. Every rule has a unique ID, an action and an effect of
 `allow` or `deny`. Inputs and policies are limited to 1 MiB, config to 16 KiB.
 
 Each processed event produces a JSON line with the request ID, time, source,
-action kind, mode, revision, rule ID, verdict, reason and response. Use opaque
+action kind, mode, revision, rule ID, verdict, reason, response and optional advice. Use opaque
 identifiers. The command and raw event are excluded. Null revision or rule ID
 means unavailable. An invalid configuration has no trusted audit destination.
 An audit write failure emits a fixed diagnostic and blocks unless observing.

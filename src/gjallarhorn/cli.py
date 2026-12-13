@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 
 from . import claude
-from .hook import process
+from .hook import assess, process
 from .json_input import MAX_EVENT
 from .local import Config
-from .policy import Mode
+from .policy import Mode, Response
 
 
 def run_hook(config_path: Path, raw: bytes) -> str:
@@ -45,6 +45,8 @@ def main() -> int:
     settings.add_argument("--config", type=Path, required=True)
     replay = sub.add_parser("kiro-replay", help="Replay a synthetic Kiro shell fixture offline")
     replay.add_argument("--config", type=Path, required=True)
+    check = sub.add_parser("check", help="Assess one typed JSON action from stdin")
+    check.add_argument("--config", type=Path, required=True)
     for name in ("hook", "validate"):
         sub.add_parser(name).add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
@@ -93,9 +95,11 @@ def main() -> int:
         return 0
     try:
         raw = sys.stdin.buffer.read(MAX_EVENT + 1)
+        if args.command == "check":
+            result = assess(args.config, raw, source="action_json")
+            print(json.dumps(result))
+            return 2 if result["response"] is Response.BLOCK else 0
         if args.command == "kiro-replay":
-            from .policy import Response
-
             response, reason = process(args.config, raw, source="kiro_replay")
             if response is Response.CONTINUE:
                 return 0

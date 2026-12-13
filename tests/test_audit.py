@@ -95,3 +95,21 @@ def test_inconsistent_receipts_fail_before_storage(changes):
 def test_review_has_no_matching_rule(mode, response):
     record = event(mode=mode, response=response, rule_id=None, verdict="review", reason="no_match")
     assert record.response == response
+
+
+def test_structured_advice_is_separate_from_enforcement():
+    record = event(
+        verdict="review",
+        rule_id=None,
+        reason="no_match",
+        advice={"status": "ok", "verdict": "allow", "risk": "low"},
+    )
+    assert record.response == "block"
+    with pytest.raises(ValueError):
+        event(
+            verdict="review",
+            rule_id=None,
+            reason="no_match",
+            response="continue",
+            advice={"status": "ok", "verdict": "allow", "risk": "low"},
+        )

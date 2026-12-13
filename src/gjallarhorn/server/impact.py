@@ -1,12 +1,13 @@
 """Show the effect of replacing the organization deny list on each published team."""
 
 import hashlib
+from dataclasses import replace
 
 import psycopg
 
 from ..bundle import encoded
-from ..policy import Decision, Policy, Verdict, label
-from ..simulation import effective
+from ..policy import Policy, Verdict, label
+from ..simulation import subjects
 
 LATEST = """SELECT DISTINCT ON (team) team,generation,policy
             FROM revisions WHERE organization=%s ORDER BY team, generation DESC"""
@@ -60,37 +61,38 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
         expected = previous[0] if previous else 0
         current = Policy.parse(previous[1].encode(), deny_only=True) if previous else None
         h = _binding(db, org, raw, previous)
-        old = effective(current) if current else {}
-        new = effective(candidate)
-        # A baseline only denies. Team rules stay fixed, so only membership
-        # changes in the set of denied strings can change effective verdicts.
-        delta = [a for a in old if a not in new] + [a for a in new if a not in old]
-        unknown = Decision(Verdict.REVIEW, "no_match")
         with db.cursor(name="affected_teams") as cursor:
             cursor.itersize = 1
             cursor.execute(LATEST, (org,))
             for team, generation, text in cursor:
                 _team_binding(h, team, generation, text)
                 policy = Policy.parse(text.encode())
-                local = effective(policy)
-                allows = []
-                stops = []
+                previous_policy = replace(policy, baseline=current)
+                proposed = replace(policy, baseline=candidate)
+                allows: list[str | None] = []
+                stops: list[str | None] = []
+                resumed: list[str | None] = []
+                suspended: list[str | None] = []
                 reviews = 0
                 freezes = 0
-                for action in delta:
-                    decision = local.get(action, unknown)
-                    if decision.verdict is Verdict.DENY:
+                for action in subjects(previous_policy, proposed):
+                    before = previous_policy.evaluate(action)
+                    after = proposed.evaluate(action)
+                    if before.verdict == after.verdict:
                         continue
-                    if action in new:
-                        if decision.verdict is Verdict.ALLOW:
-                            stops.append(decision.rule_id)
-                        else:
-                            freezes += 1
-                    elif decision.verdict is Verdict.ALLOW:
-                        allows.append(decision.rule_id)
+                    if before.verdict is Verdict.ALLOW:
+                        (stops if after.verdict is Verdict.DENY else suspended).append(
+                            before.rule_id
+                        )
+                    elif after.verdict is Verdict.ALLOW:
+                        (allows if before.verdict is Verdict.DENY else resumed).append(
+                            after.rule_id
+                        )
+                    elif after.verdict is Verdict.DENY:
+                        freezes += 1
                     else:
                         reviews += 1
-                new_allows += len(allows)
+                new_allows += len(allows) + len(resumed)
                 teams.append(
                     {
                         "team": team,
@@ -98,6 +100,8 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
                         "generation": generation,
                         "deny_to_allow": allows,
                         "allow_to_deny": stops,
+                        "allow_to_review": suspended,
+                        "review_to_allow": resumed,
                         "deny_to_review": reviews,
                         "review_to_deny": freezes,
                     }

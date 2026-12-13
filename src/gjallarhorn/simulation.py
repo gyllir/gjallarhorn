@@ -1,22 +1,28 @@
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
 import tomllib
-from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from .actions import Action, parse_action
 from .local import read_limited
-from .policy import Bash, Decision, Mode, Policy, Rule, Verdict, label
+from .policy import Bash, Decision, Mode, Policy, Verdict, label
 
 
 @dataclass(frozen=True)
 class Case:
     id: str
-    action: Bash
+    action: Action
     expected: Verdict
 
+    @property
+    def command(self) -> str:
+        if not isinstance(self.action, Bash) or self.action.cwd is not None:
+            raise ValueError("Expected a command-only corpus")
+        return self.action.command
 
-def load_cases(path: Path) -> list[Case]:
+
+def load_cases(path: Path, *, typed: bool = False) -> list[Case]:
     data = tomllib.loads(read_limited(path).decode("utf-8"))
     if set(data) != {"cases"} or not isinstance(data["cases"], list) or not data["cases"]:
         raise ValueError("Expected at least one test case")
@@ -24,9 +30,16 @@ def load_cases(path: Path) -> list[Case]:
     ids = set()
     actions = set()
     for item in data["cases"]:
-        if not isinstance(item, dict) or set(item) != {"id", "command", "expected"}:
-            raise ValueError("Invalid case")
-        case = Case(label(item["id"]), Bash(item["command"]), Verdict(item["expected"]))
+        if not isinstance(item, dict):
+            raise TypeError("Invalid case")
+        action: Action
+        if set(item) == {"id", "command", "expected"}:
+            action = Bash(item["command"])
+        elif typed and set(item) == {"id", "action", "expected"}:
+            action = parse_action(item["action"])
+        else:
+            raise ValueError("Invalid fields")
+        case = Case(label(item["id"]), action, Verdict(item["expected"]))
         if case.expected is Verdict.ERROR or case.id in ids or case.action in actions:
             raise ValueError("Invalid or duplicate test case")
         ids.add(case.id)
@@ -35,42 +48,39 @@ def load_cases(path: Path) -> list[Case]:
     return cases
 
 
-def effective(policy: Policy) -> dict[Bash, Decision]:
-    """Evaluate every exact string with the live engine in linear total work."""
-    # Rules for another string cannot affect this action in the exact-match
-    # language. Keep each group's original order and both policy layers.
-    team: dict[Bash, list[Rule]] = defaultdict(list)
-    org: dict[Bash, list[Rule]] = defaultdict(list)
-    for rule in policy.rules:
-        team[rule.action].append(rule)
-    if policy.baseline:
-        for rule in policy.baseline.rules:
-            org[rule.action].append(rule)
-    result = {}
-    for action in dict.fromkeys((*team, *org)):
-        layer = None
-        if policy.baseline and action in org:
-            layer = replace(policy.baseline, rules=tuple(org[action]))
-        scoped = replace(policy, rules=tuple(team.get(action, ())), baseline=layer)
-        result[action] = scoped.evaluate(action)
-    return result
+def subjects(*policies: Policy) -> dict[Action, None]:
+    return dict.fromkeys(
+        rule.action
+        for policy in policies
+        for layer in (policy, policy.baseline)
+        if layer
+        for rule in layer.rules
+    )
+
+
+def effective(policy: Policy) -> dict[Action, Decision]:
+    return {action: policy.evaluate(action) for action in subjects(policy)}
 
 
 def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
     if candidate.revision == current.revision and current != candidate:
         raise ValueError("Revision reused for different rules")
 
-    previous = effective(current)
-    proposed = effective(candidate)
-    unknown = Decision(Verdict.REVIEW, "no_match")
     labeled = {case.action for case in cases}
     uncovered = []
-    for action in dict.fromkeys((*previous, *proposed)):
+    for action in subjects(current, candidate):
         if action in labeled:
             continue
-        before = previous.get(action, unknown)
-        after = proposed.get(action, unknown)
-        if before.verdict != after.verdict:
+        before = current.evaluate(action)
+        after = candidate.evaluate(action)
+        # A v2 allow can also accept spacing variants that v1 did not.
+        expanded = (
+            current.version == 1
+            and candidate.version == 2
+            and isinstance(action, Bash)
+            and after.verdict is Verdict.ALLOW
+        )
+        if before.verdict != after.verdict or expanded:
             uncovered.append(
                 {
                     "before": before.verdict,
@@ -82,8 +92,8 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     results = []
     for case in cases:
-        before = previous.get(case.action, unknown)
-        after = proposed.get(case.action, unknown)
+        before = current.evaluate(case.action)
+        after = candidate.evaluate(case.action)
         results.append(
             {
                 "case": case.id,
@@ -101,6 +111,10 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     mismatches = [r for r in results if r["after"] != r["expected"]]
     return {
         "current": current.revision,
+        "judge": {
+            "before": asdict(current.judge) if current.judge else None,
+            "after": asdict(candidate.judge) if candidate.judge else None,
+        },
         "baseline": candidate.baseline.revision if candidate.baseline else None,
         "candidate": candidate.revision,
         "mode": mode,
@@ -131,6 +145,6 @@ def compare_files(
     return simulate(
         replace(Policy.parse(read_limited(current)), baseline=organization),
         replace(Policy.parse(read_limited(candidate)), baseline=organization),
-        load_cases(cases),
+        load_cases(cases, typed=True),
         mode,
     )

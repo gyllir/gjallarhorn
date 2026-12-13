@@ -15,4 +15,6 @@ def decode(raw: bytes) -> Bash:
     tool = event.get("tool_input")
     if "parameters" in event or not isinstance(tool, dict) or set(tool) != {"command"}:
         raise ValueError("Unexpected shell input")
-    return Bash(tool["command"])
+    if "cwd" in event and not isinstance(event["cwd"], str):
+        raise ValueError("Invalid cwd")
+    return Bash(tool["command"], event.get("cwd"))

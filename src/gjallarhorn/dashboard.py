@@ -109,6 +109,9 @@ def render(team: str, report: dict) -> str:
             e.get("baseline_revision"),
             e["rule_id"],
             e["reason"],
+            e.get("kind"),
+            (e.get("advice") or {}).get("status"),
+            (e.get("advice") or {}).get("risk"),
         )
         for r in records
         for e in [r["event"]]
@@ -148,6 +151,9 @@ def render(team: str, report: dict) -> str:
                 "Org",
                 "Rule",
                 "Reason",
+                "Action",
+                "Judge status",
+                "Advisory risk",
             ),
             event_rows,
             (4, 5),

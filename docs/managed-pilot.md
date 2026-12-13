@@ -2,7 +2,8 @@
 
 The control plane stores team policies and accepts audit events.
 A device explicitly pulls a signed assignment and runs the same local
-engine as a standalone installation. The hook makes no network requests.
+engine as a standalone installation. The hook works offline by default.
+[Policy v2](policy-v2.md) supports optional loopback advice for reviews.
 
 ```mermaid
 sequenceDiagram
@@ -275,7 +276,7 @@ federated grants cannot be rotated this way.
 
 ## Organization-wide denials
 
-An operator with database access can publish an additional set of exact
+An operator with database access can publish an additional set of
 denials for every team in an existing organization. For the first publication, preview the synthetic status
 freeze after running the example above. Only the operator uses the database
 connection. Confirm the database target before running these commands.
@@ -285,8 +286,9 @@ gjallarhorn control baseline-plan --org pilot --policy examples/organization.tom
 ```
 
 Check each team's current revision and verdict changes. The arrays
-`allow_to_deny` and `deny_to_allow` identify team rule IDs. The other
-two counts cover transitions between review and deny. A local denial
+`allow_to_deny` and `deny_to_allow` identify team rule IDs. Check
+`allow_to_review` and `review_to_allow` when changing language versions.
+The two counts cover transitions between review and deny. A local denial
 remains a denial when an organization freeze is lifted. The preview
 considers the latest published policy per team. Teams without a policy,
 offline snapshots and later publications are outside the preview.
@@ -610,11 +612,11 @@ do not limit the number of simultaneous connections.
   the action from the reported rule ID and re-evaluates the reported team
   and organization revisions, including deny precedence. It cannot verify
   the original input, an omitted baseline, a no-match claim or execution.
-  The database stores policy rules including their exact commands. Use
+  The database stores policy rules including literal arguments and paths. Use
   synthetic rules and opaque identifiers.
 - Protect secrets and the audit directory. The server has no automatic
   retention policy, high availability or production ingress configuration. Keep
   untrusted traffic away from this pilot. See the [local contract](action-contract.md)
-  for host failure modes and the limits of exact string matching.
+  for host failure modes and the limits of action matching.
 
 See the [PostgreSQL recovery drill](recovery.md) for a tested restore into a fresh database and reconciliation of later changes.
