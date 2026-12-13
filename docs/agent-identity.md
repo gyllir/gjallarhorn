@@ -32,6 +32,25 @@ decision traces include the registration. Ordinary devices remain unchanged.
   Only an operator can register a child. Rotation preserves identity.
   To change a registration, enroll a new device.
 
+### Pin the expected registration
+
+For unattended workloads copy the same registration fields into a
+`[managed.agent]` table in the protected device configuration. Preserve
+the order of `kinds`. A pin rejects missing or changed registrations,
+including those in an otherwise valid signed assignment after recovery.
+The configuration also rejects observation or delegation before loading
+the snapshot. Keep the device ID, pin, cache and credentials under the
+same deployment controls.
+
+```toml
+[managed.agent]
+host = "codex"
+model = "review-model"
+repository = "checkout"
+task = "review-42"
+kinds = ["file.read", "file.patch"]
+```
+
 **Revocation cascades.** Revoking a registered parent also deactivates all
 registered descendants for future API calls. Previously issued offline
 snapshots can remain usable for up to one hour. Stop affected workloads

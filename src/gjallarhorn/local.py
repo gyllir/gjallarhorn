@@ -154,7 +154,14 @@ class Config:
                 from .bundle import Trust
             except ImportError:
                 raise ValueError("Install the managed extra") from None
-            trust = Trust(**data.pop("managed"))
+            scope = data.pop("managed")
+            if "agent" in scope:
+                from .agent import Agent
+
+                scope["agent"] = Agent.parse(scope["agent"])
+                if data.get("mode") not in ("enforce", "guard"):
+                    raise ValueError("A pinned agent requires enforcement")
+            trust = Trust(**scope)
         incident = None
         if "incident" in data:
             if not trust:

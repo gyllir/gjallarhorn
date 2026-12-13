@@ -57,6 +57,25 @@ def test_agent_assignment_and_delegation(database, server, tmp_path):
     assert trace["agent"]["parent"] == "parent"
     t.path.write_text(t.path.read_text().replace('mode="enforce"', 'mode="observe"'))
     assert assess(t.path, cmd, source="action_json")["response"] == "block"
+    signature_pin = """
+[managed.agent]
+host="action_json"
+model="fast"
+repository="app"
+task="check"
+kinds=["file.read"]
+parent="parent"
+"""
+    t.path.write_text(t.path.read_text() + signature_pin)
+    with pytest.raises(ValueError, match="requires enforcement"):
+        Config.load(t.path)
+    t.path.write_text(t.path.read_text().replace('mode="observe"', 'mode="enforce"'))
+    pinned = Config.load(t.path)
+    assert pinned.load_policy().agent == child
+    t.path.write_text(t.path.read_text().replace('task="check"', 'task="wrong"'))
+    with pytest.raises(ValueError, match="Unexpected agent"):
+        Config.load(t.path).load_policy()
+    assert assess(t.path, cmd, source="action_json")["response"] == "block"
     revoke(database, org, "A", "parent")
     for identity in (parent, client):
         reject(401, identity.request, "GET", "/v1/assignment")

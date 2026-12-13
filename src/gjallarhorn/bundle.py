@@ -73,8 +73,11 @@ class Trust:
     device: str
     public_key: str
     next_public_key: str | None = None
+    agent: Agent | None = None
 
     def __post_init__(self):
+        if self.agent is not None and not isinstance(self.agent, Agent):
+            raise TypeError("Invalid pinned agent")
         for value in (self.organization, self.team, self.device):
             label(value)
         keys = [self.public_key]
@@ -132,6 +135,8 @@ class Trust:
         team = _parse_layer(p)
         if "agent" in p:
             team = replace(team, agent=Agent.parse(p["agent"]))
+        if self.agent and team.agent != self.agent:
+            raise ValueError("Unexpected agent assignment")
         if "baseline" not in p:
             return Snapshot(p["generation"], p["expires"], team, p["policy"], signer)
         layer = p["baseline"]
