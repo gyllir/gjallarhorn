@@ -292,8 +292,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cryptography", marker = "extra == 'managed'", specifier = ">=46,<50" },
-    { name = "cryptography", marker = "extra == 'server'", specifier = ">=46,<50" },
+    { name = "cryptography", marker = "extra == 'managed'", specifier = ">=49,<50" },
+    { name = "cryptography", marker = "extra == 'server'", specifier = ">=49,<50" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.120,<1" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'server'", specifier = ">=3.2,<4" },
     { name = "pydantic", marker = "extra == 'managed'", specifier = ">=2.10,<3" },

@@ -326,6 +326,9 @@ def create_app(
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
+        for name in ("action_class", "incident"):
+            if payload[name] is None:
+                payload.pop(name)
         if event.advice is None:
             payload.pop("advice")
         if event.baseline_revision is None:

@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .action_class import CLASSES
 from .claude import TOOL_KINDS
 from .policy import Decision, Mode, Verdict
 
@@ -44,6 +45,8 @@ class Event(BaseModel):
     ]
     kind: Literal["shell.exec", "file.read", "file.write", "http.request", "mcp.call", "unknown"]
     advice: Advice | Unavailable | None = None
+    action_class: str | None = None
+    incident: str | None = None
     mode: Literal["observe", "enforce", "delegate"]
     revision: Identifier | None
     baseline_revision: Identifier | None = None
@@ -68,6 +71,25 @@ class Event(BaseModel):
             self.reason == "invalid_event"
         ):
             raise ValueError("Invalid action kind")
+        # Legacy events omit both fields. Never accept arbitrary class text.
+        if self.action_class is not None:
+            if self.verdict == "allow":
+                raise ValueError("Unexpected action detail")
+            if self.reason in ("invalid_event", "unsupported_mode"):
+                if self.action_class != "unparsed":
+                    raise ValueError("Expected unparsed event")
+            elif self.action_class not in CLASSES.get(self.kind, set()):
+                raise ValueError("Invalid action class")
+        if self.incident is not None:
+            import base64
+
+            from .incident import SEALED_SIZE
+
+            if self.action_class is None or (
+                self.incident != "unavailable"
+                and len(base64.b64decode(self.incident, validate=True)) != SEALED_SIZE
+            ):
+                raise ValueError("Invalid incident envelope")
         if self.advice and (self.verdict != "review" or self.source == "kiro_replay"):
             raise ValueError("Unexpected advice")
         uid = uuid.UUID(self.request_id)

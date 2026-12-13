@@ -111,7 +111,7 @@ def metrics(db, scope, public_key):
 def trace(db, scope, device, request_id):
     """Resolve the reported historical revisions even after a team has moved on."""
     return db.execute(
-        """SELECT e.organization,e.team,e.device,e.received_at,e.event,
+        """SELECT e.organization,e.team,e.device,e.received_at,e.event - 'incident' - 'action_class' AS event,
                   r.generation AS team_generation,r.author AS team_author,pr.reviewer AS team_reviewer,
                   r.created_at AS team_published_at,b.generation AS baseline_generation,
                   b.created_at AS baseline_published_at
@@ -144,7 +144,7 @@ def history(db, scope):
 
 def events(db, scope):
     return db.execute(
-        """SELECT organization,team,device,received_at,event FROM audit_events
+        """SELECT organization,team,device,received_at,event - 'incident' - 'action_class' AS event FROM audit_events
            WHERE organization=%s AND team=%s AND event IS NOT NULL ORDER BY received_at DESC LIMIT 100""",
         scope,
     ).fetchall()
@@ -162,7 +162,7 @@ def search(db, scope, filters, cursor):
         clauses.append("(received_at,device,request_id) < (%s,%s,%s)")
         values.extend(cursor)
     rows = db.execute(
-        f"""SELECT organization,team,device,received_at,event
+        f"""SELECT organization,team,device,received_at,event - 'incident' - 'action_class' AS event
         FROM audit_events WHERE {" AND ".join(clauses)}
         ORDER BY received_at DESC,device DESC,request_id DESC LIMIT 51""",
         values,

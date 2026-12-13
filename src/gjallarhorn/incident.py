@@ -1,0 +1,117 @@
+"""Optional per-attempt evidence. The two custodians open one layer each."""
+
+import base64
+import hashlib
+import os
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.hpke import AEAD, KDF, KEM, Suite
+
+from .actions import Action, McpCall, label
+from .bundle import encoded
+from .json_input import decode_json
+from .local import private_file
+
+SUITE = Suite(KEM.X25519, KDF.HKDF_SHA256, AEAD.AES_128_GCM)
+SIZE = 1536  # Fits the existing 4096-byte receipt, including two HPKE envelopes.
+SEALED_SIZE = SIZE + 2 * (32 + 16)
+
+
+def _public(value: str) -> X25519PublicKey:
+    raw = bytes.fromhex(value)
+    if raw.hex() != value:
+        raise ValueError("Invalid incident key")
+    return X25519PublicKey.from_public_bytes(raw)
+
+
+def context(event: dict) -> bytes:
+    # The server normalizes absent nullable fields on ingestion.
+    fields = {k: v for k, v in event.items() if k != "incident" and v is not None}
+    return b"gjallarhorn:incident:v1\0" + encoded(fields)
+
+
+@dataclass(frozen=True)
+class Recipients:
+    first: str
+    second: str
+
+    def __post_init__(self):
+        # Reject low order and equivalent keys, including alternate encodings.
+        probe = X25519PrivateKey.generate()
+        if probe.exchange(_public(self.first)) == probe.exchange(_public(self.second)):
+            raise ValueError("Two distinct incident keys required")
+
+    def seal(self, event: dict, action: Action | None) -> str:
+        # Never use an identity supplied in a tool event. File writes already
+        # carry a content digest. Keep MCP argument values out of the case.
+        detail = asdict(action) if action is not None else None
+        if isinstance(action, McpCall) and detail is not None:
+            detail["arguments_sha256"] = hashlib.sha256(
+                detail.pop("arguments_json").encode()
+            ).hexdigest()
+        payload = encoded({"uid": os.getuid(), "action": detail})
+        if detail is not None and len(payload) > SIZE:
+            payload = encoded(
+                {"uid": os.getuid(), "action_sha256": hashlib.sha256(encoded(detail)).hexdigest()}
+            )
+        info = context(event)
+        inner = SUITE.encrypt(payload.ljust(SIZE), _public(self.second), info=b"second:" + info)
+        outer = SUITE.encrypt(inner, _public(self.first), info=b"first:" + info)
+        return base64.b64encode(outer).decode("ascii")
+
+
+def _record(path: Path, case: str, event: dict, key: X25519PrivateKey, stage: str):
+    record = {
+        "time": datetime.now(UTC).isoformat(),
+        "case": label(case),
+        "stage": stage,
+        "request_id": event["request_id"],
+        "context_sha256": hashlib.sha256(context(event)).hexdigest(),
+        "custodian": key.public_key().public_bytes_raw().hex(),
+        "uid": os.getuid(),
+    }
+    raw = encoded(record) + b"\n"
+    with private_file(path, os.O_APPEND | os.O_WRONLY | os.O_CREAT) as fd:
+        if os.write(fd, raw) != len(raw):
+            raise OSError("Incomplete access record")
+        os.fsync(fd)
+
+
+def release(dsn: str, org: str, team: str, device: str, request_id, key, case, log):
+    import psycopg
+
+    from .event import Event
+
+    scope = label(org), label(team), label(device), str(request_id)
+    with psycopg.connect(dsn) as db:
+        row = db.execute(
+            """SELECT event FROM audit_events WHERE organization=%s AND team=%s
+               AND device=%s AND request_id=%s AND event IS NOT NULL""",
+            scope,
+        ).fetchone()
+    if not row:
+        raise ValueError("Missing evidence")
+    event = Event.model_validate(row[0]).model_dump(exclude_unset=True)
+    if tuple(event[k] for k in ("organization", "team", "device", "request_id")) != scope:
+        raise ValueError("Wrong scope")
+    outer = base64.b64decode(event.pop("incident"), validate=True)
+    inner = SUITE.decrypt(outer, key, info=b"first:" + context(event))
+    _record(log, case, event, key, "release")
+    return {"case": case, "event": event, "inner": base64.b64encode(inner).decode("ascii")}
+
+
+def open_case(path: Path, key, case, log):
+    from .event import Event
+
+    with private_file(path, os.O_RDONLY) as fd:
+        data = decode_json(os.read(fd, 8193))
+        if os.fstat(fd).st_size > 8192 or data["case"] != label(case):
+            raise ValueError("Wrong case")
+    event = Event.model_validate(data["event"]).model_dump(exclude_unset=True)
+    inner = base64.b64decode(data["inner"], validate=True)
+    raw = SUITE.decrypt(inner, key, info=b"second:" + context(event))
+    _record(log, case, event, key, "open")
+    return {"case": case, "event": event, "reported_attempt": decode_json(raw)}

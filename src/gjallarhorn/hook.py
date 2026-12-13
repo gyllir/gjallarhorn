@@ -7,7 +7,8 @@ from typing import Literal
 from uuid import uuid4
 
 from . import claude, kiro
-from .actions import parse_action
+from .action_class import classify
+from .actions import Action, parse_action
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
 from .policy import Decision, Mode, Response, Verdict
@@ -35,6 +36,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         # There is no trusted audit path or observation mode at this point.
         return failure_result("invalid_config")
 
+    action: Action | None = None
     advice = None
     revision = None
     baseline_revision = None
@@ -99,6 +101,14 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             team=config.trust.team,
             device=config.trust.device,
         )
+    if decision.verdict is not Verdict.ALLOW:
+        event["action_class"] = classify(action)
+        if config.incident:
+            try:
+                event["incident"] = config.incident.seal(event, action)
+            except Exception:  # noqa: BLE001 - keep the minimal receipt and never print input
+                print("Gjallarhorn: incident_unavailable", file=sys.stderr)
+                event["incident"] = "unavailable"
     try:
         append_event(config, event)
     except (OSError, ValueError, TypeError, RecursionError):

@@ -78,9 +78,16 @@ def test_database_unavailable(outage_database, tmp_path, tls_files, signing_key,
         assert upload(device, config) == 4
         rows = admin.request("GET", "/v1/teams/A/events")
         assert len(rows) == 4
+        local = list(map(json.loads, config.audit.read_bytes().splitlines()))
+        with psycopg.connect(dsn) as recovered:
+            stored = recovered.execute(
+                "SELECT event FROM audit_events ORDER BY request_id"
+            ).fetchall()
+        assert [r[0] for r in stored] == sorted(local, key=lambda r: r["request_id"])
+        for event in local:
+            event.pop("action_class", None)
         assert sorted((row["event"] for row in rows), key=lambda r: r["request_id"]) == sorted(
-            map(json.loads, config.audit.read_bytes().splitlines()),
-            key=lambda r: r["request_id"],
+            local, key=lambda r: r["request_id"]
         )
 
 

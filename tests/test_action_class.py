@@ -1,0 +1,73 @@
+import json
+
+import pytest
+
+from gjallarhorn.action_class import CLASSES, classify
+from gjallarhorn.actions import Bash, parse_action
+from gjallarhorn.hook import assess
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("git status", "git.status.plain"),
+        ("git status --short", "git.status.short"),
+        ("git   status -s", "git.status.s"),
+        ("git status --short --branch", "git.status.short_branch"),
+        ("git status private", "git.status.other"),
+        ("git status && echo private", "shell.chain"),
+        ("git status '--short'", "shell.unsupported"),
+        ("private secret", "shell.other"),
+    ],
+)
+def test_fixed_vocabulary(command, expected):
+    assert classify(Bash(command)) == expected
+    assert expected in CLASSES["shell.exec"]
+
+
+@pytest.mark.parametrize(
+    "data,expected",
+    [
+        ({"kind": "file.read", "path": "/private"}, "file.read"),
+        ({"kind": "file.write", "path": "/private", "sha256": "0" * 64}, "file.write"),
+        ({"kind": "http.request", "method": "HEAD", "url": "https://private"}, "http.head"),
+        ({"kind": "mcp.call", "server": "private", "tool": "tool", "arguments": {}}, "mcp.call"),
+    ],
+)
+def test_non_shell_classes(data, expected):
+    assert classify(parse_action(data)) == expected
+
+
+@pytest.mark.parametrize("mode", ["observe", "enforce", "delegate"])
+def test_audit_covers_every_grey_or_denied_attempt(tmp_path, mode):
+    path = tmp_path / "device.toml"
+    path.write_text(f'mode="{mode}"\npolicy="policy.toml"\naudit="events"')
+    (tmp_path / "policy.toml").write_text(
+        'revision="A"\nrules=[{id="a",command="pwd",effect="allow"},'
+        '{id="b",command="git status",effect="deny"}]'
+    )
+    for command in ["pwd", "git status", "git status -s", "git status -s", "private"]:
+        raw = json.dumps({"kind": "shell.exec", "command": command}).encode()
+        assess(path, raw, source="action_json")
+    assess(path, b"{}", source="action_json")
+    audit = (tmp_path / "events").read_text()
+    rows = [json.loads(line) for line in audit.splitlines()]
+    assert [row.get("action_class") for row in rows] == [
+        None,
+        "git.status.plain",
+        "git.status.s",
+        "git.status.s",
+        "shell.other",
+        "unparsed",
+    ]
+    assert len({row["request_id"] for row in rows}) == 6
+    assert [row["verdict"] for row in rows] == [
+        "allow",
+        "deny",
+        "review",
+        "review",
+        "review",
+        "error",
+    ]
+    assert {row["response"] for row in rows[1:]} == {"continue" if mode == "observe" else "block"}
+    assert "private" not in audit and "git status" not in audit
