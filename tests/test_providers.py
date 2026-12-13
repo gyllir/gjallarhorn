@@ -251,7 +251,7 @@ def test_analysis_overlap_counts_irreducible_errors():
     from scripts.policy_matrix import cases
 
     expected = json.loads(
-        (Path(__file__).parents[1] / "docs/evidence/overlap-after.json").read_text()
+        (Path(__file__).parents[1] / "docs/evidence/overlap-expanded.json").read_text()
     )
     assert measure(cases()) == expected["matrix"]
     assert measure(load_cases(CASES)) == expected["development"]

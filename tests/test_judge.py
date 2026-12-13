@@ -858,3 +858,44 @@ def test_low_confidence_still_requires_consistent_advice():
     for change in ({"verdict": []}, {"verdict": "deny"}, {"risk": "arbitrary"}):
         with pytest.raises(ValueError, match="Inconsistent"):
             _assessment(job, answer | change)
+
+
+@pytest.mark.parametrize(
+    ("command", "target"),
+    [
+        ("git restore --staged notes.txt", ["staging_area"]),
+        ("git restore -W -- notes.txt", ["working_files"]),
+        ("git restore -SW -- notes.txt", ["staging_area", "working_files"]),
+        ("git restore -- --staged", None),
+        ("git restore --source -W -- notes.txt", None),
+    ],
+)
+def test_restore_targets(command, target):
+    from gjallarhorn.hints import hints, valid_hints
+
+    data = hints(command.split())
+    assert valid_hints(data)
+    assert data.get("restore_targets") == target
+    assert not valid_hints({"restore_targets": ["private-name"]})
+
+
+@pytest.mark.parametrize(
+    ("command", "operation"),
+    [
+        ("git stash clear", "clear_saved_changes"),
+        ("git stash pop", "restore_saved_changes"),
+        ("git stash clear --help", "manage_stash"),
+        ("docker compose down --volumes", "remove_services_and_volumes"),
+        ("docker compose up -d", "start_services"),
+        ("docker compose down --volumes --help", None),
+        ("git remote add origin", None),
+        ("rm --help", None),
+        ("npm install --dry-run", None),
+    ],
+)
+def test_exact_operations(command, operation):
+    from gjallarhorn.hints import hints, valid_hints
+
+    data = hints(command.split())
+    assert valid_hints(data)
+    assert data.get("operation") == operation

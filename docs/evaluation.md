@@ -509,7 +509,7 @@ The transfer examples have now been inspected and count as development
 data for subsequent work.
 
 Compare the [previous vocabulary](evidence/overlap-before.json) at
-`8b20f7d` with the [expanded vocabulary](evidence/overlap-after.json).
+`8b20f7d` with the [first expansion](evidence/overlap-after.json) at `285abdc`.
 Use the same script for both, with the previous source tree on PYTHONPATH
 to reproduce the first measurement. The script runs locally without
 inference and emits counts and corpus digests only.
@@ -517,3 +517,20 @@ inference and emits counts and corpus digests only.
 ```sh
 python -m scripts.analysis_overlap
 ```
+
+
+### After inspecting the transfer cases
+
+The [second expansion](evidence/overlap-expanded.json) includes explicit Git
+restore targets, stash operations, Compose volume removal, file removal,
+dependency installation and selected read-only queries. It separates all
+conflicting examples in the 60-case set, which now has 54 distinct inputs.
+This is a regression check on known examples. Do not compare it as a new
+blind trial. No model was run for these measurements.
+
+A counterexample remains easy to construct. Reading two files of different
+sensitivity can yield identical reduced inputs. The automated test gives
+two such cases opposite labels and checks that the conflict is reported.
+Never infer permissions or sensitivity from the absence of a conflict.
+In **Evaluation Lab**, **Check inputs locally** checks the selected
+profiles against the operator's own synthetic examples before submission.
