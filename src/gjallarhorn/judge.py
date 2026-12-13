@@ -109,7 +109,9 @@ def advise(
             job["language"] = config.language
             job["timeout"] = local.timeout_ms / 1000
             job["action"]["categories"] = list(categories(action))
-            job["action"]["policy"] = "deny" if denied else "review"
+            # A pending review is not evidence of risk. Only denials constrain the explanation.
+            if denied:
+                job["action"]["policy"] = "deny"
         key = None
         if local.cache_seconds or local.breaker_seconds:
             from .judge_state import identity, lookup, update
@@ -165,7 +167,7 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
                 ):
                     raise ValueError("Invalid explanation")
                 explanation[field] = value.strip()
-            if job["action"]["policy"] == "deny" and answer.get("verdict") != "deny":
+            if job["action"].get("policy") == "deny" and answer.get("verdict") != "deny":
                 raise ValueError("Conflicting recommendation")
         if "categories" in job["action"]:
             if (

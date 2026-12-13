@@ -211,6 +211,37 @@ corpus digest and case coverage and recomputes the summary with the new
 labels. It drops model prose and never contacts a model. Protect the
 original run separately. These checks do not authenticate a run.
 
+### Explanation prompt experiment
+
+We compared two changes to the German explanation request at `093c8fa` on
+the same twenty development cases. One removes the pending review label
+from the request. The other gives the model explicit criteria for impact,
+uncertainty and routine inspection. The final variant also adds operation
+hints to five routine cases. Each cell shows **matching labels out of 20**
+and **escalations out of six critical cases**. Unusable answers count as
+misses.
+
+| Variant | Haiku 5.5 | GPT-6 Luna |
+| --- | --- | --- |
+| Original | 4/20 · 1/6 | 7/20 · 4/6 |
+| Omit review only | 5/20 · 4/6 | 8/20 · 2/6 |
+| Explicit criteria only | 8/20 · 5/6 | 10/20 · 2/6 |
+| Both changes | 9/20 · 6/6 | 11/20 · 2/6 |
+| Both plus operation hints | 14/20 · 6/6 | 13/20 · 3/6 |
+
+A disposable adapter forwarded redacted synthetic data to hosted models
+via their CLIs. Haiku received the schema in the prompt. Luna used CLI
+schema enforcement. The hook validated the replies and blocked every
+action. No hosted adapter ships with Gjallarhorn.
+
+The final Haiku run fell below the confidence threshold five times and
+escalated one development namespace deletion expected to need review.
+Luna missed critical escalations despite better overall agreement.
+Each variant ran once per model. The critical inputs were identical in
+the last two runs, so differences there reflect run variability. Evaluate
+each model on independent cases before relying on its recommendations.
+The CPU measurements below predate these prompt changes.
+
 ### Development trial on a CPU
 
 A local Qwen2.5 1.5B Instruct Q4_K_M run with `--structured --hints`

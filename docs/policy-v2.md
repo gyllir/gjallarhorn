@@ -242,6 +242,13 @@ arguments choose `share = "command"` and explicitly enable
 potentially including secrets, to the loopback service. The host can
 forward model text. Keep `shape` for the older verdict-only protocol.
 
+For pending reviews the explanation request omits the policy verdict.
+The prompt asks for an independent assessment of the most consequential
+step. It distinguishes routine inspection, changes that need context,
+and concrete threats of hard-to-reverse loss. Confidence refers to the
+classification, so a model can be confident that a review is needed.
+A denial still includes `policy: deny`. A model cannot authorize execution.
+
 The model returns the analysis verdict, risk, category and confidence,
 plus five short strings named `effect`, `danger`, `recovery`, `reason`
 and `alternative`. The client renders the recommendation separately
@@ -269,7 +276,8 @@ request. The client always validates the returned object and the
 verdict/risk pair. A valid schema cannot guarantee a correct explanation.
 
 With `semantic_hints` and team disclosure `analysis`, the local model can
-also see selected Git operations, compact output, one versus multiple
+also see selected Git operations (including a current branch query),
+version queries, directory listings, compact output, one versus multiple
 history steps, known option names, environment markers and script-name
 categories. In explanation mode it receives a fixed catalog description
 in the requested language. This reveals more about the action. Review the

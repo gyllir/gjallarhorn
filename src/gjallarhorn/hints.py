@@ -24,6 +24,15 @@ _GIT = {
     "checkout": "checkout",
     "restore": "restore_files",
 }
+_INSPECTIONS = {
+    ("git", "branch", "--show-current"): "inspect_current_branch",
+    ("python", "--version"): "inspect_version",
+    ("python3", "--version"): "inspect_version",
+    ("python", "-V"): "inspect_version",
+    ("python3", "-V"): "inspect_version",
+    ("kubectl", "version", "--client"): "inspect_version",
+    ("docker", "compose", "version"): "inspect_version",
+}
 _OPTIONS = {
     "--hard": "discard_changes",
     "--soft": "keep_staged",
@@ -43,6 +52,12 @@ def hints(words: list[str]) -> dict:
     tool = words[0].rsplit("/", 1)[-1]
     args = words[1:]
     result: dict = {}
+    if operation := _INSPECTIONS.get((tool, *args)):
+        result["operation"] = operation
+    if tool == "ls" and all(
+        not arg.startswith("-") or re.fullmatch(r"-[alh]+", arg) for arg in args
+    ):
+        result["operation"] = "list_directory_entries"
     if tool == "git" and args:
         if operation := _GIT.get(args[0]):
             result["operation"] = operation

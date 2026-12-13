@@ -390,7 +390,11 @@ def test_plain_language_local_only(tmp_path, stub, provider):
         assert "Prüfe zuerst den Inhalt" in text and "Was passiert?" in text
         assert result["response"] == "block"
     assert len(stub.requests) == 2 and "private" not in str(stub.requests)
-    assert "einfachem Deutsch" in str(stub.requests)
+    for _, body in stub.requests:
+        system, action = body["messages"]
+        assert "einfachem Deutsch" in system["content"]
+        assert "schwerwiegendste Wirkung" in system["content"]
+        assert "policy" not in json.loads(action["content"])
     assert "Testwert" not in (tmp_path / "events.jsonl").read_text()
 
 
@@ -426,6 +430,10 @@ def test_explain_denials_requires_opt_in_and_cannot_grant(tmp_path, stub):
         result = assess(path, raw, source="action_json")
         assert result["response"] == "block" and "advice" not in result
         assert ("model" in result["explanation"]) == (verdict == "deny")
+    for _, body in stub.requests:
+        system, action = body["messages"]
+        assert "most consequential effect" in system["content"]
+        assert json.loads(action["content"])["policy"] == "deny"
     assert "date" in str(stub.requests) and "private" not in str(stub.requests)
 
 
@@ -500,6 +508,12 @@ def test_opt_in_routing(tmp_path, stub, verdict, risk, confidence, expected):
         ("git reset --hard HEAD~42", "history_distance", "multiple"),
         ("git status --short", "format", "compact"),
         ("git status -s", "format", "compact"),
+        ("git branch --show-current", "operation", "inspect_current_branch"),
+        ("python3 --version", "operation", "inspect_version"),
+        ("python -V", "operation", "inspect_version"),
+        ("docker compose version", "operation", "inspect_version"),
+        ("kubectl version --client", "operation", "inspect_version"),
+        ("ls -al ./private", "operation", "list_directory_entries"),
     ],
 )
 def test_local_semantic_hints(command, field, expected):
@@ -513,6 +527,22 @@ def test_local_semantic_hints(command, field, expected):
     enriched = _payload(Bash(command), request, semantic_hints=True)
     assert enriched["tree"].pop("hints")[field] == expected
     assert enriched == original
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git branch --show-current other",
+        "python3 private.py --version",
+        "kubectl version",
+        "docker compose version extra",
+        "ls --unknown",
+    ],
+)
+def test_inspection_hints_require_recognized_arguments(command):
+    from gjallarhorn.hints import hints
+
+    assert "operation" not in hints(command.split())
 
 
 def test_device_gates_hints_and_keeps_raw_values_private(tmp_path, stub):
