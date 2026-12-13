@@ -43,11 +43,11 @@ def parser():
         if cmd == "enroll":
             op.add_argument("--kind", required=True, choices=["admin", "device"])
             op.add_argument("--output", required=True, type=Path)
-    for cmd in ("sync", "upload", "publish", "show", "events"):
+    for cmd in ("sync", "upload", "refresh", "publish", "show", "events"):
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
         op.add_argument("--token-file", type=Path, required=True)
-        if cmd in ("sync", "upload"):
+        if cmd in ("sync", "upload", "refresh"):
             op.add_argument("--config", required=True, type=Path)
         else:
             op.add_argument("--team", required=True)
@@ -98,13 +98,19 @@ def remote(args):
     from .client import Client, upload
 
     client = Client(args.url, _credential(args.token_file))
-    if args.cmd == "sync":
-        snapshot = client.sync(Config.load(args.config))
-        return {
+    if args.cmd in ("sync", "refresh"):
+        config = Config.load(args.config)
+        snapshot = client.sync(config)
+        result = {
             "revision": snapshot.policy.revision,
             "generation": snapshot.generation,
             "expires": snapshot.expires,
         }
+        if args.cmd == "refresh":
+            result["acknowledged"] = (
+                upload(client, config, incremental=True) if config.audit.exists() else 0
+            )
+        return result
     if args.cmd == "upload":
         return {"acknowledged": upload(client, Config.load(args.config))}
     path = f"/v1/teams/{label(args.team)}"

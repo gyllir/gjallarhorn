@@ -1,6 +1,7 @@
 """Explicit, out-of-band policy synchronization for the managed pilot."""
 
 import fcntl
+import hashlib
 import json
 import os
 import tempfile
@@ -36,6 +37,7 @@ class Client:
             self.transport = HTTPConnection
         else:
             raise ValueError("HTTPS required outside IPv4 loopback")
+        self.origin = f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
         self.host = parsed.hostname
         self.port = parsed.port
         self.token = token
@@ -69,7 +71,7 @@ def activate(config: Config, envelope: dict):
     if not trust:
         raise ValueError("Expected managed configuration")
     target = config.policy
-    with target.with_name(target.name + ".lock").open("a") as lock:
+    with private_file(target.with_name(target.name + ".lock"), os.O_CREAT | os.O_RDWR) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         new = trust.verify(envelope)
         try:
@@ -83,42 +85,90 @@ def activate(config: Config, envelope: dict):
                 and (new.text != old.text or new.expires < old.expires)
             ):
                 raise ValueError("Stale or conflicting snapshot")
-        # Rename within the same filesystem. A concurrent hook sees one complete version.
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
-            try:
-                tmp.write(encoded(envelope))
-                tmp.flush()
-                os.fsync(tmp.fileno())
-                os.replace(tmp.name, target)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
+        atomic_write(target, encoded(envelope))
         return new
 
 
-def upload(client: Client, config: Config) -> int:
-    """Replay the pilot log. Duplicate receipt requires an identical payload."""
+def atomic_write(target: Path, raw: bytes):
+    # Same-filesystem rename lets a concurrent hook read one complete version.
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        try:
+            tmp.write(raw)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, target)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def _send(client: Client, config: Config, line: bytes):
     from .event import Event
 
+    if len(line) > 4096 or not line.endswith(b"\n"):
+        raise ValueError("Invalid audit line")
+    event = Event.model_validate_json(line)
+    trust = config.trust
+    if not trust or (event.organization, event.team, event.device) != (
+        trust.organization,
+        trust.team,
+        trust.device,
+    ):
+        raise ValueError("Unexpected event scope")
+    receipt = client.request("POST", "/v1/events", event.model_dump())
+    if receipt.get("request_id") != event.request_id:
+        raise ValueError("Invalid receipt")
+
+
+def _cursor(stream, origin: str) -> dict:
+    # Remember a small prefix of the previously acknowledged end to detect
+    # truncation and reuse of the same inode. A mismatch causes safe replay.
+    stat = os.fstat(stream.fileno())
+    offset = stream.tell()
+    start = max(0, offset - 4096)
+    window = os.pread(stream.fileno(), offset - start, start)
+    return {
+        "origin": origin,
+        "device": stat.st_dev,
+        "inode": stat.st_ino,
+        "offset": offset,
+        "anchor": hashlib.sha256(window).hexdigest(),
+    }
+
+
+def _resume(stream, path: Path, origin: str):
+    try:
+        with private_file(path, os.O_RDONLY) as fd:
+            prior = json.loads(os.read(fd, 1024))
+        offset = prior["offset"]
+        if type(offset) is int and 0 <= offset <= os.fstat(stream.fileno()).st_size:
+            stream.seek(offset)
+            if prior == _cursor(stream, origin):
+                return
+    except (FileNotFoundError, ValueError, TypeError, KeyError):
+        pass
+    stream.seek(0)
+
+
+def upload(client: Client, config: Config, *, incremental: bool = False) -> int:
+    """Full replay or one bounded refresh. The API accepts identical retries."""
     if not config.trust:
         raise ValueError("Expected managed configuration")
+    cursor = config.audit.with_name(config.audit.name + ".cursor")
     count = 0
     with (
         private_file(config.audit, os.O_RDONLY) as fd,
         os.fdopen(fd, "rb", closefd=False) as stream,
     ):
-        while line := stream.readline(4097):
-            if len(line) > 4096 or not line.endswith(b"\n"):
-                raise ValueError("Invalid audit line")
-            event = Event.model_validate_json(line)
-            trust = config.trust
-            if (event.organization, event.team, event.device) != (
-                trust.organization,
-                trust.team,
-                trust.device,
-            ):
-                raise ValueError("Unexpected event scope")
-            receipt = client.request("POST", "/v1/events", event.model_dump())
-            if receipt.get("request_id") != event.request_id:
-                raise ValueError("Invalid receipt")
+        end = os.fstat(fd).st_size
+        if incremental:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _resume(stream, cursor, client.origin)
+        while stream.tell() < end:
+            line = stream.readline(4097)
+            _send(client, config, line)
             count += 1
+            if incremental:
+                atomic_write(cursor, encoded(_cursor(stream, client.origin)))
+                if count == 100:
+                    break
     return count

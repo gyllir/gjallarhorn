@@ -105,6 +105,26 @@ credential with `control revoke --org pilot --team A --name laptop`.
 That stops subsequent authenticated requests. An already issued snapshot
 can still work offline for up to an hour.
 
+## Refresh without a long-running client
+
+For scheduled use run `control refresh` with the same arguments as `sync`.
+It replaces the signed cache first, then sends up to 100 pending events.
+A failed upload therefore does not undo a successful policy refresh. The
+private `.cursor` file beside the log advances only after each server
+acknowledgment. If a response is lost, the server recognizes an identical
+retry. Invalid lines stop delivery. Resolve the cause and preserve the log
+before attempting recovery. Use `upload` to replay the current file from
+the beginning without changing the cursor.
+
+The [service](../examples/systemd/gjallarhorn-refresh.service) and
+[timer](../examples/systemd/gjallarhorn-refresh.timer) illustrate a local
+user service running roughly every two minutes. Adjust paths before use.
+The CLI does not install these units. Keep the token readable only by the
+device account. The process refreshes outside the hook's critical path.
+An unattended client must monitor failures and log space. Drain the backlog
+before rotating a log. The cursor detects common file replacements and
+truncations but cannot recover a deleted log.
+
 ## Trust boundaries and limitations
 
 - The operator controls the signing key, database and enrollment. Each
@@ -119,7 +139,7 @@ can still work offline for up to an hour.
   signature, expiry, organization, team and device on each invocation.
   Refresh the file before its one-hour expiry. Expired policies block in
   enforcement and delegation and produce an error event in observation.
-- Upload is explicit. The pilot replays a private JSONL file and the server
+- The pilot uploads events from a private JSONL file and the server
   accepts identical retries. The last 100 events are visible via the API.
   Event claims come from the client. The server checks internal consistency
   but cannot prove execution. It stores policy rules including their exact

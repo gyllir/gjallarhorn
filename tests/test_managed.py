@@ -322,6 +322,8 @@ public_key="{public_key}"
             capture_output=True,
         )
         assert hook.stdout == b""
+        assert json.loads(control("refresh", *device))["acknowledged"] == 1
+        assert json.loads(control("refresh", *device))["acknowledged"] == 0
         assert json.loads(control("upload", *device)) == {"acknowledged": 1}
         assert json.loads(control("events", *admin))[0]["event"]["revision"] == "A1"
         control("revoke", *args, "--name", "device")

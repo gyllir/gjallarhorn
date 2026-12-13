@@ -110,3 +110,56 @@ def test_future_bundle_rejected(signed, monkeypatch):
 def test_no_cleartext_or_ambiguous_origins(url):
     with pytest.raises(ValueError):
         Client(url, "unused")
+
+
+def test_incremental_retries_and_rotation(signed, monkeypatch):
+    from gjallarhorn.cli import run_hook
+    from gjallarhorn.client import upload
+
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    monkeypatch.setattr(Config, "load", lambda _: config)
+
+    def attempt():
+        run_hook(Path("test"), (Path(__file__).parents[1] / "examples/status.json").read_bytes())
+
+    client = Client("http://127.0.0.1:8000", "unused")
+    seen = set()
+
+    def receive(method, path, body):
+        if len(seen) == 1:
+            raise OSError("Network interruption")
+        seen.add(body["request_id"])
+        return body
+
+    for _ in range(3):
+        attempt()
+    monkeypatch.setattr(client, "request", receive)
+    with pytest.raises(OSError):
+        upload(client, config, incremental=True)
+    assert len(seen) == 1
+    monkeypatch.setattr(client, "request", lambda method, path, body: body)
+    assert upload(client, config, incremental=True) == 2
+    assert upload(client, config, incremental=True) == 0
+    attempt()
+    assert upload(client, config, incremental=True) == 1
+    config.audit.write_bytes(b"")
+    for _ in range(4):
+        attempt()
+    assert upload(client, config, incremental=True) == 4
+    config.audit.rename(config.audit.with_suffix(".old"))
+    attempt()
+    assert upload(client, config, incremental=True) == 1
+    assert upload(client, config) == 1
+
+
+def test_audit_boundary_rejects_extra_fields(signed, monkeypatch):
+    from gjallarhorn.client import upload
+
+    _, config, _ = signed
+    config.audit.write_bytes(b'{"command":"sensitive"}\n')
+    config.audit.chmod(0o600)
+    client = Client("http://127.0.0.1:8000", "unused")
+    monkeypatch.setattr(client, "request", lambda *args: pytest.fail("Unexpected network request"))
+    with pytest.raises(ValueError):
+        upload(client, config, incremental=True)

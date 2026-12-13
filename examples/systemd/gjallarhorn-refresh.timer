@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh Gjallarhorn device assignment
+
+[Timer]
+OnStartupSec=15s
+OnUnitInactiveSec=2min
+AccuracySec=5s
+RandomizedDelaySec=15s
+
+[Install]
+WantedBy=timers.target
