@@ -63,7 +63,12 @@ class Client:
         if not config.trust:
             raise ValueError("Expected managed configuration")
         envelope = self.request("GET", "/v1/assignment")
-        return activate(config, envelope)
+        snapshot = activate(config, envelope)
+        # Report only after the new file is durable and visible to local readers.
+        # A failed report never rolls the local client back.
+        report = {"generation": snapshot.generation, "revision": snapshot.policy.revision}
+        self.request("POST", "/v1/installed", report)
+        return snapshot
 
 
 def activate(config: Config, envelope: dict):
@@ -97,6 +102,11 @@ def atomic_write(target: Path, raw: bytes):
             tmp.flush()
             os.fsync(tmp.fileno())
             os.replace(tmp.name, target)
+            directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
 

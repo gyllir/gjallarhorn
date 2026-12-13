@@ -17,6 +17,7 @@ sequenceDiagram
     API->>DB: Read current revision for authenticated scope
     API-->>Device: Ed25519 signed snapshot
     Device->>Device: Verify and replace file atomically
+    Device->>API: Report installed generation
     Hook->>Hook: Verify cached policy, evaluate, append event
     Device->>API: Upload validated events
     API->>DB: Check scope and revision, deduplicate by request ID
@@ -95,6 +96,8 @@ gjallarhorn control sync --config "$state/device.toml" --token-file "$state/lapt
 gjallarhorn hook --config "$state/device.toml" < examples/status.json
 gjallarhorn control upload --config "$state/device.toml" --token-file "$state/laptop.token"
 gjallarhorn control events --team A --token-file "$state/lead.token"
+gjallarhorn control history --team A --token-file "$state/lead.token"
+gjallarhorn control devices --team A --token-file "$state/lead.token"
 ```
 
 For changes, get the current generation with `control show` using the team
@@ -104,6 +107,19 @@ under a fresh revision. Sync each client again. The operator can revoke a
 credential with `control revoke --org pilot --team A --name laptop`.
 That stops subsequent authenticated requests. An already issued snapshot
 can still work offline for up to an hour.
+
+## Check a rollout
+
+Use `history` for the latest 100 revision identifiers, authors, generations
+and timestamps. Use `devices` to compare each device's last reported
+generation to the current target. A download alone leaves a device
+unreported until it acknowledges the installed snapshot. If the report
+fails after installation, the local file stays in place. Retry sync.
+
+A status of `current` means that the last reported generation matches the
+target. Check `last_report` as well. A client may have gone offline since
+reporting, and a device report cannot prove which rules were enforced.
+Other statuses are `unreported`, `behind` and `revoked`.
 
 ## Refresh without a long-running client
 

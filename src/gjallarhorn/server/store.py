@@ -16,11 +16,15 @@ def migrate(dsn: str) -> None:
         installed = conn.execute(
             "SELECT version FROM gjallarhorn_migrations ORDER BY version"
         ).fetchall()
-        if not installed:
-            conn.execute(files(__package__).joinpath("001.sql").read_text())
-            conn.execute("INSERT INTO gjallarhorn_migrations VALUES (1)")
-        elif installed != [(1,)]:
+        migrations = ("001.sql", "002.sql")
+        if installed != [(i + 1,) for i in range(len(installed))] or len(installed) > len(
+            migrations
+        ):
             raise RuntimeError("Unknown schema version")
+        for version, filename in enumerate(migrations, 1):
+            if version > len(installed):
+                conn.execute(files(__package__).joinpath(filename).read_text())
+                conn.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (version,))
 
 
 def digest(token: str) -> bytes:

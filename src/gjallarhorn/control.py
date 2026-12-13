@@ -43,7 +43,7 @@ def parser():
         if cmd == "enroll":
             op.add_argument("--kind", required=True, choices=["admin", "device"])
             op.add_argument("--output", required=True, type=Path)
-    for cmd in ("sync", "upload", "refresh", "publish", "show", "events"):
+    for cmd in ("sync", "upload", "refresh", "publish", "show", "events", "devices", "history"):
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
         op.add_argument("--token-file", type=Path, required=True)
@@ -123,7 +123,8 @@ def remote(args):
                 "policy": read_limited(args.policy).decode("utf-8"),
             },
         )
-    return client.request("GET", path + ("/events" if args.cmd == "events" else "/policy"))
+    resource = "policy" if args.cmd == "show" else args.cmd
+    return client.request("GET", f"{path}/{resource}")
 
 
 def main(argv):

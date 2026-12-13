@@ -25,5 +25,6 @@ from pathlib import Path
 from zipfile import ZipFile
 
 with ZipFile(next(Path(sys.argv[1]).glob("*.whl"))) as wheel:
-    assert "gjallarhorn/server/001.sql" in wheel.namelist()
+    for migration in Path("src/gjallarhorn/server").glob("*.sql"):
+        assert wheel.read(str(migration.relative_to("src"))) == migration.read_bytes()
 PY

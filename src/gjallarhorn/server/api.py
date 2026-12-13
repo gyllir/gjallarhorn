@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import issue
-from ..event import Event
+from ..event import Event, Identifier
 from ..policy import Policy
 from .store import digest
 
@@ -21,6 +21,12 @@ class Publish(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     expected_generation: int = Field(ge=0)
     policy: str = Field(max_length=1024 * 1024)
+
+
+class Installed(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    generation: int = Field(ge=1, le=2**63 - 1)
+    revision: Identifier
 
 
 def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
@@ -92,6 +98,53 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
         except psycopg.errors.UniqueViolation:
             raise HTTPException(409, "Revision already used") from None
         return {"revision": policy.revision, "generation": generation + 1}
+
+    @app.get("/v1/teams/{team}/history")
+    def history(team: str, principal=authenticated, db=connection):
+        scope = check(principal, "admin", team)
+        return db.execute(
+            """SELECT generation,revision,author,created_at FROM revisions
+               WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 100""",
+            scope,
+        ).fetchall()
+
+    @app.post("/v1/installed")
+    def installed(report: Installed, principal=authenticated, db=connection):
+        scope = check(principal, "device", principal["team"])
+        row = db.execute(
+            """INSERT INTO device_reports (organization,team,device,generation)
+               SELECT organization,team,%s,generation FROM revisions
+               WHERE organization=%s AND team=%s AND generation=%s AND revision=%s
+               ON CONFLICT (organization,team,device) DO UPDATE
+               SET generation=EXCLUDED.generation,last_report=now()
+               WHERE device_reports.generation<=EXCLUDED.generation
+               RETURNING generation""",
+            (principal["id"], *scope, report.generation, report.revision),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "Unknown or stale device report")
+        return row
+
+    @app.get("/v1/teams/{team}/devices")
+    def devices(team: str, principal=authenticated, db=connection):
+        scope = check(principal, "admin", team)
+        return db.execute(
+            """WITH latest AS (
+                   SELECT max(generation) AS target FROM revisions
+                   WHERE organization=%s AND team=%s
+               )
+               SELECT p.id,p.active,r.generation,r.last_report,v.revision,latest.target,
+                      CASE WHEN NOT p.active THEN 'revoked'
+                           WHEN r.generation IS NULL THEN 'unreported'
+                           WHEN r.generation<latest.target THEN 'behind'
+                           ELSE 'current' END AS status
+               FROM principals p CROSS JOIN latest
+               LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
+               LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)
+               WHERE p.organization=%s AND p.team=%s AND p.kind='device'
+               ORDER BY p.id""",
+            (*scope, *scope),
+        ).fetchall()
 
     @app.get("/v1/assignment")
     def assignment(principal=authenticated, db=connection):

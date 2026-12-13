@@ -326,8 +326,43 @@ public_key="{public_key}"
         assert json.loads(control("refresh", *device))["acknowledged"] == 0
         assert json.loads(control("upload", *device)) == {"acknowledged": 1}
         assert json.loads(control("events", *admin))[0]["event"]["revision"] == "A1"
+        assert json.loads(control("devices", *admin))[0]["status"] == "current"
+        assert json.loads(control("history", *admin))[0]["author"] == "admin"
         control("revoke", *args, "--name", "device")
+        assert json.loads(control("devices", *admin))[0]["status"] == "revoked"
         control("sync", *device, expected=1)
     finally:
         proc.terminate()
         proc.wait(timeout=8)
+
+
+def test_device_rollout(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "rollout", "A")
+    b = Team(database, server, tmp_path, "rollout", "B")
+
+    def report():
+        (device,) = a.admin.request("GET", "/v1/teams/A/devices")
+        return device
+
+    publish(a.admin, "A", A)
+    assert report()["status"] == "unreported"
+    a.device.request("GET", "/v1/assignment")
+    assert report()["status"] == "unreported"
+    a.sync()
+    assert report()["status"] == "current"
+    assert report()["revision"] == "A1"
+    assert report()["last_report"]
+    publish(a.admin, "A", A.replace("A1", "A2"), 1)
+    assert report()["status"] == "behind"
+    assert report()["target"] == 2
+    a.sync()
+    assert report()["generation"] == 2
+    reject(409, a.device.request, "POST", "/v1/installed", {"generation": 1, "revision": "A1"})
+    reject(409, a.device.request, "POST", "/v1/installed", {"generation": 2, "revision": "unknown"})
+    assert report()["status"] == "current"
+    history = a.admin.request("GET", "/v1/teams/A/history")
+    assert [r["revision"] for r in history] == ["A2", "A1"]
+    assert all(r["author"] == "lead" and "policy" not in r for r in history)
+    for endpoint in ("history", "devices"):
+        reject(403, b.admin.request, "GET", f"/v1/teams/A/{endpoint}")
+        reject(403, a.device.request, "GET", f"/v1/teams/A/{endpoint}")
