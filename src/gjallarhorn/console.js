@@ -1434,6 +1434,80 @@ async function models() {
       out,
     );
   }
+  function impact(before, after) {
+    function route(c, t) {
+      const team = c?.teams[t];
+      if (!team) return "Off";
+      function destination(name) {
+        const p = c.profiles[name];
+        if (!p) return name ? "Missing profile · " + name : "Off";
+        const s = sources[p.source];
+        const full =
+          team.disclosure === "command" && p.disclosure === "command" && s?.allow_command;
+        return [
+          name,
+          p.model,
+          s?.origin || "Unavailable",
+          s?.region || "Unknown",
+          full ? "Command eligible" : "Analysis only",
+          p.effort || "Default effort",
+          p.template || "standard",
+        ].join(" · ");
+      }
+      function active(n) {
+        const fallback = c.profiles[n]?.fallback;
+        return destination(n) + (fallback ? " → " + destination(fallback) : "");
+      }
+      const parts = [active(team.profile || c.default)];
+      if (team.candidate)
+        parts.push("Canary (" + team.devices.length + ") · " + active(team.candidate));
+      if (team.shadow) parts.push("Shadow · " + destination(team.shadow));
+      parts.push(
+        money(team.daily_micros - (team.shadow_daily_micros || 0)) +
+          " live · " +
+          money(team.shadow_daily_micros || 0) +
+          " shadow",
+      );
+      return parts.join("\n");
+    }
+    const rows = [...new Set([...Object.keys(before?.teams || {}), ...Object.keys(after.teams)])]
+      .sort()
+      .map((t) => {
+        const old = route(before, t),
+          next = route(after, t);
+        return [t, old, next];
+      })
+      .filter(([, old, next]) => old !== next);
+    return div(
+      "stack",
+      title("Effective destinations and budgets"),
+      txt(
+        "Gateway route " +
+          (before?.route || "Off") +
+          " → " +
+          after.route +
+          ". Daily organization limit " +
+          money(before?.daily_micros || 0) +
+          " → " +
+          money(after.daily_micros) +
+          ". Command eligibility also requires signed policy and device permission.",
+      ),
+      ...rows.map(([t, old, next]) =>
+        el(
+          "details",
+          "",
+          el("summary", "", t + " · routing or budget changed"),
+          txt("Current"),
+          el("pre", "", old),
+          txt("Proposed"),
+          el("pre", "", next),
+        ),
+      ),
+      txt(
+        "Also inspect the complete configuration for changes to guidance, timeouts, trial devices, retries and source restrictions.",
+      ),
+    );
+  }
   function draw() {
     const cap = amount(draft.daily_micros),
       route = input(draft.route),
@@ -1447,6 +1521,7 @@ async function models() {
           txt(
             "This changes routing for all assigned teams. Confirm the full configuration, including provider selection and disclosure.",
           ),
+          impact(state.config, draft),
           el("pre", "", JSON.stringify(draft, null, 2)),
           btn(
             "Publish revision " + (generation + 1),
@@ -1500,12 +1575,13 @@ async function models() {
         "Model profiles",
         btn("Add profile", () => editProfile(null)),
         table(
-          ["Profile", "Provider", "Model", "Effort", "Disclosure", "Stage", ""],
+          ["Profile", "Provider", "Model", "Effort", "Template", "Disclosure", "Stage", ""],
           Object.entries(draft.profiles).map(([name, p]) => [
             name,
             p.source,
             p.model,
             p.effort || "Default",
+            p.template || "standard",
             p.disclosure,
             badge(p.stage),
             btn("Edit", () => editProfile(name)),
