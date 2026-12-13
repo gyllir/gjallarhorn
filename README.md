@@ -37,12 +37,16 @@ or `server` for both roles. Standalone use needs neither.
 
 ## Development
 
-```sh
-.venv/bin/pytest
-.venv/bin/ruff check
-.venv/bin/ruff format --check
-uv build
-```
+Run `scripts/check.sh` from the checkout. It installs the locked server
+and test dependencies, checks formatting and lint, runs tests, builds the
+package, verifies the migration is in the wheel and validates a standalone
+install without dependencies. On NixOS select an available interpreter
+with `UV_PYTHON=$(command -v python3) scripts/check.sh`.
+
+For the PostgreSQL tests, follow the
+[Docker prerequisites](docs/managed-pilot.md#run-the-acceptance-test) and
+run `GJALLARHORN_POSTGRES_TEST=1 scripts/check.sh`. The pull request
+workflow runs this variant for both Python versions.
 
 The optional `.venv/bin/python scripts/host_probe.py` exercise uses an
 installed Claude Code CLI, a fresh temporary home and a scripted Messages
