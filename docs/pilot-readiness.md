@@ -78,5 +78,4 @@ can receive command strings when both device and team opt in.
    missing expected evidence or a failure to roll back. Investigate before
    expanding the scope.
 
-Source publication, licensing and third-party notices require a separate
-review. The pilot has no compliance or production certification.
+Licensing and third-party notices still require review. The pilot has no compliance or production certification.

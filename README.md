@@ -45,8 +45,16 @@ For a real organization use the [deployment guide](docs/deployment.md).
 | Platform operator | [Roll out to an organization](docs/organization-rollout.md) from a private build through device retirement |
 | Team admin | [Publish and independently review the first policy](docs/organization-rollout.md#publish-the-first-policy), then [stage an update](docs/canary.md) |
 
-The pilot is distributed privately. The checkout examples below are for
-evaluation and development.
+## Contributing
+
+Fork [gyllir/gjallarhorn](https://github.com/gyllir/gjallarhorn), create a
+branch in your fork and open a pull request against `main`. Describe the
+problem, the expected behavior and how you tested the change. Use synthetic
+examples and keep credentials, real commands and audit records out of reports.
+
+Run [the checks](#development) before submitting. Changes to `main` go
+through a pull request and the Python 3.13 and 3.14 checks. The project
+has no license yet.
 
 ## Try it locally
 

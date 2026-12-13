@@ -12,7 +12,7 @@ in advance and test the candidate on selected devices.
 
 ## Try the whole flow
 
-Run `docker compose up --build` at the root of a private checkout with
+Run `docker compose up --build` at the root of your checkout with
 local Docker and free TCP ports 8765 through 8767. Use the exact
 `127.0.0.1` addresses. The three roles have distinct codes in the
 terminal and container logs. Anyone with a code and access to that port
