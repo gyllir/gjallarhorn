@@ -370,6 +370,28 @@ denials with few blocks can come from observation. Check
 mean either no activity or failed delivery. Check the client timer,
 remaining disk space and service diagnostics before drawing conclusions.
 
+## Trace one decision
+
+Take the request ID from a hook diagnostic or the local audit record. Use
+a reader or admin credential for the device's team. This works beyond
+the latest 100 events after a successful upload.
+
+```sh
+gjallarhorn control trace --team A --device laptop --request-id "$request_id" \
+  --token-file "$state/reader.token"
+```
+
+Check the reported source, device mode, verdict and response against
+the historical team and organization generations. The lookup joins the
+revisions in the event to publication times and the team publisher.
+An input error before policy loading has no revisions. The result omits
+command text. Only the device can report what it submitted, and a receipt
+cannot establish that the host ran a command.
+
+A missing upload, mismatched device ID or retired event returns HTTP 404.
+Check the local queue and retention decisions before drawing conclusions.
+The CLI does not expose a retired receipt or its hash.
+
 ## Export a team dashboard
 
 In a client shell, use the reader credential above to create a private HTML file.
@@ -516,7 +538,8 @@ do not limit the number of simultaneous connections.
   Refresh the file before its one-hour expiry. Expired policies block in
   enforcement and delegation and produce an error event in observation.
 - The pilot uploads events from a private JSONL file and the server
-  accepts identical retries. The last 100 events are visible via the API.
+  accepts identical retries. The list shows the latest 100 events. Use
+  [trace](#trace-one-decision) to find an older retained event.
   Event claims come from the client. For rule matches the server recovers
   the action from the reported rule ID and re-evaluates the reported team
   and organization revisions, including deny precedence. It cannot verify

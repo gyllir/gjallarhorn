@@ -2,6 +2,7 @@
 
 import time
 from typing import Annotated
+from uuid import UUID
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -299,5 +300,15 @@ def create_app(
                WHERE organization=%s AND team=%s AND event IS NOT NULL ORDER BY received_at DESC LIMIT 100""",
             scope,
         ).fetchall()
+
+    @app.get("/v1/teams/{team}/events/{device}/{request_id}")
+    def trace(
+        team: str, device: Identifier, request_id: UUID, principal=authenticated, db=connection
+    ):
+        scope = check(principal, team, "admin", "reader")
+        found = reporting.trace(db, scope, device, request_id)
+        if not found:
+            raise HTTPException(404, "Event unavailable")
+        return found
 
     return app

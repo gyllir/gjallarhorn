@@ -93,3 +93,22 @@ def metrics(db, scope, public_key):
             "observed_denials": row["observed_denials"],
         },
     }
+
+
+def trace(db, scope, device, request_id):
+    """Resolve the reported historical revisions even after a team has moved on."""
+    return db.execute(
+        """SELECT e.organization,e.team,e.device,e.received_at,e.event,
+                  r.generation AS team_generation,r.author AS team_author,
+                  r.created_at AS team_published_at,b.generation AS baseline_generation,
+                  b.created_at AS baseline_published_at
+           FROM audit_events e
+           LEFT JOIN revisions r
+             ON r.organization=e.organization AND r.team=e.team
+             AND r.revision=e.event->>'revision'
+           LEFT JOIN baselines b
+             ON b.organization=e.organization AND b.revision=e.event->>'baseline_revision'
+           WHERE e.organization=%s AND e.team=%s AND e.device=%s AND e.request_id=%s
+             AND e.event IS NOT NULL""",
+        (*scope, device, request_id),
+    ).fetchone()

@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from uuid import UUID
 
 from .local import Config, private_file, read_limited
 from .policy import Mode, label
@@ -97,6 +98,7 @@ def parser():
         "publish",
         "show",
         "events",
+        "trace",
         "metrics",
         "devices",
         "history",
@@ -110,6 +112,9 @@ def parser():
             op.add_argument("--config", required=True, type=Path)
         else:
             op.add_argument("--team", required=True)
+        if cmd == "trace":
+            op.add_argument("--device", required=True)
+            op.add_argument("--request-id", type=UUID, required=True)
         if cmd == "dashboard":
             op.add_argument("--output", required=True, type=Path)
         if cmd in ("plan", "publish"):
@@ -252,6 +257,8 @@ def remote(args):
                 "policy": read_limited(args.policy).decode("utf-8"),
             },
         )
+    if args.cmd == "trace":
+        return client.request("GET", f"{path}/events/{label(args.device)}/{args.request_id}")
     if args.cmd == "dashboard":
         from .dashboard import render
 

@@ -108,7 +108,13 @@ public_key="{public_key}"
         assert json.loads(control("refresh", *device))["acknowledged"] == 1
         assert json.loads(control("refresh", *device))["acknowledged"] == 0
         assert json.loads(control("upload", *device)) == {"acknowledged": 1}
-        assert json.loads(control("events", *admin))[0]["event"]["revision"] == "A1"
+        event = json.loads(control("events", *admin))[0]["event"]
+        assert event["revision"] == "A1"
+        traced = json.loads(
+            control("trace", *admin, "--device", "device", "--request-id", event["request_id"])
+        )
+        assert traced["event"] == event and traced["team_author"] == "admin"
+        assert "git status" not in json.dumps(traced)
         assert json.loads(control("devices", *admin))[0]["status"] == "current"
         assert json.loads(control("history", *admin))[0]["author"] == "admin"
         metrics = json.loads(control("metrics", *admin))

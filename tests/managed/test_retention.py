@@ -67,6 +67,7 @@ def test_retention_preserves_idempotency_and_scope(database, server, tmp_path):
         retire(database, org, "A", cutoff, preview["plan"])
     assert upload(a.device, a.config) == 2
     assert [r["event"] for r in events(a)] == [new]
+    reject(404, a.admin.request, "GET", f"/v1/teams/A/events/client/{old['request_id']}")
     reject(409, a.device.request, "POST", "/v1/events", dict(old, mode="observe"))
     assert len(events(b)) == len(events(other)) == 1
     with psycopg.connect(database) as db:

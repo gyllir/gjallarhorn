@@ -99,6 +99,16 @@ def test_organization_denials(database, server, tmp_path):
     assert upload(a.device, a.config) == 2
     assert upload(a.device, a.config) == 2
 
+    from gjallarhorn.server.store import enroll
+
+    reader = Client(server[0], enroll(database, "shared", "A", "tester", "reader"))
+    path = f"/v1/teams/A/events/client/{ev['request_id']}"
+    traced = reader.request("GET", path)
+    assert traced["team_generation"] == 2 and traced["baseline_generation"] == 1
+    assert traced["baseline_published_at"] and traced["event"] == ev
+    assert "git status" not in json.dumps(traced)
+    reject(404, other.admin.request, "GET", path)
+
 
 def test_planned_signer_rotation(database, server, tmp_path):
     a = Team(database, server, tmp_path, "rotate", "A")
@@ -192,4 +202,20 @@ def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
     assert report["last_24h"]["verdicts"]["deny"] == 102
     assert report["last_24h"]["responses"]["block"] == 101
     assert counts(b)["last_24h"]["events"] == 0
-    assert len(a.admin.request("GET", "/v1/teams/A/events")) == 100
+    latest = a.admin.request("GET", "/v1/teams/A/events")
+    assert len(latest) == 100
+    with psycopg.connect(database) as db:
+        oldest = db.execute(
+            "SELECT request_id FROM audit_events WHERE organization='metrics' AND team='A' ORDER BY received_at LIMIT 1"
+        ).fetchone()[0]
+    assert all(r["event"]["request_id"] != str(oldest) for r in latest)
+    path = f"/v1/teams/A/events/client/{oldest}"
+    row = a.admin.request("GET", path)
+    assert row["event"]["request_id"] == str(oldest)
+    assert row["team_generation"] == 1 and row["event"]["revision"] == "B1"
+    assert row["baseline_generation"] is None and "git status" not in json.dumps(row)
+    reject(403, b.admin.request, "GET", path)
+    reject(404, b.admin.request, "GET", path.replace("/A/", "/B/"))
+    reject(403, a.device.request, "GET", path)
+    reject(404, a.admin.request, "GET", path.replace("/client/", "/other/"))
+    reject(422, a.admin.request, "GET", path.replace(str(oldest), "invalid"))
