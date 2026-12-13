@@ -13,16 +13,24 @@ process launch, configuration and policy parsing, the decision and the audit
 append. Managed runs also verify the signed assignment. Times are milliseconds.
 The p95 is the nearest-rank 95th percentile.
 
-| Policy | Rules | Median | p95 |
-| --- | ---: | ---: | ---: |
-| Standalone | 1 | 71.60 | 75.19 |
-| Managed | 1 | 82.29 | 88.05 |
-| Standalone | 1,000 | 90.34 | 94.55 |
-| Managed | 1,000 | 105.02 | 110.14 |
+| Profile | Team rules | Organization rules | Median | p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Standalone | 1 | 0 | 85.02 | 102.78 |
+| Managed | 1 | 0 | 96.30 | 107.26 |
+| Bounded | 1 | 1 | 96.90 | 110.78 |
+| Standalone | 1,000 | 0 | 98.31 | 119.89 |
+| Managed | 1,000 | 0 | 111.64 | 130.21 |
+| Bounded | 1,000 | 1,000 | 150.61 | 164.11 |
 
-On this host the additional work on the managed path cost about 11–15 ms
-at the median. That comparison includes imports and decoding. It does not
-isolate the cost of the signature algorithm. The largest measured p95 was
-110 ms, so the pilot keeps verification on every call. This run measures
-a single client at a time and says nothing about model latency, end-to-end
-agent experience or server throughput.
+The bounded profile adds a second layer of organization-wide denials and
+an 8 MiB audit queue with a local lock and data flush. Each organization
+rule is a nonmatch, so each attempt scans both rule sets. The measurement
+checks the recorded baseline revision. It uses a temporary directory on
+the test host. Disk performance and temporary filesystem configuration
+can affect the flush cost.
+
+The largest measured p95 was 164.11 ms. Verification remains enabled on
+every invocation. These figures describe a single client without competing
+writers or queue compaction. They do not measure model latency, end-to-end
+agent experience or server throughput. Recheck the relevant profiles on
+the target machine before setting a latency budget.
