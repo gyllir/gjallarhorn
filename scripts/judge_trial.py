@@ -10,7 +10,10 @@ from pathlib import Path
 
 from gjallarhorn.evaluation import corpus_id, labels_id
 from gjallarhorn.hook import assess
-from gjallarhorn.simulation import load_cases
+from gjallarhorn.json_input import decode_json
+from gjallarhorn.local import read_limited
+from gjallarhorn.policy import Verdict
+from gjallarhorn.simulation import Case, load_cases
 
 CASES = Path(__file__).resolve().parents[1] / "examples/judge-trial.toml"
 
@@ -70,6 +73,12 @@ semantic_hints={json.dumps(hints)}
             if show_text:
                 row["model_text"] = result["explanation"].get("model")
             rows.append(row)
+    return summarize(cases, rows, model, structured, hints)
+
+
+def summarize(
+    cases: list[Case], rows: list[dict], model: str, structured: bool, hints: bool
+) -> dict:
     times = sorted(row["latency_ms"] for row in rows)
     return {
         "corpus_sha256": corpus_id(cases),
@@ -95,10 +104,58 @@ semantic_hints={json.dumps(hints)}
     }
 
 
+def rescore(record: Path, labels: Path) -> dict:
+    """Replace labels from an independently reconciled corpus. Never contact an endpoint."""
+    data = decode_json(read_limited(record))
+    cases = load_cases(labels)
+    expected = {case.id: case.expected for case in cases}
+    if (
+        not isinstance(data, dict)
+        or data["corpus_sha256"] != corpus_id(cases)
+        or corpus_id(cases) != corpus_id(load_cases(CASES))
+    ):
+        raise ValueError("Mismatched corpus")
+    if (
+        type(data["structured_output"]) is not bool
+        or type(data["semantic_hints"]) is not bool
+        or not isinstance(data["model"], str)
+    ):
+        raise ValueError("Invalid trial settings")
+    rows = []
+    for row in data["results"]:
+        key = row["id"]
+        prediction = row["recommendation"]
+        status = row["status"]
+        elapsed = row["latency_ms"]
+        if status == "ok":
+            if prediction not in (Verdict.ALLOW, Verdict.DENY, Verdict.REVIEW):
+                raise ValueError("Invalid verdict")
+        elif status not in ("timeout", "uncertain", "error") or prediction is not None:
+            raise ValueError("Invalid trial status")
+        route = "judge_escalation" if prediction == "deny" else "judge_review"
+        if row["route"] != route or type(elapsed) is not int or elapsed < 0:
+            raise ValueError("Invalid trial routing or duration")
+        rows.append(
+            {
+                "id": key,
+                "expected": expected.pop(key),
+                "recommendation": prediction,
+                "status": status,
+                "route": route,
+                "latency_ms": elapsed,
+            }
+        )
+    if expected:
+        raise ValueError("Incomplete trial")
+    return summarize(cases, rows, data["model"], data["structured_output"], data["semantic_hints"])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--model", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--port", type=int)
+    mode.add_argument("--rescore", nargs=2, type=Path, metavar=("REPORT", "LABELS"))
+    parser.add_argument("--model")
     parser.add_argument("--structured", action="store_true")
     parser.add_argument("--hints", action="store_true")
     parser.add_argument(
@@ -107,8 +164,15 @@ if __name__ == "__main__":
         help="Include untrusted model text in the local JSON report",
     )
     args = parser.parse_args()
-    print(
-        json.dumps(
-            trial(args.port, args.model, args.structured, args.hints, args.show_text), indent=2
-        )
-    )
+    if args.rescore:
+        if args.model or args.structured or args.hints or args.show_text:
+            parser.error("Use --rescore without live trial options")
+        try:
+            report = rescore(*args.rescore)
+        except (ValueError, TypeError, KeyError, OSError, RecursionError):
+            parser.error("Invalid trial or mismatched review cases")
+    else:
+        if not args.model:
+            parser.error("Supply --model with --port")
+        report = trial(args.port, args.model, args.structured, args.hints, args.show_text)
+    print(json.dumps(report, indent=2))

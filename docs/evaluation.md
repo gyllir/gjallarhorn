@@ -184,6 +184,33 @@ a separate, independently reviewed set for release evaluation. Report
 hardware, model digest, server build, configuration, failed responses
 and critical actions that missed escalation alongside accuracy.
 
+### Reassess recorded runs offline
+
+The trial uses descriptive IDs and groups cases by expected outcome.
+Use `--blind` for both preparation and reconciliation. This replaces
+IDs with command hashes and sorts by those hashes. It hides the original
+ordering and names while preserving reproducibility. It cannot prevent
+someone with access to the source file from looking up the labels.
+Distribute the blank sheet alone. It includes the synthetic commands.
+
+```sh
+.venv/bin/python scripts/review_cases.py prepare --blind \
+  --cases examples/judge-trial.toml --brief examples/judge-brief.txt \
+  --output .local/trial-blank.json
+# After independent review and any dispute resolution
+.venv/bin/python scripts/review_cases.py reconcile --blind \
+  --cases examples/judge-trial.toml --brief examples/judge-brief.txt \
+  --first .local/trial-first.json --second .local/trial-second.json \
+  --output .local/trial-reviewed.toml
+.venv/bin/python scripts/judge_trial.py --rescore \
+  .local/judge-trial.json .local/trial-reviewed.toml
+```
+
+Reconciliation restores the original case IDs. Rescoring checks the
+corpus digest and case coverage and recomputes the summary with the new
+labels. It drops model prose and never contacts a model. Protect the
+original run separately. These checks do not authenticate a run.
+
 ### Development trial on a CPU
 
 A local Qwen2.5 1.5B Instruct Q4_K_M run with `--structured --hints`
