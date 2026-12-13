@@ -100,7 +100,15 @@ class Catalog(Strict):
                 raise ValueError("Budget exceeds organization limit")
 
 
-class Update(Strict):
+class RegistryBound(Strict):
+    registry_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+
+    def check_registry(self, registry):
+        if self.registry_sha256 is not None and self.registry_sha256 != _digest(registry):
+            raise HTTPException(409, "Reload model registry")
+
+
+class Update(RegistryBound):
     expected_generation: int = Field(ge=0, lt=2**63)
     config: Catalog
 
@@ -115,7 +123,7 @@ class Query(Strict):
     shadow: bool = False
 
 
-class TestCase(Strict):
+class TestCase(RegistryBound):
     generation: int = Field(gt=0, lt=2**63)
     profile: Identifier
     command: str = Field(min_length=1, max_length=4096)
@@ -217,6 +225,7 @@ def view(db, registry, principal, generation=None):
     return {
         "managed": True,
         "independent_review": registry.independent_review,
+        "registry_sha256": _digest(registry),
         "paused": _paused(db, registry, record),
         "pending": _pending(db, registry, principal, record["generation"] if record else 0),
         "decisions": db.execute(
@@ -276,6 +285,7 @@ def validate_catalog(db, registry: Registry, config: Catalog):
 
 
 def save(db, registry, principal, update, *, propose=False):
+    update.check_registry(registry)
     if propose != registry.independent_review:
         raise HTTPException(409, "Reload model review requirements")
     org = registry.organization
@@ -522,6 +532,7 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
     cap = None
     compare = False
     if isinstance(query, TestCase):
+        query.check_registry(registry)
         if gen != query.generation or query.profile not in catalog.profiles:
             raise HTTPException(409, "Unknown evaluation profile")
         name = query.profile

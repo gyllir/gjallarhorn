@@ -1242,6 +1242,7 @@ async function models() {
       "Evaluate saved profiles",
       async () => {
         if (dirty) throw Error("Publish or discard the draft before evaluation.");
+        if (state.paused) throw Error("Resolve registry approval before evaluation.");
         const lines = cases.value
           .trim()
           .split(/\n/)
@@ -1253,11 +1254,25 @@ async function models() {
           const p = state.config.profiles[n];
           return sum + (1 + p.retries) * p.cost_micros * lines.length;
         }, 0);
+        const destinations = selected.map((name) => {
+          const profile = state.config.profiles[name];
+          const target = sources[profile.source];
+          if (!target) throw Error("Provider unavailable. Reload the model registry.");
+          return [
+            name,
+            profile.model,
+            target.origin,
+            target.region,
+            profile.disclosure === "command" ? "FULL COMMAND" : "Reduced analysis",
+          ].join(" · ");
+        });
         if (
           !confirm(
-            "Send these synthetic cases to the selected providers? Up to " +
-              money(max) +
-              " in configured reservations. Do not send secrets.",
+            [
+              "Send " + lines.length + " synthetic cases? The collector receives the full input.",
+              ...destinations,
+              "Up to " + money(max) + " in configured reservations. Do not send secrets.",
+            ].join("\n\n"),
           )
         )
           return;
@@ -1323,7 +1338,13 @@ async function models() {
             block = div("stack", heading);
           out.append(block);
           for (const [, expected, command] of lines) {
-            const sample = { generation, profile: name, language: lang.value, command };
+            const sample = {
+              generation,
+              registry_sha256: state.registry_sha256,
+              profile: name,
+              language,
+              command,
+            };
             let r;
             try {
               r = await rpc("evaluateModel", { sample });
@@ -1621,7 +1642,11 @@ async function models() {
             state.independent_review ? "Submit for review" : "Publish revision " + (generation + 1),
             async () => {
               await rpc(state.independent_review ? "proposeModels" : "saveModels", {
-                update: { expected_generation: generation, config: draft },
+                update: {
+                  expected_generation: generation,
+                  registry_sha256: state.registry_sha256,
+                  config: draft,
+                },
               });
               dialog.close();
               dirty = false;

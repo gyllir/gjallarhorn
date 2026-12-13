@@ -142,8 +142,10 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    for each listed team. Review the full configuration for changes such as
    prompt guidance and canary membership. Publish. In **Evaluation Lab**, compare saved profiles using up
    to ten synthetic lines such as `allow git status --short`. Labels are
-   independent expectations. No command runs. A command profile sends the
-   entire sample upstream, even in evaluation. Evaluation uses the selected
+   independent expectations. No command runs. The collector receives every
+   complete sample. Before confirming, check each profile's hostname,
+   region label and disclosure. A **FULL COMMAND** profile sends the entire
+   sample upstream, even in evaluation. Evaluation uses the selected
    profile without live fallback. Inspect the explanations and rate them
    locally. Use **Export ratings and metrics** before refreshing. The JSON
    records model IDs, revision, effective language, disclosure, per-case
@@ -217,6 +219,12 @@ credentials or personal information. Keep request bodies out of reverse
 proxy logs. A fallback must use the same disclosure and language.
 
 ## API
+
+The console sends the catalog response's `registry_sha256` with each
+evaluation, direct save and proposal. A mismatch returns HTTP 409 before
+a reservation or publication. API clients should also send this field to
+bind requests to the registry they inspected. It is optional for older
+clients. Never treat the digest as authorization.
 
 In direct mode the console reads and publishes `/v1/teams/{team}/models` with GET and PUT.
 The team identifies the administrator's membership. PUT takes

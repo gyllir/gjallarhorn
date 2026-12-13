@@ -104,6 +104,27 @@ def test_catalog_scope_and_version(database, tmp_path):
         )
         assert team.admin.request("GET", ROOT + "?generation=1")["config"]["default"] == "primary"
         assert team.admin.request("GET", ROOT)["config"]["default"] is None
+        wrong = "f" * 64
+        reject(
+            409,
+            team.admin.request,
+            "PUT",
+            ROOT,
+            dict(update, expected_generation=2, registry_sha256=wrong),
+        )
+        reject(
+            409,
+            team.admin.request,
+            "POST",
+            ROOT + "/evaluate",
+            {
+                "generation": 2,
+                "registry_sha256": wrong,
+                "profile": "primary",
+                "command": "echo simulated",
+            },
+        )
+        assert not team.admin.request("GET", ROOT)["usage"]
 
 
 def test_parallel_reservations(database, tmp_path, monkeypatch):

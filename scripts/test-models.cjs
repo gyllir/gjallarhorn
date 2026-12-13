@@ -9,7 +9,11 @@ const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8")
     p.setDefaultTimeout(5000);
     const errors = [];
     p.on("pageerror", (e) => errors.push(e.message));
-    p.on("dialog", (d) => d.accept());
+    const prompts = [];
+    p.on("dialog", (d) => {
+      prompts.push(d.message());
+      return d.accept();
+    });
     p.on("response", (r) => {
       if (!r.ok()) errors.push(String(r.status()));
     });
@@ -105,6 +109,10 @@ const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8")
     await p.getByLabel("First profile").selectOption("critical");
     await click("Evaluate saved profiles");
     await p.getByText("standard · 3 / 3").waitFor();
+    const consent = prompts.find((s) => s.includes("synthetic cases?"));
+    assert(consent.includes("https://eu.example.invalid"));
+    assert(consent.includes("Reduced analysis") && consent.includes("FULL COMMAND"));
+    assert(!consent.includes("git status"));
     await click("Read");
     await modal.getByText("This answer comes from a fixture.").waitFor();
     await click("Close dialog");
