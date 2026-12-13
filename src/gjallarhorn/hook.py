@@ -12,12 +12,12 @@ from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
 from .policy import Decision, Mode, Response, Verdict
 
+type HookSource = Literal["claude_code", "claude_read", "claude_write", "claude_mcp", "kiro_replay"]
 
-def assess(
-    config_path: Path, raw: bytes, *, source: Literal["claude_code", "kiro_replay", "action_json"]
-) -> dict:
+
+def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["action_json"]) -> dict:
     request_id = str(uuid4())
-    kind = "unknown" if source == "action_json" else "shell.exec"
+    kind = "unknown" if source == "action_json" else claude.TOOL_KINDS.get(source, "shell.exec")
 
     def failure_result(reason: str) -> dict:
         return {
@@ -40,14 +40,20 @@ def assess(
     baseline_revision = None
     failure = "invalid_event"
     try:
-        if source == "kiro_replay" and config.mode is Mode.DELEGATE:
+        if (
+            source == "kiro_replay" or source in claude.TOOL_KINDS
+        ) and config.mode is Mode.DELEGATE:
             failure = "unsupported_mode"
-            raise ValueError("No delegated approval in replay")
+            raise ValueError("Delegation unavailable for this adapter")
         if source == "action_json":
             if len(raw) > MAX_EVENT:
                 raise ValueError("Oversized action")
             action = parse_action(decode_json(raw))
             kind = action.kind
+        elif source == "claude_mcp":
+            action = claude.decode_mcp(raw)
+        elif source in claude.TOOL_KINDS:
+            action = claude.decode_file(raw, write=source == "claude_write")
         else:
             action = claude.decode(raw) if source == "claude_code" else kiro.decode(raw)
         failure = "invalid_policy"
@@ -106,9 +112,7 @@ def assess(
     }
 
 
-def process(
-    config_path: Path, raw: bytes, *, source: Literal["claude_code", "kiro_replay"]
-) -> tuple[Response, str]:
+def process(config_path: Path, raw: bytes, *, source: HookSource) -> tuple[Response, str]:
     result = assess(config_path, raw, source=source)
     reason = result["reason"]
     if result["rule_id"]:

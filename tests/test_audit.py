@@ -113,3 +113,25 @@ def test_structured_advice_is_separate_from_enforcement():
             response="continue",
             advice={"status": "ok", "verdict": "allow", "risk": "low"},
         )
+
+
+@pytest.mark.parametrize(
+    "source,kind",
+    [("claude_read", "file.read"), ("claude_write", "file.write"), ("claude_mcp", "mcp.call")],
+)
+def test_adapter_kind_and_no_delegation(source, kind):
+    assert event(source=source, kind=kind).kind == kind
+    with pytest.raises(ValueError):
+        event(source=source, kind="shell.exec")
+    with pytest.raises(ValueError):
+        event(source=source, kind=kind, mode="delegate", response="approve", verdict="allow")
+    assert event(
+        source=source,
+        kind=kind,
+        mode="delegate",
+        response="block",
+        verdict="error",
+        reason="unsupported_mode",
+        revision=None,
+        rule_id=None,
+    )

@@ -6,14 +6,14 @@ import sys
 from pathlib import Path
 
 from . import claude
-from .hook import assess, process
+from .hook import HookSource, assess, process
 from .json_input import MAX_EVENT
 from .local import Config
 from .policy import Mode, Response
 
 
-def run_hook(config_path: Path, raw: bytes) -> str:
-    return claude.encode(*process(config_path, raw, source="claude_code"))
+def run_hook(config_path: Path, raw: bytes, *, source: HookSource = "claude_code") -> str:
+    return claude.encode(*process(config_path, raw, source=source))
 
 
 def main() -> int:
@@ -40,15 +40,29 @@ def main() -> int:
     )
     compare.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
     settings = sub.add_parser(
-        "claude-settings", help="Print the Bash hook settings without installing them"
+        "claude-settings", help="Print selected hook settings without installing them"
     )
     settings.add_argument("--config", type=Path, required=True)
+    tools: dict[str, HookSource] = {
+        "Bash": "claude_code",
+        "Read": "claude_read",
+        "Write": "claude_write",
+        "MCP": "claude_mcp",
+    }
+    settings.add_argument(
+        "--tool",
+        choices=tools,
+        action="append",
+        help="Repeat for each desired handler. Default is Bash.",
+    )
     replay = sub.add_parser("kiro-replay", help="Replay a synthetic Kiro shell fixture offline")
     replay.add_argument("--config", type=Path, required=True)
     check = sub.add_parser("check", help="Assess one typed JSON action from stdin")
     check.add_argument("--config", type=Path, required=True)
-    for name in ("hook", "validate"):
-        sub.add_parser(name).add_argument("--config", type=Path, required=True)
+    hook = sub.add_parser("hook")
+    hook.add_argument("--config", type=Path, required=True)
+    hook.add_argument("--tool", choices=tools, default="Bash")
+    sub.add_parser("validate").add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "evaluate":
         from .evaluation import evaluate
@@ -80,7 +94,10 @@ def main() -> int:
             policy = config.load_policy()
             if args.command == "claude-settings":
                 fragment = claude.hook_settings(
-                    Path(sys.argv[0]).absolute(), args.config, config.mode
+                    Path(sys.argv[0]).absolute(),
+                    args.config,
+                    config.mode,
+                    tools=tuple(args.tool or ["Bash"]),
                 )
                 print(json.dumps(fragment, indent=2))
                 return 0
@@ -105,7 +122,7 @@ def main() -> int:
                 return 0
             print(f"Gjallarhorn: {reason}", file=sys.stderr)
             return 2
-        sys.stdout.write(run_hook(args.config, raw))
+        sys.stdout.write(run_hook(args.config, raw, source=tools[args.tool]))
     except Exception:  # noqa: BLE001 - final fail-closed response without input details
         print("Gjallarhorn: hook_failure", file=sys.stderr)
         return 2

@@ -1,11 +1,12 @@
 # How a decision reaches a device
 
-Gjallarhorn answers a narrow question for a coding agent. Given the exact
-foreground shell command supplied by a registered host hook, which policy
+Gjallarhorn answers a narrow question for a coding agent. Given the
+action supplied by a registered host hook, which policy
 rule applies, and what should the hook tell the host? The pilot supports
 one live integration, Claude Code on Linux. Kiro has a separate synthetic
-[replay](kiro-replay.md). The [typed JSON interface](policy-v2.md)
-also accepts file, HTTP and MCP actions.
+[replay](kiro-replay.md). The [Claude handlers](action-contract.md#file-and-mcp-tools)
+cover Bash, Read, Write and MCP. The [typed JSON interface](policy-v2.md)
+also accepts HTTP actions.
 
 ## One request, two time scales
 

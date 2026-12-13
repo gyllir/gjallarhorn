@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .claude import TOOL_KINDS
 from .policy import Decision, Mode, Verdict
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")]
@@ -38,7 +39,9 @@ class Event(BaseModel):
     device: Identifier
     request_id: str = Field(max_length=36)
     timestamp: str = Field(max_length=40)
-    source: Literal["claude_code", "kiro_replay", "action_json"]
+    source: Literal[
+        "claude_code", "claude_read", "claude_write", "claude_mcp", "kiro_replay", "action_json"
+    ]
     kind: Literal["shell.exec", "file.read", "file.write", "http.request", "mcp.call", "unknown"]
     advice: Advice | Unavailable | None = None
     mode: Literal["observe", "enforce", "delegate"]
@@ -59,7 +62,7 @@ class Event(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
-        if self.source != "action_json" and self.kind != "shell.exec":
+        if self.source != "action_json" and self.kind != TOOL_KINDS.get(self.source, "shell.exec"):
             raise ValueError("Unexpected action kind")
         if self.source == "action_json" and (self.kind == "unknown") != (
             self.reason == "invalid_event"
@@ -73,7 +76,9 @@ class Event(BaseModel):
         dt = datetime.fromisoformat(self.timestamp)
         if dt.tzinfo is None or dt.isoformat() != self.timestamp:
             raise ValueError("Invalid timestamp")
-        unsupported = self.source == "kiro_replay" and self.mode == "delegate"
+        unsupported = (
+            self.source == "kiro_replay" or self.source in TOOL_KINDS
+        ) and self.mode == "delegate"
         if unsupported != (self.reason == "unsupported_mode"):
             raise ValueError("Invalid host mode")
         if unsupported and self.verdict != "error":

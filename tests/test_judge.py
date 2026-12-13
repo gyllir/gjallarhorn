@@ -196,3 +196,24 @@ def test_config_rejected(tmp_path, stub, options):
         Config.load(configure(tmp_path, stub, **options))
     with pytest.raises(ValueError):
         Policy.parse(POLICY.replace('effect="allow"', 'effect="deny"').encode(), deny_only=True)
+
+
+@pytest.mark.parametrize(
+    "source,tool,fields",
+    [
+        ("claude_read", "Read", {"file_path": "/secret.txt"}),
+        ("claude_write", "Write", {"file_path": "/secret.txt", "content": "secret"}),
+        ("claude_mcp", "mcp__secret__get", {"secret": "value"}),
+    ],
+)
+def test_non_shell_data_stays_out_of_model_and_audit(tmp_path, stub, source, tool, fields):
+    path = configure(tmp_path, stub, allow_command=True, policy=POLICY.replace("shape", "command"))
+    path.write_text(path.read_text().replace("delegate", "enforce"))
+    raw = json.dumps(
+        {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": fields}
+    ).encode()
+    result = assess(path, raw, source=source)
+    assert result["advice"]["status"] == "ok"
+    assert result["response"] == "block"
+    assert json.loads(stub.requests[0][1]["messages"][1]["content"]) == {"kind": result["kind"]}
+    assert "secret" not in json.dumps(stub.requests) + (tmp_path / "events.jsonl").read_text()

@@ -18,8 +18,9 @@ COMMAND = "printf pilot > ran.txt"
 
 
 class ProbeServer(ThreadingHTTPServer):
-    def __init__(self, action: str, marker: str):
+    def __init__(self, action: str | dict, marker: str, tool: str = "Bash"):
         super().__init__(("127.0.0.1", 0), Messages)
+        self.tool = tool
         self.action = action
         self.marker = marker
         self.requests = 0
@@ -61,8 +62,10 @@ class Messages(BaseHTTPRequestHandler):
         tool = {
             "type": "tool_use",
             "id": "toolu_pilot",
-            "name": "Bash",
-            "input": {"command": self.server.action},
+            "name": self.server.tool,
+            "input": {"command": self.server.action}
+            if self.server.tool == "Bash"
+            else self.server.action,
         }
         text = {"type": "text", "text": "Done"}
         stop = "end_turn" if done else "tool_use"
@@ -112,8 +115,8 @@ class Messages(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def local_model(action, marker=""):
-    with ProbeServer(action, marker) as server:
+def local_model(action, marker="", *, tool="Bash"):
+    with ProbeServer(action, marker, tool) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             yield f"http://127.0.0.1:{server.server_port}", server
@@ -121,9 +124,11 @@ def local_model(action, marker=""):
             server.shutdown()
 
 
-def run_cli(url, base, work, config, mode, native="allow", fault=None, peer=None):
+def run_cli(
+    url, base, work, config, mode, native="allow", fault=None, peer=None, *, tool="Bash", mcp=None
+):
     binary = Path(sys.executable).with_name("gjallarhorn")
-    settings = hook_settings(binary, config, Mode(mode))
+    settings = hook_settings(binary, config, Mode(mode), tools=("MCP" if mcp else tool,))
     if peer:
         other_config, other_mode = peer
         second = hook_settings(binary, other_config, Mode(other_mode))
@@ -132,7 +137,7 @@ def run_cli(url, base, work, config, mode, native="allow", fault=None, peer=None
         hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]
         hook["timeout"] = 1
         hook["command"] = str(base / "absent") if fault == "missing" else "sleep 4"
-    settings["permissions"] = {native: ["Bash"]} if native else {}
+    settings["permissions"] = {native: [tool]} if native else {}
     file = base / "settings.json"
     file.write_text(json.dumps(settings))
     env = {
@@ -161,7 +166,7 @@ def run_cli(url, base, work, config, mode, native="allow", fault=None, peer=None
         "--settings",
         str(file),
         "--tools",
-        "Bash",
+        "" if mcp else tool,
         "--model",
         "sonnet",
         "--max-turns",
@@ -169,6 +174,8 @@ def run_cli(url, base, work, config, mode, native="allow", fault=None, peer=None
         "--output-format",
         "json",
     ]
+    if mcp:
+        args.extend(["--mcp-config", str(mcp)])
     subprocess.run(args, check=True, cwd=work, env=env, capture_output=True, text=True, timeout=32)
 
 

@@ -1,7 +1,8 @@
 # Gjallarhorn
 
 Gjallarhorn evaluates actions proposed by AI coding agents. This pilot adds
-a local check to Claude Code's `PreToolUse` hook for Bash. A policy can deny
+local checks to Claude Code's `PreToolUse` hook for Bash and optional
+[Read, Write and MCP calls](docs/action-contract.md#file-and-mcp-tools). A policy can deny
 an action, leave the host's checks in place or explicitly approve a matching
 command when delegation is enabled.
 
@@ -46,7 +47,9 @@ For a managed client, sync before generating settings.
 gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
 ```
 
-This prints a JSON fragment after validating the configuration and policy.
+This prints a Bash-only JSON fragment after validating the configuration
+and policy. To select all supported handlers, add `--tool Bash --tool Read
+--tool Write --tool MCP` in observation or enforcement mode.
 It leaves existing settings untouched. Review the paths and combine the
 fragment with the existing hooks. Keep the host permission rules. Regenerate
 and review the fragment after moving the executable or changing modes.

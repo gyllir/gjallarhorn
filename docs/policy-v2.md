@@ -1,9 +1,10 @@
 # Structured policies and local advice
 
 The default configuration stays offline. A v2 policy can describe five
-action kinds. Claude Code supplies foreground Bash events. For the other
-kinds a trusted integration must call `check`, interpret its response and
-enforce the decision against the same immutable input.
+action kinds. Claude Code supports foreground Bash and optional
+[file and MCP handlers](action-contract.md#file-and-mcp-tools).
+Other integrations, including HTTP, must call `check`, interpret its
+response and enforce the decision against the same immutable input.
 
 ## Try a decision
 
