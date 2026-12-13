@@ -13,12 +13,11 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from ..actions import Bash
-from ..analysis import analyze
-from ..catalog import CATALOG, categories, category_text, describe
+from ..catalog import CATALOG, category_text
 from ..event import Identifier
 from ..hints import valid_hints
 from ..judge import _assessment
+from ..model_sample import sample_action
 from ..policy import Policy
 from . import providers
 from .providers import Profile, Registry, Strict
@@ -504,15 +503,7 @@ def _live(db, principal, query, catalog):
 def _sample(command, lang, disclosure):
     if len(command.encode()) > 4096:
         raise HTTPException(422, "Sample too large")
-    a = Bash(command)
-    action = {
-        "kind": "shell.exec",
-        **analyze(command, semantic_hints=True).redacted(),
-        "categories": list(categories(a)),
-        "reference": describe(a, language=lang),
-    }
-    if disclosure == "command":
-        action["command"] = command
+    action = sample_action(command, lang, disclosure)
     return _job(action, lang)
 
 

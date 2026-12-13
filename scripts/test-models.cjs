@@ -107,6 +107,19 @@ const { origin, code, output, reviewer } = JSON.parse(fs.readFileSync(0, "utf8")
     await p.getByText("approved", { exact: true }).first().waitFor();
     await p.getByLabel("Compare with").selectOption("standard");
     await p.getByLabel("First profile").selectOption("critical");
+    const inputs = p.getByLabel("Synthetic cases only · up to ten lines");
+    const initial = await inputs.inputValue();
+    await inputs.fill("allow cat one.txt\ndeny cat two.txt");
+    await click("Check inputs locally");
+    await modal
+      .getByText(
+        /critical · 1 distinct input for 2 cases · Conflicting expected verdicts on lines 1, 2/,
+      )
+      .waitFor();
+    await modal.getByText(/standard · 2 distinct inputs for 2 cases/).waitFor();
+    if (output) await p.screenshot({ path: output + "/overlap.png" });
+    await click("Close dialog");
+    await inputs.fill(initial);
     await click("Evaluate saved profiles");
     await p.getByText("standard · 3 / 3").waitFor();
     const consent = prompts.find((s) => s.includes("synthetic cases?"));

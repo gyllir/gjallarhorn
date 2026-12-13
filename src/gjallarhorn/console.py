@@ -60,6 +60,10 @@ def dispatch(client: Client, data: dict):
         )
     if operation == "saveModels":
         return client.request("PUT", root + "/models", data["update"])
+    if operation == "previewSamples":
+        from .model_sample import preview
+
+        return preview(data["lines"], data["language"], data["disclosure"])
     if operation == "evaluateModel":
         return client.request("POST", root + "/models/evaluate", data["sample"])
     if operation in ("promote", "abort"):

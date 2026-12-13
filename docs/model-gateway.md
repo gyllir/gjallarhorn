@@ -142,7 +142,13 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    for each listed team. Review the full configuration for changes such as
    prompt guidance and canary membership. Publish. In **Evaluation Lab**, compare saved profiles using up
    to ten synthetic lines such as `allow git status --short`. Labels are
-   independent expectations. No command runs. The collector receives every
+   independent expectations. Use **Check inputs locally** to see how many
+   distinct inputs each profile would receive. If conflicting labels share
+   one input, review the [limits of redaction](evaluation.md#when-redaction-hides-the-distinction).
+   The preview runs inside the local console process. It sends no samples
+   upstream. Use matching console and server versions for accurate previews.
+   The same check runs before the evaluation confirmation.
+   No command runs. During evaluation the collector receives every
    complete sample. Before confirming, check each profile's hostname,
    region label and disclosure. A **FULL COMMAND** profile sends the entire
    sample upstream, even in evaluation. Evaluation uses the selected

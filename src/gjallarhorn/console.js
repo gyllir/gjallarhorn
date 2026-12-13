@@ -1238,18 +1238,62 @@ async function models() {
       cases = el("textarea"),
       out = div("stack");
     cases.value = "allow git status --short\nreview bash ./build.sh\ndeny git reset --hard HEAD~2";
+    function inputs() {
+      const lines = cases.value
+        .trim()
+        .split(/\n/)
+        .map((x) => x.match(/^(allow|review|deny)\s+(.+)$/));
+      if (lines.length > 10 || lines.some((x) => !x))
+        throw Error("Use up to ten lines. Start each with allow, review or deny and a space.");
+      const selected = [...new Set([a.value, b.value].filter(Boolean))];
+      return { lines, selected };
+    }
+    async function inspectSamples(lines, selected) {
+      const summaries = [];
+      for (const name of selected) {
+        const profile = state.config.profiles[name];
+        const report = await rpc("previewSamples", {
+          language: profile.language === "device" ? lang.value : profile.language,
+          disclosure: profile.disclosure,
+          lines: lines.map(([, expected, command]) => [expected, command]),
+        });
+        const warning = report.conflicts.length
+          ? " · Conflicting expected verdicts on lines " +
+            report.conflicts.map((ids) => ids.join(", ")).join(" / ")
+          : "";
+        summaries.push(
+          name +
+            " · " +
+            report.distinct +
+            (report.distinct === 1 ? " distinct input for " : " distinct inputs for ") +
+            lines.length +
+            (lines.length === 1 ? " case" : " cases") +
+            warning,
+        );
+      }
+      return summaries;
+    }
+    const preview = btn("Check inputs locally", async () => {
+      const { lines, selected } = inputs();
+      const summaries = await inspectSamples(lines, selected);
+      modal(
+        "Local input check",
+        txt(
+          "This preview uses the installed console version. No samples were sent to the collector or providers.",
+        ),
+        ...summaries.map((s) => txt(s)),
+        txt(
+          "Identical inputs with different expected verdicts cannot be distinguished reliably. Review the labels and missing context before spending budget.",
+        ),
+      );
+    });
     const run = btn(
       "Evaluate saved profiles",
       async () => {
         if (dirty) throw Error("Publish or discard the draft before evaluation.");
         if (state.paused) throw Error("Resolve registry approval before evaluation.");
-        const lines = cases.value
-          .trim()
-          .split(/\n/)
-          .map((x) => x.match(/^(allow|review|deny)\s+(.+)$/));
-        if (lines.length > 10 || lines.some((x) => !x))
-          throw Error("Use up to ten lines. Start each with allow, review or deny and a space.");
-        const selected = [...new Set([a.value, b.value].filter(Boolean))];
+        const { lines, selected } = inputs();
+        const summaries = await inspectSamples(lines, selected);
         const max = selected.reduce((sum, n) => {
           const p = state.config.profiles[n];
           return sum + (1 + p.retries) * p.cost_micros * lines.length;
@@ -1271,6 +1315,7 @@ async function models() {
             [
               "Send " + lines.length + " synthetic cases? The collector receives the full input.",
               ...destinations,
+              ...summaries,
               "Up to " + money(max) + " in configured reservations. Do not send secrets.",
             ].join("\n\n"),
           )
@@ -1464,7 +1509,7 @@ async function models() {
       txt(
         "Only model assessments are requested. No shell command runs. Evaluation consumes the organization and profile budgets.",
       ),
-      run,
+      div("tools", preview, run),
       out,
     );
   }

@@ -102,3 +102,24 @@ def test_bad_request_never_forwarded(console, body):
 def test_upstream_errors_are_redacted(console):
     assert request(console, b'{"op":"report","team":"A"}')[0] == 502
     assert console.client.paths == [("GET", "/v1/teams/A/report")]
+
+
+def test_sample_check_stays_local(console):
+    sample = {
+        "op": "previewSamples",
+        "team": "A",
+        "language": "de",
+        "disclosure": "analysis",
+        "lines": [["allow", "cat first-private"], ["deny", "cat second-private"]],
+    }
+
+    def send():
+        status, raw = request(console, json.dumps(sample).encode())
+        assert not console.client.paths and b"private" not in raw
+        return status, json.loads(raw) if status == 200 else None
+
+    assert send() == (200, {"distinct": 1, "conflicts": [[1, 2]]})
+    sample["disclosure"] = "command"
+    assert send() == (200, {"distinct": 2, "conflicts": []})
+    sample["lines"] *= 6
+    assert send()[0] == 422
