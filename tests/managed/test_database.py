@@ -27,7 +27,11 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", db)
     migrate(source)
     key = Ed25519PrivateKey.generate()
-    with running_server(source, key) as original:
+    from gjallarhorn.agent import Agent
+
+    from .test_model_gateway import CONFIG, registry
+
+    with running_server(source, key, models=registry("recover")) as original:
         a = Team(source, original, tmp_path, "recover", "A")
         publish(a.admin, "A", A)
         publish_baseline(source, "recover", (EXAMPLES / "organization.toml").read_bytes(), 0)
@@ -37,6 +41,27 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         a.sync()
         event = a.invoke("A1", "deny", False)
         assert upload(a.device, a.config) == 1
+        enroll(
+            source,
+            "recover",
+            "A",
+            "reviewer-device",
+            "device",
+            agent=Agent("codex", "model", "repo", "task", ("file.read",)),
+        )
+        a.admin.request("PUT", "/v1/teams/A/models", {"expected_generation": 0, "config": CONFIG})
+        case = "/v1/teams/A/findings/client/" + event["request_id"]
+        a.admin.request(
+            "POST",
+            case,
+            {
+                "expected_version": 0,
+                "owner": "lead",
+                "priority": "medium",
+                "state": "open",
+                "note": "Internal rationale.",
+            },
+        )
         docker(
             "exec",
             container,
@@ -49,6 +74,9 @@ def test_restore_to_fresh_database(postgres, tmp_path):
             "source",
         )
         backup_state = inventory(source, "recover")
+        for table in ("agent_registrations", "judge_catalogs", "finding_updates"):
+            assert backup_state["recovery_digests"][table]["rows"] == 1
+        assert "Internal rationale." not in json.dumps(backup_state)
         # These writes are outside the recovery point.
         revoke(source, "recover", "A", "later")
         publish(a.admin, "A", A.replace("A1", "A2"), 1)

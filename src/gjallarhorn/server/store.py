@@ -243,6 +243,43 @@ def publish_baseline(
     return {"generation": current + 1, "revision": baseline.revision}
 
 
+def _recovery_digests(conn, org):
+    """Stream fixed-size row fingerprints in primary key order, without exporting payloads."""
+    from psycopg import sql
+
+    conn.execute("SET LOCAL TIME ZONE 'UTC'")
+    conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
+    tables = {
+        "agent_registrations": ("team", "device"),
+        "judge_catalogs": ("generation",),
+        "judge_usage": ("day", "team", "generation", "profile", "purpose"),
+        "judge_comparisons": (
+            "day",
+            "generation",
+            "team",
+            "primary_profile",
+            "shadow_profile",
+            "primary_verdict",
+            "shadow_verdict",
+        ),
+        "finding_updates": ("team", "serial"),
+    }
+    result = {}
+    for table, order in tables.items():
+        query = sql.SQL(
+            "SELECT sha256(convert_to(to_jsonb(t)::text,'UTF8')) AS fingerprint FROM {} t WHERE organization=%s ORDER BY {}"
+        ).format(sql.Identifier(table), sql.SQL(",").join(map(sql.Identifier, order)))
+        digest = hashlib.sha256()
+        count = 0
+        with conn.cursor(name="inventory_rows") as cursor:
+            cursor.execute(query, (org,))
+            for row in cursor:
+                digest.update(row["fingerprint"])
+                count += 1
+        result[table] = {"rows": count, "sha256": digest.hexdigest()}
+    return result
+
+
 def inventory(dsn: str, org: str) -> dict:
     """A stable recovery reference without credentials, digests of tokens or command text."""
     from psycopg.rows import dict_row
@@ -299,6 +336,7 @@ def inventory(dsn: str, org: str) -> dict:
         return {
             "organization": org,
             "rollouts": trials,
+            "recovery_digests": _recovery_digests(conn, org),
             "review_settings": settings,
             "proposals": proposals,
             "principals": principals,
