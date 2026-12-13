@@ -7,10 +7,8 @@ import secrets
 import socket
 import subprocess
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -21,13 +19,12 @@ pytestmark = pytest.mark.skipif(
 )
 pytest.importorskip("psycopg")
 import psycopg
-import uvicorn
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from gjallarhorn.client import Client, Rejected, activate, upload
 from gjallarhorn.local import Config
-from gjallarhorn.server.api import create_app
 from gjallarhorn.server.store import enroll, migrate
+from scripts.demo import running_server
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 A = (EXAMPLES / "team-a.toml").read_text()
@@ -81,29 +78,6 @@ def database(postgres):
 def server(database):
     with running_server(database) as instance:
         yield instance
-
-
-@contextmanager
-def running_server(database, key=None):
-    key = key or Ed25519PrivateKey.generate()
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        server = uvicorn.Server(
-            uvicorn.Config(create_app(database, key), log_level="error", access_log=False)
-        )
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        thread.start()
-        try:
-            for _ in range(100):
-                if server.started:
-                    break
-                time.sleep(0.02)
-            assert server.started
-            yield url, key.public_key().public_bytes_raw().hex()
-        finally:
-            server.should_exit = True
-            thread.join(5)
 
 
 def publish(admin, team, policy, generation=0):

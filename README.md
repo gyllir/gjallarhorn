@@ -44,6 +44,22 @@ These labels describe the intended pilot policy, not a safety benchmark.
 
 ## Try the managed pilot
 
+With Docker Compose and a local `postgres:16-alpine` image, run the demo
+from a checkout.
+
+```sh
+uv run --locked --extra server python scripts/demo.py
+```
+
+The demo starts a disposable PostgreSQL instance and a loopback API,
+enrolls two teams and uses the installed hook to replay the same Bash
+event eight times. It checks enforcement, observation, a policy change,
+rollback and an organization-wide denial. The demo never executes the
+proposed command. It shuts down both services and prints the path to
+two private HTML reports in `.local/`. The reports include one deliberately
+unreported device per team. Use `--output DIR` to choose another parent
+directory. Docker Compose needs a local Unix socket.
+
 [Run the two-team pilot](docs/managed-pilot.md) to distribute signed policies,
 test conflicting updates and inspect team-scoped audit events. The optional
 server uses FastAPI and PostgreSQL. Install the `managed` extra for a client
