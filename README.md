@@ -8,6 +8,7 @@ command when delegation is enabled.
 **Experimental.** The current rules compare exact command strings. They
 cannot determine what a program, repository, environment or shell will do.
 Keep the host's permissions and OS isolation in place.
+See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
 
 ## Try it locally
 
