@@ -213,6 +213,7 @@ def _assessment(job: dict, raw: object) -> dict:
     answer = raw.copy()
     action = job["action"]
     prose = {}
+    confidence = 100
     if "language" in job:
         prose = {field: answer.pop(field, None) for field in _TEXT_FIELDS}
         if action.get("policy") == "deny" and answer.get("verdict") != "deny":
@@ -226,14 +227,15 @@ def _assessment(job: dict, raw: object) -> dict:
         confidence = answer.pop("confidence")
         if type(confidence) is not int or not 0 <= confidence <= 100:
             raise ValueError("Invalid confidence")
-        if confidence < 70:
-            return {"status": "uncertain"}
     if (
         set(answer) != {"verdict", "risk"}
+        or not isinstance(answer["verdict"], str)
         or answer["verdict"] not in RISK
         or RISK[answer["verdict"]] != answer["risk"]
     ):
         raise ValueError("Inconsistent advice")
+    if confidence < 70:
+        return {"status": "uncertain"}
     if prose and (text := _prose(prose, action.get("command"))):
         answer["explanation"] = text
     return {"status": "ok", **answer}

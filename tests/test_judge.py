@@ -841,3 +841,14 @@ def test_command_escalation_without_prose_still_checks_confidence(tmp_path, stub
             {"category": "shell.exec", "confidence": confidence, "verdict": "deny", "risk": "high"}
         )
         assert assess(path, RAW, source="action_json")["reason"] == reason
+
+
+def test_low_confidence_still_requires_consistent_advice():
+    from gjallarhorn.judge import _assessment
+
+    job = {"action": {"categories": ["shell.exec"]}}
+    answer = {"category": "shell.exec", "confidence": 20, "verdict": "review", "risk": "medium"}
+    assert _assessment(job, answer) == {"status": "uncertain"}
+    for change in ({"verdict": []}, {"verdict": "deny"}, {"risk": "arbitrary"}):
+        with pytest.raises(ValueError, match="Inconsistent"):
+            _assessment(job, answer | change)
