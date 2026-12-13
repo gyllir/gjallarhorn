@@ -76,8 +76,9 @@ pg_dump -Fc -f gjallarhorn.dump source
 
 Use the PostgreSQL 16 [archive](https://www.postgresql.org/docs/16/app-pgdump.html)
 and [restore](https://www.postgresql.org/docs/16/app-pgrestore.html) tools
-with a trusted archive and a fresh destination. The pilot uses one owner.
-Database roles and access grants for other deployments need separate review.
+with a trusted archive and a fresh destination. The recovery drill uses one owner.
+For a separate [runtime login](managed-pilot.md#separate-the-database-roles),
+ensure the required roles exist and check effective privileges after restore.
 
 ```sh
 createdb -T template0 recovery

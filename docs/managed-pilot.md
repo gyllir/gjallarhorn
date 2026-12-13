@@ -108,6 +108,40 @@ credential with `control revoke --org pilot --team A --name laptop`.
 That stops subsequent authenticated requests. An already issued snapshot
 can still work offline for up to an hour.
 
+## Separate the database roles
+
+For a pilot that lasts beyond the demo, use a dedicated database and a
+separate login for the API process. The operator owns the database and
+runs migrations, enrollments, revocations and baseline changes. Keep
+operator credentials outside the API environment.
+
+The [grant script](../examples/runtime-grants.sql) assumes PostgreSQL 16,
+tables in `public` and an existing runtime login with database connection
+rights, no object ownership and no inherited administrative roles. Check
+[effective privileges](https://www.postgresql.org/docs/16/sql-grant.html)
+and [schema permissions](https://www.postgresql.org/docs/16/ddl-schemas.html#DDL-SCHEMAS-PRIV)
+first, especially on upgraded databases. The script only adds grants.
+It cannot undo broader rights the login already holds.
+
+After migration, run the following in the operator shell with the normal
+PostgreSQL connection settings pointing to the dedicated pilot database.
+
+```sh
+psql -X -v runtime_role=pilot_runtime -f examples/runtime-grants.sql
+```
+
+Set `GJALLARHORN_DATABASE_URL` for `control serve` to the runtime login.
+It can read the tables required by the API, append team revisions and
+audit rows, and insert or refresh device reports. It has no grant to
+modify existing policy text, update principals, publish baselines, change
+the schema or delete audit rows. The service remains trusted across all
+organizations in its database. The application enforces team boundaries.
+
+Before upgrading, stop all old API instances. This version serializes
+publications with a transaction advisory lock for each team. Previous
+versions locked a team row. Mixing writer versions during an upgrade is
+unsupported. Recheck grants after upgrades and restores.
+
 ## Team permissions
 
 Each credential belongs to one team. The operator uses the database for

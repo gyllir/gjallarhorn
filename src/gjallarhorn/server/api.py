@@ -152,7 +152,10 @@ def create_app(
             policy = Policy.parse(raw)
         except (ValueError, TypeError, RecursionError):
             raise HTTPException(422, "Invalid policy") from None
-        db.execute("SELECT id FROM teams WHERE organization=%s AND id=%s FOR UPDATE", scope)
+        # Serialize writers per team without granting UPDATE on team identities.
+        # A hash collision can only serialize unrelated transactions. All data
+        # queries still use both original scope fields.
+        db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
         generation = db.execute(
             "SELECT coalesce(max(generation),0) AS generation FROM revisions WHERE organization=%s AND team=%s",
             scope,

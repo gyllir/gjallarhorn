@@ -1,0 +1,18 @@
+-- Run with psql as the operator in a dedicated pilot database.
+-- The target login must already exist and have no inherited privileges.
+\set ON_ERROR_STOP on
+BEGIN;
+GRANT USAGE ON SCHEMA public TO :"runtime_role";
+GRANT SELECT ON
+    public.gjallarhorn_migrations,
+    public.principals,
+    public.revisions,
+    public.baselines,
+    public.device_reports,
+    public.audit_events
+TO :"runtime_role";
+GRANT INSERT ON public.revisions, public.audit_events, public.device_reports
+TO :"runtime_role";
+GRANT UPDATE (generation, baseline_generation, signer, expires_at, last_report)
+ON public.device_reports TO :"runtime_role";
+COMMIT;

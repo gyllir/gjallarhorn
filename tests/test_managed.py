@@ -769,3 +769,60 @@ def test_upgrade_preserves_existing_device_and_policy(postgres):
         assert probe()[0] == 503
         with pytest.raises(RuntimeError, match="Unknown schema"):
             migrate(old)
+
+
+def test_restricted_database_login(postgres, tmp_path):
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    from gjallarhorn.server.store import publish_baseline
+
+    url, container = postgres
+    owner = url.rsplit("/", 1)[0] + "/limited"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "limited")
+    migrate(owner)
+    password = secrets.token_urlsafe(32)
+    with psycopg.connect(owner) as db:
+        db.execute(
+            sql.SQL("CREATE ROLE pilot_runtime LOGIN PASSWORD {}").format(sql.Literal(password))
+        )
+    docker(
+        "exec",
+        "-i",
+        container,
+        "psql",
+        "-X",
+        "-U",
+        "postgres",
+        "-d",
+        "limited",
+        "-v",
+        "runtime_role=pilot_runtime",
+        input=(EXAMPLES / "runtime-grants.sql").read_text(),
+    )
+    restricted = make_conninfo(owner, user="pilot_runtime", password=password)
+    with running_server(restricted) as server:
+        team = Team(owner, server, tmp_path, "limited", "A")
+        publish(team.admin, "A", A)
+        team.sync()
+        team.invoke("A1", "allow", True)
+        publish_baseline(owner, "limited", (EXAMPLES / "organization.toml").read_bytes(), 0)
+        team.sync()
+        team.invoke("A1", "deny", False)
+        assert upload(team.device, team.config) == 2
+        assert upload(team.device, team.config) == 2
+        stats = team.admin.request("GET", "/v1/teams/A/metrics")
+        assert stats["last_24h"]["events"] == 2
+        assert stats["devices"]["current"] == 1
+    for statement in (
+        "DELETE FROM audit_events WHERE false",
+        "UPDATE revisions SET policy='' WHERE false",
+        "UPDATE principals SET active=true WHERE false",
+        "DELETE FROM baselines WHERE false",
+        "INSERT INTO teams VALUES ('limited','extra')",
+        "UPDATE device_reports SET device='other' WHERE false",
+        "DELETE FROM gjallarhorn_migrations WHERE false",
+        "CREATE TABLE public.unexpected (id int)",
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(restricted) as db:
+            db.execute(statement)
