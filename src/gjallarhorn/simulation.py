@@ -1,11 +1,12 @@
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
 import tomllib
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .local import read_limited
-from .policy import Bash, Mode, Policy, Verdict, label
+from .policy import Bash, Decision, Mode, Policy, Rule, Verdict, label
 
 
 @dataclass(frozen=True)
@@ -34,14 +35,55 @@ def load_cases(path: Path) -> list[Case]:
     return cases
 
 
+def effective(policy: Policy) -> dict[Bash, Decision]:
+    """Evaluate every exact string with the live engine in linear total work."""
+    # Rules for another string cannot affect this action in the exact-match
+    # language. Keep each group's original order and both policy layers.
+    team: dict[Bash, list[Rule]] = defaultdict(list)
+    org: dict[Bash, list[Rule]] = defaultdict(list)
+    for rule in policy.rules:
+        team[rule.action].append(rule)
+    if policy.baseline:
+        for rule in policy.baseline.rules:
+            org[rule.action].append(rule)
+    result = {}
+    for action in dict.fromkeys((*team, *org)):
+        layer = None
+        if policy.baseline and action in org:
+            layer = replace(policy.baseline, rules=tuple(org[action]))
+        scoped = replace(policy, rules=tuple(team.get(action, ())), baseline=layer)
+        result[action] = scoped.evaluate(action)
+    return result
+
+
 def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
     if candidate.revision == current.revision and current != candidate:
         raise ValueError("Revision reused for different rules")
 
+    previous = effective(current)
+    proposed = effective(candidate)
+    unknown = Decision(Verdict.REVIEW, "no_match")
+    labeled = {case.action for case in cases}
+    uncovered = []
+    for action in dict.fromkeys((*previous, *proposed)):
+        if action in labeled:
+            continue
+        before = previous.get(action, unknown)
+        after = proposed.get(action, unknown)
+        if before.verdict != after.verdict:
+            uncovered.append(
+                {
+                    "before": before.verdict,
+                    "after": after.verdict,
+                    "before_rule": before.rule_id,
+                    "after_rule": after.rule_id,
+                }
+            )
+
     results = []
     for case in cases:
-        before = current.evaluate(case.action)
-        after = candidate.evaluate(case.action)
+        before = previous.get(case.action, unknown)
+        after = proposed.get(case.action, unknown)
         results.append(
             {
                 "case": case.id,
@@ -71,6 +113,12 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
             ),
             "unexpected_allows": sum(r["after"] == Verdict.ALLOW for r in mismatches),
             "mismatches": len(mismatches),
+        },
+        "coverage": {
+            "uncovered_changes": uncovered,
+            "uncovered_new_allows": [
+                row["after_rule"] for row in uncovered if row["after"] == Verdict.ALLOW
+            ],
         },
         "results": results,
     }

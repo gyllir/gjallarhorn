@@ -52,7 +52,7 @@ See the [host checks](docs/action-contract.md#host-checks) before enforcement.
 
 ```sh
 .venv/bin/gjallarhorn compare --current examples/team-b.toml \
-  --candidate examples/team-b-next.toml --cases examples/acceptance.toml
+  --candidate examples/team-b-next.toml --cases examples/acceptance.toml --require-allow-coverage
 ```
 
 This offline check evaluates five labeled cases without running their commands
@@ -60,7 +60,12 @@ or writing audit events. Switching from B1 to B2 changes two verdicts but only
 one host response in enforcement mode. The report lists rule and case IDs
 without raw commands. A mismatch returns exit code 1. Invalid inputs return
 2. Use `--mode observe` or `--mode delegate` to compare response behavior.
-These labels describe the intended pilot policy, not a safety benchmark.
+
+The summary counts labeled cases. The separate `coverage` section lists
+effective verdict changes for exact strings outside the corpus, including
+removed denials. With `--require-allow-coverage` a new allow without a
+labeled case also returns exit code 1. Organization denials and team rule
+precedence still apply. The labels describe the intended pilot policy.
 
 ## Try the managed pilot
 

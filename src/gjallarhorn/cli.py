@@ -33,6 +33,11 @@ def main() -> int:
     for option in ("current", "candidate", "cases"):
         compare.add_argument("--" + option, type=Path, required=True)
     compare.add_argument("--baseline", type=Path)
+    compare.add_argument(
+        "--require-allow-coverage",
+        action="store_true",
+        help="Fail for a new allow without a labeled case",
+    )
     compare.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
     settings = sub.add_parser(
         "claude-settings", help="Print the Bash hook settings without installing them"
@@ -64,6 +69,8 @@ def main() -> int:
             print("Invalid policy, revision or test corpus", file=sys.stderr)
             return 2
         print(json.dumps(report, indent=2))
+        if args.require_allow_coverage and report["coverage"]["uncovered_new_allows"]:
+            return 1
         return 1 if report["summary"]["mismatches"] else 0
     if args.command in ("validate", "claude-settings"):
         try:
