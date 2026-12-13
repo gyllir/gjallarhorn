@@ -62,6 +62,7 @@ const { origin, code, output } = JSON.parse(fs.readFileSync(0, "utf8"));
     assert(await effort.isDisabled());
     await modal.getByLabel("Model or deployment").selectOption("demo-reasoning");
     await effort.selectOption("high");
+    await modal.getByLabel("Prompt template").selectOption("compact-v1");
     assert(await modal.getByLabel("Temperature").isDisabled());
     await modal.getByLabel("Daily limit").fill("10");
     await modal.getByLabel("Prompt guidance").fill("Explain the recovery options.");
@@ -82,6 +83,17 @@ const { origin, code, output } = JSON.parse(fs.readFileSync(0, "utf8"));
     await click("Read");
     await modal.getByText("This answer comes from a fixture.").waitFor();
     await click("Close dialog");
+    await p.getByLabel("Explanation rating").first().selectOption("Unclear");
+    const downloaded = p.waitForEvent("download");
+    await click("Export ratings and metrics");
+    const payload = fs.readFileSync(await (await downloaded).path(), "utf8");
+    const report = JSON.parse(payload);
+    assert(report.complete && report.measurements.length === 6);
+    assert.equal(report.measurements[0].rating, "Unclear");
+    assert.equal(report.measurements[0].template, "compact-v1");
+    assert(
+      !payload.includes("git status") && !payload.includes("This answer comes from a fixture."),
+    );
     await shot("lab");
     await p.locator("#refresh").click();
     await p.getByText("evaluation", { exact: true }).last().waitFor();

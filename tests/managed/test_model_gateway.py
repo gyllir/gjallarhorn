@@ -321,3 +321,30 @@ shadow=true
         reject(429, lambda: ask(shadow=True))
         assert calls.count("other") == 1
         assert sum(u["micros"] for u in team.admin.request("GET", ROOT)["usage"]) == 60
+
+
+@pytest.mark.parametrize(
+    ("problem", "status"),
+    [(TimeoutError, "timeout"), (OSError, "error"), (None, "invalid_assessment")],
+)
+def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch, problem, status):
+    org = "ai-lab-" + status
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": CONFIG})
+
+        def fail(*args):
+            if problem:
+                raise problem("sensitive provider details")
+            return {"verdict": "sensitive provider details"}
+
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", fail)
+        result = team.admin.request(
+            "POST",
+            ROOT + "/evaluate",
+            {"generation": 1, "profile": "primary", "command": "echo simulated"},
+        )
+        assert result["assessment"] == {"status": status}
+        assert result["micros"] == 10 and result["latency_ms"] >= 0
+        assert "sensitive" not in json.dumps(result)
+        assert team.admin.request("GET", ROOT)["usage"][0]["successes"] == 0

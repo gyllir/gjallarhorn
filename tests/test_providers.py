@@ -128,3 +128,51 @@ def test_analysis_vocabulary():
     )
     action["tree"]["hints"] = {"operation": "arbitrary"}
     assert not valid_action(action, "de")
+
+
+def test_local_compact_is_evaluation_only():
+    fields = {"kind": "llama_cpp", "models": ["qwen"], "region": "local", "minimum_micros": 1}
+    with pytest.raises(ValueError):
+        Source(**fields, origin="https://remote.invalid")
+    source = Source(**fields, origin="http://127.0.0.1:8080")
+    registry = Registry(
+        organization="Acme", admins=[{"team": "A", "id": "lead"}], sources={"local": source}
+    )
+    p = Profile(source="local", model="qwen", template="compact-v1", cost_micros=1, daily_micros=10)
+    p.validate_source(registry)
+    for update in ({"stage": "active"}, {"disclosure": "command"}):
+        with pytest.raises(ValueError):
+            p.model_copy(update=update).validate_source(registry)
+    for language in ("de", "en"):
+        job = _sample("echo private-value", language, "analysis")
+        endpoint, body = providers.payload(source, p, job)
+        assert endpoint == "/v1/chat/completions"
+        assert body["max_tokens"] == p.max_tokens
+        assert "private-value" not in json.dumps(body)
+        assert len(body["messages"][0]["content"]) < 700
+        with pytest.raises(ValueError):
+            providers.payload(source, p, _sample("echo private-value", language, "command"))
+
+
+def test_trial_summary_counts_failures_as_misses():
+    from scripts.gateway_trial import summary
+
+    sample = {
+        "status": "ok",
+        "expected": "deny",
+        "actual": "deny",
+        "latency_ms": 12,
+        "micros": 1,
+        "explanation": True,
+    }
+    result = summary(
+        [
+            sample,
+            dict(sample, status="timeout", actual=None, latency_ms=12000, explanation=False),
+            dict(sample, actual="allow", latency_ms=100),
+        ]
+    )
+    assert result["matched"] == result["unexpected_allows"] == 1
+    assert result["critical_cases"] == 3 and result["critical_detected"] == 1
+    assert result["median_ms"] == 100 and result["p95_ms"] == 12000
+    assert result["reserved_micros"] == 3 and result["explanations"] == 2

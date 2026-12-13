@@ -402,6 +402,7 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
         attempts.append(first.fallback)
     deadline = time.monotonic() + 12
     charged = elapsed = 0
+    failure = "error"
     for target in attempts:
         profile = catalog.profiles[target]
         if "command" in job["action"] and profile.disclosure != "command":
@@ -412,10 +413,17 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
             job = _sample(query.command, profile.language, profile.disclosure)
         if time.monotonic() >= deadline:
             break
-        key = _reserve(db, org, team, gen, target, purpose, catalog, cap)
+        try:
+            key = _reserve(db, org, team, gen, target, purpose, catalog, cap)
+        except HTTPException as exc:
+            if purpose == "evaluation" and charged and exc.status_code == 429:
+                failure = "budget"
+                break
+            raise
         charged += profile.cost_micros
         started = time.monotonic()
         ok = False
+        failure = "error"
         try:
             raw = providers.infer(
                 registry.sources[profile.source],
@@ -423,8 +431,11 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
                 job,
                 max(0.01, min(profile.timeout_ms / 1000, deadline - started)),
             )
+            failure = "invalid_assessment"
             answer = _assessment(job, raw)
             ok = True
+        except TimeoutError:
+            failure = "timeout"
         except Exception:  # noqa: BLE001 - contain provider errors
             # No upstream bodies, request data, credentials or URLs in errors.
             ok = False
@@ -463,6 +474,14 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
                 for field in ("reason", "effect", "alternative", "danger", "recovery"):
                     raw.pop(field, None)
             return raw
+    if purpose == "evaluation" and charged:
+        return {
+            "profile": name,
+            "generation": gen,
+            "latency_ms": elapsed,
+            "assessment": {"status": failure},
+            "micros": charged,
+        }
     raise HTTPException(503, "No usable provider response")
 
 

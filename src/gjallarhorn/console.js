@@ -1032,6 +1032,7 @@ async function models() {
       stage = select(["evaluation", "active"], p.stage || "evaluation"),
       cost = amount(p.cost_micros ?? sources[source.value].minimum_micros),
       cap = amount(p.daily_micros ?? 0),
+      template = select(["standard", "compact-v1"], p.template || "standard"),
       prompt = el("textarea");
     prompt.value = p.prompt || "";
     prompt.maxLength = 2000;
@@ -1071,6 +1072,11 @@ async function models() {
           throw Error(
             "Choose a unique profile name using letters, numbers, dots, underscores or hyphens.",
           );
+        if (
+          template.value === "compact-v1" &&
+          (stage.value !== "evaluation" || mode.value !== "analysis")
+        )
+          throw Error("Compact-v1 requires evaluation stage and analysis disclosure.");
         if (!model.value || !cost.checkValidity() || !cap.checkValidity())
           throw Error("Check the provider, model and costs.");
         draft.profiles[key] = {
@@ -1084,6 +1090,7 @@ async function models() {
           retries: Number(retry.value),
           fallback: fallback.value || null,
           language: language.value,
+          template: template.value,
           prompt: prompt.value,
           cost_micros: micros(cost),
           daily_micros: micros(cap),
@@ -1104,6 +1111,7 @@ async function models() {
         field("Model or deployment", model),
         field("Reasoning effort", effort),
         field("Temperature", temperature),
+        field("Prompt template", template),
         field("Maximum output tokens", tokens),
         field("Timeout (ms)", timeout),
         field("Retries", retry),
@@ -1115,7 +1123,7 @@ async function models() {
       ),
       field("Prompt guidance", prompt),
       small(
-        "Evaluation profiles may receive opted-in shadow analysis. Command mode can disclose secrets. Zero budget blocks requests.",
+        "Compact-v1 is restricted to evaluation and analysis. Evaluation profiles may receive opted-in shadow analysis. Command mode can disclose secrets. Zero budget blocks requests.",
       ),
       div(
         "tools",
@@ -1242,6 +1250,52 @@ async function models() {
           return;
         out.replaceChildren();
         const baseline = [];
+        const measurements = [];
+        const language = lang.value;
+        const fingerprint = Array.from(
+          new Uint8Array(
+            await crypto.subtle.digest(
+              "SHA-256",
+              new TextEncoder().encode(
+                JSON.stringify(lines.map(([, expected, command]) => [expected, command])),
+              ),
+            ),
+          ),
+          (n) => n.toString(16).padStart(2, "0"),
+        ).join("");
+        const download = btn("Export ratings and metrics", () => {
+          const report = {
+            version: 1,
+            organization: member.organization,
+            generation,
+            language,
+            corpus_sha256: fingerprint,
+            expected_cases: lines.length,
+            profiles: selected,
+            complete: measurements.length === lines.length * selected.length,
+            measurements: measurements.map(({ rating, ...data }) => ({
+              ...data,
+              rating: rating.value || null,
+            })),
+          };
+          const url = URL.createObjectURL(
+            new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+          );
+          const link = el("a");
+          link.href = url;
+          link.download = "gjallarhorn-evaluation-" + generation + ".json";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        });
+        out.append(
+          div(
+            "inline",
+            download,
+            small(
+              "Local JSON with ratings and a case-set digest. Commands and explanation text are omitted.",
+            ),
+          ),
+        );
         for (const name of selected) {
           let correct = 0,
             critical = 0,
@@ -1256,16 +1310,16 @@ async function models() {
             block = div("stack", heading);
           out.append(block);
           for (const [, expected, command] of lines) {
-            if (expected === "deny") critical++;
             const sample = { generation, profile: name, language: lang.value, command };
             let r;
             try {
               r = await rpc("evaluateModel", { sample });
             } catch (e) {
               if (!session) throw e;
-              block.append(txt(e.message));
-              return;
+              block.append(txt(e.message + " Showing completed cases only."));
+              break;
             }
+            if (expected === "deny") critical++;
             const v = r.assessment.verdict,
               exp = r.assessment.explanation;
             if (name === selected[0]) baseline.push(v);
@@ -1279,6 +1333,23 @@ async function models() {
             const rating = pick(["Helpful", "Unclear", "Incorrect"], "", "Unrated");
             rating.disabled = !exp;
             rating.setAttribute("aria-label", "Explanation rating");
+            const profile = state.config.profiles[name];
+            measurements.push({
+              profile: name,
+              source: profile.source,
+              model: profile.model,
+              template: profile.template || "standard",
+              language: profile.language === "device" ? language : profile.language,
+              disclosure: profile.disclosure,
+              index: rows.length + 1,
+              expected,
+              actual: v || null,
+              status: r.assessment.status,
+              latency_ms: r.latency_ms,
+              reserved_micros: r.micros,
+              has_explanation: Boolean(exp),
+              rating,
+            });
             rows.push([
               command,
               expected,
@@ -1286,12 +1357,35 @@ async function models() {
               r.latency_ms + " ms",
               exp
                 ? btn("Read", () => modal("Explanation · " + name, details(exp)))
-                : "Local fallback",
+                : "No model text",
               rating,
             ]);
             heading.textContent = name + " · " + rows.length + " / " + lines.length;
           }
+          if (!rows.length) return;
+          const ratings = small("");
+          function summarize() {
+            const samples = measurements.filter((x) => x.profile === name);
+            const available = samples.filter((x) => x.has_explanation).length;
+            const rated = samples.filter((x) => x.rating.value);
+            const helpful = rated.filter((x) => x.rating.value === "Helpful").length;
+            const incorrect = rated.filter((x) => x.rating.value === "Incorrect").length;
+            const reserved = samples.reduce((n, x) => n + x.reserved_micros, 0);
+            ratings.textContent =
+              available +
+              " explanations · " +
+              rated.length +
+              " rated · " +
+              helpful +
+              " helpful · " +
+              incorrect +
+              " incorrect" +
+              (helpful ? " · " + money(reserved / helpful) + " reserved per helpful rating" : "");
+          }
+          for (const row of rows) row.at(-1).onchange = summarize;
+          summarize();
           block.append(
+            ratings,
             txt(
               correct +
                 " matched · " +
@@ -1303,11 +1397,11 @@ async function models() {
                 " unusable · " +
                 alarms +
                 " routine cases rated high · " +
-                Math.round(ms / lines.length) +
+                Math.round(ms / rows.length) +
                 " ms mean · " +
                 money(cost) +
                 " reserved · " +
-                money((1000 * cost) / lines.length) +
+                money((1000 * cost) / rows.length) +
                 " per 1,000" +
                 (name === selected[0] ? "" : " · " + regressions + " regressions"),
             ),
@@ -1323,6 +1417,7 @@ async function models() {
               rows,
             ),
           );
+          if (rows.length !== lines.length) return;
         }
       },
       "primary",

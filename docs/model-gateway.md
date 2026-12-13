@@ -42,6 +42,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 | azure | [OpenAI v1](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle) with deployment ID as model | API key |
 | anthropic | [Messages](https://platform.claude.com/docs/en/api/messages/create) with schema in the system prompt | API key |
 | bedrock | [Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) with schema in the system prompt | [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html) |
+| llama_cpp | Local Chat Completions with JSON schema, only at 127.0.0.1 | Optional bearer key |
 | ollama | [Chat](https://docs.ollama.com/api/chat) with structured output | Optional bearer key |
 
 These adapters have fixture coverage. Verify your exact deployment with
@@ -63,7 +64,12 @@ effort selections. Keys and key paths stay outside the catalog and console.
    independent expectations. No command runs. A command profile sends the
    entire sample upstream, even in evaluation. Evaluation uses the selected
    profile without live fallback. Inspect the explanations and rate them
-   locally. Ratings disappear on refresh. Compare missed denials, false
+   locally. Use **Export ratings and metrics** before refreshing. The JSON
+   records model IDs, revision, effective language, disclosure, per-case
+   outcomes, ratings, latency, cost and a SHA-256 digest of the ordered
+   label and input pairs. It omits prompts, case commands and model text.
+   Keep the file private. The digest can confirm guesses about the inputs.
+   A partial run has `complete: false`. Compare missed denials, false
    alarms, regressions, latency and estimated spend before promotion.
 3. Change a tested profile to **active**. Assign a team explicitly, set its
    limit and choose an override or inherit the organization default.
@@ -174,3 +180,46 @@ At most two shadow requests run per API process. Overload, changes of
 revision, expired budgets or shutdown can drop comparisons. They are
 best effort and can be biased toward fast, successful primary calls.
 No durable action queue or per-device comparison history is created.
+
+## Evaluate a local model
+
+The optional `llama_cpp` source supports a local llama.cpp server with
+OpenAI-compatible structured output. Specify its model alias exactly.
+For example, add the following source to an operator registry.
+
+```toml
+[sources.cpu]
+kind = "llama_cpp"
+origin = "http://127.0.0.1:8080"
+region = "local"
+models = ["qwen"]
+minimum_micros = 1
+```
+
+The standard prompt remains the default. The shorter `compact-v1`
+template is experimental and accepts only analysis-only evaluation
+profiles. It cannot serve primary or fallback decisions. Shadow use
+requires the usual opt-ins. The input classification can be wrong even
+if the model returns valid JSON.
+
+The evaluation API measures charged failures. Its assessment may carry
+`timeout`, `invalid_assessment`, `error` or `budget` without a verdict.
+Transport errors and malformed provider responses can both produce
+`error`. The console keeps these cases in the denominator. Budget
+exhaustion before the first reservation still returns HTTP 429. A
+correct verdict can lack usable prose. Review the text independently.
+Ratings and costs per helpful rating describe only this sample.
+
+With a local llama.cpp server, Docker Compose, the PostgreSQL test image
+and the development environment, run the fixed synthetic trial from
+the repository root. It uses a disposable collector. No live policy is
+changed and no sample command is executed.
+
+```sh
+python -m scripts.gateway_trial --port 8080 --model qwen --template compact-v1 --language de
+```
+
+Repeat with `--template standard` for comparison. Save the JSON with the
+software commit, model file digest, server build and hardware details.
+The script keeps labels, verdicts and timings. It omits generated prose.
+Use Evaluation Lab for a human reading test.
