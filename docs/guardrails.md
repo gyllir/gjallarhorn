@@ -296,3 +296,29 @@ one-step fallback without contacting a model. Test with your selected
 model before rollout. The collector checks routing against the historical
 policy and validates signed answers. It cannot independently establish
 what the device sent to the model or whether the model was correct.
+
+## Scope a frequent operation
+
+[Protected workspace](../examples/protected-workspace.toml) is an
+alternative team example for a disposable checkout. It authorizes exactly
+three spellings of Git status in `/workspace`. Extra flags, another
+directory, missing directory information or a new chain still need
+review unless another restriction applies. Choose the actual trusted
+working directory and check that the host provides it. A directory string
+does not authenticate the executable, configuration or repository.
+
+```sh
+gjallarhorn compare --current examples/guard-policy.toml \
+  --candidate examples/protected-workspace.toml \
+  --cases examples/protected-cases.toml --mode guard --require-allow-coverage
+```
+
+This example keeps the original guard class restrictions and strengthens
+selected ones. It replaces the literal rules, including the previous
+unscoped allows for `pwd` and `whoami`. The restrictive classes were
+chosen after inspecting the [development matrix](evaluation.md#deterministic-policy-matrix).
+All 500 critical and compound examples now get deny. All 500 routine
+examples still get review because they lack a working directory and
+use different arguments. These results demonstrate regression coverage
+only. A lexical classifier can miss aliases, nested code, wrappers and
+unfamiliar options. Upgrade readers before activating new classes.

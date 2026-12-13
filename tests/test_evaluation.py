@@ -121,3 +121,21 @@ def test_offline_grid_counts_and_round_trip(tmp_path):
         b'version=3\nrevision="test"\nrules=[{id="mistake",effect="allow",argv=["git","branch","-D","sample00"]}]'
     )
     assert measure(unsafe, cases())["unexpected_allows"] == ["critical-05-00"]
+
+
+def test_protected_workspace_scopes_and_critical_families():
+    from gjallarhorn.policy import Mode, Policy
+    from gjallarhorn.simulation import compare_files
+    from scripts.policy_matrix import cases, measure
+
+    path = EXAMPLES / "protected-workspace.toml"
+    result = compare_files(
+        EXAMPLES / "guard-policy.toml", path, EXAMPLES / "protected-cases.toml", Mode.GUARD
+    )
+    assert result["summary"]["mismatches"] == 0
+    assert result["summary"]["new_allows"] == 3
+    assert result["coverage"]["uncovered_new_allows"] == []
+    report = measure(Policy.parse(path.read_bytes()), cases())
+    assert report["verdicts"]["critical"] == {"deny": 300}
+    assert report["verdicts"]["chain"] == {"deny": 200}
+    assert report["unexpected_allows"] == []

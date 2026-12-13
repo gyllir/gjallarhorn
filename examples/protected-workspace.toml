@@ -1,0 +1,52 @@
+# A restrictive team layer, not a binding organization baseline.
+# Review the directory and commands before using any example allow.
+version = 3
+revision = "protected-1"
+rules = [
+  { id = "status", effect = "allow", cwd = "/workspace", argv = ["git", "status"] },
+  { id = "summary", effect = "allow", cwd = "/workspace", argv = ["git", "status", "--short"] },
+  { id = "compact", effect = "allow", cwd = "/workspace", argv = ["git", "status", "-s"] },
+]
+
+[classes]
+"disk.write" = "deny"
+"code.embedded" = "deny"
+"file.system" = "deny"
+"shell.dynamic" = "deny"
+"file.secret" = "deny"
+"file.ssh" = "deny"
+"file.pipeline" = "review"
+"file.remove" = "review"
+"cluster.namespace" = "deny"
+"cluster.volume" = "deny"
+"cluster.pod" = "review"
+"firewall.clear" = "deny"
+"firewall.disable" = "deny"
+"firewall.modify" = "review"
+"git.force" = "deny"
+"git.discard" = "deny"
+"database.drop" = "deny"
+"database.truncate" = "deny"
+"permissions.recursive" = "review"
+"ownership.recursive" = "review"
+"docker.prune" = "review"
+"service.stop" = "review"
+"service.disable" = "deny"
+"process.stop" = "review"
+"scheduler.modify" = "review"
+"package.remove" = "review"
+"python.install" = "review"
+"network.execute" = "deny"
+"network.upload" = "review"
+"infra.destroy" = "deny"
+"cloud.delete" = "review"
+"network.modify" = "review"
+"disk.format" = "deny"
+"account.modify" = "review"
+"mac.disable" = "deny"
+"shell.unsupported" = "review"
+"git.delete_ref" = "deny"
+"git.clean" = "deny"
+"cluster.workload" = "deny"
+"helm.uninstall" = "deny"
+"docker.volume_remove" = "deny"

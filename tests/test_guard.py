@@ -490,3 +490,18 @@ def test_advise_preview_counts_judge_fallback():
     )
     assert preview["summary"]["response_changes"] == 1
     assert preview["judge"]["after"]["escalate"]
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("git -C /workspace branch -D old", "git.delete_ref"),
+        ("git -c color.ui=false reset --hard HEAD", "git.discard"),
+        ("git --git-dir /workspace/.git clean -fd", "git.clean"),
+        ("helm -n payments uninstall service", "helm.uninstall"),
+        ("docker --context staging volume remove app", "docker.volume_remove"),
+        ("kubectl delete statefulset/example", "cluster.workload"),
+    ],
+)
+def test_restrictive_class_with_common_options(command, expected):
+    assert expected in categories(Bash(command))
