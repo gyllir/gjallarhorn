@@ -247,3 +247,39 @@ requests. A missing reviewer configuration produces no review attempt.
 Model totals distinguish valid assessments (including cache hits) from
 unusable results. They cover recorded advice, including observation.
 They cannot establish explanation quality or whether an action executed.
+
+## Policy intelligence
+
+In the console, select a team as an administrator and open **Intelligence**.
+The read-only API is `GET /v1/teams/{team}/intelligence`. For an organization
+snapshot run one of these commands with database access.
+
+```sh
+gjallarhorn control policy-learning --org pilot --intelligence
+gjallarhorn control policy-learning --org pilot --intelligence-dashboard intelligence.html
+```
+
+The second command creates a private HTML file. Both outputs include team
+names for qualifying groups. Restrict access to security maintainers. The
+existing seven-day dashboard omits team names.
+
+Each view covers the last 720 hours by receipt time, excluding observation,
+Kiro replay and allow verdicts. Each row needs three distinct team/device
+pairs. The largest 100 qualifying groups per table are shown. Groups are
+suppressed independently, so avoid deriving totals or rates across tables.
+A confirmation can represent an intentional exception. An unavailable
+reviewer or missing answer contributes no human vote. Repeated attempts
+can come from one person. Advice comparisons do not measure accuracy.
+
+**Test scope** appears only for a known literal with at least three devices
+where every relevant receipt is a confirmed, unmatched review. The check
+includes rows too small to display. One decline, unanswered attempt, explicit
+rule match, escalation or error in that class prevents a draft. The older
+`--suggest` report uses its own lifetime window and explicit vote criteria.
+
+Enter a specific working directory. Receipts omit the directory, so the
+possible match count ranges from zero to the full group size. The console
+prepares four local cases for the exact command, missing directory,
+subdirectory and a chain. Integrate the example manually, preserve existing
+rules and choose a new revision. Inspect the preview, add independent cases
+and follow the normal approval process. No change is applied by the report.

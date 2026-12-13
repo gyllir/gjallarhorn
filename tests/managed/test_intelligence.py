@@ -1,0 +1,51 @@
+import json
+
+import pytest
+
+pytest.importorskip("psycopg")
+import psycopg
+
+from gjallarhorn.client import Client
+from gjallarhorn.server.learning import organization_intelligence
+from gjallarhorn.server.store import enroll
+from scripts.demo import Team
+from scripts.model_demo import seed_reviews
+
+from .support import reject
+
+
+def test_intelligence_visibility_and_dissent(database, server, tmp_path):
+    team = Team("Intelligence", database, server, tmp_path)
+    seed_reviews(team, database)
+    route = team.base + "/intelligence"
+    reject(403, team.device.request, "GET", route)
+    for name, kind in [("Intelligence", "reader"), ("Other", "admin")]:
+        client = Client(server[0], enroll(database, "demo", name, "outsider", kind))
+        reject(403, client.request, "GET", route)
+    report = team.admin.request("GET", route)
+    assert len(report["rules"]) == 2 and len(report["actions"]) == 3
+    assert report["teams"] == []
+    assert all(x["attempts"] == 3 for x in report["actions"])
+    assert report["drafts"] == [{"name": "git.status.s", "command": "git status -s", "attempts": 3}]
+    assert not any(
+        key in json.dumps(report) for key in ["pilot-", "request_id", "signature", "public_key"]
+    )
+    org = organization_intelligence(database, "demo")
+    assert any(r["detail"] == team.name for r in org["teams"])
+    assert org["rules"] == []
+    with psycopg.connect(database) as db:
+        # Inject one dissent into the aggregate fixture. Receipt validation is
+        # exercised separately by the three real hook uploads above.
+        db.execute("""INSERT INTO audit_events (organization,team,device,request_id,event)
+          SELECT organization,team,device,gen_random_uuid(),
+              jsonb_set(event,'{confirmation,outcome}','"declined"')
+          FROM audit_events WHERE organization='demo' AND team='Intelligence'
+          AND event->>'action_class'='git.status.s' LIMIT 1""")
+    changed = team.admin.request("GET", route)
+    assert changed["actions"] == report["actions"]
+    assert changed["drafts"] == []
+    with psycopg.connect(database) as db:
+        db.execute("""UPDATE audit_events SET received_at=now()-interval '31 days'
+            WHERE organization='demo' AND team='Intelligence' AND device='pilot-2'""")
+    archived = team.admin.request("GET", route)
+    assert not archived["actions"] and not archived["rules"] and not archived["drafts"]

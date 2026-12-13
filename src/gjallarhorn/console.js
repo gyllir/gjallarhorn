@@ -18,6 +18,7 @@ const icons = {
   Overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   Devices: "M3 4h18v13H3z M12 17v4 M7 21h10",
   Audit: "M2 12h5l3-9 4 18 3-9h5",
+  Intelligence: "M3 19h18M5 15v-4M12 15V4M19 15V8",
   Policies: "M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6 M9 17h4",
   Reviews: "M4 13l4 4L20 5 M12 18l3 3 6-7",
   "AI & Models": "M4 5h16M4 12h16M4 19h16M9 2v6M16 9v6M7 16v6",
@@ -27,6 +28,7 @@ const views = {
   Overview: overview,
   Devices: devices,
   Audit: audit,
+  Intelligence: intelligence,
   Policies: policies,
   Reviews: reviews,
   Access: members,
@@ -187,7 +189,7 @@ function nav() {
   bar.replaceChildren();
   for (const [name, path] of Object.entries(icons)) {
     if (name === "AI & Models" && !member.model_admin) continue;
-    if (!admin() && ["Reviews", "Access"].includes(name)) continue;
+    if (!admin() && ["Reviews", "Access", "Intelligence"].includes(name)) continue;
     const b = btn(name, () => go(name));
     if (name === page) b.setAttribute("aria-current", "page");
     const icon = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": true });
@@ -1455,4 +1457,171 @@ async function models() {
     );
   }
   draw();
+}
+
+async function intelligence() {
+  const data = await rpc("intelligence");
+  const limit = (k) =>
+    small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last 30 days");
+  const empty = "No qualifying groups. Each row needs three distinct devices.";
+  const signal = (r) => {
+    if (r.detail === "error") return "Check integration";
+    if (r.basis.startsWith("organization")) return "Organization veto";
+    if (r.outcome === "unavailable") return "Check reviewer availability";
+    if (r.outcome === "unanswered") return "No human decision recorded";
+    if (r.detail === "deny" && r.outcome === "confirmed") return "Investigate repeated exceptions";
+    if (r.outcome === "declined") return "Review the risk with the team";
+    if (r.basis === "review_rule" || r.basis === "class_rule") return "Check rule scope";
+    return "Collect scoped examples";
+  };
+  function draft(r) {
+    const cwd = el("input");
+    cwd.placeholder = "/workspace/project";
+    const result = div("stack");
+    cwd.oninput = () => result.replaceChildren();
+    modal(
+      "Test a scoped rule",
+      txt(
+        r.command +
+          " · " +
+          r.attempts +
+          " confirmed reviews. Historical receipts omit working directories. Between 0 and " +
+          r.attempts +
+          " of these reviews could match the proposed scope.",
+      ),
+      el("label", "", "Exact working directory", cwd),
+      btn("Prepare test cases", () => {
+        const path = cwd.value;
+        if (
+          !path.startsWith("/") ||
+          path
+            .split("/")
+            .slice(1)
+            .some((x) => !x || x === "." || x === "..") ||
+          /[\x00-\x1f\x7f]/.test(path)
+        ) {
+          result.replaceChildren(
+            txt("Enter an absolute directory below root without empty, dot or parent segments."),
+          );
+          return;
+        }
+        const q = JSON.stringify;
+        const rule =
+          '{ id = "local-' +
+          r.name +
+          '", effect = "allow", argv = ' +
+          q(r.command.split(" ")) +
+          ", cwd = " +
+          q(path) +
+          " }";
+        const cases = [
+          ["exact", r.command, path],
+          ["missing", r.command, null],
+          ["nested", r.command, path + "/subdirectory"],
+          ["chain", r.command + " && pwd", path],
+        ]
+          .map(
+            ([id, command, scope]) =>
+              '[[cases]]\nid = "' +
+              id +
+              '"\nexpected = "' +
+              (id === "exact" ? "allow" : "review") +
+              '"\n[cases.action]\nkind = "shell.exec"\ncommand = ' +
+              q(command) +
+              (scope ? "\ncwd = " + q(scope) : ""),
+          )
+          .join("\n\n");
+        result.replaceChildren(
+          txt(
+            "Review the example and adapt the expected results to your policy. Existing rules are preserved.",
+          ),
+          el("pre", "", rule),
+          btn(
+            "Open policy editor",
+            async () => {
+              await go("Policies");
+              const area = $(".editor textarea");
+              if (!area) throw Error("Policy editing is unavailable during a rollout.");
+              const tests = document.querySelectorAll(".editor textarea")[1];
+              tests.value = cases;
+              tests.dispatchEvent(new Event("input"));
+              root.prepend(
+                panel(
+                  "Scoped example",
+                  small("Manual integration"),
+                  txt(
+                    "Add the example to the rules list if appropriate. Choose a new revision and preview the four cases.",
+                  ),
+                  el("pre", "", rule),
+                ),
+              );
+              area.focus();
+            },
+            "primary",
+          ),
+        );
+      }),
+      result,
+    );
+  }
+  root.append(
+    panel(
+      "Policy intelligence",
+      small(ts(data.as_of)),
+      txt(
+        "Team receipts from the last 30 days. Each row covers at least " +
+          data.minimum +
+          " devices. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts, not users.",
+      ),
+    ),
+    panel(
+      "Scoped examples",
+      small("Human review required"),
+      table(
+        ["Literal command", "Confirmed", "Possible matches", ""],
+        data.drafts.map((r) => [
+          r.command,
+          count(r.attempts),
+          "0 – " + count(r.attempts),
+          btn("Test scope", () => draft(r)),
+        ]),
+        "No literal commands with unanimous confirmation of unmatched reviews.",
+      ),
+    ),
+    panel(
+      "Review signals",
+      limit("actions"),
+      table(
+        ["Action class", "Verdict", "Reason", "Human response", "Attempts", "Next check"],
+        data.actions.map((r) => [
+          r.name,
+          r.detail,
+          r.basis,
+          r.outcome,
+          count(r.attempts),
+          signal(r),
+        ]),
+        empty,
+      ),
+    ),
+    panel(
+      "Rule volume",
+      limit("rules"),
+      table(
+        ["Rule", "Revision", "Reason", "Verdict", "Attempts"],
+        data.rules.map((r) => [r.name, r.detail, r.basis, r.outcome, count(r.attempts)]),
+        empty,
+      ),
+    ),
+    panel(
+      "Judge and reviewer",
+      limit("judge"),
+      txt("A reviewer can accept a known risk. Agreement alone cannot measure model accuracy."),
+      table(
+        ["Judge", "Policy", "Reason", "Human response", "Attempts"],
+        data.judge.map((r) => [r.name, r.detail, r.basis, r.outcome, count(r.attempts)]),
+        empty,
+      ),
+    ),
+  );
 }

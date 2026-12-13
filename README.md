@@ -76,6 +76,10 @@ without receiving account names or raw requests. The operator can
 monitor missing heartbeats, verify receipt order and [export an organization
 dashboard](docs/audit-learning.md#organization-dashboard).
 
+Team admins can open **Intelligence** to investigate recurring reviews,
+test a scoped rule and submit it through the existing policy workflow.
+Security operators can [compare evidence across teams](docs/audit-learning.md#policy-intelligence).
+
 Start with the built-in explanations. In a [CPU trial of two small
 models](docs/evaluation.md#development-trial-on-a-cpu), neither model
 escalated any of the six critical examples. Use explicit policy for known

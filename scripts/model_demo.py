@@ -31,6 +31,64 @@ def simulated(source, profile, job, timeout):
     }
 
 
+def seed_reviews(team, dsn):
+    """Drive real hooks and receipt verification with ephemeral simulated reviewers."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.client import Client, upload
+    from gjallarhorn.confirmation import Reviewer, statement
+    from gjallarhorn.hook import assess
+    from gjallarhorn.local import Config
+    from gjallarhorn.server.store import enroll
+
+    team.publish("guard-policy.toml")
+    for number in range(3):
+        device = f"pilot-{number}"
+        key = Ed25519PrivateKey.generate()
+        client = Client(team.admin.origin, enroll(dsn, "demo", team.name, device, "device"))
+        root = team.root / device
+        root.mkdir()
+        path = root / "config.toml"
+        path.write_text(f'''mode="guard"
+policy="snapshot.json"
+audit="audit.jsonl"
+[managed]
+organization="demo"
+team="{team.name}"
+device="{device}"
+public_key="{team.key}"
+[reviewer]
+socket_path="/tmp/unused"
+public_key="{key.public_key().public_bytes_raw().hex()}"
+''')
+        config = Config.load(path)
+        client.sync(config)
+
+        def answer(self, event, action, details, count, signer=key):
+            import secrets
+
+            digest = secrets.token_bytes(32)
+            outcome = "declined" if event["verdict"] == "deny" else "confirmed"
+            steps = count if outcome == "confirmed" else 0
+            return {
+                "outcome": outcome,
+                "count": steps,
+                "reviewer": self.public_key,
+                "challenge": digest.hex(),
+                "signature": signer.sign(statement(digest, event, outcome, count)).hex(),
+            }
+
+        with patch.object(Reviewer, "ask", answer):
+            for cmd in ("git status -s", "git status", "git clean -fd"):
+                assess(
+                    path,
+                    json.dumps({"kind": "shell.exec", "command": cmd}).encode(),
+                    source="action_json",
+                )
+        if upload(client, config) != 3:
+            raise RuntimeError("Missing pilot receipts")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser-test", action="store_true")
@@ -68,6 +126,7 @@ def main():
         running_server(dsn, models=registry) as server,
     ):
         team = Team("Security", dsn, server, Path(work))
+        seed_reviews(team, dsn)
         for name in ("Payments", "Platform"):
             Team(name, dsn, server, Path(work))
         profile = {

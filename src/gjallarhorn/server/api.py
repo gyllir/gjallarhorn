@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import canary, gateway, integrity, reporting
+from . import canary, gateway, integrity, learning, reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .providers import Registry
@@ -156,6 +156,10 @@ def create_app(
         if principal["kind"] not in roles or team != principal["team"]:
             raise HTTPException(403, "Forbidden")
         return (principal["organization"], team)
+
+    @app.get("/v1/teams/{team}/intelligence")
+    def intelligence(team: str, principal=authenticated, db=connection):
+        return learning.intelligence(db, *check(principal, team, "admin"))
 
     def model_access(team, principal):
         check(principal, team, "admin")

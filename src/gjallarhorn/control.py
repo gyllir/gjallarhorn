@@ -50,6 +50,16 @@ def parser():
     )
     learning.add_argument("--org", required=True)
     output = learning.add_mutually_exclusive_group()
+    output.add_argument(
+        "--intelligence",
+        action="store_true",
+        help="Inspect 30 days of policy and reviewer evidence",
+    )
+    output.add_argument(
+        "--intelligence-dashboard",
+        type=Path,
+        help="Write a private 30-day report including qualifying team names",
+    )
     output.add_argument("--suggest", action="store_true")
     output.add_argument(
         "--scope-example",
@@ -352,6 +362,21 @@ def operator(args):
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
     elif args.cmd == "policy-learning":
+        if args.intelligence_dashboard:
+            from .dashboard import intelligence_report
+            from .server.learning import organization_intelligence
+
+            report_data = organization_intelligence(dsn, args.org)
+            _write(args.intelligence_dashboard, intelligence_report(args.org, report_data))
+            print(
+                json.dumps({"organization": args.org, "output": str(args.intelligence_dashboard)})
+            )
+            return
+        if args.intelligence:
+            from .server.learning import organization_intelligence
+
+            print(json.dumps(organization_intelligence(dsn, args.org), indent=2))
+            return
         if args.scope_example:
             from .server.learning import scoped_example
 

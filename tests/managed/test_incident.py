@@ -164,6 +164,15 @@ def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, s
     assert "git status" not in html and "request_id" not in html
     assert 'data-label="Attempts">6' in html
     control(database, *args, fail=True)
+    report_path = tmp_path / "intelligence.html"
+    control(database, "policy-learning", "--org", org, "--intelligence-dashboard", report_path)
+    intelligence = report_path.read_text()
+    assert report_path.stat().st_mode & 0o777 == 0o600
+    assert "git.status.plain" in intelligence and "private-detail" not in intelligence
+    assert "shell.other" not in intelligence and "request_id" not in intelligence
+    assert not json.loads(control(database, "policy-learning", "--org", org, "--intelligence"))[
+        "teams"
+    ]
     data = json.loads(control(database, "policy-learning", "--org", org))
     assert data == {
         "minimum_devices_per_group": 3,

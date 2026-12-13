@@ -250,3 +250,57 @@ def organization_report(org: str, data: dict) -> str:
         ),
         answers=_table(("Action class", "Review outcome", "Attempts"), data["answers"], (1,)),
     )
+
+
+def intelligence_report(org: str, data: dict) -> str:
+    """Private, script-free organization report including qualified team names."""
+    sections = []
+    for key, title, labels, fields in [
+        (
+            "drafts",
+            "Unanimous unmatched reviews",
+            ("Action class", "Confirmed", "Possible scoped matches"),
+            ("name", "attempts", "range"),
+        ),
+        (
+            "actions",
+            "Review signals",
+            ("Action class", "Verdict", "Reason", "Human response", "Attempts"),
+            ("name", "detail", "basis", "outcome", "attempts"),
+        ),
+        (
+            "teams",
+            "Team evidence",
+            ("Action class", "Team", "Verdict", "Human response", "Attempts"),
+            ("name", "detail", "basis", "outcome", "attempts"),
+        ),
+        (
+            "judge",
+            "Judge and reviewer",
+            ("Judge", "Policy", "Reason", "Human response", "Attempts"),
+            ("name", "detail", "basis", "outcome", "attempts"),
+        ),
+    ]:
+        rows = [
+            [f"0 – {row['attempts']}" if f == "range" else row[f] for f in fields]
+            for row in data[key]
+        ]
+        limit = "Top 100 visible groups" if key in data["truncated"] else ""
+        sections.append(
+            f'<section><div class="heading"><h2>{title}</h2><p>{limit}</p></div>'
+            f'<div class="scroll" tabindex="0">{_table(labels, rows)}</div></section>'
+        )
+    style = files(__package__).joinpath("dashboard.css").read_text(encoding="utf-8")
+    return f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy intelligence · {label(org)}</title><style>{style}</style>
+<header><div><div class="brand">Gjallarhorn</div></div></header>
+<main><div class="intro"><div><p class="eyebrow">{label(org)} / Organization</p>
+<h1>Policy intelligence</h1></div><p>30 days through {_time(data["as_of"])} UTC</p></div>
+<p>Each row requires at least {_count(data["minimum"])} distinct team and device pairs.
+Groups are suppressed independently. Receipt counts exclude observation, replay and allows.
+A scoped rule could affect any number of the listed reviews because working directories are absent.</p>
+{"".join(sections)}
+<footer>Private report with team names. Human responses alone cannot establish model accuracy.
+Review each candidate with the affected team before changing policy.</footer></main></html>"""
