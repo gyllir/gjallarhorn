@@ -81,14 +81,18 @@ def database():
 
 
 @contextmanager
-def running_server(database, key=None, federation=None):
+def running_server(database, key=None, federation=None, *, models=None, tls=None):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(database, key, federation), log_level="error", access_log=False
+                create_app(database, key, federation, models=models),
+                log_level="error",
+                access_log=False,
+                ssl_certfile=str(tls[1]) if tls else None,
+                ssl_keyfile=str(tls[2]) if tls else None,
             )
         )
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
@@ -100,7 +104,10 @@ def running_server(database, key=None, federation=None):
                 time.sleep(0.02)
             if not server.started:
                 raise RuntimeError("API did not start")
-            yield url, key.public_key().public_bytes_raw().hex()
+            yield (
+                url.replace("http:", "https:") if tls else url,
+                key.public_key().public_bytes_raw().hex(),
+            )
         finally:
             server.should_exit = True
             thread.join(5)

@@ -9,6 +9,8 @@ existingSecret: gjallarhorn-runtime
 federationConfigMap: ""
 # Optional ConfigMap with ca.pem for PostgreSQL sslmode=verify-full.
 databaseCaConfigMap: ""
+# Optional existing Secret containing models.toml and named inference credentials.
+modelRegistrySecret: ""
 resources:
   requests:
     cpu: 100m

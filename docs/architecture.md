@@ -15,7 +15,7 @@ flowchart LR
         H[Host] -->|PreToolUse| L[Local hook]
         L -->|Response| H
         F[Local file or signed cache] --> L
-        L -->|Optional review only| J[Loopback judge]
+        L -->|Optional review only| J[Local judge or gateway]
         J -->|Advisory risk| L
         L -->|Decision metadata| Q[Private audit log]
         Q --> C[Managed client]
@@ -39,7 +39,8 @@ mode, attempts to append a decision record. An optional [reviewer](guardrails.md
 can answer a live request on a local socket before the hook responds.
 An invalid configuration blocks before an audit path can be trusted.
 A separate client handles API requests and cache replacement. Only matching
-team and device configurations enable a bounded loopback request for advice.
+team and device configurations enable a bounded request for advice from a local judge
+or the optional [model gateway](model-gateway.md).
 Managed full-command requests also require a matching
 [signed organization approval](guardrails.md#approve-full-commands-for-a-managed-judge).
 Standalone

@@ -33,6 +33,17 @@ def dispatch(client: Client, data: dict):
         return client.request("GET", "/v1/memberships")
     team = label(data["team"])
     root = f"/v1/teams/{team}"
+    if operation == "models":
+        generation = data.get("generation")
+        if generation is not None and (type(generation) is not int or not 1 <= generation < 2**63):
+            raise ValueError
+        return client.request(
+            "GET", root + "/models" + (f"?generation={generation}" if generation else "")
+        )
+    if operation == "saveModels":
+        return client.request("PUT", root + "/models", data["update"])
+    if operation == "evaluateModel":
+        return client.request("POST", root + "/models/evaluate", data["sample"])
     if operation in ("promote", "abort"):
         return client.request(
             "POST",

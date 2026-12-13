@@ -185,7 +185,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 13 and
+Upgrade operators, database, API replicas and readers to schema 14 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -316,6 +316,9 @@ policy and validates signed answers. It cannot independently establish
 what the device sent to the model or whether the model was correct.
 
 ### Approve full commands for a managed judge
+
+For a [managed gateway](model-gateway.md), also match the host and use the
+gateway route as the model. The registry and team assignment restrict downstream providers.
 
 For a managed device, sharing the full shell command now requires all
 three settings below. This includes advisory requests and explanations

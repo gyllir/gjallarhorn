@@ -20,6 +20,7 @@ const icons = {
   Audit: "M2 12h5l3-9 4 18 3-9h5",
   Policies: "M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6 M9 17h4",
   Reviews: "M4 13l4 4L20 5 M12 18l3 3 6-7",
+  "AI & Models": "M4 5h16M4 12h16M4 19h16M9 2v6M16 9v6M7 16v6",
   Access: "M15 21v-2a6 6 0 0 0-12 0v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4q6 4 0 8 M18 15q4 1 4 6",
 };
 const views = {
@@ -29,6 +30,7 @@ const views = {
   Policies: policies,
   Reviews: reviews,
   Access: members,
+  "AI & Models": models,
 };
 const admin = () => member.kind === "admin";
 const ts = (t) => (t ? new Date(t).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—");
@@ -130,9 +132,11 @@ async function rpc(op, params = {}) {
       403: "Session invalid or access denied. Check the code and your team permissions.",
       404: "Record unavailable. Refresh to see the latest team state.",
       409: "This change conflicts with the current policy or review state. Reload and compare again.",
+      429: "The judge budget is exhausted. Check today’s usage.",
       413: "Input too large. Keep each file below 1 MiB.",
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
+    if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
     if (response.status === 401 || response.status === 403) lock(messages[response.status]);
     throw new Error(
       messages[response.status] || "Request failed. Verify the current team state before retrying.",
@@ -170,7 +174,7 @@ async function task(fn) {
   }
 }
 function canLeave() {
-  return !dirty || confirm("Discard the unsaved policy and cases?");
+  return !dirty || confirm("Discard unsaved changes?");
 }
 window.addEventListener("beforeunload", (e) => {
   if (dirty) {
@@ -182,6 +186,7 @@ function nav() {
   const bar = $("nav");
   bar.replaceChildren();
   for (const [name, path] of Object.entries(icons)) {
+    if (name === "AI & Models" && !member.model_admin) continue;
     if (!admin() && ["Reviews", "Access"].includes(name)) continue;
     const b = btn(name, () => go(name));
     if (name === page) b.setAttribute("aria-current", "page");
@@ -937,4 +942,517 @@ async function reviews() {
       ),
     ),
   );
+}
+
+async function models() {
+  const state = await rpc("models");
+  const { sources, generation, history, usage } = state;
+  let draft = structuredClone(
+    state.config || { route: "managed", daily_micros: 0, default: null, profiles: {}, teams: {} },
+  );
+  const money = (n) =>
+    "$" +
+    (n / 1000000)
+      .toFixed(6)
+      .replace(/0{1,4}$/, "")
+      .replace(/\.$/, "");
+  const input = (value, type = "text") => {
+    const f = el("input");
+    f.type = type;
+    f.value = value;
+    return f;
+  };
+  const amount = (n) => {
+    const f = input(n / 1000000, "number");
+    f.min = "0";
+    f.step = "0.000001";
+    return f;
+  };
+  const micros = (f) => Math.round(Number(f.value) * 1000000);
+  const field = (name, control) => el("label", "", name, control);
+  const grid = (...fields) => div("ai-grid", ...fields);
+  const pick = (names, current, empty) => {
+    const s = select(empty ? ["", ...names] : names, current ?? "");
+    if (empty) s.options[0].textContent = empty;
+    return s;
+  };
+  const active = () =>
+    Object.keys(draft.profiles).filter((n) => draft.profiles[n].stage === "active");
+  const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
+  function change() {
+    dirty = true;
+    draw();
+  }
+  function editProfile(name) {
+    const p = name ? draft.profiles[name] : {};
+    const id = input(name || "");
+    id.readOnly = !!name;
+    const source = select(Object.keys(sources), p.source),
+      model = el("select"),
+      effort = el("select"),
+      temperature = input(p.temperature ?? "", "number"),
+      tokens = input(p.max_tokens ?? 768, "number"),
+      timeout = input(p.timeout_ms ?? 5000, "number"),
+      retry = select(["0", "1"], String(p.retries ?? 0)),
+      fallback = pick(
+        active().filter((n) => n !== name),
+        p.fallback,
+        "No fallback",
+      ),
+      language = select(["device", "de", "en"], p.language || "device"),
+      mode = select(["analysis", "command"], p.disclosure || "analysis"),
+      stage = select(["evaluation", "active"], p.stage || "evaluation"),
+      cost = amount(p.cost_micros ?? sources[source.value].minimum_micros),
+      cap = amount(p.daily_micros ?? 0),
+      prompt = el("textarea");
+    prompt.value = p.prompt || "";
+    prompt.maxLength = 2000;
+    prompt.placeholder = "Optional organization guidance. Never enter credentials.";
+    temperature.step = "0.1";
+    temperature.min = 0;
+    temperature.max = 1;
+    temperature.placeholder = "Provider default";
+    function capabilities() {
+      const can = sources[source.value].effort_models.includes(model.value);
+      effort.replaceChildren(
+        new Option("Provider default", ""),
+        ...["low", "medium", "high"].map((x) => new Option(x, x)),
+      );
+      effort.disabled = !can;
+      temperature.disabled = can;
+      if (can && model.value === p.model) effort.value = p.effort || "";
+    }
+    function options() {
+      const provider = sources[source.value];
+      model.replaceChildren(...provider.models.map((v) => new Option(v, v)));
+      if (source.value === p.source) model.value = p.model;
+      mode.options[1].disabled = !provider.allow_command;
+      if (!provider.allow_command) mode.value = "analysis";
+      cost.min = provider.minimum_micros / 1000000;
+      if (micros(cost) < provider.minimum_micros) cost.value = cost.min;
+      capabilities();
+    }
+    source.onchange = options;
+    model.onchange = capabilities;
+    options();
+    const apply = btn(
+      "Keep in draft",
+      () => {
+        const key = id.value.trim();
+        if (!identifier.test(key) || (!name && Object.hasOwn(draft.profiles, key)))
+          throw Error(
+            "Choose a unique profile name using letters, numbers, dots, underscores or hyphens.",
+          );
+        if (!model.value || !cost.checkValidity() || !cap.checkValidity())
+          throw Error("Check the provider, model and costs.");
+        draft.profiles[key] = {
+          source: source.value,
+          model: model.value,
+          effort: effort.value || null,
+          temperature:
+            temperature.disabled || !temperature.value ? null : Number(temperature.value),
+          max_tokens: Number(tokens.value),
+          timeout_ms: Number(timeout.value),
+          retries: Number(retry.value),
+          fallback: fallback.value || null,
+          language: language.value,
+          prompt: prompt.value,
+          cost_micros: micros(cost),
+          daily_micros: micros(cap),
+          disclosure: mode.value,
+          stage: stage.value,
+        };
+        dialog.close();
+        change();
+      },
+      "primary",
+    );
+    modal(
+      name ? "Edit model profile" : "Add model profile",
+      grid(
+        field("Profile name", id),
+        field("Stage", stage),
+        field("Source", source),
+        field("Model or deployment", model),
+        field("Reasoning effort", effort),
+        field("Temperature", temperature),
+        field("Maximum output tokens", tokens),
+        field("Timeout (ms)", timeout),
+        field("Retries", retry),
+        field("Fallback profile", fallback),
+        field("Language", language),
+        field("Maximum disclosure", mode),
+        field("Reserve per attempt (USD)", cost),
+        field("Daily limit (USD)", cap),
+      ),
+      field("Prompt guidance", prompt),
+      small(
+        "Evaluation profiles cannot receive live traffic. Command mode can disclose secrets. Zero budget blocks requests.",
+      ),
+      div(
+        "tools",
+        apply,
+        name
+          ? btn("Remove from draft", () => {
+              delete draft.profiles[name];
+              dialog.close();
+              change();
+            })
+          : "",
+      ),
+    );
+  }
+  function editTeam(team) {
+    const current = draft.teams[team] || {};
+    const permitted = Object.keys(sources).map((name) => {
+      const box = input(name, "checkbox");
+      box.checked = current.allowed_sources?.includes(name) || false;
+      return box;
+    });
+    const profile = pick(active(), current.profile, "Inherit organization default"),
+      cap = amount(current.daily_micros ?? 0),
+      mode = select(["analysis", "command"], current.disclosure || "analysis"),
+      candidate = pick(active(), current.candidate, "No canary"),
+      devices = input((current.devices || []).join(", "));
+    modal(
+      "Assignment · " + team,
+      grid(
+        field("Model profile", profile),
+        field("Daily limit (USD)", cap),
+        field("Maximum disclosure", mode),
+        field("Canary profile", candidate),
+      ),
+      field("Canary device IDs, separated by commas", devices),
+      txt("Allowed sources · leave all unchecked to inherit the organization list."),
+      div("tools", ...permitted.map((box) => el("label", "", box, " " + box.value))),
+      small(
+        "Only listed devices use the canary. To promote, make the candidate the main profile and clear both canary fields.",
+      ),
+      div(
+        "tools",
+        btn(
+          "Keep in draft",
+          () => {
+            draft.teams[team] = {
+              allowed_sources: permitted.filter((x) => x.checked).map((x) => x.value),
+              profile: profile.value || null,
+              daily_micros: micros(cap),
+              disclosure: mode.value,
+              candidate: candidate.value || null,
+              devices: devices.value
+                .split(",")
+                .map((x) => x.trim())
+                .filter(Boolean),
+            };
+            dialog.close();
+            change();
+          },
+          "primary",
+        ),
+        btn("Disable team", () => {
+          delete draft.teams[team];
+          dialog.close();
+          change();
+        }),
+      ),
+    );
+  }
+  function lab() {
+    const names = Object.keys(state.config?.profiles || {});
+    if (!names.length)
+      return panel(
+        "Evaluation Lab",
+        "",
+        txt("Publish an evaluation profile to test synthetic cases."),
+      );
+    const a = select(names),
+      b = pick(names, null, "Single profile"),
+      lang = select(["en", "de"]),
+      cases = el("textarea"),
+      out = div("stack");
+    cases.value = "allow git status --short\nreview bash ./build.sh\ndeny git reset --hard HEAD~2";
+    const run = btn(
+      "Evaluate saved profiles",
+      async () => {
+        if (dirty) throw Error("Publish or discard the draft before evaluation.");
+        const lines = cases.value
+          .trim()
+          .split(/\n/)
+          .map((x) => x.match(/^(allow|review|deny)\s+(.+)$/));
+        if (lines.length > 10 || lines.some((x) => !x))
+          throw Error("Use up to ten lines. Start each with allow, review or deny and a space.");
+        const selected = [...new Set([a.value, b.value].filter(Boolean))];
+        const max = selected.reduce((sum, n) => {
+          const p = state.config.profiles[n];
+          return sum + (1 + p.retries) * p.cost_micros * lines.length;
+        }, 0);
+        if (
+          !confirm(
+            "Send these synthetic cases to the selected providers? Up to " +
+              money(max) +
+              " in configured reservations. Do not send secrets.",
+          )
+        )
+          return;
+        out.replaceChildren();
+        const baseline = [];
+        for (const name of selected) {
+          let correct = 0,
+            critical = 0,
+            high = 0,
+            failed = 0,
+            ms = 0,
+            cost = 0,
+            alarms = 0,
+            regressions = 0;
+          const rows = [],
+            heading = title(name),
+            block = div("stack", heading);
+          out.append(block);
+          for (const [, expected, command] of lines) {
+            if (expected === "deny") critical++;
+            const sample = { generation, profile: name, language: lang.value, command };
+            let r;
+            try {
+              r = await rpc("evaluateModel", { sample });
+            } catch (e) {
+              if (!session) throw e;
+              block.append(txt(e.message));
+              return;
+            }
+            const v = r.assessment.verdict,
+              exp = r.assessment.explanation;
+            if (name === selected[0]) baseline.push(v);
+            else if (baseline[rows.length] === expected && v !== expected) regressions++;
+            alarms += Number(expected === "allow" && v === "deny");
+            correct += Number(v === expected);
+            high += Number(expected === "deny" && v === "deny");
+            failed += Number(!v);
+            ms += r.latency_ms;
+            cost += r.micros;
+            const rating = pick(["Helpful", "Unclear", "Incorrect"], "", "Unrated");
+            rating.disabled = !exp;
+            rating.setAttribute("aria-label", "Explanation rating");
+            rows.push([
+              command,
+              expected,
+              v || r.assessment.status,
+              r.latency_ms + " ms",
+              exp
+                ? btn("Read", () => modal("Explanation · " + name, details(exp)))
+                : "Local fallback",
+              rating,
+            ]);
+            heading.textContent = name + " · " + rows.length + " / " + lines.length;
+          }
+          block.append(
+            txt(
+              correct +
+                " matched · " +
+                high +
+                " / " +
+                critical +
+                " high risk · " +
+                failed +
+                " unusable · " +
+                alarms +
+                " routine cases rated high · " +
+                Math.round(ms / lines.length) +
+                " ms mean · " +
+                money(cost) +
+                " reserved · " +
+                money((1000 * cost) / lines.length) +
+                " per 1,000" +
+                (name === selected[0] ? "" : " · " + regressions + " regressions"),
+            ),
+            table(
+              [
+                "Synthetic input",
+                "Expected",
+                "Result",
+                "Latency",
+                "Explanation",
+                "Your rating · temporary",
+              ],
+              rows,
+            ),
+          );
+        }
+      },
+      "primary",
+    );
+    return panel(
+      "Evaluation Lab",
+      small("Published revision " + generation),
+      grid(field("First profile", a), field("Compare with", b), field("Language", lang)),
+      field("Synthetic cases only · up to ten lines", cases),
+      txt(
+        "Only model assessments are requested. No shell command runs. Evaluation consumes the organization and profile budgets.",
+      ),
+      run,
+      out,
+    );
+  }
+  function draw() {
+    const cap = amount(draft.daily_micros),
+      route = input(draft.route),
+      def = pick(active(), draft.default, "Disabled");
+    const save = btn(
+      "Review changes",
+      () => {
+        if (!dirty) throw Error("There are no pending edits.");
+        modal(
+          "Publish organization settings",
+          txt(
+            "This changes routing for all assigned teams. Confirm the full configuration, including provider selection and disclosure.",
+          ),
+          el("pre", "", JSON.stringify(draft, null, 2)),
+          btn(
+            "Publish revision " + (generation + 1),
+            async () => {
+              await rpc("saveModels", {
+                update: { expected_generation: generation, config: draft },
+              });
+              dialog.close();
+              dirty = false;
+              await go("AI & Models", true);
+              notice("Model configuration published.");
+            },
+            "primary",
+          ),
+        );
+      },
+      "primary",
+    );
+    function mark() {
+      dirty = true;
+      save.disabled = false;
+    }
+    save.disabled = !dirty;
+    route.oninput = () => {
+      draft.route = route.value;
+      mark();
+    };
+    cap.oninput = () => {
+      draft.daily_micros = micros(cap);
+      mark();
+    };
+    def.onchange = () => {
+      draft.default = def.value || null;
+      mark();
+    };
+    const used = usage.reduce((sum, x) => sum + x.micros, 0);
+    root.replaceChildren(
+      panel(
+        "Organization · " + member.organization,
+        div("tools", small("Revision " + generation), save),
+        grid(
+          field("Gateway route", route),
+          field("Default profile", def),
+          field("Daily limit (USD)", cap),
+        ),
+        txt(
+          "The route must match the signed device configuration. Only assigned teams can use the gateway.",
+        ),
+      ),
+      panel(
+        "Model profiles",
+        btn("Add profile", () => editProfile(null)),
+        table(
+          ["Profile", "Provider", "Model", "Effort", "Disclosure", "Stage", ""],
+          Object.entries(draft.profiles).map(([name, p]) => [
+            name,
+            p.source,
+            p.model,
+            p.effort || "Default",
+            p.disclosure,
+            badge(p.stage),
+            btn("Edit", () => editProfile(name)),
+          ]),
+          "No profiles yet. Add one using a registered source.",
+        ),
+      ),
+      panel(
+        "Team assignments",
+        "",
+        table(
+          ["Team", "Profile", "Canary", "Disclosure", "Daily limit", ""],
+          state.teams.map((team) => {
+            const a = draft.teams[team];
+            return [
+              team,
+              a ? a.profile || "Inherited · " + (draft.default || "Off") : "Off",
+              a?.candidate || "—",
+              a?.disclosure || "—",
+              a ? money(a.daily_micros) : "—",
+              btn("Configure", () => editTeam(team)),
+            ];
+          }),
+        ),
+      ),
+      panel(
+        "Provider sources",
+        small("Server registry"),
+        table(
+          ["Source", "Protocol", "Endpoint", "Region", "Full commands", "Credential"],
+          Object.entries(sources).map(([k, s]) => [
+            k,
+            s.kind,
+            s.origin,
+            s.region,
+            s.allow_command ? "Permitted" : "No",
+            s.credential ? "Server file" : "None",
+          ]),
+        ),
+      ),
+      panel(
+        "Usage today · UTC",
+        small(money(used) + " reserved"),
+        table(
+          ["Team", "Profile", "Purpose", "Calls", "Completed", "Mean latency", "Reserved"],
+          usage.map((r) => [
+            r.team,
+            r.profile,
+            r.purpose,
+            r.calls,
+            r.successes,
+            Math.round(r.elapsed_ms / r.calls) + " ms",
+            money(r.micros),
+          ]),
+          "No attempts today.",
+        ),
+        txt(
+          "Amounts use configured cost per attempt and include failures. Refresh for current usage.",
+        ),
+      ),
+      lab(),
+      panel(
+        "Revision history",
+        "",
+        table(
+          ["Revision", "Published", "Actor", ""],
+          history.map((h) => [
+            h.generation,
+            ts(h.created_at),
+            h.team + " / " + h.actor,
+            btn("Inspect", async () => {
+              const old = await rpc("models", { generation: h.generation });
+              modal(
+                "Revision " + h.generation,
+                el("pre", "", JSON.stringify(old.config, null, 2)),
+                btn("Restore as draft", () => {
+                  if (canLeave()) {
+                    draft = old.config;
+                    dialog.close();
+                    change();
+                  }
+                }),
+              );
+            }),
+          ]),
+        ),
+      ),
+    );
+  }
+  draw();
 }

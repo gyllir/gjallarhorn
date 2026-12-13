@@ -16,9 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import canary, integrity, reporting
+from . import canary, gateway, integrity, reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
+from .providers import Registry
 from .publication import (
     Publish,
     Resolution,
@@ -53,6 +54,7 @@ def create_app(
     federation: Federation | None = None,
     *,
     events_per_minute: int = 0,
+    models: Registry | None = None,
 ) -> FastAPI:
     if type(events_per_minute) is not int or not 0 <= events_per_minute <= 1000000:
         raise ValueError("Invalid receipt rate")
@@ -137,7 +139,9 @@ def create_app(
     def list_teams(rows=memberships):
         if rows[0]["kind"] == "device":
             raise HTTPException(403, "Forbidden")
-        return rows
+        return [
+            dict(row, model_admin=True) if models and models.manages(row) else row for row in rows
+        ]
 
     def identity(request: Request, rows=memberships):
         team = request.path_params.get("team")
@@ -152,6 +156,41 @@ def create_app(
         if principal["kind"] not in roles or team != principal["team"]:
             raise HTTPException(403, "Forbidden")
         return (principal["organization"], team)
+
+    def model_access(team, principal):
+        check(principal, team, "admin")
+        if not models or not models.manages(principal):
+            raise HTTPException(403, "Model administrator required")
+        return models
+
+    @app.get("/v1/teams/{team}/models")
+    def catalog(team: str, generation: int | None = None, principal=authenticated, db=connection):
+        return gateway.view(db, model_access(team, principal), principal, generation)
+
+    model_body = Depends(json_body(gateway.Update, 262144))
+
+    @app.put("/v1/teams/{team}/models", status_code=201)
+    def save_models(
+        team: str, body: gateway.Update = model_body, principal=authenticated, db=connection
+    ):
+        return gateway.save(db, model_access(team, principal), principal, body)
+
+    eval_body = Depends(json_body(gateway.TestCase, 32768))
+
+    @app.post("/v1/teams/{team}/models/evaluate")
+    def evaluate_model(
+        team: str, body: gateway.TestCase = eval_body, principal=authenticated, db=connection
+    ):
+        return gateway.run(db, model_access(team, principal), principal, body)
+
+    judge_body = Depends(json_body(gateway.Query, 32768))
+
+    @app.post("/v1/judge")
+    def judge(body: gateway.Query = judge_body, principal=authenticated, db=connection):
+        check(principal, principal["team"], "device")
+        if not models or models.organization != principal["organization"]:
+            raise HTTPException(403, "Judge not enabled")
+        return gateway.run(db, models, principal, body)
 
     finish_body = Depends(json_body(canary.Finish, 4096))
 

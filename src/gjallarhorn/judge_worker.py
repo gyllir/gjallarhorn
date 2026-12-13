@@ -90,11 +90,9 @@ def response_schema(job: dict) -> dict:
     }
 
 
-def ask(job: dict) -> str:
+def messages_for(job: dict) -> list[dict]:
     prompt = PROMPT
-    tokens = 64
     if "language" in job:
-        tokens = 512
         language = "German" if job["language"] == "de" else "English"
         prompt = (
             f"Explain a proposed tool action in simple {language} for someone who cannot read shell commands. "
@@ -129,10 +127,38 @@ def ask(job: dict) -> str:
         prompt += " Hints reflect names only. Script contents, actual environments and option effects are unverified."
     if "language" in job:
         prompt += _EXPLAIN_DE if job["language"] == "de" else _EXPLAIN_EN
-    messages = [
+    return [
         {"role": "system", "content": prompt},
         {"role": "user", "content": json.dumps(job["action"])},
     ]
+
+
+def ask(job: dict) -> str:
+    if job["provider"] == "gateway":
+        import ssl
+
+        gateway = http.client.HTTPSConnection(
+            job["host"],
+            job["port"],
+            timeout=job["timeout"],
+            context=ssl.create_default_context(cafile=job["ca_file"]),
+        )
+        try:
+            gateway.request(
+                "POST",
+                "/v1/judge",
+                json.dumps(job["gateway"]),
+                {"Content-Type": "application/json", "Authorization": "Bearer " + job["token"]},
+            )
+            response = gateway.getresponse()
+            raw = response.read(65537)
+            if response.status != 200 or len(raw) > 65536:
+                raise ValueError("Gateway unavailable")
+            return raw.decode()
+        finally:
+            gateway.close()
+    messages = messages_for(job)
+    tokens = 512 if "language" in job else 64
     body = {"messages": messages, "model": job["model"], "stream": False}
     if job["provider"] == "openai_chat":
         endpoint = "/v1/chat/completions"

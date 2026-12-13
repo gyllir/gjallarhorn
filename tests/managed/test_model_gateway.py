@@ -1,0 +1,225 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+pytest.importorskip("psycopg")
+from gjallarhorn.client import Client, Rejected
+from gjallarhorn.hook import assess
+from gjallarhorn.server.providers import Registry
+from gjallarhorn.server.store import enroll, publish_baseline
+from scripts.demo import running_server
+
+from .support import Team, publish, reject
+
+ROOT = "/v1/teams/A/models"
+PROFILE = {
+    "source": "east",
+    "model": "small",
+    "stage": "active",
+    "cost_micros": 10,
+    "daily_micros": 1000,
+    "disclosure": "command",
+    "effort": "low",
+}
+CONFIG = {
+    "default": "primary",
+    "route": "managed",
+    "daily_micros": 1000,
+    "profiles": {"primary": PROFILE},
+    "teams": {"A": {"disclosure": "command", "daily_micros": 100}},
+}
+ANSWER = {
+    "verdict": "deny",
+    "risk": "high",
+    "confidence": 91,
+    "category": "shell.exec",
+    "effect": "Changes a file.",
+    "danger": "Unsaved work may be lost.",
+    "recovery": "Requires an existing copy.",
+    "alternative": "Inspect the changes first.",
+    "reason": "Stop until work is saved.",
+}
+
+
+def registry(org):
+    return Registry.model_validate(
+        {
+            "organization": org,
+            "admins": [{"team": "A", "id": "lead"}],
+            "sources": {
+                "east": {
+                    "origin": "https://example.invalid",
+                    "region": "eu",
+                    "key_file": "/private/example",
+                    "kind": "openai",
+                    "models": ["small", "other"],
+                    "effort_models": ["small"],
+                    "minimum_micros": 10,
+                    "allow_command": True,
+                }
+            },
+        }
+    )
+
+
+def test_catalog_scope_and_version(database, tmp_path):
+    org = "ai-admin"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        other = Team(database, server, tmp_path, org, "B")
+        foreign = Team(database, server, tmp_path, "ai-foreign", "A")
+        for client, path in [
+            (other.admin, "/v1/teams/B/models"),
+            (foreign.admin, ROOT),
+            (team.device, ROOT),
+        ]:
+            reject(403, client.request, "GET", path)
+        assert team.admin.request("GET", "/v1/memberships")[0]["model_admin"]
+        data = team.admin.request("GET", ROOT)
+        assert data["generation"] == 0 and "/private" not in json.dumps(data)
+        update = {"expected_generation": 0, "config": CONFIG}
+        assert team.admin.request("PUT", ROOT, update) == {"generation": 1}
+        reject(409, team.admin.request, "PUT", ROOT, update)
+        for change in (
+            {"model": "bad"},
+            {"model": "other"},
+            {"source": "unknown"},
+            {"fallback": "primary"},
+            {"cost_micros": 0},
+            {"url": "https://example.invalid"},
+        ):
+            reject(
+                422,
+                team.admin.request,
+                "PUT",
+                ROOT,
+                {
+                    "expected_generation": 1,
+                    "config": dict(CONFIG, profiles={"primary": PROFILE | change}),
+                },
+            )
+        team.admin.request(
+            "PUT", ROOT, {"expected_generation": 1, "config": dict(CONFIG, default=None)}
+        )
+        assert team.admin.request("GET", ROOT + "?generation=1")["config"]["default"] == "primary"
+        assert team.admin.request("GET", ROOT)["config"]["default"] is None
+
+
+def test_parallel_reservations(database, tmp_path, monkeypatch):
+    org = "ai-quota"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        cfg = dict(CONFIG, daily_micros=30, teams={})
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": cfg})
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", lambda *a: ANSWER.copy())
+
+        def send(i):
+            try:
+                team.admin.request(
+                    "POST",
+                    ROOT + "/evaluate",
+                    {"generation": 1, "profile": "primary", "command": "echo test"},
+                )
+                return 200
+            except Rejected as exc:
+                return exc.status
+
+        with ThreadPoolExecutor(6) as pool:
+            assert sorted(pool.map(send, range(6))) == [200] * 3 + [429] * 3
+        assert team.admin.request("GET", ROOT)["usage"][0]["micros"] == 30
+        team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": cfg})
+        assert send(1) == 409
+
+
+def test_tls_from_worker_to_gateway(database, tmp_path, tls_files, monkeypatch):
+    org = "ai-hook"
+    with running_server(database, models=registry(org), tls=tls_files) as (url, pub):
+        admin = Client(url, enroll(database, org, "A", "lead", "admin"), ca_file=tls_files[0])
+        token = enroll(database, org, "A", "test", "device")
+        device = Client(url, token, ca_file=tls_files[0])
+        publish(
+            admin,
+            "A",
+            """version=3
+revision="r1"
+rules=[{id="pwd",effect="allow",argv=["pwd"]}]
+[judge]
+profile="ai"
+share="command"
+escalate=true
+""",
+        )
+        endpoint = f"""profile="ai"
+provider="gateway"
+model="managed"
+host="127.0.0.1"
+port={device.port}
+"""
+        publish_baseline(
+            database,
+            org,
+            ('version=3\nrevision="b"\nrules=[]\n[command_judge]\n' + endpoint).encode(),
+            0,
+        )
+        cfg = dict(
+            CONFIG,
+            profiles={
+                "primary": dict(PROFILE, fallback="secondary"),
+                "secondary": dict(PROFILE, model="other", effort=None),
+            },
+        )
+        admin.request("PUT", ROOT, {"expected_generation": 0, "config": cfg})
+        token_file = tmp_path / "device"
+        token_file.write_text(token)
+        token_file.chmod(0o600)
+        path = tmp_path / "config"
+        path.write_text(f'''mode="guard"
+policy="snapshot"
+audit="log"
+[managed]
+organization="{org}"
+team="A"
+device="test"
+public_key="{pub}"
+[judge]
+{endpoint}
+gateway_token_file="{token_file}"
+gateway_ca_file="{tls_files[0]}"
+allow_command=true
+explain=true
+timeout_ms=5000
+max_calls_per_day=10
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+''')
+        from gjallarhorn.local import Config
+
+        device.sync(Config.load(path))
+        calls = []
+
+        def infer(source, model, job, timeout):
+            calls.append(model.model)
+            assert job["action"]["command"] == "echo private"
+            if model.model == "small":
+                raise OSError("no upstream")
+            return ANSWER.copy()
+
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", infer)
+        raw = b'{"kind":"shell.exec","command":"echo private"}'
+        result = assess(path, raw, source="action_json")
+        assert result["reason"] == "judge_escalation", result
+        assert result["response"] == "block" and calls == ["small", "other"]
+        assert "private" not in (tmp_path / "log").read_text()
+        assert sum(r["micros"] for r in admin.request("GET", ROOT)["usage"]) == 20
+        admin.request("PUT", ROOT, {"expected_generation": 1, "config": dict(cfg, teams={})})
+        assert assess(path, raw, source="action_json")["reason"] == "judge_review"
+        assert len(calls) == 2
+
+        # A device-specific candidate takes precedence over the inherited route.
+        routes = dict(
+            cfg, teams={"A": dict(CONFIG["teams"]["A"], candidate="secondary", devices=["test"])}
+        )
+        admin.request("PUT", ROOT, {"expected_generation": 2, "config": routes})
+        assert assess(path, raw, source="action_json")["reason"] == "judge_escalation"
+        assert calls == ["small", "other", "other"]

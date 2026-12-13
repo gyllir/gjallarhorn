@@ -56,6 +56,8 @@ def _judge_enabled(config: Config, policy: Policy) -> bool:
     local = config.judge
     if not request or not local or request.profile != local.profile:
         return False
+    if local.provider == "gateway" and (not config.trust or request.share == "shape"):
+        return False
     if request.share != "command":
         return True
     if not local.allow_command:
@@ -64,7 +66,9 @@ def _judge_enabled(config: Config, policy: Policy) -> bool:
         # Standalone command advice remains available, never command escalation.
         return not request.escalate
     approval = policy.baseline.command_judge if policy.baseline else None
-    return approval == JudgeEndpoint(local.profile, local.provider, local.port, local.model)
+    return approval == JudgeEndpoint(
+        local.profile, local.provider, local.port, local.model, host=local.host
+    )
 
 
 def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["action_json"]) -> dict:

@@ -111,3 +111,26 @@ def hints(words: list[str]) -> dict:
     if options:
         result["option_names"] = sorted(options)
     return result
+
+
+def valid_hints(value: object) -> bool:
+    """Only finite labels may pass through the gateway as semantic hints."""
+    if not isinstance(value, dict):
+        return False
+    options = {
+        "operation": {*_GIT.values(), *_INSPECTIONS.values(), "list_directory_entries"},
+        "format": {"compact"},
+        "history_distance": {"one", "multiple"},
+        "script_name_hint": {"build", "deployment", "testing", "installation", "migration"},
+        "environment_names": set(_ENV.values()),
+        "option_names": set(_OPTIONS.values()),
+    }
+    for key, item in value.items():
+        values = item if key in ("environment_names", "option_names") else [item]
+        if (
+            key not in options
+            or not isinstance(values, list)
+            or not all(isinstance(v, str) and v in options[key] for v in values)
+        ):
+            return False
+    return True

@@ -1,0 +1,141 @@
+# Manage judge models across teams
+
+Use the optional gateway when several teams need a centrally maintained model
+catalog, shared spending limits or a controlled model trial. Devices send
+eligible shell actions to the collector over HTTPS. Only the collector needs
+provider credentials. The device still applies local policy and validates the
+assessment. A model cannot lift a denial or grant permission.
+
+## Try it locally
+
+From a development checkout with the server and test dependencies, Docker
+Compose and the PostgreSQL test image, run `python -m scripts.model_demo`.
+Open the printed loopback address, enter the temporary console code and
+choose **AI & Models**. The disposable organization has Security, Platform
+and Payments. All provider responses are simulated. Stop with Ctrl+C.
+
+## Configure the collector
+
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 14. Start with
+   no registry to keep the gateway disabled.
+2. Copy the [example registry](../examples/model-registry.toml) to a
+   deployment-controlled location. Set one organization per registry and
+   list the exact team and principal ID of each trusted model administrator.
+   The principal must also be an active admin of that team. This grants
+   authority over model routing for the entire organization, including
+   other teams. Keep the list small.
+3. Set allowed models and origins. Use HTTPS with no path or trailing slash.
+   HTTP is accepted only for 127.0.0.1 on the collector. Region is an
+   operator label. Verify hosting and retention independently. Restrict
+   outbound traffic to approved destinations. Keep any key in a separate
+   file owned by the API user, mode 0600, with an absolute path.
+4. Add `--model-registry /path/to/models.toml` to `gjallarhorn control serve`.
+   Use the same registry on all replicas. Restart after registry changes.
+   With [Helm](deployment.md), set `modelRegistrySecret` to the name of an
+   existing Secret containing `models.toml` and key files such as `eu-key`.
+   Use paths under `/keys/models/` in that registry. Restart pods after
+   rotation because the init container copies the files at startup.
+
+| Source kind | Integration | Credential |
+| --- | --- | --- |
+| openai | [Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) with JSON schema | Bearer key |
+| azure | [OpenAI v1](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle) with deployment ID as model | API key |
+| anthropic | [Messages](https://platform.claude.com/docs/en/api/messages/create) with schema in the system prompt | API key |
+| bedrock | [Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) with schema in the system prompt | [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html) |
+| ollama | [Chat](https://docs.ollama.com/api/chat) with structured output | Optional bearer key |
+
+These adapters have fixture coverage. Verify your exact deployment with
+synthetic cases first. List only OpenAI or Azure models that accept
+low, medium and high reasoning effort in `effort_models`. Temperature is
+disabled for these entries. The API rejects unlisted models and unsupported
+effort selections. Keys and key paths stay outside the catalog and console.
+
+## Publish and compare
+
+1. Set a route such as `managed` and a daily organization limit. Create an
+   **evaluation** profile with a registered source, model, language, token
+   limit, timeout, cost and daily limit. Optional guidance supplements the
+   built-in system prompt. Store no secrets in guidance. Published revisions
+   retain the full configuration and author. The built-in prompt follows the
+   installed software version.
+2. Review and publish. In **Evaluation Lab**, compare saved profiles using up
+   to ten synthetic lines such as `allow git status --short`. Labels are
+   independent expectations. No command runs. A command profile sends the
+   entire sample upstream, even in evaluation. Evaluation uses the selected
+   profile without live fallback. Inspect the explanations and rate them
+   locally. Ratings disappear on refresh. Compare missed denials, false
+   alarms, regressions, latency and estimated spend before promotion.
+3. Change a tested profile to **active**. Assign a team explicitly, set its
+   limit and choose an override or inherit the organization default.
+   Unassigned teams remain off. An empty source restriction permits all
+   registered sources. A nonempty list also constrains fallback and canary.
+   For a trial, select an active candidate and specific device IDs. Publish
+   again. Promote manually by selecting the candidate as the team profile
+   and clearing the canary. To roll back, inspect a prior revision, restore
+   it as a draft and publish a new revision. Concurrent stale edits fail.
+4. Check **Usage today**. One USD equals 1,000,000 micros. Set conservative
+   per-attempt estimates at or above the source minimum. Every attempt,
+   including retries, failures and live fallback, reserves the configured
+   amount before inference. Zero daily limits stop spending. UTC totals
+   span revisions. Evaluation uses organization and profile limits and
+   appears under the requesting admin's team. Live attempts also check
+   the team's limit. These counters measure reservations. Enforce actual
+   billing limits with the provider.
+
+## Connect a managed device
+
+Add this request to a signed v3 team policy.
+
+```toml
+[judge]
+profile = "ai"
+share = "analysis"
+```
+
+Add the matching table to the trusted managed device configuration.
+Use the collector DNS name and the device's own private token file.
+For a private CA, also set `gateway_ca_file` to its absolute path.
+
+```toml
+[judge]
+profile = "ai"
+provider = "gateway"
+host = "collector.example.invalid"
+port = 443
+model = "managed"
+gateway_token_file = "/private/device-token"
+explain = true
+semantic_hints = true
+timeout_ms = 15000
+max_calls_per_day = 50
+cost_per_call_micros = 500
+max_cost_per_day_micros = 25000
+allow_command = false
+```
+
+Here `model` names the route. An administrator can switch the underlying
+model without changing the device. Keep the gateway cache disabled.
+Regenerate host settings for the hook timeout. Use the device language
+or match it explicitly. Only managed shell actions with analysis or
+command disclosure are supported. Transport failures and exhausted budgets
+leave the deterministic decision in place.
+
+For full commands, follow the [three approval steps](guardrails.md#approve-full-commands-for-a-managed-judge)
+using the same profile, provider, host, port and route in the signed
+`[command_judge]` table. Also enable `allow_command` at each source and
+command disclosure on the team assignment and profiles. A signed approval
+trusts the gateway route and its administrators to select the downstream
+provider. Restrict the registry accordingly. Full commands may contain
+credentials or personal information. Keep request bodies out of reverse
+proxy logs. A fallback must use the same disclosure and language.
+
+## API
+
+The console reads and publishes `/v1/teams/{team}/models` with GET and PUT.
+The team identifies the administrator's membership. PUT takes
+`expected_generation` and the complete `config`. GET accepts an optional
+`generation` for inspection. POST to the same path plus `/evaluate` with
+`generation`, `profile`, `language` and a synthetic `command`. Devices use
+`POST /v1/judge` with their current policy revision. The server checks team
+assignment and selects the model. The catalog and daily usage tables store
+configuration and counters, without sample commands or provider responses.

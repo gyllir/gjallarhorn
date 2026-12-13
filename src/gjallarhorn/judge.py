@@ -116,6 +116,21 @@ def advise(
             # A pending review is not evidence of risk. Only denials constrain the explanation.
             if denied:
                 job["action"]["policy"] = "deny"
+        if local.provider == "gateway":
+            if not config.trust or not explain or not isinstance(action, Bash):
+                return {"status": "disabled"}
+            job.update(
+                host=local.host,
+                ca_file=local.gateway_ca_file,
+                gateway={
+                    "profile": local.profile,
+                    "route": local.model,
+                    "language": config.language,
+                    "action": job["action"],
+                    "revision": revision,
+                    "share": request.share,
+                },
+            )
         key = None
         if local.cache_seconds or local.breaker_seconds:
             from .judge_state import identity, lookup, update
@@ -135,6 +150,10 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
     try:
         if not _reserve(config, local):
             return {"status": "budget"}
+        if local.provider == "gateway":
+            from .control import _credential
+
+            job["token"] = _credential(Path(str(local.gateway_token_file)))
         # A socket timeout alone cannot bound a response arriving in tiny chunks.
         result = subprocess.run(
             [

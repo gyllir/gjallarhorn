@@ -45,9 +45,19 @@ class JudgeConfig(JudgeEndpoint):
     structured_output: bool = False
     explain: bool = False
     explain_denials: bool = False
+    gateway_token_file: str | None = None
+    gateway_ca_file: str | None = None
 
     def __post_init__(self):
         super().__post_init__()
+        if self.provider == "gateway":
+            if not self.gateway_token_file or not self.explain or self.cache_seconds:
+                raise ValueError("Gateway needs credentials and uncached explanation mode")
+            for path in (self.gateway_token_file, self.gateway_ca_file):
+                if path is not None and (not isinstance(path, str) or not Path(path).is_absolute()):
+                    raise ValueError("Expected absolute gateway path")
+        elif self.gateway_token_file is not None or self.gateway_ca_file is not None:
+            raise ValueError("Unexpected gateway credentials")
         if (
             type(self.structured_output) is not bool
             or type(self.semantic_hints) is not bool

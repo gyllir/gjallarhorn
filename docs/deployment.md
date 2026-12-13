@@ -7,6 +7,9 @@ An optional [two-replica configuration](#two-api-replicas) adds a disruption bud
 PostgreSQL and credentials are external. There is no public ingress,
 registry publication, cluster installation or automatic migration step.
 
+For optional centralized inference see [model registry and Helm Secret setup](model-gateway.md#configure-the-collector).
+Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its name.
+
 ## Verify locally
 
 Use a local Docker daemon with Buildx, the `postgres:16-alpine` test image,

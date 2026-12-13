@@ -40,6 +40,10 @@ requires a signed organization approval, team opt-in and device permission. The 
 whether recovery is possible and a safer alternative. Without a reviewer,
 the hook blocks requests that need confirmation.
 
+[AI & Models](docs/model-gateway.md) lets an organization compare judge models,
+set reasoning effort and spending limits, and try a new profile on selected
+devices before rolling it out to a team.
+
 ### Learn from the interruptions
 
 Suppose a team permits `git status --short` but agents often request

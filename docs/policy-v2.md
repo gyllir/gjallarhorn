@@ -114,6 +114,9 @@ Version 3 teams can opt into [escalation](guardrails.md#escalate-unknown-actions
 Without a [reviewer](guardrails.md), enforcement and delegation block a review. Observation continues.
 The Kiro replay, policy comparison and rollout preview never call a judge.
 
+The following examples use a local judge. Managed installations can also
+select the [organization model gateway](model-gateway.md).
+
 Add a team request to a v2 policy. A managed device verifies this as part
 of the signed assignment. Organization baselines cannot request advice.
 

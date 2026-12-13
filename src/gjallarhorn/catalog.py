@@ -547,6 +547,10 @@ def describe(action: Action, preferred: str | None = None, language: str = "en")
     if not preferred and name == "git.inspect" and "shell.chain" in names:
         # A leading read must not hide a later mutation in the static fallback.
         name = next((item for item in names if item != "git.inspect"), "shell.chain")
+    return category_text(name, language)
+
+
+def category_text(name: str, language: str) -> dict:
     if language == "de":
         from .german import DETAILS
 

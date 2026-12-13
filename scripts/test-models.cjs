@@ -1,0 +1,69 @@
+const { chromium } = require("playwright");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const { origin, code, output } = JSON.parse(fs.readFileSync(0, "utf8"));
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const p = await browser.newPage({ viewport: { width: 1380, height: 940 } });
+    p.setDefaultTimeout(5000);
+    const errors = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.on("dialog", (d) => d.accept());
+    p.on("response", (r) => {
+      if (!r.ok()) errors.push(String(r.status()));
+    });
+    await p.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
+    const button = (name) => p.getByRole("button", { name, exact: true }).first();
+    const click = (name) => button(name).click();
+    const shot = async (name) => {
+      if (output) await p.screenshot({ path: output + "/" + name + ".png", fullPage: true });
+    };
+    await p.goto(origin);
+    await p.fill("#code", code);
+    await click("Open console →");
+    await click("AI & Models");
+    await click("Add profile");
+    const modal = p.locator("dialog");
+    await modal.getByLabel("Profile name").fill("critical");
+    const effort = modal.getByLabel("Reasoning effort");
+    assert(await effort.isDisabled());
+    await modal.getByLabel("Model or deployment").selectOption("demo-reasoning");
+    await effort.selectOption("high");
+    assert(await modal.getByLabel("Temperature").isDisabled());
+    await modal.getByLabel("Daily limit").fill("10");
+    await modal.getByLabel("Prompt guidance").fill("Explain the recovery options.");
+    await shot("profile");
+    await click("Keep in draft");
+    await click("Review changes");
+    await click("Publish revision 2");
+    await p.getByText("Model configuration published.").waitFor();
+    await p.getByLabel("Compare with").selectOption("standard");
+    await p.getByLabel("First profile").selectOption("critical");
+    await click("Evaluate saved profiles");
+    await p.getByText("standard · 3 / 3").waitFor();
+    await click("Read");
+    await modal.getByText("This answer comes from a fixture.").waitFor();
+    await click("Close dialog");
+    await shot("lab");
+    await p.locator("#refresh").click();
+    await p.getByText("evaluation", { exact: true }).last().waitFor();
+    await shot("models");
+    for (const width of [1380, 390]) {
+      await p.setViewportSize({ width, height: 900 });
+      assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await shot("mobile");
+    await click("Inspect");
+    await click("Restore as draft");
+    assert(await button("Review changes").isEnabled());
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

@@ -3,6 +3,7 @@
 import re
 import tomllib
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from enum import StrEnum
 from functools import cached_property
 
@@ -69,10 +70,16 @@ class JudgeEndpoint:
     provider: str
     port: int
     model: str
+    host: str | None = dc_field(default=None, kw_only=True)
 
     def __post_init__(self):
         label(self.profile)
-        if self.provider not in ("openai_chat", "ollama_chat"):
+        if self.provider == "gateway":
+            if not isinstance(self.host, str) or not re.fullmatch(
+                r"[a-z0-9][a-z0-9.-]{0,252}", self.host
+            ):
+                raise ValueError("Expected gateway hostname")
+        elif self.host is not None or self.provider not in ("openai_chat", "ollama_chat"):
             raise ValueError("Unsupported judge")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("Invalid judge port")
@@ -171,12 +178,11 @@ class Policy:
                 class_rules.append((name, effect))
             if deny_only and "command_judge" in data:
                 endpoint = data.pop("command_judge")
-                if not isinstance(endpoint, dict) or set(endpoint) != {
-                    "profile",
-                    "provider",
-                    "port",
-                    "model",
-                }:
+                required = {"profile", "provider", "port", "model"}
+                if not isinstance(endpoint, dict) or set(endpoint) not in (
+                    required,
+                    required | {"host"},
+                ):
                     raise ValueError("Invalid command judge approval")
                 command_judge = JudgeEndpoint(**endpoint)
             if deny_only and "reviewer_keys" in data:
