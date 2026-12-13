@@ -28,6 +28,22 @@ a copy of the config to `team-b.toml` in the same directory. The hook prints
 a JSON denial and exits zero. **Always inspect the JSON** when implementing
 a host.
 
+## Prepare a Claude Code pilot
+
+Place the executable, configuration and policy in trusted locations outside
+the agent workspace. Start with `mode = "observe"` in a disposable project.
+For a managed client, sync before generating settings.
+
+```sh
+gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
+```
+
+This prints a JSON fragment after validating the configuration and policy.
+It leaves existing settings untouched. Review the paths and combine the
+fragment with the existing hooks. Keep the host permission rules. Regenerate
+and review the fragment after moving the executable or changing modes.
+See the [host checks](docs/action-contract.md#host-checks) before enforcement.
+
 ## Preview a policy change
 
 ```sh

@@ -1,9 +1,11 @@
 """Claude Code PreToolUse:Bash input and output. Never evaluate shell code."""
 
 import json
+import shlex
+from pathlib import Path
 
 from .json_input import decode_json
-from .policy import Bash, Response
+from .policy import Bash, Mode, Response
 
 MAX_EVENT = 1024 * 1024
 
@@ -42,3 +44,14 @@ def encode(response: Response, reason: str) -> str:
             }
         }
     )
+
+
+def hook_settings(binary: Path, config: Path, mode: Mode) -> dict:
+    """Return a settings fragment for the dedicated Linux Bash handler."""
+    if any(not path.is_absolute() or not str(path).isprintable() for path in (binary, config)):
+        raise ValueError("Expected printable absolute paths")
+    command = shlex.join([str(binary), "hook", "--config", str(config)])
+    hook = {"type": "command", "command": command, "timeout": 5}
+    if mode is not Mode.OBSERVE:
+        hook["onFailure"] = "block"
+    return {"hooks": {"PreToolUse": [{"matcher": "^Bash$", "hooks": [hook]}]}}

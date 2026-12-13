@@ -2,7 +2,6 @@
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -11,6 +10,9 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from gjallarhorn.claude import hook_settings
+from gjallarhorn.policy import Mode
 
 COMMAND = "printf pilot > ran.txt"
 
@@ -114,18 +116,12 @@ def local_model(action, marker=""):
 
 def run_cli(url, base, work, config, mode, native="allow", fault=None):
     binary = Path(sys.executable).with_name("gjallarhorn")
-    hook_cmd = shlex.join([str(binary), "hook", "--config", str(config)])
-    if fault == "missing":
-        hook_cmd = str(base / "absent")
-    elif fault == "timeout":
-        hook_cmd = "sleep 4"
-    hook = {"type": "command", "command": hook_cmd, "timeout": 1 if fault else 5}
-    if mode != "observe":
-        hook["onFailure"] = "block"
-    settings = {
-        "hooks": {"PreToolUse": [{"matcher": "^Bash$", "hooks": [hook]}]},
-        "permissions": {native: ["Bash"]} if native else {},
-    }
+    settings = hook_settings(binary, config, Mode(mode))
+    if fault:
+        hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]
+        hook["timeout"] = 1
+        hook["command"] = str(base / "absent") if fault == "missing" else "sleep 4"
+    settings["permissions"] = {native: ["Bash"]} if native else {}
     file = base / "settings.json"
     file.write_text(json.dumps(settings))
     env = {

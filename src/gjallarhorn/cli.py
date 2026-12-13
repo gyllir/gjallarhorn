@@ -87,6 +87,10 @@ def main() -> int:
         compare.add_argument("--" + option, type=Path, required=True)
     compare.add_argument("--baseline", type=Path)
     compare.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
+    settings = sub.add_parser(
+        "claude-settings", help="Print the Bash hook settings without installing them"
+    )
+    settings.add_argument("--config", type=Path, required=True)
     for name in ("hook", "validate"):
         sub.add_parser(name).add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
@@ -112,10 +116,16 @@ def main() -> int:
             return 2
         print(json.dumps(report, indent=2))
         return 1 if report["summary"]["mismatches"] else 0
-    if args.command == "validate":
+    if args.command in ("validate", "claude-settings"):
         try:
             config = Config.load(args.config)
             policy = config.load_policy()
+            if args.command == "claude-settings":
+                fragment = claude.hook_settings(
+                    Path(sys.argv[0]).absolute(), args.config, config.mode
+                )
+                print(json.dumps(fragment, indent=2))
+                return 0
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid config or policy", file=sys.stderr)
             return 1
