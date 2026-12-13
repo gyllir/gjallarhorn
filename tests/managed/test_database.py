@@ -27,7 +27,15 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", db)
     migrate(source)
     key = Ed25519PrivateKey.generate()
-    with running_server(source, key) as original:
+    from gjallarhorn.agent import Agent
+    from gjallarhorn.server.providers import Operator
+
+    from .test_model_gateway import CONFIG, registry
+
+    models = registry("recover")
+    models.admins.append(Operator(team="A", id="peer"))
+    models.independent_review = True
+    with running_server(source, key, models=models) as original:
         a = Team(source, original, tmp_path, "recover", "A")
         publish(a.admin, "A", A)
         publish_baseline(source, "recover", (EXAMPLES / "organization.toml").read_bytes(), 0)
@@ -37,6 +45,32 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         a.sync()
         event = a.invoke("A1", "deny", False)
         assert upload(a.device, a.config) == 1
+        enroll(
+            source,
+            "recover",
+            "A",
+            "reviewer-device",
+            "device",
+            agent=Agent("codex", "model", "repo", "task", ("file.read",)),
+        )
+        peer = Client(original[0], enroll(source, "recover", "A", "peer", "admin"))
+        path = "/v1/teams/A/models/proposals"
+        proposal = a.admin.request("POST", path, {"expected_generation": 0, "config": CONFIG})
+        peer.request(
+            "POST", path + "/" + proposal["proposal"] + "/decision", {"decision": "approved"}
+        )
+        case = "/v1/teams/A/findings/client/" + event["request_id"]
+        a.admin.request(
+            "POST",
+            case,
+            {
+                "expected_version": 0,
+                "owner": "lead",
+                "priority": "medium",
+                "state": "open",
+                "note": "Internal rationale.",
+            },
+        )
         docker(
             "exec",
             container,
@@ -49,6 +83,15 @@ def test_restore_to_fresh_database(postgres, tmp_path):
             "source",
         )
         backup_state = inventory(source, "recover")
+        for table in (
+            "agent_registrations",
+            "judge_catalogs",
+            "model_proposals",
+            "model_decisions",
+            "finding_updates",
+        ):
+            assert backup_state["recovery_digests"][table]["rows"] == 1
+        assert "Internal rationale." not in json.dumps(backup_state)
         # These writes are outside the recovery point.
         revoke(source, "recover", "A", "later")
         publish(a.admin, "A", A.replace("A1", "A2"), 1)
@@ -185,8 +228,18 @@ def test_restricted_database_login(postgres, tmp_path):
         input=(EXAMPLES / "runtime-grants.sql").read_text(),
     )
     restricted = make_conninfo(owner, user="pilot_runtime", password=password)
-    with running_server(restricted) as server:
+    from .test_model_gateway import CONFIG, registry
+
+    with running_server(restricted, models=registry("limited")) as server:
         team = Team(owner, server, tmp_path, "limited", "A")
+        assert team.admin.request("GET", "/v1/teams/A/intelligence")["actions"] == []
+        assert (
+            team.admin.request(
+                "PUT", "/v1/teams/A/models", {"expected_generation": 0, "config": CONFIG}
+            )["generation"]
+            == 1
+        )
+        assert team.admin.request("GET", "/v1/teams/A/models")["generation"] == 1
         publish(team.admin, "A", A)
         team.sync()
         team.invoke("A1", "allow", True)
@@ -240,6 +293,11 @@ def test_restricted_database_login(postgres, tmp_path):
         assert result["generation"] == 4
         assert team.sync().policy.revision == "B3"
     for statement in (
+        "UPDATE organizations SET id='other' WHERE false",
+        "UPDATE judge_catalogs SET config='{}' WHERE false",
+        "DELETE FROM agent_registrations WHERE false",
+        "UPDATE model_proposals SET config='{}' WHERE false",
+        "DELETE FROM model_decisions WHERE false",
         "UPDATE policy_proposals SET revision='other' WHERE false",
         "DELETE FROM policy_reviews WHERE false",
         "DELETE FROM canary_decisions WHERE false",

@@ -112,6 +112,8 @@ def render(team: str, report: dict) -> str:
             e.get("kind"),
             (e.get("advice") or {}).get("status"),
             (e.get("advice") or {}).get("risk"),
+            (e.get("confirmation") or {}).get("outcome"),
+            (e.get("confirmation") or {}).get("count"),
         )
         for r in records
         for e in [r["event"]]
@@ -142,7 +144,60 @@ def render(team: str, report: dict) -> str:
             notes[key] = (
                 f"<details open><summary><b>{_text(rev)} / {_text(e['rule_id'])}</b></summary>{fields}</details>"
             )
+    activity = ""
+    if stats := recent.get("review_activity"):
+        activity = (
+            "<section><h2>Human review and model assessments · 24h</h2>"
+            + _table(
+                ("Measure", "Events"),
+                (
+                    (name, _count(stats[key]))
+                    for key, name in (
+                        ("confirmed", "Confirmed"),
+                        ("exceptions", "Of those, confirmed twice"),
+                        ("declined", "Declined"),
+                        ("unavailable", "Reviewer unavailable"),
+                        ("assessed", "Valid hook assessments including cache hits"),
+                        ("fallback", "No usable assessment"),
+                        ("escalations", "High-risk escalations"),
+                    )
+                ),
+            )
+            + "<p>Escalations include observation. Only explicit human answers count as confirmed or declined.</p></section>"
+        )
+    if status := recent.get("denial_explanations"):
+        requested = _count(status["requested"])
+        available = _count(status["available"])
+        if available > requested:
+            raise ValueError("Inconsistent denial explanations")
+        if requested:
+            activity += f"<p>Policy denials · model text available for {available} of {requested} explanation requests in 24 hours.</p>"
+    if usage := metrics.get("gateway_today_utc"):
+        reservations = []
+        for purpose, row in sorted(usage.items()):
+            calls = _count(row["calls"])
+            successes = _count(row["successes"])
+            dollars, micros = divmod(_count(row["reserved_micros"]), 1_000_000)
+            if purpose not in ("live", "evaluation", "shadow") or successes > calls:
+                raise ValueError("Inconsistent gateway usage")
+            reservations.append((purpose, calls, successes, f"${dollars}.{micros:06d}"))
+        activity += (
+            "<section><h2>Model gateway · today UTC</h2>"
+            + _table(
+                ("Purpose", "Reserved calls", "Valid assessments", "Reserved USD"), reservations
+            )
+            + "<p>Includes retries and unfinished attempts. Reservations use configured rates. Actual charges may differ.</p></section>"
+        )
+    if timing := recent.get("judge_timing"):
+        slow = _count(timing["at_least_3s"])
+        measured = _count(timing["measured"])
+        if slow > measured or measured > total:
+            raise ValueError("Inconsistent judge timing")
+        if measured:
+            activity += f"<p>Unmatched requests · {slow} of {measured} measured assessments took at least 3 seconds.</p>"
     return template.substitute(
+        style=files(__package__).joinpath("dashboard.css").read_text(encoding="utf-8"),
+        activity=activity,
         guidance="<section><h2>Rule explanations</h2>" + "".join(notes.values()) + "</section>"
         if notes
         else "",
@@ -179,7 +234,9 @@ def render(team: str, report: dict) -> str:
                 "Reason",
                 "Action",
                 "Judge status",
-                "Advisory risk",
+                "Model risk",
+                "Human review",
+                "Confirmed steps",
             ),
             event_rows,
             (4, 5),
@@ -197,3 +254,76 @@ def render(team: str, report: dict) -> str:
             history_rows,
         ),
     )
+
+
+def organization_report(org: str, data: dict) -> str:
+    """Render only suppressed population statistics, without per-device metadata."""
+    template = Template(
+        files(__package__).joinpath("organization.html").read_text(encoding="utf-8")
+    )
+    return template.substitute(
+        style=files(__package__).joinpath("dashboard.css").read_text(encoding="utf-8"),
+        organization=label(org),
+        generated=_time(data["as_of"]),
+        minimum=_count(data["minimum"]),
+        escalations=_count(data["escalations"]) if data["escalations"] is not None else "—",
+        days=_table(("UTC day", "Response", "Attempts"), data["days"], (1,)),
+        decisions=_table(
+            ("Action class", "Verdict", "Response", "Attempts"), data["decisions"], (1, 2)
+        ),
+        answers=_table(("Action class", "Review outcome", "Attempts"), data["answers"], (1,)),
+    )
+
+
+def intelligence_report(org: str, data: dict) -> str:
+    """Private, script-free organization report including qualified team names."""
+    sections = []
+    for key, title, labels, fields in [
+        (
+            "drafts",
+            "Unanimous unmatched reviews",
+            ("Action class", "Confirmed", "Possible scoped matches"),
+            ("name", "attempts", "range"),
+        ),
+        (
+            "actions",
+            "Review signals",
+            ("Action class", "Verdict", "Reason", "Human response", "Attempts"),
+            ("name", "detail", "basis", "outcome", "attempts"),
+        ),
+        (
+            "teams",
+            "Team evidence",
+            ("Action class", "Team", "Verdict", "Human response", "Attempts"),
+            ("name", "detail", "basis", "outcome", "attempts"),
+        ),
+        (
+            "judge",
+            "Judge and reviewer",
+            ("Judge", "Policy", "Reason", "Human response", "Attempts"),
+            ("name", "detail", "basis", "outcome", "attempts"),
+        ),
+    ]:
+        rows = [
+            [f"0 – {row['attempts']}" if f == "range" else row[f] for f in fields]
+            for row in data[key]
+        ]
+        limit = "Top 100 visible groups" if key in data["truncated"] else ""
+        sections.append(
+            f'<section><div class="heading"><h2>{title}</h2><p>{limit}</p></div>'
+            f'<div class="scroll" tabindex="0">{_table(labels, rows)}</div></section>'
+        )
+    style = files(__package__).joinpath("dashboard.css").read_text(encoding="utf-8")
+    return f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy intelligence · {label(org)}</title><style>{style}</style>
+<header><div><div class="brand">Gjallarhorn</div></div></header>
+<main><div class="intro"><div><p class="eyebrow">{label(org)} / Organization</p>
+<h1>Policy intelligence</h1></div><p>30 days through {_time(data["as_of"])} UTC</p></div>
+<p>Each row requires at least {_count(data["minimum"])} distinct team and device pairs.
+Groups are suppressed independently. Receipt counts exclude observation, replay and allows.
+A scoped rule could affect any number of the listed reviews because working directories are absent.</p>
+{"".join(sections)}
+<footer>Private report with team names. Human responses alone cannot establish model accuracy.
+Review each candidate with the affected team before changing policy.</footer></main></html>"""

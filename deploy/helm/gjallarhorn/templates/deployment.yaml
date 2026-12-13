@@ -63,9 +63,19 @@ spec:
             - |
               import os, shutil
               os.umask(0o077)
+              if os.path.isdir("/models-in"):
+                  os.mkdir("/keys/models")
+                  for name in os.listdir("/models-in"):
+                      if not name.startswith("."):
+                          shutil.copyfile("/models-in/" + name, "/keys/models/" + name)
               for name in ("signer.key", "tls.key", "tls.crt"):
                   shutil.copyfile("/input/" + name, "/keys/" + name)
           volumeMounts:
+            {{- if .Values.modelRegistrySecret }}
+            - name: model-registry
+              mountPath: /models-in
+              readOnly: true
+            {{- end }}
             - name: input
               mountPath: /input
               readOnly: true
@@ -90,6 +100,16 @@ spec:
             - /keys/tls.key
             - --tls-cert
             - /keys/tls.crt
+            {{- range .Values.securityReaders }}
+            - --security-reader
+            - {{ required "Missing security reader organization" .organization | quote }}
+            - {{ required "Missing security reader team" .team | quote }}
+            - {{ required "Missing security reader id" .id | quote }}
+            {{- end }}
+            {{- if .Values.modelRegistrySecret }}
+            - --model-registry
+            - /keys/models/models.toml
+            {{- end }}
             {{- if .Values.federationConfigMap }}
             - --federation
             - /federation/federation.toml
@@ -131,6 +151,12 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
+        {{- if .Values.modelRegistrySecret }}
+        - name: model-registry
+          secret:
+            secretName: {{ .Values.modelRegistrySecret | quote }}
+            defaultMode: 0440
+        {{- end }}
         - name: keys
           emptyDir:
             medium: Memory

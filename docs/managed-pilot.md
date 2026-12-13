@@ -7,7 +7,8 @@ the local demo and individual operations.
 The control plane stores team policies and accepts audit events.
 A device explicitly pulls a signed assignment and runs the same local
 engine as a standalone installation. The hook works offline by default.
-[Policy v2](policy-v2.md) supports optional loopback advice for reviews.
+[Policy v2](policy-v2.md) supports optional loopback advice for reviews. Managed
+installations can instead opt into the [model gateway](model-gateway.md).
 
 ```mermaid
 sequenceDiagram
@@ -378,6 +379,17 @@ It omits identity and rule fields. The window uses server receipt times,
 so delayed uploads can cause a spike. Identical retries count once. Counts
 include all receipts in the window, even when the dashboard timeline has
 reached its 100-entry limit. Treat these values as gauges.
+
+The team overview and `gateway_today_utc` in the metrics response show
+gateway reservations since midnight UTC. Each present purpose (`live`,
+`shadow`, `evaluation`) includes `calls`, `successes` and `reserved_micros`
+in millionths of a US dollar. An empty object means no reservations for
+that team today. A request can cause several attempts, including retries
+and fallback. An unfinished or failed call consumes its reservation.
+Successful calls count valid assessments regardless of whether the
+assessment was correct. Evaluation usage belongs to the administrator's
+team. These estimates use configured rates. Reconcile invoices separately.
+The totals span revisions and omit profile names and command details.
 
 Check expired devices, old signers, review volume and errors. A rise in
 denials with few blocks can come from observation. Check

@@ -31,7 +31,18 @@ WHERE p.organization=%s AND p.team=%s AND p.kind='device'
 
 
 def devices(db, scope, public_key):
-    return db.execute(ROLLOUT + " ORDER BY p.id", (*scope, scope[0], public_key, *scope)).fetchall()
+    rows = db.execute(ROLLOUT + " ORDER BY p.id", (*scope, scope[0], public_key, *scope)).fetchall()
+    agents = {
+        r["device"]: r["registration"]
+        for r in db.execute(
+            "SELECT device,registration FROM agent_registrations WHERE organization=%s AND team=%s",
+            scope,
+        )
+    }
+    for row in rows:
+        if row["id"] in agents:
+            row["agent"] = agents[row["id"]]
+    return rows
 
 
 def metrics(db, scope, public_key):
@@ -41,7 +52,11 @@ def metrics(db, scope, public_key):
         WITH fleet AS ({ROLLOUT}),
         recent AS (
             SELECT received_at, event->>'source' AS source, event->>'verdict' AS verdict,
-                   event->>'response' AS response, event->>'mode' AS mode
+                   event->>'response' AS response, event->>'mode' AS mode,
+                   event->>'reason' AS reason,event->>'judge_delay' AS judge_delay,
+                   event->'advice'->>'status' AS advice,event->>'denial_explanation' AS explanation,
+                   event->'confirmation'->>'outcome' AS answer,
+                   event->'confirmation'->>'count' AS steps
             FROM audit_events
             WHERE organization=%s AND team=%s
               AND event IS NOT NULL
@@ -53,12 +68,30 @@ def metrics(db, scope, public_key):
             FROM recent GROUP BY 1
         )
         SELECT transaction_timestamp() AS as_of,
+               (SELECT jsonb_object_agg(purpose,jsonb_build_object(
+                    'calls',calls,'successes',successes,'reserved_micros',units)) FROM (
+                    SELECT purpose,sum(calls) calls,sum(successes) successes,sum(units) units
+                    FROM judge_usage WHERE organization=%s AND team=%s
+                        AND day=(transaction_timestamp() AT TIME ZONE 'UTC')::date
+                    GROUP BY purpose
+                ) usage) AS gateway_today,
                (SELECT jsonb_agg(jsonb_build_object('total',coalesce(h.total,0),
                      'blocked',coalesce(h.blocked,0)) ORDER BY n DESC)
                 FROM generate_series(0,23) n LEFT JOIN hourly h ON h.age=n) AS hours,
                (SELECT jsonb_object_agg(status,total) FROM
                    (SELECT status, count(*) AS total FROM fleet GROUP BY status) counts) AS devices,
                count(*) AS events,
+               count(explanation) AS explanations,
+               count(*) FILTER(WHERE explanation='available') AS explained,
+               count(judge_delay) AS measured,
+               count(*) FILTER (WHERE judge_delay='at_least_3s') AS slow,
+               count(*) FILTER (WHERE advice IN ('ok','cached')) AS assessed,
+               count(*) FILTER (WHERE advice IS NOT NULL AND advice NOT IN ('ok','cached')) AS fallback,
+               count(*) FILTER (WHERE reason='judge_escalation') AS escalations,
+               count(*) FILTER (WHERE answer='confirmed') AS confirmed,
+               count(*) FILTER (WHERE answer='confirmed' AND steps='2') AS exceptions,
+               count(*) FILTER (WHERE answer='declined') AS declined,
+               count(*) FILTER (WHERE answer='unavailable') AS unavailable,
                count(*) FILTER (WHERE source='kiro_replay') AS kiro_replays,
                max(received_at) AS latest_receipt,
                count(*) FILTER (WHERE verdict='allow') AS allowed,
@@ -70,11 +103,12 @@ def metrics(db, scope, public_key):
                count(*) FILTER (WHERE response='approve') AS approved,
                count(*) FILTER (WHERE verdict='deny' AND mode='observe') AS observed_denials
         FROM recent""",
-        (*scope, scope[0], public_key, *scope, *scope),
+        (*scope, scope[0], public_key, *scope, *scope, *scope),
     ).fetchone()
     counts = row["devices"] or {}
     return {
         "as_of": row["as_of"],
+        "gateway_today_utc": row["gateway_today"] or {},
         "devices": {
             status: counts.get(status, 0)
             for status in (
@@ -88,6 +122,23 @@ def metrics(db, scope, public_key):
             )
         },
         "last_24h": {
+            "denial_explanations": {
+                "requested": row["explanations"],
+                "available": row["explained"],
+            },
+            "judge_timing": {"measured": row["measured"], "at_least_3s": row["slow"]},
+            "review_activity": {
+                key: row[key]
+                for key in (
+                    "assessed",
+                    "fallback",
+                    "escalations",
+                    "confirmed",
+                    "exceptions",
+                    "declined",
+                    "unavailable",
+                )
+            },
             "hours": row["hours"],
             "events": row["events"],
             "kiro_replays": row["kiro_replays"],

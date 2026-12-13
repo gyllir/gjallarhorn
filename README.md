@@ -32,10 +32,19 @@ across different spellings. An optional local model can advise on grey
 areas and [explain the consequences in plain language](docs/policy-v2.md#plain-language-explanations). It cannot grant permission.
 
 In [guard mode](docs/guardrails.md), an unfamiliar action pauses for one
-confirmation. A team denial takes two deliberate steps. An organization
-veto stands. The reviewer sees the proposed action, what could go wrong,
+confirmation by default. Teams can [require two steps for high-risk
+model assessments](docs/guardrails.md#escalate-unknown-actions). A team
+denial takes two deliberate steps. An organization
+veto stands. [Full-command escalation](docs/guardrails.md#approve-full-commands-for-a-managed-judge)
+requires a signed organization approval, team opt-in and device permission. The reviewer sees the proposed action, what could go wrong,
 whether recovery is possible and a safer alternative. Without a reviewer,
 the hook blocks requests that need confirmation.
+
+[AI & Models](docs/model-gateway.md) lets an organization compare judge models,
+set reasoning effort and spending limits, and try a new profile on selected
+devices before rolling it out to a team. Operators can require a
+[second administrator](docs/model-gateway.md#require-independent-review)
+to review provider destinations and data disclosure before publication.
 
 ### Learn from the interruptions
 
@@ -63,10 +72,27 @@ proceed after one explicit confirmation. A team denial takes two.
 Organization denials cannot be overridden. Without a reviewer, guard
 and enforce block both grey and denied actions.
 
+[Register managed agents](docs/agent-identity.md) with separate credentials,
+signed tool restrictions and a parent for delegated work.
+
 The audit preserves the original verdict even after a confirmation.
 A policy maintainer can [review recurring exceptions](docs/audit-learning.md)
 without receiving account names or raw requests. The operator can
-monitor missing heartbeats and verify receipt order.
+monitor missing heartbeats, verify receipt order and [export an organization
+dashboard](docs/audit-learning.md#organization-dashboard).
+
+[Track a finding](docs/findings.md) from an audit trace through investigation,
+escalation, time-limited risk acceptance and closure.
+
+Team admins can open **Intelligence** to investigate recurring reviews,
+test a scoped rule and submit it through the existing policy workflow.
+Security operators can [compare evidence across teams](docs/audit-learning.md#policy-intelligence).
+
+Start with the built-in explanations. In a [CPU trial of two small
+models](docs/evaluation.md#development-trial-on-a-cpu), neither model
+escalated any of the six critical examples. Use explicit policy for known
+risks. See [scoped rules](docs/guardrails.md#scope-a-frequent-operation)
+and the [optional private browser view](docs/guardrails.md#optional-private-browser-view).
 
 ## Try the team console with Docker
 
@@ -131,10 +157,12 @@ never promotes a rule.
 ### 3. How often will it block legitimate work?
 
 The real-world rate is unknown. A rule for `git status --short` can leave
-`git status -s` unmatched. An unmatched action gets `review` with reason
+`git status -s` unmatched. By default an unmatched action gets `review` with reason
 `no_match`. In `observe` the host decides. By default `enforce` and `delegate`
 block it. A configured human reviewer can confirm one attempt in
-`enforce`. A model recommendation cannot change the response.
+`enforce`. Teams can opt into [escalation](docs/guardrails.md#escalate-unknown-actions)
+for unmatched actions. High risk adds a second confirmation. A model
+recommendation can never approve a request.
 Only [delegation](docs/action-contract.md) can explicitly approve a matched allow.
 Measure would-be blocks among independently judged legitimate attempts,
 and count unsafe approvals and processing errors separately.
@@ -171,8 +199,11 @@ configuration or failed audit write can leave a gap.
 
 ### 7. What happens if the service goes down across 2,000 devices?
 
-Each hook checks its local signed snapshot. The API is outside the decision
-path. Existing snapshots expire **one hour after issue**. Until then,
+Each hook checks its local signed snapshot. Default checks need no API call.
+An optional [model gateway](docs/model-gateway.md) can add a network wait
+for eligible requests. If it is unavailable, the deterministic decision
+stands and a missing model escalation can leave a single confirmation.
+Existing snapshots expire **one hour after issue**. Until then,
 disconnected devices can miss revocations and emergency changes. After
 expiry, enforcement blocks covered actions. Observation leaves the host
 in control with a valid local configuration. Audit uploads resume on a
@@ -223,6 +254,9 @@ See the [host checks](docs/action-contract.md#host-checks) before enforcement.
 
 ## Preview a policy change
 
+[Policy as code](docs/git-policy.md) covers offline pull request checks,
+commit-bound proposals, independent approval and drift detection.
+
 ```sh
 .venv/bin/gjallarhorn compare --current examples/team-b.toml \
   --candidate examples/team-b-next.toml --cases examples/acceptance.toml --require-allow-coverage
@@ -233,6 +267,12 @@ or writing audit events. Switching from B1 to B2 changes two verdicts but only
 one host response in enforcement mode. The report lists rule and case IDs
 without raw commands. A mismatch returns exit code 1. Invalid inputs return
 2. Use `--mode observe` or `--mode delegate` to compare response behavior.
+
+The `interventions` section compares how many expected allows would be
+blocked before human confirmation. It lists unmatched routine case IDs
+and expected denials that would get a weaker verdict. Observation can
+show zero blocks even when the verdicts disagree with the labels. The
+preview uses fallback routing without a model call.
 
 The summary counts labeled cases. The separate `coverage` section lists
 effective verdict changes for rule inputs outside the corpus, including
@@ -296,7 +336,11 @@ with `UV_PYTHON=$(command -v python3) scripts/check.sh`.
 For the PostgreSQL tests, follow the
 [Docker prerequisites](docs/managed-pilot.md#run-the-acceptance-test) and
 run `GJALLARHORN_POSTGRES_TEST=1 scripts/check.sh`. The pull request
-workflow runs this variant for both Python versions.
+workflow runs this variant for both Python versions. The Python 3.14 job
+also runs [two browser exercises](docs/team-console.md) with Chromium,
+the locked Playwright test dependency and disposable PostgreSQL databases.
+Run them locally with `npm --prefix scripts ci --ignore-scripts` followed
+by `scripts/check-browser.sh`. Node and Playwright are development tools.
 
 The optional `.venv/bin/python scripts/host_probe.py` exercise uses an
 installed Claude Code CLI, a fresh temporary home and a scripted Messages

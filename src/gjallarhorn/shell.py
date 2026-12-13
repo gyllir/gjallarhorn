@@ -69,12 +69,15 @@ def parse(command: str) -> Chain | None:
     return Chain(tuple(steps), tuple(parts[1::2]))
 
 
-def from_rule(fields: dict, *, allow: bool) -> Bash:
+def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     cwd = None
     if set(fields) == {"argv"} or (allow and set(fields) == {"argv", "cwd"}):
         steps, operators = [fields["argv"]], []
         cwd = fields.get("cwd")
-    elif set(fields) == {"steps", "operators"}:
+    elif set(fields) == {"steps", "operators"} or (
+        allow and scoped_chain and set(fields) == {"steps", "operators", "cwd"}
+    ):
+        cwd = fields.get("cwd")
         steps, operators = fields["steps"], fields["operators"]
         if (
             not isinstance(steps, list)

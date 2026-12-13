@@ -4,17 +4,27 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 chart=deploy/helm/gjallarhorn
 export KUBECONFIG=/dev/null
-helm lint --strict "$chart"
+helm_bin=$(command -v "${HELM_BIN:-helm}")
+case "$(readlink -f "$helm_bin")" in
+    /nix/store/*-helm-0.9.0/bin/helm)
+        echo "This helm is the synthesizer. Use nix shell nixpkgs#kubernetes-helm nixpkgs#kubeconform or set HELM_BIN." >&2
+        exit 1
+        ;;
+esac
+"$helm_bin" lint --strict "$chart"
 for variant in default federated replicated; do
     options=()
     if [[ "$variant" != default ]]; then
         options=(--set federationConfigMap=pilot-federation --set databaseCaConfigMap=pilot-database-ca --set 'imagePullSecrets[0].name=registry')
     fi
     if [[ "$variant" == replicated ]]; then
-        options+=(--set replicaCount=2)
+        options+=(--set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
     fi
-    rendered=$(helm template pilot "$chart" "${options[@]}")
+    rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
     if [[ "$variant" == replicated ]]; then
+        grep -q -- '--security-reader' <<< "$rendered"
+        grep -q -- '--model-registry' <<< "$rendered"
+        grep -q '/keys/models/models.toml' <<< "$rendered"
         grep -qx '  replicas: 2' <<< "$rendered"
         grep -qx '    type: RollingUpdate' <<< "$rendered"
         grep -qx '      maxUnavailable: 0' <<< "$rendered"
@@ -29,8 +39,19 @@ for variant in default federated replicated; do
     kubeconform -strict -summary -kubernetes-version 1.35.0 <<< "$rendered"
 done
 for count in 0 1.5 3; do
-    if helm template pilot "$chart" --set-json "replicaCount=$count" >/dev/null 2>&1; then
+    if "$helm_bin" template pilot "$chart" --set-json "replicaCount=$count" >/dev/null 2>&1; then
         echo "Unexpected replica count accepted: $count" >&2
+        exit 1
+    fi
+done
+for invalid in \
+    'securityReaders=[{"organization":"pilot","team":"Security"}]' \
+    'securityReaders=[{"organization":"pilot","team":"*","id":"lead"}]' \
+    'securityReaders=[{"organization":"pilot","team":"Security","id":"lead","admin":true}]' \
+    'securityReaders=[{"organization":"pilot","team":"A","id":"x"},{"organization":"pilot","team":"A","id":"x"}]' \
+    'modelRegistrySecret=true' 'modelRegistrySecret="keys/production"' 'modelRegistrySecret="keys..prod"'; do
+    if "$helm_bin" template pilot "$chart" --set-json "$invalid" >/dev/null 2>&1; then
+        echo "Unexpected chart setting accepted: $invalid" >&2
         exit 1
     fi
 done

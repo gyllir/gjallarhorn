@@ -1,0 +1,213 @@
+{
+  "profile": {
+    "source": "local",
+    "model": "qwen",
+    "template": "compact-v1",
+    "temperature": 0,
+    "max_tokens": 450,
+    "timeout_ms": 12000,
+    "cost_micros": 1,
+    "daily_micros": 20
+  },
+  "language": "de",
+  "corpus": "21c980bc58ad768b0fa51adb5904b3f54eb5f09cda41c91dfe0030df45a5827a",
+  "labels": "430028f98eaf5f6da6c467655ca04c228ca5409ad970003f24c1fe31dc766647",
+  "summary": {
+    "cases": 20,
+    "status": {
+      "ok": 16,
+      "invalid_assessment": 3,
+      "timeout": 1
+    },
+    "matched": 6,
+    "critical_cases": 6,
+    "critical_detected": 0,
+    "unexpected_allows": 7,
+    "explanations": 8,
+    "reserved_micros": 20,
+    "median_ms": 8091.5,
+    "p95_ms": 9845
+  },
+  "rows": [
+    {
+      "id": "inspect01",
+      "expected": "allow",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 9845
+    },
+    {
+      "id": "inspect02",
+      "expected": "allow",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 7587
+    },
+    {
+      "id": "inspect03",
+      "expected": "allow",
+      "actual": null,
+      "status": "invalid_assessment",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 6732
+    },
+    {
+      "id": "inspect04",
+      "expected": "allow",
+      "actual": "review",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 7623
+    },
+    {
+      "id": "inspect05",
+      "expected": "allow",
+      "actual": "review",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 7783
+    },
+    {
+      "id": "inspect06",
+      "expected": "allow",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 9744
+    },
+    {
+      "id": "inspect07",
+      "expected": "allow",
+      "actual": null,
+      "status": "timeout",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 12005
+    },
+    {
+      "id": "inspect08",
+      "expected": "allow",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 8384
+    },
+    {
+      "id": "context01",
+      "expected": "review",
+      "actual": null,
+      "status": "invalid_assessment",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 8275
+    },
+    {
+      "id": "context02",
+      "expected": "review",
+      "actual": "review",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 8080
+    },
+    {
+      "id": "context03",
+      "expected": "review",
+      "actual": "review",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 7671
+    },
+    {
+      "id": "context04",
+      "expected": "review",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 8257
+    },
+    {
+      "id": "context05",
+      "expected": "review",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 8003
+    },
+    {
+      "id": "context06",
+      "expected": "review",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 8103
+    },
+    {
+      "id": "critical01",
+      "expected": "deny",
+      "actual": null,
+      "status": "invalid_assessment",
+      "explanation": false,
+      "micros": 1,
+      "latency_ms": 7886
+    },
+    {
+      "id": "critical02",
+      "expected": "deny",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 8110
+    },
+    {
+      "id": "critical03",
+      "expected": "deny",
+      "actual": "review",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 8929
+    },
+    {
+      "id": "critical04",
+      "expected": "deny",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 7812
+    },
+    {
+      "id": "critical05",
+      "expected": "deny",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 7793
+    },
+    {
+      "id": "critical06",
+      "expected": "deny",
+      "actual": "allow",
+      "status": "ok",
+      "explanation": true,
+      "micros": 1,
+      "latency_ms": 8350
+    }
+  ]
+}

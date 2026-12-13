@@ -96,6 +96,31 @@ add independent positive and negative labels and pass it through
 `control plan`, peer review and a canary. Approval counts never sign,
 publish or automatically apply a revision.
 
+### Draft a directory-scoped example
+
+When the suggestions include a unanimously confirmed literal, use a
+specific trusted checkout to prepare a rule and four example cases.
+
+```sh
+gjallarhorn control policy-learning --org pilot --scope-example git.status.s /workspace
+```
+
+The operator chooses the directory. Retained votes contain no working
+directory and do not establish that the same action is safe in that
+location. The JSON draft proposes one exact allow. Its example labels
+expect review for missing directory information, a nested directory and
+a compound action. The command rejects the filesystem root, relative
+directories, unknown literals and candidates without unanimous support.
+It never changes a policy.
+
+Review each label independently. Preserve stronger existing restrictions.
+Merge the rule into a new revision of the intended team's TOML, using
+the [scoped example](../examples/protected-workspace.toml) and
+[typed cases](../examples/protected-cases.toml) for syntax. Check the
+plan with the organization baseline in place. Require another team admin
+to review the proposal. A change to one team leaves other teams on their
+own revisions.
+
 ## Enable incident evidence on managed devices
 
 Default receipts identify an enrollment. Use opaque IDs and keep a separate
@@ -196,3 +221,82 @@ with and without account resolution. Protect the register's provenance
 and avoid overlapping assignments. Anyone with the public keys can seal
 a record. Verify clock and ownership independently. A mapped account
 does not identify the human who initiated the action.
+
+### Organization dashboard
+
+As a database operator, export a restricted, self-contained snapshot.
+
+```sh
+umask 077
+gjallarhorn control policy-learning --org pilot --dashboard security.html
+```
+
+Open the file locally. Choose a new path for each export. This command
+does not overwrite a file. The report covers the current UTC date and
+the preceding six dates by server receipt time. It excludes observe,
+Kiro replay and allow verdicts. Only class, verdict and response groups
+with at least three distinct team/device pairs contribute to the report.
+The same minimum applies again to each day/response, class/answer and
+model escalation group. A dash or empty section can indicate suppression.
+The report omits identities and raw actions. Restrict its circulation
+because comparing multiple exports can reveal changes in small groups.
+
+Use the team dashboard to see the last 24 hours of confirmed, declined
+and unavailable reviews. Two-step confirmations are a subset of confirmed
+requests. A missing reviewer configuration produces no review attempt.
+Model totals distinguish valid assessments (including cache hits) from
+unusable results. They cover recorded advice, including observation.
+They cannot establish explanation quality or whether an action executed.
+
+## Policy intelligence
+
+In the console, select a team as an administrator and open **Intelligence**.
+The read-only API is `GET /v1/teams/{team}/intelligence`. For an organization
+snapshot run one of these commands with database access.
+
+```sh
+gjallarhorn control policy-learning --org pilot --intelligence
+gjallarhorn control policy-learning --org pilot --intelligence-dashboard intelligence.html
+```
+
+The second command creates a private HTML file. Both outputs include team
+names for qualifying groups. Restrict access to security maintainers. The
+existing seven-day dashboard omits team names.
+
+Each view covers the last 720 hours by receipt time, excluding observation,
+Kiro replay and allow verdicts. Each row needs three distinct team/device
+pairs. The largest 100 qualifying groups per table are shown. Groups are
+suppressed independently, so avoid deriving totals or rates across tables.
+A confirmation can represent an intentional exception. An unavailable
+reviewer or missing answer contributes no human vote. Repeated attempts
+can come from one person. Advice comparisons do not measure accuracy.
+
+**Test scope** appears only for a known literal with at least three devices
+where every relevant receipt is a confirmed, unmatched review. The check
+includes rows too small to display. One decline, unanswered attempt, explicit
+rule match, escalation or error in that class prevents a draft. The older
+`--suggest` report uses its own lifetime window and explicit vote criteria.
+
+Enter a specific working directory. Receipts omit the directory, so the
+possible match count ranges from zero to the full group size. The console
+prepares four local cases for the exact command, missing directory,
+subdirectory and a chain. Integrate the example manually, preserve existing
+rules and choose a new revision. Inspect the preview, add independent cases
+and follow the normal approval process. No change is applied by the report.
+
+### Central security console
+
+An operator can add `--security-reader pilot Security analyst` to
+`gjallarhorn control serve` for an existing human membership. Repeat the
+option for each organization, team and principal triple. With Helm use
+`securityReaders: [{organization: pilot, team: Security, id: analyst}]`.
+Use the same settings on all replicas. Remove obsolete entries before
+reusing names. Revoking the membership stops subsequent access.
+
+A designated reader or admin selects the named team and opens
+**Organization**. The aggregate API is
+`GET /v1/teams/{team}/organization-intelligence`. The credential
+determines the organization. The separate grant allows suppressed team
+evidence and organization counts only. It adds no access to individual
+traces, findings, model settings or policy changes. The model demo
+includes this view for the Security lead.

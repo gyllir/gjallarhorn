@@ -68,11 +68,12 @@ class Client:
         self.token = token
 
     def request(self, method: str, path: str, body: dict | None = None):
+        timeout = 15 if path.endswith("/models/evaluate") else 5
         conn: HTTPConnection
         if self.context is None:
-            conn = HTTPConnection(self.host, self.port, timeout=5)
+            conn = HTTPConnection(self.host, self.port, timeout=timeout)
         else:
-            conn = HTTPSConnection(self.host, self.port, timeout=5, context=self.context)
+            conn = HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
         try:
             headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
             conn.request(

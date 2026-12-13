@@ -1,0 +1,6 @@
+host = "codex"
+model = "review-model"
+repository = "checkout"
+task = "review-42"
+kinds = ["file.read", "file.patch"]
+# parent = "maintainer-01"

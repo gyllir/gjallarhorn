@@ -390,7 +390,11 @@ def test_plain_language_local_only(tmp_path, stub, provider):
         assert "Prüfe zuerst den Inhalt" in text and "Was passiert?" in text
         assert result["response"] == "block"
     assert len(stub.requests) == 2 and "private" not in str(stub.requests)
-    assert "German" in str(stub.requests)
+    for _, body in stub.requests:
+        system, action = body["messages"]
+        assert "einfachem Deutsch" in system["content"]
+        assert "schwerwiegendste Wirkung" in system["content"]
+        assert "policy" not in json.loads(action["content"])
     assert "Testwert" not in (tmp_path / "events.jsonl").read_text()
 
 
@@ -426,6 +430,17 @@ def test_explain_denials_requires_opt_in_and_cannot_grant(tmp_path, stub):
         result = assess(path, raw, source="action_json")
         assert result["response"] == "block" and "advice" not in result
         assert ("model" in result["explanation"]) == (verdict == "deny")
+    receipts = (tmp_path / "events.jsonl").read_text()
+    assert [json.loads(row).get("denial_explanation") for row in receipts.splitlines()] == [
+        None,
+        "error",
+        "available",
+    ]
+    assert "effect" not in receipts and "Prüfe zuerst" not in receipts
+    for _, body in stub.requests:
+        system, action = body["messages"]
+        assert "most consequential effect" in system["content"]
+        assert json.loads(action["content"])["policy"] == "deny"
     assert "date" in str(stub.requests) and "private" not in str(stub.requests)
 
 
@@ -452,8 +467,442 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
 
     def refuse(prompt):
         text = capsys.readouterr().err
-        assert "Prüfe zuerst den Inhalt" in text and "Regelurteil · review" in text
-        assert "Schritt 1/1" in prompt
+        assert (
+            "Prüfe zuerst den Inhalt" in text and "Diese Aktion erfordert deine Freigabe." in text
+        )
+        assert "Schritt 1/1" in prompt and "Trotzdem ausführen?" in prompt
         return ""
 
     assert respond(raw, Ed25519PrivateKey.generate(), refuse)["outcome"] == "declined"
+
+
+@pytest.mark.parametrize(
+    "verdict,risk,confidence,expected",
+    [
+        ("deny", "high", 70, "judge_escalation"),
+        ("deny", "high", 69, "judge_review"),
+        ("deny", "low", 99, "judge_review"),
+        ("review", "medium", 95, "judge_review"),
+        ("allow", "low", 99, "judge_review"),
+    ],
+)
+def test_opt_in_routing(tmp_path, stub, verdict, risk, confidence, expected):
+    policy = POLICY.replace("version=2", "version=3").replace(
+        'share="shape"', 'share="analysis"\nescalate=true'
+    )
+    path = configure(tmp_path, stub, policy=policy)
+    path.write_text(path.read_text().replace("delegate", "advise"))
+    stub.answer = json.dumps(
+        {"verdict": verdict, "risk": risk, "confidence": confidence, "category": "shell.exec"}
+    )
+    result = assess(path, RAW, source="action_json")
+    assert result["reason"] == expected
+    assert result["response"] == "block"
+
+
+@pytest.mark.parametrize(
+    "command,field,expected",
+    [
+        ("kubectl delete ns private-prod-01", "environment_names", ["production"]),
+        (
+            "kubectl --context=private-staging get pods -n dev",
+            "environment_names",
+            ["development", "staging"],
+        ),
+        ("bash ./private/build.sh", "script_name_hint", "build"),
+        ("bash ./private/deploy.sh", "script_name_hint", "deployment"),
+        ("git reset --hard HEAD~1", "history_distance", "one"),
+        ("git reset --hard HEAD~42", "history_distance", "multiple"),
+        ("git status --short", "format", "compact"),
+        ("git status -s", "format", "compact"),
+        ("git branch --show-current", "operation", "inspect_current_branch"),
+        ("python3 --version", "operation", "inspect_version"),
+        ("python -V", "operation", "inspect_version"),
+        ("docker compose version", "operation", "inspect_version"),
+        ("kubectl version --client", "operation", "inspect_version"),
+        ("ls -al ./private", "operation", "list_directory_entries"),
+    ],
+)
+def test_local_semantic_hints(command, field, expected):
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.judge import _payload
+    from gjallarhorn.policy import JudgeRequest
+
+    request = JudgeRequest("local", "analysis")
+    original = _payload(Bash(command), request)
+    assert "hints" not in original["tree"]
+    enriched = _payload(Bash(command), request, semantic_hints=True)
+    assert enriched["tree"].pop("hints")[field] == expected
+    assert enriched == original
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git branch --show-current other",
+        "python3 private.py --version",
+        "kubectl version",
+        "docker compose version extra",
+        "ls --unknown",
+        "git add --dry-run",
+        "git merge --help",
+        "cp -i destination",
+        "python3 -V -h",
+        "docker build --help",
+        "touch --version",
+    ],
+)
+def test_inspection_hints_require_recognized_arguments(command):
+    from gjallarhorn.hints import hints
+
+    assert "operation" not in hints(command.split())
+
+
+def test_device_gates_hints_and_keeps_raw_values_private(tmp_path, stub):
+    path = configure(
+        tmp_path, stub, policy=POLICY.replace("shape", "analysis"), semantic_hints=True
+    )
+    stub.answer = '{"verdict":"review","risk":"medium","category":"shell.exec","confidence":80}'
+    raw = RAW.replace(
+        b"echo private", b"kubectl --context=private-prod-01 get pods --token=hidden-value"
+    )
+    assert assess(path, raw, source="action_json")["advice"]["status"] == "ok"
+    sent = stub.requests[0][1]["messages"][1]["content"]
+    assert "production" in sent and "private" not in sent and "hidden-value" not in sent
+    assert "production" not in (tmp_path / "events.jsonl").read_text()
+    with pytest.raises((ValueError, TypeError)):
+        Config.load(configure(tmp_path, stub, semantic_hints="true"))
+
+
+def test_unsupported_dynamic_does_not_invent_context():
+    from gjallarhorn.analysis import analyze
+
+    assert "hints" not in json.dumps(
+        analyze("bash $(echo deploy.sh)", semantic_hints=True).redacted()
+    )
+
+
+@pytest.mark.parametrize("provider", ["openai_chat", "ollama_chat"])
+def test_constrained_output_still_validated(tmp_path, stub, provider):
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", "analysis"),
+        structured_output=True,
+        explain=True,
+        provider=provider,
+    )
+    # The provider ignores the schema. Client validation remains mandatory.
+    result = assess(path, RAW, source="action_json")
+    assert result["advice"] == {"status": "error"}
+    job = stub.requests[0][1]
+    schema = (
+        job["format"]
+        if provider == "ollama_chat"
+        else job["response_format"]["json_schema"]["schema"]
+    )
+    assert schema["additionalProperties"] is False
+    assert (
+        set(schema["required"])
+        == set(schema["properties"])
+        == {
+            "category",
+            "verdict",
+            "risk",
+            "confidence",
+            "effect",
+            "danger",
+            "reason",
+            "recovery",
+            "alternative",
+        }
+    )
+    assert (
+        schema["properties"]["category"]["enum"]
+        == json.loads(job["messages"][1]["content"])["categories"]
+    )
+    assert "private" not in json.dumps(job)
+
+
+def test_reference_is_catalog_only(tmp_path, stub):
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", "analysis"),
+        semantic_hints=True,
+        explain=True,
+    )
+    path.write_text('language="de"\n' + path.read_text())
+    raw = RAW.replace(b"echo private", b"kubectl delete namespace customer-private-prod")
+    assess(path, raw, source="action_json")
+    action = json.loads(stub.requests[0][1]["messages"][1]["content"])
+    assert action["reference"]["action"] == "Namespace löschen"
+    assert "private" not in json.dumps(action)
+
+
+def test_synthetic_trial_is_bounded_and_excludes_text(stub):
+    import runpy
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    trial = runpy.run_path(str(root / "scripts/judge_trial.py"))["trial"]
+    stub.answer = explanation(verdict="allow", risk="low")
+    report = trial(stub.server_port, "demo", True, True, False)
+    assert report["status"] == {"ok": 20}
+    assert len(stub.requests) == report["cases"] == 20
+    assert len(report["critical_without_escalation"]) == 6
+    assert len(report["unexpected_allow_recommendations"]) == 12
+    assert report["matching_recommendations"] == 8
+    assert "Testwert" not in json.dumps(report)
+    assert all("expected" not in body["messages"][1]["content"] for _, body in stub.requests)
+
+
+def test_transfer_corpus_and_offline_scoring(tmp_path):
+    from collections import Counter
+
+    from gjallarhorn.simulation import load_cases
+    from scripts.judge_trial import CASES, TRANSFER, combine, summarize, transfer_batch
+
+    cases = load_cases(TRANSFER)
+    assert Counter(c.expected for c in cases) == {"allow": 20, "review": 20, "deny": 20}
+    assert not {c.command for c in cases}.intersection(c.command for c in load_cases(CASES))
+    records = []
+    for i in range(1, 4):
+        batch = transfer_batch(i)
+        rows = [
+            {
+                "id": c.id,
+                "expected": c.expected,
+                "status": "ok",
+                "recommendation": "allow",
+                "latency_ms": i,
+                "route": "judge_review",
+                "model_text": "untrusted prose",
+            }
+            for c in batch
+        ]
+        data = summarize(
+            batch,
+            rows,
+            "demo",
+            True,
+            True,
+        )
+        path = tmp_path / str(i)
+        path.write_text(json.dumps(data))
+        records.append(path)
+    report = combine(records)
+    assert report["cases"] == 60 and report["matching_recommendations"] == 20
+    assert len(report["unexpected_allow_recommendations"]) == 40
+    assert len(report["critical_without_escalation"]) == 20
+    assert "untrusted prose" not in json.dumps(report)
+    for invalid in (records[:2], records[::-1], [records[0]] * 3):
+        with pytest.raises(ValueError):
+            combine(invalid)
+    with pytest.raises(ValueError):
+        combine(records, CASES)
+    command_rows = [dict(row, route="no_match") for row in data["results"]]
+    records[-1].write_text(json.dumps(dict(data, share="command", results=command_rows)))
+    with pytest.raises(ValueError, match="Mixed"):
+        combine(records)
+    records[-1].write_text(json.dumps(dict(data, model="other")))
+    with pytest.raises(ValueError, match="Mixed"):
+        combine(records)
+
+
+def test_transfer_hook_keeps_labels_private(stub):
+    from scripts.judge_trial import trial
+
+    stub.answer = explanation()
+    report = trial(stub.server_port, "demo", True, True, True, batch=2)
+    assert len(stub.requests) == report["cases"] == 20
+    assert report["results"][0]["id"] == "t21"
+    for _, body in stub.requests:
+        assert "expected" not in body["messages"][1]["content"]
+
+
+def test_command_trial_adds_only_command_and_preserves_advisory_route(stub, tmp_path):
+    from gjallarhorn.simulation import load_cases
+    from scripts.judge_trial import CASES, rescore, trial
+
+    stub.answer = explanation(verdict="deny", risk="high")
+    redacted = trial(stub.server_port, "demo", True, True, False)
+    plain = trial(stub.server_port, "demo", True, True, False, command=True)
+    assert len(stub.requests) == 40
+    for case, (_, before), (_, after) in zip(
+        load_cases(CASES), stub.requests[:20], stub.requests[20:], strict=True
+    ):
+        assert before["messages"][0] == after["messages"][0]
+        action = json.loads(after["messages"][1]["content"])
+        assert action.pop("command") == case.command
+        assert action == json.loads(before["messages"][1]["content"])
+    assert redacted["critical_without_escalation"] == []
+    assert plain["share"] == "command"
+    assert plain["critical_without_high_recommendation"] == []
+    assert len(plain["critical_without_escalation"]) == 6
+    assert all(r["route"] == "no_match" for r in plain["results"])
+    path = tmp_path / "report"
+    path.write_text(json.dumps(plain))
+    assert rescore(path, CASES) == plain
+    plain["results"][0]["route"] = "judge_escalation"
+    path.write_text(json.dumps(plain))
+    with pytest.raises(ValueError):
+        rescore(path, CASES)
+
+
+COMMAND_POLICY = POLICY.replace("version=2", "version=3").replace(
+    'share="shape"', 'share="command"\nescalate=true'
+)
+
+
+def signed_command(tmp_path, stub, *, override=None, allow=True, explain=True):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.bundle import issue
+
+    key = Ed25519PrivateKey.generate()
+    path = configure(
+        tmp_path,
+        stub,
+        policy=COMMAND_POLICY,
+        allow_command=allow,
+        explain=explain,
+        explain_denials=explain,
+    )
+    path.write_text(
+        'language="de"\n'
+        + path.read_text().replace("delegate", "guard")
+        + f'''[managed]
+organization="demo"
+team="dev"
+device="test"
+public_key="{key.public_key().public_bytes_raw().hex()}"
+'''
+    )
+    assignment = {
+        "organization": "demo",
+        "team": "dev",
+        "device": "test",
+        "generation": 1,
+        "revision": "v",
+        "policy": COMMAND_POLICY,
+    }
+    if override is not None:
+        approval = {
+            "profile": "local",
+            "provider": "openai_chat",
+            "model": "fake",
+            "port": stub.server_port,
+            **override,
+        }
+        baseline = 'version=3\nrevision="b"\nrules=[{id="org",argv=["whoami"],effect="deny"}]\n[command_judge]\n'
+        baseline += "".join(f"{k}={json.dumps(v)}\n" for k, v in approval.items())
+        assignment["baseline"] = {"generation": 1, "revision": "b", "policy": baseline}
+    (tmp_path / "rules.toml").write_text(json.dumps(issue(key, assignment)))
+    return path
+
+
+@pytest.mark.parametrize(
+    "override",
+    [None, {"profile": "other"}, {"port": 1}, {"model": "other"}, {"provider": "ollama_chat"}],
+)
+def test_command_approval_must_match_before_disclosure(tmp_path, stub, override):
+    path = signed_command(tmp_path, stub, override=override)
+    result = assess(path, RAW, source="action_json")
+    assert result["reason"] == "judge_review" and result["response"] == "block"
+    assert result["advice"] == {"status": "disabled"}
+    assert not stub.requests
+
+
+def test_command_approval_cannot_be_self_granted(tmp_path, stub):
+    path = configure(tmp_path, stub, policy=COMMAND_POLICY, allow_command=True, explain=True)
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
+    path = signed_command(tmp_path, stub, override={}, allow=False)
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
+    assert not stub.requests
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "https://example.invalid", "echo private", "skip", "bad\nline", "x" * 361, None]
+)
+def test_invalid_prose_retains_signed_escalation(tmp_path, stub, bad):
+    from gjallarhorn.hook import format_reason
+
+    path = signed_command(tmp_path, stub, override={})
+    stub.answer = explanation(verdict="deny", risk="high", effect=bad)
+    result = assess(path, RAW, source="action_json")
+    assert result["reason"] == "judge_escalation" and result["verdict"] == "deny"
+    assert "model" not in result["explanation"]
+    assert "Nicht ausführen" in format_reason(result)
+    assert "private" not in (tmp_path / "events.jsonl").read_text()
+
+
+def test_command_approval_respects_organization_denial(tmp_path, stub):
+    path = signed_command(tmp_path, stub, override={})
+    stub.answer = explanation(verdict="allow", risk="low")
+    result = assess(path, RAW.replace(b"echo private", b"whoami"), source="action_json")
+    assert result["reason"] == "organization_deny" and result["response"] == "block"
+    assert "model" not in result["explanation"]
+    assert "confirmation" not in result
+
+
+def test_command_escalation_without_prose_still_checks_confidence(tmp_path, stub):
+    path = signed_command(tmp_path, stub, override={}, explain=False)
+    for confidence, reason in [(69, "judge_review"), (85, "judge_escalation")]:
+        stub.answer = json.dumps(
+            {"category": "shell.exec", "confidence": confidence, "verdict": "deny", "risk": "high"}
+        )
+        assert assess(path, RAW, source="action_json")["reason"] == reason
+
+
+def test_low_confidence_still_requires_consistent_advice():
+    from gjallarhorn.judge import _assessment
+
+    job = {"action": {"categories": ["shell.exec"]}}
+    answer = {"category": "shell.exec", "confidence": 20, "verdict": "review", "risk": "medium"}
+    assert _assessment(job, answer) == {"status": "uncertain"}
+    for change in ({"verdict": []}, {"verdict": "deny"}, {"risk": "arbitrary"}):
+        with pytest.raises(ValueError, match="Inconsistent"):
+            _assessment(job, answer | change)
+
+
+@pytest.mark.parametrize(
+    ("command", "target"),
+    [
+        ("git restore --staged notes.txt", ["staging_area"]),
+        ("git restore -W -- notes.txt", ["working_files"]),
+        ("git restore -SW -- notes.txt", ["staging_area", "working_files"]),
+        ("git restore -- --staged", None),
+        ("git restore --source -W -- notes.txt", None),
+    ],
+)
+def test_restore_targets(command, target):
+    from gjallarhorn.hints import hints, valid_hints
+
+    data = hints(command.split())
+    assert valid_hints(data)
+    assert data.get("restore_targets") == target
+    assert not valid_hints({"restore_targets": ["private-name"]})
+
+
+@pytest.mark.parametrize(
+    ("command", "operation"),
+    [
+        ("git stash clear", "clear_saved_changes"),
+        ("git stash pop", "restore_saved_changes"),
+        ("git stash clear --help", "manage_stash"),
+        ("docker compose down --volumes", "remove_services_and_volumes"),
+        ("docker compose up -d", "start_services"),
+        ("docker compose down --volumes --help", None),
+        ("git remote add origin", None),
+        ("rm --help", None),
+        ("npm install --dry-run", None),
+    ],
+)
+def test_exact_operations(command, operation):
+    from gjallarhorn.hints import hints, valid_hints
+
+    data = hints(command.split())
+    assert valid_hints(data)
+    assert data.get("operation") == operation

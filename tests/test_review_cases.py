@@ -139,3 +139,61 @@ def test_unicode_and_escapes_round_trip(tmp_path):
     output = tmp_path / "cases.toml"
     output.write_text(_toml(data))
     assert load_cases(output) == data
+
+
+def test_blind_sheet_scrambles_label_bearing_ids_and_restores_mapping(tmp_path):
+    from dataclasses import replace
+
+    from scripts.review_cases import packet, reconcile
+
+    original = load_cases(ROOT / "examples/judge-trial.toml")
+    sheet = packet(original, "pilot", blind=True)
+    flipped = [replace(case, expected=Verdict.REVIEW) for case in reversed(original)]
+    assert packet(flipped, "pilot", blind=True) == sheet
+    assert {row["id"] for row in sheet["cases"]}.isdisjoint(case.id for case in original)
+    assert [row["command"] for row in sheet["cases"]] != [case.command for case in original]
+    votes = {case.command: case.expected for case in original}
+    answers = [{**row, "verdict": votes[row["command"]]} for row in sheet["cases"]]
+    paths = [tmp_path / "a", tmp_path / "b"]
+    for path in paths:
+        path.write_text(json.dumps({**sheet, "cases": answers, "reviewer": path.name}))
+    out = tmp_path / "reviewed.toml"
+    result = reconcile(original, sheet, *paths, out)
+    assert result["agreements"] == len(original)
+    assert load_cases(out) == original
+
+
+def test_rescore_without_inference_or_model_prose(tmp_path):
+    from gjallarhorn.evaluation import corpus_id
+    from scripts.judge_trial import CASES as TRIAL
+    from scripts.judge_trial import rescore
+
+    record = tmp_path / "report.json"
+    cases = load_cases(TRIAL)
+    data = {
+        "corpus_sha256": corpus_id(cases),
+        "model": "fake",
+        "structured_output": True,
+        "semantic_hints": False,
+        "results": [
+            {
+                "id": case.id,
+                "expected": "review",
+                "status": "ok",
+                "route": "judge_escalation",
+                "recommendation": "deny",
+                "latency_ms": 123,
+                "model_text": "untrusted",
+            }
+            for case in cases
+        ],
+    }
+    record.write_text(json.dumps(data))
+    result = rescore(record, TRIAL)
+    assert result["matching_recommendations"] == 6 and "untrusted" not in json.dumps(result)
+    with pytest.raises(ValueError):
+        rescore(record, CASES)
+    data["results"].pop()
+    record.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        rescore(record, TRIAL)

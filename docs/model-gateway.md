@@ -1,0 +1,388 @@
+# Manage judge models across teams
+
+Use the optional gateway when several teams need a centrally maintained model
+catalog, shared spending limits or a controlled model trial. Devices send
+eligible shell actions to the collector over HTTPS. Only the collector needs
+provider credentials. The device still applies local policy and validates the
+assessment. A model cannot lift a denial or grant permission.
+
+## Try it locally
+
+From a development checkout with the server and test dependencies, Docker
+Compose and the PostgreSQL test image, run `python -m scripts.model_demo`.
+Open the printed loopback address, enter the temporary console code and
+choose **AI & Models**. The disposable organization has Security, Platform
+and Payments. All provider responses are simulated. Stop with Ctrl+C.
+
+## Configure the collector
+
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 18. Start with
+   no registry to keep the gateway disabled.
+2. Copy the [example registry](../examples/model-registry.toml) to a
+   deployment-controlled location. Set one organization per registry and
+   list the exact team and principal ID of each trusted model administrator.
+   The principal must also be an active admin of that team. This grants
+   authority over model routing for the entire organization, including
+   other teams. Keep the list small.
+3. Set allowed models and origins. Use HTTPS with no path or trailing slash.
+   HTTP is accepted only for 127.0.0.1 on the collector. Region is an
+   operator label. Verify hosting and retention independently. Restrict
+   outbound traffic to approved destinations. Keep any key in a separate
+   file owned by the API user, mode 0600, with an absolute path.
+4. Add `--model-registry /path/to/models.toml` to `gjallarhorn control serve`.
+   Use the same registry on all replicas. Restart after registry changes.
+   With [Helm](deployment.md), set `modelRegistrySecret` to the name of an
+   existing Secret containing `models.toml` and key files such as `eu-key`.
+   Use paths under `/keys/models/` in that registry. Restart pods after
+   rotation because the init container copies the files at startup.
+
+| Source kind | Integration | Credential |
+| --- | --- | --- |
+| openai | [Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) with JSON schema | Bearer key |
+| azure | [OpenAI v1](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle) with deployment ID as model | API key |
+| anthropic | [Messages](https://platform.claude.com/docs/en/api/messages/create) with schema in the system prompt | API key |
+| bedrock | [Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) with schema in the system prompt | [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html) |
+| llama_cpp | Local Chat Completions with JSON schema, only at 127.0.0.1 | Optional bearer key |
+| ollama | [Chat](https://docs.ollama.com/api/chat) with structured output | Optional bearer key |
+
+These adapters have fixture coverage. Verify your exact deployment with
+synthetic cases first. List only OpenAI or Azure models that accept
+low, medium and high reasoning effort in `effort_models`. Temperature is
+disabled for these entries. The API rejects unlisted models and unsupported
+effort selections. Keys and key paths stay outside the catalog and console.
+
+## Check a registry before rollout
+
+As the service account, use the intended credential mounts, the target
+database in `GJALLARHORN_DATABASE_URL` and a trusted candidate registry.
+
+```sh
+gjallarhorn control model-check --model-registry /keys/models/models.toml
+```
+
+The check reads a consistent PostgreSQL snapshot and checks local key files.
+It sends no inference requests and writes no configuration. Exit 0 means the
+checks passed. Exit 1 means a finding or an execution error. Read `issues` in
+the JSON report, or stderr if the registry could not load or the database
+was unavailable.
+
+| Finding | Operator action |
+| --- | --- |
+| `schema_mismatch` | Follow the database upgrade procedure. |
+| `credentials_unavailable` | Check ownership, permissions and token format for the source aliases in `credential_errors`. |
+| `unavailable_admins`, `no_independent_pair` | Reconcile active administrator grants and distinct identities. |
+| `no_catalog` | Publish an initial configuration. Expected on an empty installation. |
+| `approval_required` | Schedule a pause and have two administrators approve the catalog against the new registry. |
+| `invalid_routing` | Reconcile models, capabilities, team grants and active canary devices. |
+| `stale_proposal` | Reject or withdraw the old proposal before submitting another. |
+
+The result describes the supplied file. It cannot verify the settings in
+other running processes, remote credentials, connectivity, provider behavior
+or available budget. Keep this check separate from pod readiness so operators
+can still reach the console to resolve a pending approval.
+
+## Require independent review
+
+A model change can redirect analysis or eligible command text to another
+provider. To require a second administrator for every catalog publication,
+including the first revision and restores, set these **top-level** registry
+fields before the source tables.
+
+```toml
+organization = "demo"
+independent_review = true
+admins = [{ team = "Security", id = "lead" }, { team = "Security", id = "peer" }]
+```
+
+Use separate personal accounts and credentials. Administrators must have
+different IDs. The server also compares federated subject bindings across
+teams. It cannot tell whether one person controls two independent accounts.
+The operator still controls the registry, credentials and network. Protect
+those separately. Stop old writers before changing the review requirement.
+A replica with direct publishing enabled can still publish.
+
+Enabling review pauses a previously direct catalog until two administrators
+submit and approve it. Any change to the parsed registry, including changes
+to the administrator list, also pauses live, shadow and evaluation calls on
+replicas using the changed file. **Review changes** remains available even
+without catalog edits. Verify destinations before resubmitting. Plan for
+the interruption and check the approval status on all replicas. Running
+requests may finish. An older replica can still use its previous settings.
+
+1. In **AI & Models**, choose **Review changes** and **Submit for review**.
+   Only one proposal can be open per organization. Routing stays unchanged.
+2. A second administrator opens **Review proposal**, checks the destinations,
+   disclosure, prompts, fallback, trial devices, shadow routing and budgets
+   in the complete configuration and approves or rejects. The author can
+   withdraw. Approval publishes immediately.
+3. After a registry or revision change or author revocation, reject or
+   withdraw the stale proposal and resubmit. Approval checks devices again.
+   The registry fingerprint covers settings and credential paths. It does
+   not cover the contents of credential files or remote model versions.
+
+With review enabled, PUT returns 409. POST the same update to
+`/v1/teams/{team}/models/proposals`. GET the catalog for the pending
+configuration and the last 50 decisions. POST a single `decision` field
+(`approved`, `rejected` or `withdrawn`) to
+`/v1/teams/{team}/models/proposals/{proposal}/decision`. Decisions bind to
+the stored proposal UUID. No replacement configuration is accepted.
+
+Try `python -m scripts.model_demo --review` to open two local sessions with
+separate temporary codes. The demo approves revision 1 using both accounts.
+
+## Publish and compare
+
+1. Set a route such as `managed` and a daily organization limit. Create an
+   **evaluation** profile with a registered source, model, language, token
+   limit, timeout, cost and daily limit. Optional guidance supplements the
+   built-in system prompt. Store no secrets in guidance. Published revisions
+   retain the full configuration and author. The built-in prompt follows the
+   installed software version.
+2. Review the effective destinations, fallback, disclosure and budget changes
+   for each listed team. Review the full configuration for changes such as
+   prompt guidance and canary membership. Publish. In **Evaluation Lab**, compare saved profiles using up
+   to ten synthetic lines such as `allow git status --short`. Labels are
+   independent expectations. Use **Check inputs locally** to see how many
+   distinct inputs each profile would receive. If conflicting labels share
+   one input, review the [limits of redaction](evaluation.md#when-redaction-hides-the-distinction).
+   The preview runs inside the local console process. It sends no samples
+   upstream. Select **Sample line** and **Inspect action data** to compare
+   the exact action objects for the selected profiles. A full command
+   profile shows the original input in the dialog. Protect screen shares
+   and screenshots. This preview excludes the system prompt and transport
+   metadata. Use matching console and server versions for accurate previews.
+   The same check runs before the evaluation confirmation.
+   No command runs. During evaluation the collector receives every
+   complete sample. Before confirming, check each profile's hostname,
+   region label and disclosure. A **FULL COMMAND** profile sends the entire
+   sample upstream, even in evaluation. Evaluation uses the selected
+   profile without live fallback. Inspect the explanations and rate them
+   locally. Use **Export ratings and metrics** before refreshing. The JSON
+   records model IDs, revision, effective language, disclosure, per-case
+   outcomes, ratings, latency, cost and a SHA-256 digest of the ordered
+   label and input pairs. It omits prompts, case commands and model text.
+   Keep the file private. The digest can confirm guesses about the inputs.
+   A partial run has `complete: false`. Compare missed denials, false
+   alarms, regressions, latency and estimated spend before promotion.
+3. Change a tested profile to **active**. Assign a team explicitly, set its
+   limit and choose an override or inherit the organization default.
+   Unassigned teams remain off. An empty source restriction permits all
+   registered sources. A nonempty list also constrains fallback and canary.
+   For a trial, select an active candidate and specific device IDs. Publish
+   again. Promote manually by selecting the candidate as the team profile
+   and clearing the canary. To roll back, inspect a prior revision, restore
+   it as a draft and publish a new revision. Concurrent stale edits fail.
+4. Check **Usage today**. One USD equals 1,000,000 micros. Set conservative
+   per-attempt estimates at or above the source minimum. Every attempt,
+   including retries, failures and live fallback, reserves the configured
+   amount before inference. Zero daily limits stop spending. UTC totals
+   span revisions. Evaluation uses organization and profile limits and
+   appears under the requesting admin's team. Live attempts also check
+   the team's limit. These counters measure reservations. Enforce actual
+   billing limits with the provider.
+
+## Connect a managed device
+
+Add this request to a signed v3 team policy.
+
+```toml
+[judge]
+profile = "ai"
+share = "analysis"
+```
+
+Add the matching table to the trusted managed device configuration.
+Use the collector DNS name and the device's own private token file.
+For a private CA, also set `gateway_ca_file` to its absolute path.
+
+```toml
+[judge]
+profile = "ai"
+provider = "gateway"
+host = "collector.example.invalid"
+port = 443
+model = "managed"
+gateway_token_file = "/private/device-token"
+explain = true
+semantic_hints = true
+timeout_ms = 15000
+max_calls_per_day = 50
+cost_per_call_micros = 500
+max_cost_per_day_micros = 25000
+allow_command = false
+```
+
+Here `model` names the route. An administrator can switch the underlying
+model without changing the device. Keep the gateway cache disabled.
+Regenerate host settings for the hook timeout. Use the device language
+or match it explicitly. Only managed shell actions with analysis or
+command disclosure are supported. Transport failures and exhausted budgets
+leave the deterministic decision in place.
+
+For full commands, follow the [three approval steps](guardrails.md#approve-full-commands-for-a-managed-judge)
+using the same profile, provider, host, port and route in the signed
+`[command_judge]` table. Also enable `allow_command` at each source and
+command disclosure on the team assignment and profiles. A signed approval
+trusts the gateway route and its administrators to select the downstream
+provider. Restrict the registry accordingly. Full commands may contain
+credentials or personal information. Keep request bodies out of reverse
+proxy logs. A fallback must use the same disclosure and language.
+
+## API
+
+The console sends the catalog response's `registry_sha256` with each
+evaluation, direct save and proposal. A mismatch returns HTTP 409 before
+a reservation or publication. API clients should also send this field to
+bind requests to the registry they inspected. It is optional for older
+clients. Never treat the digest as authorization.
+
+In direct mode the console reads and publishes `/v1/teams/{team}/models` with GET and PUT.
+The team identifies the administrator's membership. PUT takes
+`expected_generation` and the complete `config`. GET accepts an optional
+`generation` for inspection. POST to the same path plus `/evaluate` with
+`generation`, `profile`, `language` and a synthetic `command`. Devices use
+`POST /v1/judge` with their current policy revision. The server checks team
+assignment and selects the model. The catalog and daily usage tables store
+configuration and counters, without sample commands or provider responses.
+
+## Shadow comparisons
+
+Use a shadow profile to measure how often two models disagree on live
+analysis. Only the primary result reaches the hook. An evaluation profile
+can receive live **analysis** when explicitly selected for shadow use.
+The command itself is never eligible for this path.
+
+1. Choose a separate evaluation profile with analysis disclosure, no
+   retries, no fallback and a compatible language. Include its source in
+   any source restrictions. Under **Team assignments**, select the shadow
+   profile and reserve a daily amount for it. Publish the revision.
+2. In the signed v3 team policy, set `shadow = true` next to
+   `share = "analysis"` under `[judge]`. Check the policy preview.
+3. On consenting managed devices set `allow_shadow = true` in the
+   gateway judge table. Both flags default to false.
+4. Inspect **Shadow comparisons** for today's latest 100 groups by
+   revision, team, serving primary profile and comparison profile. Usage
+   shows reserved amounts, latency and completed comparisons. Check
+   disagreements against independently labeled cases in Evaluation Lab.
+   An agreement count alone cannot identify the better model.
+
+Allocations reduce the amount available to live requests and evaluations
+within the organization cap and to live requests within the team cap.
+For example, reserving $2 out of a $10 team budget leaves at most $8 for
+ordinary live traffic. Profile limits still apply. Reservations reset at
+UTC midnight. Removing an allocation stops new comparisons. Already
+charged attempts remain counted against the hard caps.
+
+The API schedules a comparison after sending a valid primary response.
+It rechecks enrollment, policy, source restrictions and catalog revision.
+At most two shadow requests run per API process. Overload, changes of
+revision, expired budgets or shutdown can drop comparisons. They are
+best effort and can be biased toward fast, successful primary calls.
+No durable action queue or per-device comparison history is created.
+
+## Evaluate a local model
+
+The optional `llama_cpp` source supports a local llama.cpp server with
+OpenAI-compatible structured output. Specify its model alias exactly.
+For example, add the following source to an operator registry.
+
+```toml
+[sources.cpu]
+kind = "llama_cpp"
+origin = "http://127.0.0.1:8080"
+region = "local"
+models = ["qwen"]
+minimum_micros = 1
+```
+
+The standard prompt remains the default. The shorter `compact-v1`
+template is experimental and accepts only analysis-only evaluation
+profiles. It cannot serve primary or fallback decisions. Shadow use
+requires the usual opt-ins. The input classification can be wrong even
+if the model returns valid JSON.
+
+The evaluation API measures charged failures. Its assessment may carry
+`timeout`, `invalid_assessment`, `error` or `budget` without a verdict.
+Transport errors and malformed provider responses can both produce
+`error`. The console keeps these cases in the denominator. Budget
+exhaustion before the first reservation still returns HTTP 429. A
+correct verdict can lack usable prose. Review the text independently.
+Ratings and costs per helpful rating describe only this sample.
+
+With a local llama.cpp server, Docker Compose, the PostgreSQL test image
+and the development environment, run the fixed synthetic trial from
+the repository root. It uses a disposable collector. No live policy is
+changed and no sample command is executed.
+
+```sh
+python -m scripts.gateway_trial --port 8080 --model qwen --template compact-v1 --language de
+```
+
+Repeat with `--template standard` for comparison. Save the JSON with the
+software commit, model file digest, server build and hardware details.
+The script keeps labels, verdicts and timings. It omits generated prose.
+Use Evaluation Lab for a human reading test.
+
+To compare two templates offline, use the same local server build, model,
+language and sampling settings for both trials. Save the two reports to
+different private files. From the development checkout run the following.
+
+```sh
+python -m scripts.compare_gateway standard.json compact.json > comparison.html
+```
+
+The German report checks corpus and label digests, rejects duplicate or
+missing cases and recomputes the totals from individual records. It
+compares template names and checks other profile settings for equality.
+A matching model alias cannot establish that the same weights were
+loaded. The input reports are unsigned. Keep them with their provenance.
+
+## Score a downloaded comparison offline
+
+A correct risk label can come with an unhelpful explanation. Set limits
+for both before running the comparison. The following example matches the
+three synthetic lines in Evaluation Lab. Use the managed or server extra.
+
+1. Copy [criteria](../examples/model-assessment.toml) and the [ordered
+   cases](../examples/model-samples.toml). Record the planned organization,
+   catalog revision, profile names and effective language. Omit `baseline`
+   for a single profile. Use the same effective language for both profiles.
+   Review the thresholds and commit the files to your own review process.
+2. Enter each case as its expected verdict, a space and its exact command.
+   Include at least one allow, review and deny. Keep the same order and
+   whitespace. Run the saved profiles. Read and rate each explanation
+   independently. Choose **Export ratings and metrics**.
+3. Check the downloaded JSON locally. This command requires no database,
+   service credentials, model calls or command execution.
+
+```sh
+gjallarhorn control model-assess \
+  --report gjallarhorn-evaluation-2.json \
+  --criteria examples/model-assessment.toml \
+  --cases examples/model-samples.toml
+```
+
+Exit 0 means the configured checks passed. Exit 1 with a JSON report means
+at least one failed. Exit 1 with only stderr means the inputs could not be
+scored. Partial runs, repeated measurements, inconsistent outcomes and
+unexpected case digests are rejected. The output includes input digests
+and one-based conflicting case numbers. It omits command and model text.
+
+- Each threshold applies to the candidate. A regression means the baseline
+  matched the expected label and the candidate did not. Timeouts and
+  uncertain answers count as mismatches. Missing a required denial also
+  counts as a missed denial.
+- Only a human rating of **Helpful** counts toward `min_helpful`. Unrated or
+  absent explanations earn no credit. `max_incorrect` counts explicit
+  **Incorrect** ratings.
+- The latency limit applies to the slowest reported evaluation, in
+  milliseconds. The reservation limit covers all candidate cases together,
+  in millionths of a US dollar. Actual billing can differ.
+- Conflicting expected verdicts for identical candidate inputs fail the
+  check. Run the matching console and evaluator versions.
+
+The JSON export is unsigned. A matching digest helps identify the inputs
+but cannot prove who ran or rated them. Protect the original files and
+review them independently. A passing result never changes a profile or
+authorizes deployment. Ten cases or fewer are a smoke test. Use larger
+independent trials before drawing conclusions about accuracy.

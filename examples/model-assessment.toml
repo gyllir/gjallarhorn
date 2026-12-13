@@ -1,0 +1,15 @@
+# Synthetic console demo only. Set your own thresholds before collecting results.
+organization = "demo"
+generation = 2
+candidate = "critical"
+baseline = "standard"
+language = "en"
+max_unexpected_allows = 0
+max_missed_denials = 0
+max_unusable = 0
+max_regressions = 0
+max_mismatches = 0
+max_incorrect = 0
+min_helpful = 2
+max_latency_ms = 3000
+max_reserved_micros = 3000

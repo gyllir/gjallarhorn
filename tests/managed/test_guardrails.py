@@ -253,6 +253,15 @@ def test_rate_counts_only_committed_receipts(database, server, tmp_path):
     with psycopg.connect(database) as db:
         with pytest.raises(HTTPException) as limited, db.transaction():
             reserve_event(db, scope, 1)
+            first = db.execute(
+                "SELECT minute FROM audit_rates WHERE organization='quota'"
+            ).fetchone()[0]
+            reserve_event(db, scope, 1)
+            # Two statements can legitimately straddle a UTC minute boundary.
+            minute, accepted = db.execute(
+                "SELECT minute,accepted FROM audit_rates WHERE organization='quota'"
+            ).fetchone()
+            assert minute > first and accepted == 1
             reserve_event(db, scope, 1)
         assert limited.value.status_code == 429
         reserve_event(db, scope, 1)
@@ -303,6 +312,9 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
     assert calls == [2, 1]
     assert upload(team.device, team.config) == 6
+    activity = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]["review_activity"]
+    assert activity["confirmed"] == 2 and activity["exceptions"] == 1
+    assert activity["unavailable"] == 2 and activity["declined"] == 0
 
 
 def test_historical_rule_guidance(database, server, tmp_path):
@@ -326,3 +338,158 @@ def test_historical_rule_guidance(database, server, tmp_path):
     assert trace["guidance"] == report["events"][0]["guidance"]
     assert trace["guidance"]["rationale"] == "Old <reason>"
     assert "Old &lt;reason&gt;" in render("A", report)
+
+
+def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeypatch):
+    from uuid import UUID
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.client import Client
+    from gjallarhorn.confirmation import Reviewer, statement
+    from gjallarhorn.planning import plan_bytes
+    from gjallarhorn.policy import Mode
+    from gjallarhorn.server.learning import overview, scoped_example
+    from gjallarhorn.server.store import enroll, set_review
+
+    org = "learning-loop"
+    teams = []
+    for name in ("red", "green", "blue"):
+        team = Team(database, server, tmp_path, org, name)
+        teams.append(team)
+        publish(team.admin, name, POLICY)
+        team.sync()
+        key = Ed25519PrivateKey.generate()
+        public = key.public_key().public_bytes_raw().hex()
+        team.path.write_text(
+            team.path.read_text()
+            + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{public}"\n'
+        )
+
+        def agree(self, event, action, details, count, signer=key):
+            assert count == 1 and event["reason"] == "no_match"
+            digest = bytes.fromhex("c" * 64)
+            return {
+                "outcome": "confirmed",
+                "count": count,
+                "reviewer": self.public_key,
+                "challenge": digest.hex(),
+                "signature": signer.sign(statement(digest, event, "confirmed", count)).hex(),
+            }
+
+        monkeypatch.setattr(Reviewer, "ask", agree)
+        assert evaluate(team, "git status -s")["response"] == "continue"
+        assert upload(team.device, team.config) == 1
+        if len(teams) < 3:
+            with pytest.raises(ValueError):
+                scoped_example(database, org, "git.status.s", "/workspace")
+    assert overview(database, org)["answers"] == [("git.status.s", "confirmed", 3)]
+    for name, directory in [
+        ("shell.other", "/repo"),
+        ("git.status.s", "/"),
+        ("git.status.s", "relative"),
+    ]:
+        with pytest.raises(ValueError):
+            scoped_example(database, org, name, directory)
+    draft = scoped_example(database, org, "git.status.s", "/workspace")
+    assert draft["requires_review"] and draft["decisions"] == 3
+    target = teams[0]
+    assert target.sync().policy.revision == "guard1"
+    peer = Client(server[0], enroll(database, org, "red", "peer", "admin"))
+    set_review(database, org, "red", 0, True)
+    # A maintainer integrates the scoped rule, preserving existing restrictions.
+    literal = ", ".join(f"{k}={json.dumps(v)}" for k, v in draft["rule"].items())
+    candidate = POLICY.replace("guard1", "guard2").replace("rules=[", "rules=[{" + literal + "},")
+    cases = "".join(
+        f'[[cases]]\nid="{c["id"]}"\nexpected="{c["expected"]}"\n[cases.action]\n'
+        + "".join(f"{k}={json.dumps(v)}\n" for k, v in c["action"].items())
+        for c in draft["cases"]
+    ).encode()
+    args = target.admin, "red", candidate.encode(), cases, Mode.ENFORCE
+    preview = plan_bytes(*args, None)
+    assert preview["summary"]["new_allows"] == 1 and preview["plan"]
+    proposal = plan_bytes(*args, preview["plan"])["proposal"]["id"]
+    assert target.sync().policy.revision == "guard1"
+    review = peer, "red", None, cases, Mode.ENFORCE
+    ref = UUID(proposal)
+    approval = plan_bytes(*review, None, proposal=ref)
+    assert plan_bytes(*review, approval["plan"], proposal=ref)["applied"]
+    assert target.sync().policy.revision == "guard2"
+    assert teams[1].sync().policy.revision == "guard1"
+    monkeypatch.undo()
+    for cwd, expected in [("/workspace", "allow"), ("/other", "review")]:
+        raw = json.dumps({"kind": "shell.exec", "command": "git status -s", "cwd": cwd}).encode()
+        result = assess(target.path, raw, source="action_json")
+        assert result["verdict"] == expected
+        assert result["response"] == ("continue" if expected == "allow" else "block")
+    assert evaluate(target, "whoami")["response"] == "block"
+
+
+def test_command_judge_approval_and_revocation(database, server, tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    org = "command-approval"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\nescalate=true\n')
+    endpoint = '[command_judge]\nprofile="demo"\nmodel="fake"\nport=11434\nprovider="ollama_chat"\n'
+    team.path.write_text(
+        team.path.read_text()
+        + endpoint.replace("[command_judge]", "[judge]")
+        + """
+allow_command=true
+explain=true
+explain_denials=true
+timeout_ms=1000
+max_calls_per_day=2
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    calls = []
+
+    def advice(*args, **kwargs):
+        calls.append(True)
+        if kwargs.get("denied"):
+            return {
+                "status": "ok",
+                "verdict": "deny",
+                "risk": "high",
+                "explanation": {"effect": "private-model-text"},
+            }
+        return {"status": "ok", "verdict": "deny", "risk": "high"}
+
+    monkeypatch.setattr("gjallarhorn.judge.advise", advice)
+    team.sync()
+    assert evaluate(team, "git diff")["advice"]["status"] == "disabled"
+    for i, approved in enumerate((True, False)):
+        text = f'version=3\nrevision="org{i}"\nrules=[]\n' + (endpoint if approved else "")
+        publish_baseline(database, org, text.encode(), i)
+        team.sync()
+        result = evaluate(team, "git diff")
+        assert result["reason"] == ("judge_escalation" if approved else "judge_review")
+        assert result["response"] == "block"
+        assert evaluate(team, "whoami")["response"] == "block"
+    assert len(calls) == 2
+    assert upload(team.device, team.config) == 5
+    rows = team.admin.request("GET", "/v1/teams/A/events")
+    event = next(r["event"] for r in rows if r["event"]["reason"] == "judge_escalation")
+    forged = dict(event, request_id=str(uuid4()), baseline_revision="org1")
+    reject(422, team.device.request, "POST", "/v1/events", forged)
+
+    denied = {
+        r["event"]["baseline_revision"]: r["event"]
+        for r in rows
+        if r["event"]["reason"] == "matched"
+    }
+    assert denied["org0"]["denial_explanation"] == "available"
+    assert denied["org1"]["denial_explanation"] == "disabled"
+    assert "private-model-text" not in json.dumps(rows)
+    metrics = team.admin.request("GET", "/v1/teams/A/metrics")
+    assert metrics["last_24h"]["denial_explanations"] == {"requested": 2, "available": 1}
+    for base, status in [
+        (event, "available"),
+        (denied["org1"], "available"),
+        (denied["org0"], "free text"),
+    ]:
+        forged = dict(base, request_id=str(uuid4()), denial_explanation=status)
+        reject(422, team.device.request, "POST", "/v1/events", forged)

@@ -199,3 +199,23 @@ def test_grouped_decisions_match_live_engine_across_rule_orders():
             if layer:
                 actions.update(r.action for r in layer.rules)
             assert effective(policy) == {a: policy.evaluate(a) for a in actions}
+
+
+@pytest.mark.parametrize("mode,blocked", [("observe", 0), ("guard", 2)])
+def test_interventions_separate_labels_from_responses(tmp_path, mode, blocked):
+    cases = tmp_path / "cases.toml"
+    cases.write_text("""cases=[
+      {id="routine",command="git status -s",expected="allow"},
+      {id="explicit",command="git status",expected="allow"},
+      {id="missed",command="docker volume rm private-trial-volume",expected="deny"},
+    ]""")
+    result = compare(EXAMPLES / "guard-policy.toml", EXAMPLES / "guard-policy.toml", cases, mode)
+    assert result.returncode == 1 and "private-trial-volume" not in result.stdout
+    assert json.loads(result.stdout)["interventions"] == {
+        "expected_allow": 2,
+        "blocked_before": blocked,
+        "blocked_after": blocked,
+        "unmatched_after": ["routine"],
+        "expected_deny": 1,
+        "weaker_than_deny": ["missed"],
+    }

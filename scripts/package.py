@@ -1,5 +1,6 @@
 """Package the committed pilot in a fresh directory without uploading anything."""
 
+import argparse
 import hashlib
 import io
 import json
@@ -95,7 +96,53 @@ def assemble(source: Path, out: Path, env: dict[str, str], commit: str) -> None:
     (out / "SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.name}\n" for p in files))
 
 
+def check_install(source: Path, package: Path, base: Path) -> None:
+    """Smoke test the committed wheel outside the checkout with cached binary dependencies."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "UV_PYTHON"}
+    }
+    env["UV_OFFLINE"] = "1"
+    (wheel,) = package.glob("*.whl")
+    schema = json.loads((package / "integration.json").read_text())["api"]["database_schema"]
+    for profile in ("standalone", "managed", "server"):
+        root = base / profile
+        root.mkdir()
+
+        def run(*args, work=root):
+            subprocess.run(args, cwd=work, env=env, check=True, stdout=sys.stderr)
+
+        run("uv", "venv", "--python", sys.executable, "venv")
+        bin_dir = root / "venv" / "bin"
+        python = bin_dir / "python"
+        install = ("uv", "pip", "install", "--python", python, "--only-binary=:all:")
+        if profile != "standalone":
+            run(*install, "--require-hashes", "-r", package / f"{profile}.requirements.txt")
+        run(*install, "--no-deps", wheel)
+        run("uv", "pip", "check", "--python", python)
+        run(bin_dir / "gjallarhorn", "validate", "--config", source / "examples/local.toml")
+        if profile != "standalone":
+            run(python, "-I", "-c", "from gjallarhorn import console, model_assess")
+        if profile == "server":
+            run(
+                python,
+                "-I",
+                "-c",
+                f"from gjallarhorn.server import api, model_check, store; assert len(store.MIGRATIONS)=={schema}",
+            )
+        print(f"Installed and checked {profile}", file=sys.stderr)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check-install",
+        action="store_true",
+        help="Install all three profiles offline from the uv cache",
+    )
+    args = parser.parse_args()
     commit = git("rev-parse", "HEAD").decode().strip()
     env = {
         **os.environ,
@@ -129,6 +176,8 @@ def main() -> None:
             check=True,
             stdout=subprocess.DEVNULL,
         )
+        if args.check_install:
+            check_install(source, ready, base)
         (ROOT / "dist").mkdir(exist_ok=True)
         output = Path(tempfile.mkdtemp(prefix=f"pilot-{commit[:12]}-", dir=ROOT / "dist"))
         shutil.copytree(ready, output, dirs_exist_ok=True)

@@ -130,3 +130,56 @@ def test_dashboard_rejects_invalid_counts(value):
     report["metrics"]["last_24h"]["verdicts"]["allow"] = value
     with pytest.raises(ValueError):
         render("Platform", report)
+
+
+def test_human_review_breakdown():
+    report = sample()
+    report["metrics"]["last_24h"]["review_activity"] = {
+        "assessed": 2,
+        "fallback": 1,
+        "escalations": 1,
+        "confirmed": 1,
+        "exceptions": 1,
+        "declined": 1,
+        "unavailable": 0,
+    }
+    report["events"][0]["event"]["confirmation"] = {
+        "outcome": "confirmed",
+        "count": 2,
+        "signature": "hidden-signature",
+    }
+    html = render("Platform", report)
+    assert "High-risk escalations" in html and "Of those, confirmed twice" in html
+    assert "hidden-signature" not in html
+    assert 'data-label="Human review">confirmed' in html
+
+
+def test_timing_uses_measured_subset():
+    data = sample()
+    window = data["metrics"]["last_24h"]
+    window["judge_timing"] = {"measured": 2, "at_least_3s": 1}
+    assert "1 of 2 measured assessments" in render("Platform", data)
+    window["judge_timing"]["at_least_3s"] = 3
+    with pytest.raises(ValueError):
+        render("Platform", data)
+
+
+def test_gateway_reservations_in_snapshot():
+    report = sample()
+    row = {"calls": 4, "successes": 3, "reserved_micros": 1000009}
+    report["metrics"]["gateway_today_utc"] = {"shadow": row}
+    page = render("Platform", report)
+    assert "Model gateway · today UTC" in page and "$1.000009" in page
+    row["successes"] = 5
+    with pytest.raises(ValueError):
+        render("Platform", report)
+
+
+def test_denial_explanation_availability():
+    report = sample()
+    stats = {"requested": 3, "available": 1}
+    report["metrics"]["last_24h"]["denial_explanations"] = stats
+    assert "model text available for 1 of 3" in render("Platform", report)
+    stats["available"] = 4
+    with pytest.raises(ValueError):
+        render("Platform", report)

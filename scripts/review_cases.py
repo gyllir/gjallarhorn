@@ -25,14 +25,22 @@ def _write(path: Path, text: str) -> None:
         os.fsync(fd)
 
 
-def packet(cases: list[Case], brief: str) -> dict:
+def packet(cases: list[Case], brief: str, *, blind: bool = False) -> dict:
     if not brief.strip():
         raise ValueError("Empty brief")
+    rows = [{"id": c.id, "command": c.command, "verdict": None} for c in cases]
+    if blind:
+        # Keep the sheet reproducible without revealing label-bearing names or blocks.
+        for item, case in zip(rows, cases, strict=True):
+            item["id"] = hashlib.sha256(
+                b"gjallarhorn:blind:v1\0" + case.command.encode()
+            ).hexdigest()
+        rows.sort(key=lambda item: str(item["id"]))
     return {
         "brief": brief,
         "corpus_sha256": corpus_id(cases),
         "reviewer": "",
-        "cases": [{"id": c.id, "command": c.command, "verdict": None} for c in cases],
+        "cases": rows,
     }
 
 
@@ -115,7 +123,8 @@ def reconcile(cases, sheet, first, second, output, resolution=None):
         if not disputes:
             raise ValueError("No disagreements to resolve")
         left.update(_resolve(resolution, digest, disputes, {a, b}))
-    reviewed = [Case(c.id, c.action, left[c.id]) for c in cases]
+    ids = {row["command"]: row["id"] for row in sheet["cases"]}
+    reviewed = [Case(c.id, c.action, left[ids[c.command]]) for c in cases]
     _write(output, _toml(reviewed))
     result["labels_sha256"] = labels_id(reviewed)
     return result
@@ -128,13 +137,18 @@ def main():
         cmd = sub.add_parser(name)
         for arg in ("cases", "brief", "output"):
             cmd.add_argument("--" + arg, required=True, type=Path)
+        cmd.add_argument(
+            "--blind",
+            action="store_true",
+            help="Replace case IDs and source order with command hashes",
+        )
         if name == "reconcile":
             for arg in ("first", "second", "resolution"):
                 cmd.add_argument("--" + arg, required=arg != "resolution", type=Path)
     args = parser.parse_args()
     try:
         cases = load_cases(args.cases)
-        sheet = packet(cases, read_limited(args.brief, 8192).decode())
+        sheet = packet(cases, read_limited(args.brief, 8192).decode(), blind=args.blind)
         if args.action == "prepare":
             _write(args.output, json.dumps(sheet, indent=2, ensure_ascii=False) + "\n")
             return 0

@@ -228,3 +228,49 @@ def test_literal_rules_round_trip_through_host_parser():
         assert chain.render() == rule.command
         assert chain.operators == operators
         assert chain.steps == ("pwd", "git status", "date", "whoami")
+
+
+def test_v3_scoped_chain_applies_to_the_complete_request_only():
+    raw = b"""version=3
+revision="scoped"
+[[rules]]
+id="inspection"
+effect="allow"
+cwd="/workspace"
+steps=[["git","branch","--show-current"],["git","diff","--stat"]]
+operators=["&&"]
+"""
+    policy = Policy.parse(raw)
+    command = "git branch --show-current && git diff --stat"
+    assert policy.evaluate(Bash(command, "/workspace")).verdict == "allow"
+    for other in (None, "/workspace/nested", "/elsewhere"):
+        assert policy.evaluate(Bash(command, other)).verdict == "review"
+    for variant in (
+        "git diff --stat",
+        command.replace("&&", "|"),
+        command + " ; pwd",
+        command.replace("--stat", "--name-only"),
+    ):
+        assert policy.evaluate(Bash(variant, "/workspace")).verdict == "review"
+    for invalid in (
+        raw.replace(b"version=3", b"version=2"),
+        raw.replace(b"allow", b"deny"),
+        raw.replace(b"allow", b"review"),
+        raw.replace(b"/workspace", b"relative"),
+    ):
+        with pytest.raises(ValueError):
+            Policy.parse(invalid)
+    restriction = b'version=3\nrevision="stop"\nrules=[{id="stop",effect="deny",argv=["git","diff","--stat"]}]'
+
+    assert (
+        replace(policy, baseline=Policy.parse(restriction, deny_only=True))
+        .evaluate(Bash(command, "/workspace"))
+        .reason
+        == "organization_deny"
+    )
+    assert (
+        Policy.parse(raw + b'\n[classes]\n"git.inspect"="deny"')
+        .evaluate(Bash(command, "/workspace"))
+        .reason
+        == "class_rule"
+    )

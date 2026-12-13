@@ -61,7 +61,8 @@ action = { kind = "file.read", path = "/workspace/README.md" }
 Shell input has `kind = "shell.exec"`, `command` and optional `cwd`. Hosts
 must supply a trustworthy current directory. For Claude Code it comes
 from the top-level `cwd`. Missing `cwd` cannot satisfy a scoped allow.
-Only single-step allows may specify a directory. An unscoped allow still
+In version 2 only single-step allows may specify a directory. Version 3
+also supports [scoped command chains](guardrails.md#scope-a-frequent-operation). An unscoped allow still
 applies everywhere, so remove broad rules when introducing a restriction.
 
 - One to eight steps, up to 64 words per step and 4096 characters total.
@@ -108,9 +109,13 @@ arbitrary filesystem, HTTP or tool activity on the machine.
 ## Optional advisory judge
 
 By default only a deterministic `review` requests advice. A recommendation,
-including `allow`, leaves the original verdict and host response intact.
+including `allow`, leaves the original verdict and host response intact by default.
+Version 3 teams can opt into [escalation](guardrails.md#escalate-unknown-actions).
 Without a [reviewer](guardrails.md), enforcement and delegation block a review. Observation continues.
 The Kiro replay, policy comparison and rollout preview never call a judge.
+
+The following examples use a local judge. Managed installations can also
+select the [organization model gateway](model-gateway.md).
 
 Add a team request to a v2 policy. A managed device verifies this as part
 of the signed assignment. Organization baselines cannot request advice.
@@ -139,7 +144,8 @@ max_cost_per_day_micros = 3000
 allow_command = false
 ```
 
-Both tables are optional. Without either side there is no call. A profile
+Both tables are optional. Managed command requests also require a
+[matching organization approval](guardrails.md#approve-full-commands-for-a-managed-judge). Without either side there is no call. A profile
 mismatch or refused disclosure records `disabled`. Teams cannot set a URL,
 model name, port, timeout or spending limit on the device.
 
@@ -151,12 +157,13 @@ model name, port, timeout or spending limit on the device.
   syntax gets partial hints or an unknown node. Hints cannot grant access.
   The response must also select an input category and give an integer
   `confidence` from 0 to 100. Below 70 the result is `uncertain`. The
-  model score is uncalibrated. Explanations come from the local catalog.
+  model score is uncalibrated. The local catalog supplies fallback text
+  when model explanations are disabled or unusable.
 - `share = "command"` requires local `allow_command = true` and sends
   the complete shell string up to 4096 UTF-8 bytes. That string can
   contain secrets. Other kinds send just the kind. The adapter omits
   separate cwd, identifiers, conversation, descriptions and tool payloads.
-- A short-lived worker sends one POST to `127.0.0.1`. `openai_chat` uses
+- For direct local profiles a short-lived worker sends one POST to `127.0.0.1`. `openai_chat` uses
   `/v1/chat/completions` and `ollama_chat` uses `/api/chat`. No redirects,
   proxy settings, credentials or retry. A local service could itself
   contact external systems. The worker timeout includes Python startup
@@ -238,14 +245,77 @@ It cannot know a hidden target or argument. To explain exact shell
 arguments choose `share = "command"` and explicitly enable
 `allow_command = true` on the device. That sends the entire command,
 potentially including secrets, to the loopback service. The host can
-forward model text. Keep `shape` for the older verdict-only protocol.
+forward model text. For detailed advisory explanations, prefer `command`
+only when the organization approves the exact endpoint for raw shell
+input and the device allows it. Check forwarding and retention settings.
+Using the same model name in the host does not establish those conditions.
+No automatic secret removal takes place in this mode. Full-command
+escalation requires a signed organization approval. Keep `shape` for
+the older verdict-only protocol.
+
+For pending reviews the explanation request omits the policy verdict.
+The prompt asks for an independent assessment of the most consequential
+step. It distinguishes routine inspection, changes that need context,
+and concrete threats of hard-to-reverse loss. Confidence refers to the
+classification, so a model can be confident that a review is needed.
+A denial still includes `policy: deny`. A model cannot authorize execution.
 
 The model returns the analysis verdict, risk, category and confidence,
 plus five short strings named `effect`, `danger`, `recovery`, `reason`
 and `alternative`. The client renders the recommendation separately
 from the policy result. An explanation for a denial requires deny/high.
 Model prose can be mistaken or misleading. Review the original action.
-Invalid, missing or low-confidence replies leave the catalog and any
-rule guidance in place. The budget and circuit breaker still apply.
+The client validates risk and explanation separately from one response.
+Missing or unusable text falls back to the catalog and rule guidance.
+A valid high-risk verdict still escalates when its prose is unusable.
+The client rejects duplicate fields of prose, nonprintable text, values
+outside 8–360 characters, HTTP links, backticks and verbatim copies of
+commands at least eight characters long. These checks cannot guarantee
+accuracy, plain language or removal of sensitive fragments. An invalid
+risk pair or low confidence leaves the assessment unavailable. The budget and circuit breaker still apply.
 Explanation mode bypasses the verdict cache. Prose is shown locally
-and omitted from receipts. Only review advice contributes audit status.
+and omitted from receipts. Pending reviews use `advice`. A fixed policy
+denial can carry the separate `denial_explanation` status when denial
+explanations are enabled. Upgrade collectors first. Older collectors
+reject unknown receipt fields.
+
+- `available` means locally validated text was available. It cannot
+  establish that a person read it or that the explanation was correct.
+- `no_text` means the risk assessment passed but the prose was absent
+  or failed validation.
+- `disabled`, `budget`, `timeout`, `error`, `circuit_open` and `uncertain`
+  distinguish unavailable explanations. Some require no provider call.
+
+The field is absent on older receipts, in observation, on replays and
+when the device does not request denial explanations. The team overview
+counts requests and available text over 24 hours. An attempt to explain
+a denial cannot change its verdict or count as a model escalation.
+
+### Local response and context options
+
+These optional **device** settings belong under the existing `[judge]`
+table. Both default to false.
+
+```toml
+structured_output = true
+semantic_hints = true
+```
+
+With `structured_output`, the worker requests a JSON schema via
+`response_format.json_schema` for OpenAI-compatible servers or `format`
+for Ollama-compatible servers. An incompatible endpoint can reject this
+request. The client always validates the returned object and the
+verdict/risk pair. A valid schema cannot guarantee a correct explanation.
+
+With `semantic_hints` and team disclosure `analysis`, or for shell commands
+with `command` and explanations enabled, the local model can
+also see selected Git operations (including a current branch query),
+version queries, directory listings, compact output, one versus multiple
+history steps, known option names, environment markers and script-name
+categories. In explanation mode it receives a fixed catalog description
+in the requested language. This reveals more about the action. Review the
+[finite vocabulary](../src/gjallarhorn/hints.py) before enabling it.
+A production marker is a naming hint. Gjallarhorn does not read a script,
+inspect a cluster or verify the actual target. No names, arbitrary
+argument values, source text or paths are added to the payload by these
+hints. They are excluded from audit events.

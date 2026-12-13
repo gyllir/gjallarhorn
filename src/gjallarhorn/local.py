@@ -3,7 +3,6 @@
 import fcntl
 import json
 import os
-import re
 import stat
 import tempfile
 import time
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .json_input import decode_json
-from .policy import Mode, Policy, label
+from .policy import JudgeEndpoint, Mode, Policy
 
 if TYPE_CHECKING:
     from .bundle import Trust
@@ -34,11 +33,7 @@ def read_limited(path: Path, limit: int = 1024 * 1024) -> bytes:
 
 
 @dataclass(frozen=True)
-class JudgeConfig:
-    profile: str
-    provider: str
-    port: int
-    model: str
+class JudgeConfig(JudgeEndpoint):
     timeout_ms: int
     max_calls_per_day: int
     cost_per_call_micros: int
@@ -46,19 +41,32 @@ class JudgeConfig:
     allow_command: bool = False
     cache_seconds: int = 0
     breaker_seconds: int = 0
+    semantic_hints: bool = False
+    structured_output: bool = False
     explain: bool = False
     explain_denials: bool = False
+    allow_shadow: bool = False
+    gateway_token_file: str | None = None
+    gateway_ca_file: str | None = None
 
     def __post_init__(self):
-        label(self.profile)
-        if self.provider not in ("openai_chat", "ollama_chat"):
-            raise ValueError("Unsupported judge")
-        if not isinstance(self.model, str) or not re.fullmatch(
-            r"[a-zA-Z0-9._:/-]{1,128}", self.model
+        super().__post_init__()
+        if type(self.allow_shadow) is not bool or (
+            self.allow_shadow and self.provider != "gateway"
         ):
-            raise ValueError("Invalid model")
+            raise ValueError("Shadow comparisons require a gateway")
+        if self.provider == "gateway":
+            if not self.gateway_token_file or not self.explain or self.cache_seconds:
+                raise ValueError("Gateway needs credentials and uncached explanation mode")
+            for path in (self.gateway_token_file, self.gateway_ca_file):
+                if path is not None and (not isinstance(path, str) or not Path(path).is_absolute()):
+                    raise ValueError("Expected absolute gateway path")
+        elif self.gateway_token_file is not None or self.gateway_ca_file is not None:
+            raise ValueError("Unexpected gateway credentials")
         if (
-            type(self.explain) is not bool
+            type(self.structured_output) is not bool
+            or type(self.semantic_hints) is not bool
+            or type(self.explain) is not bool
             or type(self.explain_denials) is not bool
             or (self.explain_denials and not self.explain)
         ):
@@ -68,7 +76,6 @@ class JudgeConfig:
         for value, minimum, maximum in (
             (self.cache_seconds, 0, 86400),
             (self.breaker_seconds, 0, 3600),
-            (self.port, 1, 65535),
             (self.timeout_ms, 1, 15000 if self.explain else 2000),
             (self.max_calls_per_day, 1, 1000000),
             (self.cost_per_call_micros, 0, 10**12),
@@ -147,7 +154,14 @@ class Config:
                 from .bundle import Trust
             except ImportError:
                 raise ValueError("Install the managed extra") from None
-            trust = Trust(**data.pop("managed"))
+            scope = data.pop("managed")
+            if "agent" in scope:
+                from .agent import Agent
+
+                scope["agent"] = Agent.parse(scope["agent"])
+                if data.get("mode") not in ("enforce", "guard"):
+                    raise ValueError("A pinned agent requires enforcement")
+            trust = Trust(**scope)
         incident = None
         if "incident" in data:
             if not trust:
@@ -230,8 +244,12 @@ class Config:
         policy.check_mode(self.mode)
         if self.personal:
             layer = Policy.parse(read_limited(self.personal), deny_only=True)
-            if layer.minimum is not None or layer.reviewer_keys is not None:
-                raise ValueError("Unexpected personal minimum")
+            if (
+                layer.minimum is not None
+                or layer.reviewer_keys is not None
+                or layer.command_judge is not None
+            ):
+                raise ValueError("Unexpected organization setting in personal rules")
             policy = replace(policy, personal=layer)
         return policy
 

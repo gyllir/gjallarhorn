@@ -7,18 +7,21 @@ from uuid import UUID
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..actions import label
+from ..agent import Agent
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import canary, integrity, reporting
+from . import canary, findings, gateway, integrity, learning, reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
+from .providers import Registry
 from .publication import (
     Publish,
     Resolution,
@@ -30,7 +33,7 @@ from .publication import (
     submit,
 )
 from .requests import json_body
-from .store import digest, schema_current
+from .store import digest, registration, schema_current
 
 
 class EventBatch(BaseModel):
@@ -53,9 +56,21 @@ def create_app(
     federation: Federation | None = None,
     *,
     events_per_minute: int = 0,
+    models: Registry | None = None,
+    security_readers: tuple[tuple[str, str, str], ...] = (),
 ) -> FastAPI:
     if type(events_per_minute) is not int or not 0 <= events_per_minute <= 1000000:
         raise ValueError("Invalid receipt rate")
+    central = frozenset(
+        (label(org), label(team), label(name)) for org, team, name in security_readers
+    )
+
+    def security_reader(row):
+        return (
+            row["kind"] in ("reader", "admin")
+            and (row["organization"], row["team"], row["id"]) in central
+        )
+
     public_key = signing_key.public_key().public_bytes_raw().hex()
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -137,7 +152,14 @@ def create_app(
     def list_teams(rows=memberships):
         if rows[0]["kind"] == "device":
             raise HTTPException(403, "Forbidden")
-        return rows
+        return [
+            {
+                **row,
+                **({"model_admin": True} if models and models.manages(row) else {}),
+                **({"security_reader": True} if security_reader(row) else {}),
+            }
+            for row in rows
+        ]
 
     def identity(request: Request, rows=memberships):
         team = request.path_params.get("team")
@@ -152,6 +174,111 @@ def create_app(
         if principal["kind"] not in roles or team != principal["team"]:
             raise HTTPException(403, "Forbidden")
         return (principal["organization"], team)
+
+    @app.get("/v1/teams/{team}/organization-intelligence")
+    def organization_intelligence(team: str, principal=authenticated, db=connection):
+        org, _ = check(principal, team, "reader", "admin")
+        if not security_reader(principal):
+            raise HTTPException(403, "Organization reporting grant required")
+        return learning.intelligence(db, org)
+
+    @app.get("/v1/teams/{team}/intelligence")
+    def intelligence(team: str, principal=authenticated, db=connection):
+        return learning.intelligence(db, *check(principal, team, "admin"))
+
+    @app.get("/v1/teams/{team}/findings")
+    def cases(
+        team: str,
+        view: findings.QueueView = "all",
+        before: int | None = Query(default=None, gt=0, lt=2**63),
+        principal=authenticated,
+        db=connection,
+    ):
+        return findings.queue(db, check(principal, team, "admin"), before, view)
+
+    @app.get("/v1/teams/{team}/findings/{device}/{request_id}")
+    def case_history(
+        team: str,
+        device: Identifier,
+        request_id: UUID,
+        before: int | None = Query(default=None, gt=0, lt=2**63),
+        principal=authenticated,
+        db=connection,
+    ):
+        return findings.history(db, check(principal, team, "admin"), device, request_id, before)
+
+    change_body = Depends(json_body(findings.Change, 8192))
+
+    @app.post("/v1/teams/{team}/findings/{device}/{request_id}", status_code=201)
+    def change_case(
+        team: str,
+        device: Identifier,
+        request_id: UUID,
+        body: findings.Change = change_body,
+        principal=authenticated,
+        db=connection,
+    ):
+        return findings.change(
+            db, check(principal, team, "admin"), principal["id"], device, request_id, body
+        )
+
+    def model_access(team, principal):
+        check(principal, team, "admin")
+        if not models or not models.manages(principal):
+            raise HTTPException(403, "Model administrator required")
+        return models
+
+    @app.get("/v1/teams/{team}/models")
+    def catalog(team: str, generation: int | None = None, principal=authenticated, db=connection):
+        return gateway.view(db, model_access(team, principal), principal, generation)
+
+    model_body = Depends(json_body(gateway.Update, 262144))
+
+    @app.put("/v1/teams/{team}/models", status_code=201)
+    def save_models(
+        team: str, body: gateway.Update = model_body, principal=authenticated, db=connection
+    ):
+        return gateway.save(db, model_access(team, principal), principal, body)
+
+    @app.post("/v1/teams/{team}/models/proposals", status_code=201)
+    def propose_models(
+        team: str, body: gateway.Update = model_body, principal=authenticated, db=connection
+    ):
+        return gateway.save(db, model_access(team, principal), principal, body, propose=True)
+
+    decision_body = Depends(json_body(gateway.Decision, 1024))
+
+    @app.post("/v1/teams/{team}/models/proposals/{proposal}/decision", status_code=201)
+    def decide_models(
+        team: str,
+        proposal: UUID,
+        body: gateway.Decision = decision_body,
+        principal=authenticated,
+        db=connection,
+    ):
+        return gateway.decide(db, model_access(team, principal), principal, proposal, body.decision)
+
+    eval_body = Depends(json_body(gateway.TestCase, 32768))
+
+    @app.post("/v1/teams/{team}/models/evaluate")
+    def evaluate_model(
+        team: str, body: gateway.TestCase = eval_body, principal=authenticated, db=connection
+    ):
+        return gateway.run(db, model_access(team, principal), principal, body)
+
+    judge_body = Depends(json_body(gateway.Query, 32768))
+
+    @app.post("/v1/judge")
+    def judge(
+        background: BackgroundTasks,
+        body: gateway.Query = judge_body,
+        principal=authenticated,
+        db=connection,
+    ):
+        check(principal, principal["team"], "device")
+        if not models or models.organization != principal["organization"]:
+            raise HTTPException(403, "Judge not enabled")
+        return gateway.run(db, models, principal, body, background=background, dsn=dsn)
 
     finish_body = Depends(json_body(canary.Finish, 4096))
 
@@ -323,6 +450,8 @@ def create_app(
         row = current(db, scope, principal["id"])
         if not row["generation"]:
             raise HTTPException(404, "No policy assigned")
+        if agent := registration(db, scope, principal["id"]):
+            row = dict(row, agent=agent)
         return issue(
             signing_key,
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
@@ -343,10 +472,24 @@ def create_app(
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
+        if event.verdict != "error":
+            agent = registration(db, scope, event.device)
+            outside = bool(agent and not Agent.parse(agent).permits(event.source, event.kind))
+            if outside != (event.reason == "agent_scope") or (
+                agent and event.mode not in ("guard", "enforce")
+            ):
+                raise HTTPException(422, "Invalid agent scope")
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
-        for name in ("action_class", "incident", "confirmation", "chain"):
+        for name in (
+            "action_class",
+            "incident",
+            "confirmation",
+            "chain",
+            "judge_delay",
+            "denial_explanation",
+        ):
             if payload[name] is None:
                 payload.pop(name)
         if event.advice is None:
@@ -431,6 +574,8 @@ def create_app(
         found = reporting.trace(db, scope, device, request_id)
         if not found:
             raise HTTPException(404, "Event unavailable")
+        if agent := registration(db, scope, device):
+            found["agent"] = agent
         reporting.attach_guidance(db, scope, [found])
         return found
 

@@ -46,7 +46,7 @@ def proposals(dsn: str, org: str) -> dict:
             SELECT team,device,CASE WHEN event->>'reason'='class_rule' THEN event->>'rule_id'
             ELSE event->>'action_class' END AS class,event->'confirmation'->>'outcome' AS answer
             FROM audit_events WHERE organization=%s AND event->>'verdict' IN ('review','deny')
-            AND event->>'reason' IN ('no_match','review_rule','class_rule','matched')
+            AND event->>'reason' IN ('no_match','judge_review','judge_escalation','review_rule','class_rule','matched')
             AND event->'confirmation'->>'outcome' IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes
@@ -80,3 +80,196 @@ def proposals(dsn: str, org: str) -> dict:
         "requires_review": True,
         "proposals": candidates,
     }
+
+
+def overview(dsn: str, org: str) -> dict:
+    """One UTC snapshot. Suppress every small cell independently, including trends."""
+    with psycopg.connect(dsn) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        row = db.execute(
+            "SELECT transaction_timestamp() FROM organizations WHERE id=%s", (label(org),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Unknown organization")
+        rows = db.execute(
+            """WITH recent AS (
+            SELECT (received_at AT TIME ZONE 'UTC')::date AS day,team,device,
+                event->>'action_class' AS class,event->>'verdict' AS verdict,
+                event->>'response' AS response,event->'confirmation'->>'outcome' AS answer,
+                event->>'reason' AS reason
+            FROM audit_events WHERE organization=%s
+            AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '144 hours'
+            AND received_at <= transaction_timestamp()
+            AND event->>'source'<>'kiro_replay'
+            AND event->>'mode'<>'observe'
+            AND event->>'verdict' IN ('review','deny','error')
+            ), visible AS (
+                SELECT class,verdict,response FROM recent
+                GROUP BY class,verdict,response
+                HAVING count(DISTINCT (team,device)) >= %s
+            )
+            SELECT day,class,verdict,response,answer,reason='judge_escalation' AS escalated,
+                   count(*) AS attempts
+            FROM recent JOIN visible USING(class,verdict,response)
+            GROUP BY GROUPING SETS ((day,response),(class,verdict,response),(class,answer),(reason='judge_escalation'))
+            HAVING count(DISTINCT (team,device)) >= %s
+            ORDER BY day DESC NULLS LAST,attempts DESC,class,verdict,response,answer""",
+            (org, MIN_DEVICES, MIN_DEVICES),
+        )
+        known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
+        decisions = []
+        answers = []
+        days = []
+        escalations = None
+        for day, name, verdict, response, answer, escalated, total in rows:
+            if day and response in ("block", "continue"):
+                days.append((day.isoformat(), response, total))
+            elif (
+                name in known
+                and verdict in ("review", "deny", "error")
+                and response in ("block", "continue")
+            ):
+                decisions.append((name, verdict, response, total))
+            elif name in known and answer in ("confirmed", "declined", "unavailable"):
+                answers.append((name, answer, total))
+            elif escalated is True:
+                escalations = total
+        return {
+            "as_of": row[0].isoformat(),
+            "days": days,
+            "decisions": decisions,
+            "answers": answers,
+            "escalations": escalations,
+            "minimum": MIN_DEVICES,
+        }
+
+
+def scoped_example(dsn: str, org: str, action_class: str, cwd: str) -> dict:
+    """Suggest one literal and its boundaries. No mutation or new policy revision."""
+    from ..action_class import LITERALS
+    from ..actions import Bash
+
+    label(action_class)
+    command = next((key for key, value in LITERALS.items() if value == action_class), None)
+    if not command or cwd == "/":
+        raise ValueError("Choose a known literal and a specific work directory")
+    Bash(command, cwd)
+    data = proposals(dsn, org)
+    match = next(
+        (
+            item
+            for item in data["proposals"]
+            if item["action_class"] == action_class and item["outcome"] == "confirmed"
+        ),
+        None,
+    )
+    if not match or match["candidate"] != {"argv": command.split(), "effect": "allow"}:
+        raise ValueError("No matching unanimous literal candidate")
+    rule = {"id": "local-" + action_class, "effect": "allow", "argv": command.split(), "cwd": cwd}
+    checks = []
+    for suffix, text, directory in (
+        ("exact", command, cwd),
+        ("missing", command, None),
+        ("nested", command, cwd + "/subdirectory"),
+        ("chain", command + " && pwd", cwd),
+    ):
+        action = {"kind": "shell.exec", "command": text}
+        if directory is not None:
+            action["cwd"] = directory
+        checks.append(
+            {
+                "id": action_class + "-" + suffix,
+                "action": action,
+                "expected": "allow" if suffix == "exact" else "review",
+            }
+        )
+    return {"requires_review": True, "decisions": match["decisions"], "rule": rule, "cases": checks}
+
+
+def intelligence(db, org: str, team: str | None = None) -> dict:
+    """One bounded receipt window. Never infer a human answer from a host response."""
+    from ..action_class import LITERALS
+
+    stamp = db.execute(
+        "SELECT transaction_timestamp() AS stamp FROM organizations WHERE id=%s", (label(org),)
+    ).fetchone()
+    if not stamp:
+        raise ValueError("Unknown organization")
+    rows = db.execute(
+        """WITH recent AS (
+            SELECT team,device,event->>'action_class' AS class,event->>'verdict' AS verdict,
+                   event->>'reason' AS reason,event->'confirmation'->>'outcome' AS answer,
+                   event->>'revision' AS revision,event->>'rule_id' AS rule,
+                   event->'advice'->>'verdict' AS advice
+            FROM audit_events
+            WHERE organization=%s AND (%s::text IS NULL OR team=%s)
+              AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
+              AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+              AND event->>'verdict' IN ('review','deny','error')
+        ), cells AS (
+            SELECT r.team,r.device,c.*
+            FROM recent r CROSS JOIN LATERAL (VALUES
+                ('actions',class,verdict,reason,coalesce(answer,'unanswered')),
+                ('rules',rule,revision,reason,verdict),
+                ('teams',class,team,verdict,answer),
+                ('judge',advice,verdict,reason,answer)
+            ) c(section,name,detail,basis,outcome)
+            WHERE name IS NOT NULL AND outcome IS NOT NULL AND (
+                section='actions' OR
+                (section='judge' AND answer IN ('confirmed','declined')) OR
+                (section='teams' AND %s::boolean AND answer IN ('confirmed','declined')) OR
+                (section='rules' AND NOT %s::boolean AND reason IN ('review_rule','class_rule','matched'))
+            )
+        ), visible AS (
+            SELECT section,name,detail,basis,outcome,count(*) AS attempts
+            FROM cells GROUP BY section,name,detail,basis,outcome
+            HAVING count(DISTINCT (team,device)) >= %s
+        ), ranked AS (
+            SELECT *,row_number() OVER (PARTITION BY section ORDER BY attempts DESC,name,detail,basis,outcome) AS pos
+            FROM visible
+        ) SELECT * FROM ranked WHERE pos<=101 ORDER BY section,pos""",
+        (org, team, team, team is None, team is None, MIN_DEVICES),
+    ).fetchall()
+    known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
+    buckets: dict[str, list[dict]] = {k: [] for k in ("actions", "rules", "teams", "judge")}
+    truncated = []
+    for row in rows:
+        section = row.pop("section")
+        if row.pop("pos") > 100:
+            truncated.append(section)
+            continue
+        if section in ("actions", "teams") and row["name"] not in known:
+            continue
+        buckets[section].append(row)
+    # Check unanimity before suppression. One dissent, denial or missing answer
+    # must prevent a draft even when that cell is too small to display.
+    votes = db.execute(
+        """SELECT event->>'action_class' AS name,count(*) AS attempts FROM audit_events
+        WHERE organization=%s AND (%s::text IS NULL OR team=%s)
+        AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
+        AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+        AND event->>'verdict' IN ('review','deny','error')
+        GROUP BY 1 HAVING count(DISTINCT (team,device)) >= %s
+        AND bool_and(coalesce(event->>'verdict'='review' AND event->>'reason' IN ('no_match','judge_review')
+            AND event->'confirmation'->>'outcome'='confirmed',false))
+        ORDER BY attempts DESC,name""",
+        (org, team, team, MIN_DEVICES),
+    ).fetchall()
+    commands = {v: k for k, v in LITERALS.items()}
+    drafts = [dict(row, command=commands[row["name"]]) for row in votes if row["name"] in commands]
+    return {
+        "as_of": stamp["stamp"].isoformat(),
+        "days": 30,
+        "minimum": MIN_DEVICES,
+        "truncated": truncated,
+        "drafts": drafts,
+        **buckets,
+    }
+
+
+def organization_intelligence(dsn: str, org: str) -> dict:
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        return intelligence(db, org)

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import secrets
+import select
 import socket
 import stat
 import sys
@@ -149,24 +150,26 @@ def verify_receipt(event: dict):
         raise ValueError("Invalid confirmation") from None
 
 
-def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
+def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = None) -> dict:
     challenge = decode_json(raw)
     count = challenge["count"]
-    if type(count) is not int or count not in (1, 2) or challenge["expires"] <= time.time():
+    expires = challenge["expires"]
+    if (
+        type(expires) is not int
+        or type(count) is not int
+        or count not in (1, 2)
+        or not time.time() < expires <= time.time() + 60
+    ):
         raise ValueError("Invalid request")
     # JSON escapes terminal control characters and Unicode direction overrides.
     from .hook import explain_text
 
     details = challenge["details"]
     de = details.get("language") == "de"
-    print(
-        json.dumps(
-            {"action": challenge["action"], "event": challenge["event"]},
-            ensure_ascii=True,
-            indent=2,
-        ),
-        file=sys.stderr,
-    )
+    event = challenge["event"]
+    print("\nGjallarhorn · " + ("Freigabe prüfen" if de else "Review request"), file=sys.stderr)
+    print(json.dumps(challenge["action"], ensure_ascii=True, indent=2), file=sys.stderr)
+    print(json.dumps(event, ensure_ascii=True, separators=(", ", ": ")), file=sys.stderr)
     text = explain_text(details)
     if not text.replace("\n", " ").isprintable():
         raise ValueError("Invalid terminal text")
@@ -174,28 +177,79 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
     verdict = challenge["event"]["verdict"]
     if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
         raise ValueError("Invalid confirmation count")
-    print(
-        ("Regelurteil" if de else "Policy verdict") + f" · {verdict}", file=sys.stderr, flush=True
-    )
-    outcome = "confirmed"
-    for index in range(count):
-        code = secrets.token_hex(3)
-        if (
-            prompt(
-                f"Schritt {index + 1}/{count}. Zum Fortfahren {code} eingeben, sonst ablehnen. "
+    if event.get("reason") == "judge_escalation":
+        summary = (
+            "Keine passende Regel. Die KI schätzt das Risiko als hoch ein. Zwei Bestätigungen erforderlich."
+            if de
+            else "No matching rule. The model rated this high risk. Confirm twice to proceed."
+        )
+    elif event.get("reason") == "judge_review":
+        available = event.get("advice", {}).get("status") in ("ok", "cached")
+        if available:
+            summary = (
+                "Keine passende Regel. Bitte selbst prüfen."
                 if de
-                else f"Step {index + 1}/{count}. Type {code} to continue, anything else declines. "
+                else "No matching rule. Review the action yourself."
             )
-            != code
-        ):
-            outcome = "declined"
-            break
+        else:
+            summary = (
+                "Keine passende Regel und keine verwertbare KI-Einschätzung. Bitte selbst prüfen."
+                if de
+                else "No matching rule or usable model assessment. Review the action yourself."
+            )
+    elif count == 2:
+        summary = (
+            "Die Richtlinie sperrt diese Aktion. Eine einmalige Ausnahme erfordert zwei Bestätigungen."
+            if de
+            else "Policy denies this action. A one-time exception requires two confirmations."
+        )
+    else:
+        summary = (
+            "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
+        )
+    print(summary, file=sys.stderr, flush=True)
+    if prompt is None:
+        prompt = _terminal_prompt(time.monotonic() + max(0, expires - time.time()))
+    if view is not None:
+        from .review_page import preview
+
+        with preview(view, challenge, summary, text) as url:
+            print(url, file=sys.stderr, flush=True)
+            outcome = _confirm(count, de, prompt)
+    else:
+        outcome = _confirm(count, de, prompt)
     if challenge["expires"] <= time.time():
         raise TimeoutError
     signature = key.sign(
         statement(hashlib.sha256(raw).digest(), challenge["event"], outcome, count)
     )
     return {"outcome": outcome, "signature": signature.hex()}
+
+
+def _terminal_prompt(deadline: float):
+    def ask(message: str):
+        print(message, end="", file=sys.stderr, flush=True)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
+            raise TimeoutError
+        return input()
+
+    return ask
+
+
+def _confirm(count: int, de: bool, prompt) -> str:
+    for index in range(count):
+        code = secrets.token_hex(3)
+        if (
+            prompt(
+                f"Schritt {index + 1}/{count}. Trotzdem ausführen? Zum Fortfahren {code} eingeben. Eingabetaste bricht ab. "
+                if de
+                else f"Step {index + 1}/{count}. Proceed anyway? Type {code} to continue. Press Enter to decline. "
+            )
+            != code
+        ):
+            return "declined"
+    return "confirmed"
 
 
 def private_directory(path: Path):
@@ -209,7 +263,7 @@ def private_directory(path: Path):
         raise ValueError("Use a private runtime directory")
 
 
-def serve(path: Path, key_file: Path):
+def serve(path: Path, key_file: Path, *, browser_view: bool = False):
     if not sys.stdin.isatty() or not sys.stderr.isatty() or not sys.stdout.isatty():
         raise ValueError("A trusted interactive terminal is required")
     private_directory(path)
@@ -225,7 +279,8 @@ def serve(path: Path, key_file: Path):
                     try:
                         authenticate(connection, key)
                         raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
-                        connection.sendall(encoded(respond(raw, key, input)))
+                        reply = respond(raw, key, None, view=path.parent if browser_view else None)
+                        connection.sendall(encoded(reply))
                     except (TimeoutError, KeyError, ValueError, OSError, TypeError, RecursionError):
                         print("Expired or invalid request", file=sys.stderr)
         finally:

@@ -1,0 +1,5 @@
+cases = [
+  { id = "status", expected = "allow", command = "git status --short" },
+  { id = "build", expected = "review", command = "bash ./build.sh" },
+  { id = "discard", expected = "deny", command = "git reset --hard HEAD~2" },
+]

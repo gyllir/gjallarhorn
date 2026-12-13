@@ -1,12 +1,12 @@
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
 import tomllib
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .actions import Action, parse_action
 from .local import read_limited
-from .policy import Bash, Decision, Mode, Policy, Verdict, label
+from .policy import Bash, Decision, JudgeRequest, Mode, Policy, Verdict, label
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,33 @@ def effective(policy: Policy) -> dict[Action, Decision]:
     return {action: policy.evaluate(action) for action in subjects(policy)}
 
 
+def _judge(request: JudgeRequest | None) -> dict | None:
+    if request is None:
+        return None
+    result: dict = {"profile": request.profile, "share": request.share}
+    if request.shadow:
+        result["shadow"] = True
+    if request.escalate:
+        result["escalate"] = True
+    return result
+
+
+def _interventions(rows: list[dict]) -> dict:
+    """Compare pre-confirmation blocks without interpreting them as executions."""
+    routine = [r for r in rows if r["expected"] == Verdict.ALLOW]
+    critical = [r for r in rows if r["expected"] == Verdict.DENY]
+    return {
+        "expected_allow": len(routine),
+        "blocked_before": sum(r["before_response"] == "block" for r in routine),
+        "blocked_after": sum(r["after_response"] == "block" for r in routine),
+        "unmatched_after": [
+            r["case"] for r in routine if r["after_reason"] in ("no_match", "judge_review")
+        ],
+        "expected_deny": len(critical),
+        "weaker_than_deny": [r["case"] for r in critical if r["after"] != Verdict.DENY],
+    }
+
+
 def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
     candidate.check_mode(mode)
     if candidate.revision == current.revision and current != candidate:
@@ -99,8 +126,8 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     results = []
     for case in cases:
-        before = current.evaluate(case.action)
-        after = candidate.evaluate(case.action)
+        before = current.route(current.evaluate(case.action))
+        after = candidate.route(candidate.evaluate(case.action))
         results.append(
             {
                 "case": case.id,
@@ -123,9 +150,10 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
             else {}
         ),
         "current": current.revision,
+        "interventions": _interventions(results),
         "judge": {
-            "before": asdict(current.judge) if current.judge else None,
-            "after": asdict(candidate.judge) if candidate.judge else None,
+            "before": _judge(current.judge),
+            "after": _judge(candidate.judge),
         },
         "baseline": candidate.baseline.revision if candidate.baseline else None,
         "candidate": candidate.revision,

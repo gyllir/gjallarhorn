@@ -102,3 +102,42 @@ def test_bad_request_never_forwarded(console, body):
 def test_upstream_errors_are_redacted(console):
     assert request(console, b'{"op":"report","team":"A"}')[0] == 502
     assert console.client.paths == [("GET", "/v1/teams/A/report")]
+
+
+def test_sample_check_stays_local(console):
+    sample = {
+        "op": "previewSamples",
+        "team": "A",
+        "language": "de",
+        "disclosure": "analysis",
+        "lines": [["allow", "cat first-private"], ["deny", "cat second-private"]],
+    }
+
+    def send():
+        status, raw = request(console, json.dumps(sample).encode())
+        assert not console.client.paths and b"private" not in raw
+        return status, json.loads(raw) if status == 200 else None
+
+    assert send() == (200, {"distinct": 1, "conflicts": [[1, 2]]})
+    sample["disclosure"] = "command"
+    assert send() == (200, {"distinct": 2, "conflicts": []})
+    sample["lines"] *= 6
+    assert send()[0] == 422
+
+
+@pytest.mark.parametrize("disclosure", ["command", "analysis"])
+def test_action_preview_shares_no_data_with_upstream(console, disclosure):
+    cmd = "git restore --staged private-name"
+    data = {
+        "op": "previewAction",
+        "team": "A",
+        "language": "de",
+        "disclosure": disclosure,
+        "command": cmd,
+    }
+    status, raw = request(console, json.dumps(data).encode())
+    assert status == 200 and not console.client.paths
+    assert (b"private-name" in raw) == (disclosure == "command")
+    action = json.loads(raw)
+    assert action["tree"]["hints"]["restore_targets"] == ["staging_area"]
+    assert action.get("command") == (cmd if disclosure == "command" else None)

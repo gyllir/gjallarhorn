@@ -61,7 +61,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 13. Older
+replicas and operator writers before migrating to schema 18. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -113,6 +113,15 @@ pg_dump -Fc -f gjallarhorn.dump source
    lists identity status, review settings, proposal and decision metadata,
    rollout IDs and membership, fallback hashes, organization reviewer
    rosters and signatures, and SHA-256 digests of the exact policy bytes.
+   Schema 18 also records row counts and ordered SHA-256 digests of agent
+   registrations, model catalogs, model proposals and decisions,
+   usage reservations, comparison counters
+   and finding updates. Compare these with the same PostgreSQL major version.
+   Separately back up the operator registry, provider credentials and
+   webhook cursors. Reconcile today's spending after a restore before
+   re-enabling model access. Reconcile downstream ticket IDs before
+   resuming webhook delivery because restoring an older sequence can
+   reuse serials assigned after that recovery point.
    Save updated inventories after policy or credential changes to identify
    differences from the recovery point.
 

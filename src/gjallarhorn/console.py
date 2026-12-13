@@ -33,13 +33,57 @@ def dispatch(client: Client, data: dict):
         return client.request("GET", "/v1/memberships")
     team = label(data["team"])
     root = f"/v1/teams/{team}"
+    if operation in ("findings", "finding", "updateFinding"):
+        route = root + "/findings"
+        if operation != "findings":
+            route += f"/{label(data['device'])}/{UUID(data['id'])}"
+        if operation == "updateFinding":
+            return client.request("POST", route, data["change"])
+        before = data.get("before")
+        if before is not None and (type(before) is not int or not 1 <= before < 2**63):
+            raise ValueError
+        query = {}
+        if before:
+            query["before"] = str(before)
+        if operation == "findings" and (view := data.get("view")):
+            if view not in ("all", "unresolved", "attention"):
+                raise ValueError
+            query["view"] = view
+        return client.request("GET", route + ("?" + urlencode(query) if query else ""))
+    if operation == "models":
+        generation = data.get("generation")
+        if generation is not None and (type(generation) is not int or not 1 <= generation < 2**63):
+            raise ValueError
+        return client.request(
+            "GET", root + "/models" + (f"?generation={generation}" if generation else "")
+        )
+    if operation == "proposeModels":
+        return client.request("POST", root + "/models/proposals", data["update"])
+    if operation == "decideModels":
+        return client.request(
+            "POST",
+            root + f"/models/proposals/{UUID(data['proposal'])}/decision",
+            {"decision": data["decision"]},
+        )
+    if operation == "saveModels":
+        return client.request("PUT", root + "/models", data["update"])
+    if operation == "previewAction":
+        from .model_sample import sample_action
+
+        return sample_action(data["command"], data["language"], data["disclosure"])
+    if operation == "previewSamples":
+        from .model_sample import preview
+
+        return preview(data["lines"], data["language"], data["disclosure"])
+    if operation == "evaluateModel":
+        return client.request("POST", root + "/models/evaluate", data["sample"])
     if operation in ("promote", "abort"):
         return client.request(
             "POST",
             f"{root}/rollout/{UUID(data['id'])}",
             {"decision": "promoted" if operation == "promote" else "aborted"},
         )
-    if operation in ("report", "members", "proposals"):
+    if operation in ("report", "members", "proposals", "intelligence", "organization-intelligence"):
         return client.request("GET", root + "/" + operation)
     if operation == "policy":
         state = client.request("GET", root + "/policy/context")

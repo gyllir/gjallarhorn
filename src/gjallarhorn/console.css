@@ -712,3 +712,26 @@ summary {
   cursor: pointer;
   color: var(--sea);
 }
+.ai-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  margin: 12px 0;
+}
+.ai-grid label {
+  min-width: 0;
+}
+.ai-grid input,
+.ai-grid select {
+  width: 100%;
+}
+.ai-grid :disabled {
+  background: #edf1f1;
+  color: var(--sub);
+}
+.ai-grid ~ label textarea {
+  min-height: 96px;
+  width: 100%;
+  height: 112px;
+  margin-bottom: 12px;
+}

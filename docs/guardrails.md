@@ -37,6 +37,8 @@ your own before rolling it out.
 
 Set `language = "de"` at the top level of the device configuration for German explanations. English is the default.
 
+For unmatched actions teams may opt into [escalation](#escalate-unknown-actions), which also changes advise mode.
+
 Steps require an explicitly configured reviewer. Missing reviewer, timeout,
 invalid signature, a changed policy or an incomplete second step means
 block. A successful confirmation returns control to the host. Native
@@ -134,6 +136,28 @@ decline with any other input. Both steps share the timeout and may be
 performed by one person. Two independent custodians are required for
 [opening sealed evidence](audit-learning.md), a separate operation.
 
+### Optional private browser view
+
+Add `--browser-view` to the reviewer command above to print a temporary
+`file://` URL for each request. Open it in a trusted, isolated browser.
+The page shows the exact proposed action, policy details, assessment and
+expiration time. The assessment separates effects, risk, recovery,
+alternatives and the recommendation from policy guidance. When an
+unmatched action has no usable explanation, the local recommendation
+remains visible. Expand the request details to inspect the event.
+The page contains no signature, confirmation code, executable
+script or network resources. Enter each code in the original protected
+terminal. The page cannot submit an answer. The reviewer now stops waiting
+when the challenge expires.
+
+This opt-in writes sensitive request data in clear text next to the socket
+in a private temporary directory (0700, file 0600). Prefer a private
+memory-backed runtime directory. The reviewer removes the view on normal
+completion, rejection and timeout. A crash can leave a file behind, and
+an open tab, browser history or extensions may retain content. Close the
+tab after deciding. Keep the default terminal-only workflow when those
+risks are unacceptable.
+
 ## Host adapters
 
 Generate a fragment and review it in an isolated profile. Commands print
@@ -165,7 +189,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 13 and
+Upgrade operators, database, API replicas and readers to schema 18 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -261,3 +285,145 @@ The signed assignment includes the text. A reviewer sees the guidance
 alongside the action. The decision trace and team snapshot look up the
 historical revision. Changing the wording requires a new revision and
 does not change past explanations. Class rules retain the built-in text.
+
+## Escalate unknown actions
+
+Upgrade the control plane and clients before enabling this option.
+Older parsers reject the new field and older collectors reject the new
+event reasons. Add this table to a version 3 team policy with a new
+revision and configure the [device profile](policy-v2.md#optional-advisory-judge).
+
+```toml
+[judge]
+profile = "local-review"
+share = "analysis"
+escalate = true
+```
+
+This opt-in changes only unmatched actions on live hooks and local checks.
+In guard, enforce and **advise**, even a low-risk recommendation requires
+one signed confirmation. A validated high-risk recommendation requires two
+steps by the same reviewer. Without a reviewer the action stays blocked.
+Delegate blocks both outcomes. Observe and explain continue. Kiro replay
+keeps the original deterministic classification.
+
+| Assessment | Event reason | Verdict |
+| --- | --- | --- |
+| Valid deny/high, including a cached result | `judge_escalation` | deny |
+| Allow, review, unavailable, disabled, malformed or uncertain | `judge_review` | review |
+
+Explicit rules retain their existing behavior. The model cannot release
+an action or override an organization veto. Rollout simulation uses the
+one-step fallback without contacting a model. Test with your selected
+model before rollout. The collector checks routing against the historical
+policy and validates signed answers. It cannot independently establish
+what the device sent to the model or whether the model was correct.
+
+### Approve full commands for a managed judge
+
+For a [managed gateway](model-gateway.md), also match the host and use the
+gateway route as the model. The registry and team assignment restrict downstream providers.
+
+For a managed device, sharing the full shell command now requires all
+three settings below. This includes advisory requests and explanations
+of denials. Upgrade the collector and clients first. Older versions
+reject the new baseline field and cannot enforce its disclosure rules.
+An existing managed `command` profile without an approved baseline stops
+sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
+
+1. Publish a version 3 organization baseline with a new revision. Preserve
+   existing rules, class restrictions, minimum mode and reviewer keys.
+   Append this table at the end of the baseline.
+
+   ```toml
+   [command_judge]
+   profile = "local-review"
+   provider = "openai_chat"
+   port = 8080
+   model = "local-model"
+   ```
+
+2. Set the version 3 team policy's judge table to request that profile.
+
+   ```toml
+   [judge]
+   profile = "local-review"
+   share = "command"
+   escalate = true
+   ```
+
+3. In the [trusted device profile](policy-v2.md#optional-advisory-judge)
+   match all four endpoint fields exactly and set `allow_command = true`.
+   Keep the existing timeout and budget limits. For explanations set
+   `explain = true` and optionally `semantic_hints = true`. For German
+   set `language = "de"` at the top level. Regenerate host settings if
+   the hook timeout changes.
+
+The control plane signs the assignment containing both policy layers.
+A personal policy cannot supply the approval. The hook checks it before
+consulting cached advice or contacting the configured service. If any gate
+is missing, command escalation falls back to one human review without
+a model request. Standalone installations can still use advisory command
+sharing. They cannot activate command escalation.
+
+A model name and local port identify a configuration. They cannot attest
+which process owns that port or where it forwards data. A full command
+can include secrets. Approve only a protected endpoint with suitable
+retention and forwarding controls. Removing the table in a new baseline
+revokes approval when each device receives the update. A disconnected
+device can retain its previous signed assignment until expiry.
+
+For opted-in unmatched actions the client records a coarse `judge_delay`
+bucket on valid, failed, uncertain and timed-out assessments. Values are
+`under_1s`, `under_3s` (one to under three seconds) and `at_least_3s`.
+Timing covers the local advice call including setup and validation.
+Cache hits, disabled profiles, exhausted budgets and open circuits have
+no timing. The reviewer signs this field when answering a challenge.
+It excludes human response time. Team reports count measurements and
+the subset taking at least three seconds over the last 24 hours.
+
+## Scope a frequent operation
+
+[Protected workspace](../examples/protected-workspace.toml) is an
+alternative team example for a disposable checkout. It authorizes exactly
+three spellings of Git status in `/workspace`. Extra flags, another
+directory, missing directory information or a new chain still need
+review unless another restriction applies. Choose the actual trusted
+working directory and check that the host provides it. A directory string
+does not authenticate the executable, configuration or repository.
+
+```sh
+gjallarhorn compare --current examples/guard-policy.toml \
+  --candidate examples/protected-workspace.toml \
+  --cases examples/protected-cases.toml --mode guard --require-allow-coverage
+```
+
+This example keeps the original guard class restrictions and strengthens
+selected ones. It replaces the literal rules, including the previous
+unscoped allows for `pwd` and `whoami`. The restrictive classes were
+chosen after inspecting the [development matrix](evaluation.md#deterministic-policy-matrix).
+All 500 critical and compound examples now get deny. All 500 routine
+examples still get review because they lack a working directory and
+use different arguments. These results demonstrate regression coverage
+only. A lexical classifier can miss aliases, nested code, wrappers and
+unfamiliar options. Upgrade readers before activating new classes.
+
+Version 3 also accepts a directory on an explicit chain allow.
+
+```toml
+[[rules]]
+id = "branch-and-summary"
+effect = "allow"
+cwd = "/workspace"
+steps = [["git", "branch", "--show-current"], ["git", "diff", "--stat"]]
+operators = ["&&"]
+```
+
+This example uses TOML array-of-tables syntax. In a policy with an inline
+`rules = [ ... ]` list, add an inline table to that list instead. Do not mix
+both forms. The host must supply the **initial** working directory. The
+rule matches the entire sequence including operators. A different operator,
+another step or a missing directory cannot match this rule. Denied
+fragments and restrictive classes retain precedence. The hook cannot
+track directory changes inside a command. Review each step before allowing
+a sequence. Upgrade all readers before using this version 3 extension.

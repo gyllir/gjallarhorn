@@ -49,7 +49,34 @@ def parser():
         "policy-learning", help="Aggregate action classes across an organization"
     )
     learning.add_argument("--org", required=True)
-    learning.add_argument("--suggest", action="store_true")
+    output = learning.add_mutually_exclusive_group()
+    output.add_argument(
+        "--intelligence",
+        action="store_true",
+        help="Inspect 30 days of policy and reviewer evidence",
+    )
+    output.add_argument(
+        "--intelligence-dashboard",
+        type=Path,
+        help="Write a private 30-day report including qualifying team names",
+    )
+    output.add_argument("--suggest", action="store_true")
+    output.add_argument(
+        "--scope-example",
+        nargs=2,
+        metavar=("CLASS", "CWD"),
+        help="Draft one candidate and four local review cases as JSON",
+    )
+    output.add_argument(
+        "--dashboard", type=Path, help="Write a private seven-day organization report"
+    )
+    notify = sub.add_parser(
+        "forward-findings", help="Send up to 100 signed updates to an HTTPS webhook"
+    )
+    for key in ("org", "team", "endpoint"):
+        notify.add_argument("--" + key, required=True)
+    notify.add_argument("--signing-key", type=Path, required=True)
+    notify.add_argument("--after", type=int, required=True)
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
     for key in ("org", "team", "sha256"):
         siem.add_argument("--" + key, required=True)
@@ -79,6 +106,15 @@ def parser():
         step.add_argument("--case", required=True)
         for option in ("key", "access-log", "output"):
             step.add_argument("--" + option, type=Path, required=True)
+    assessment = sub.add_parser(
+        "model-assess", help="Compare a local Evaluation Lab export with preset criteria"
+    )
+    for flag in ("report", "criteria", "cases"):
+        assessment.add_argument("--" + flag, type=Path, required=True)
+    model_check = sub.add_parser(
+        "model-check", help="Check model deployment without running inference"
+    )
+    model_check.add_argument("--model-registry", type=Path, required=True)
     inventory = sub.add_parser(
         "inventory", help="List principals and policy digests for disaster recovery"
     )
@@ -143,6 +179,15 @@ def parser():
     serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument("--key", required=True, type=Path)
     serve.add_argument("--federation", type=Path)
+    serve.add_argument(
+        "--security-reader",
+        nargs=3,
+        metavar=("ORG", "TEAM", "ID"),
+        action="append",
+        default=[],
+        help="Allow one active human membership to read suppressed organization metrics",
+    )
+    serve.add_argument("--model-registry", type=Path)
     login = sub.add_parser(
         "login", help="Sign in with a browser and save a short-lived access token"
     )
@@ -165,9 +210,29 @@ def parser():
         if cmd == "rotate":
             op.add_argument("--expected-generation", required=True, type=int)
         if cmd == "enroll":
+            op.add_argument(
+                "--agent-file", type=Path, help="Immutable agent registration TOML for a new device"
+            )
             op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
+    for cmd in ("git-check", "git-plan", "git-drift"):
+        op = sub.add_parser(cmd)
+        for key in ("org", "team", "commit"):
+            op.add_argument("--" + key, required=True)
+        op.add_argument("--repo", type=Path, default=Path("."))
+        if cmd != "git-drift":
+            op.add_argument("--base-commit")
+            op.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
+        if cmd != "git-check":
+            op.add_argument("--url", required=True)
+            op.add_argument("--token-file", type=Path, required=True)
+            op.add_argument("--ca-file", type=Path)
+            op.add_argument("--client-cert", type=Path)
+            op.add_argument("--client-key", type=Path)
+        if cmd == "git-plan":
+            op.add_argument("--apply", metavar="PLAN")
+            op.add_argument("--proposal", type=UUID)
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url", default="http://127.0.0.1:8765")
@@ -181,6 +246,7 @@ def parser():
         "events",
         "trace",
         "metrics",
+        "finding-status",
         "devices",
         "history",
         "dashboard",
@@ -224,6 +290,12 @@ def parser():
             op.add_argument("--generation", type=int, required=True)
         if cmd in ("upload", "refresh"):
             op.add_argument("--batch-size", type=int, choices=range(1, 11), default=1)
+        if cmd == "finding-status":
+            op.add_argument(
+                "--fail-on-attention",
+                action="store_true",
+                help="Return 2 if findings need attention",
+            )
         if cmd == "trace":
             op.add_argument("--device", required=True)
             op.add_argument("--request-id", type=UUID, required=True)
@@ -312,6 +384,11 @@ def operator(args):
     dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
     if not dsn:
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    if args.cmd == "forward-findings":
+        from .server.notifications import forward as notify_findings
+
+        print(json.dumps(notify_findings(dsn, args)))
+        return
     federation = None
     if getattr(args, "federation", None):
         from .server.federation import Federation
@@ -341,6 +418,33 @@ def operator(args):
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
     elif args.cmd == "policy-learning":
+        if args.intelligence_dashboard:
+            from .dashboard import intelligence_report
+            from .server.learning import organization_intelligence
+
+            report_data = organization_intelligence(dsn, args.org)
+            _write(args.intelligence_dashboard, intelligence_report(args.org, report_data))
+            print(
+                json.dumps({"organization": args.org, "output": str(args.intelligence_dashboard)})
+            )
+            return
+        if args.intelligence:
+            from .server.learning import organization_intelligence
+
+            print(json.dumps(organization_intelligence(dsn, args.org), indent=2))
+            return
+        if args.scope_example:
+            from .server.learning import scoped_example
+
+            print(json.dumps(scoped_example(dsn, args.org, *args.scope_example), indent=2))
+            return
+        if args.dashboard:
+            from .dashboard import organization_report
+            from .server.learning import overview
+
+            _write(args.dashboard, organization_report(args.org, overview(dsn, args.org)))
+            print(json.dumps({"organization": args.org, "output": str(args.dashboard)}))
+            return
         from .server.learning import proposals as suggestions
         from .server.learning import report as learning_report
 
@@ -397,6 +501,7 @@ def operator(args):
         import uvicorn
 
         from .server.api import create_app
+        from .server.providers import Registry
 
         options = tls_options(args.listen, args.tls_cert, args.tls_key)
         if args.client_ca_file:
@@ -407,7 +512,14 @@ def operator(args):
             options.update(ssl_ca_certs=str(args.client_ca_file), ssl_cert_reqs=ssl.CERT_REQUIRED)
         key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
         uvicorn.run(
-            create_app(dsn, key, federation, events_per_minute=args.events_per_minute),
+            create_app(
+                dsn,
+                key,
+                federation,
+                events_per_minute=args.events_per_minute,
+                security_readers=tuple(tuple(row) for row in args.security_reader),
+                models=Registry.load(args.model_registry) if args.model_registry else None,
+            ),
             host=str(args.listen),
             port=args.port,
             access_log=False,
@@ -422,7 +534,16 @@ def operator(args):
             _write(args.output, token)
 
         if args.cmd == "enroll":
-            store.enroll(dsn, args.org, args.team, args.name, args.kind, persist=persist)
+            agent = None
+            if args.agent_file:
+                import tomllib
+
+                from .agent import Agent
+
+                agent = Agent.parse(tomllib.loads(read_limited(args.agent_file).decode()))
+            store.enroll(
+                dsn, args.org, args.team, args.name, args.kind, persist=persist, agent=agent
+            )
         else:
             store.rotate(dsn, args.org, args.team, args.name, args.expected_generation, persist)
 
@@ -451,6 +572,10 @@ def remote(args):
     if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
         options.update(client_cert=args.client_cert, client_key=args.client_key)
     client = Client(args.url, token, **options)
+    if args.cmd in ("git-plan", "git-drift"):
+        from .git_policy import managed
+
+        return managed(client, args)
     if args.cmd == "console":
         from .console import serve
 
@@ -505,6 +630,17 @@ def remote(args):
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
+    if args.cmd == "finding-status":
+        summary = client.request("GET", path + "/findings?view=attention")["summary"]
+        fields = ("total", "unresolved", "attention", "expired", "unassigned")
+        if any(type(summary.get(k)) is not int or summary[k] < 0 for k in fields) or not (
+            max(summary["expired"], summary["unassigned"])
+            <= summary["attention"]
+            <= summary["unresolved"]
+            <= summary["total"]
+        ):
+            raise ValueError("Invalid finding counts")
+        return {key: summary[key] for key in fields}
     if args.cmd == "integrity":
         return client.request("GET", path + "/integrity")
     if args.cmd in ("promote", "abort"):
@@ -579,6 +715,27 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, Rejected
 
+        if args.cmd == "model-assess":
+            from .model_assess import assess
+
+            result = assess(args.report, args.criteria, args.cases)
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
+        if args.cmd == "model-check":
+            from .server.model_check import check
+            from .server.providers import Registry
+
+            report = check(
+                os.environ["GJALLARHORN_DATABASE_URL"], Registry.load(args.model_registry)
+            )
+            print(json.dumps(report, indent=2))
+            return 0 if report["ok"] else 1
+        if args.cmd == "git-check":
+            from .git_policy import offline
+
+            result = offline(args)
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
         if args.cmd == "login":
             from .login import login
             from .server.federation import Federation
@@ -606,6 +763,10 @@ def main(argv):
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
+            if args.cmd == "finding-status" and args.fail_on_attention and result["attention"]:
+                return 2
+            if args.cmd in ("git-plan", "git-drift") and not result["ok"]:
+                return 1
             if args.cmd in ("plan", "review") and not result["plan"]:
                 return 1
         else:

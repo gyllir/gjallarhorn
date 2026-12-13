@@ -55,8 +55,18 @@ With uv, Docker Compose on a local Unix socket and a cached
 This variant runs Python on the host. Type `sync` at the prompt for step 6
 and press Enter on an empty line to shut down.
 
-For a reproducible browser check, make Playwright available to Node and
-point `CHROMIUM` to an installed browser executable. The check uses three
+For a browser check, install the locked test dependencies from the
+checkout and run both synthetic sessions. Use an installed Chromium or
+Google Chrome, or set `CHROMIUM` to the absolute path of the executable.
+
+```sh
+uv sync --locked --extra server
+npm --prefix scripts ci --ignore-scripts --no-audit --no-fund
+scripts/check-browser.sh
+```
+
+The model session checks independent review, local input comparison and
+the ability to score an exported report offline. The team session uses three
 separate browser contexts, tests a failing case before submission and
 captures only synthetic views when `--screenshots` names a new directory.
 
@@ -69,6 +79,25 @@ To test the Docker variant instead, start a fresh Compose demo and run
 `CHROMIUM="$(command -v chromium)" node scripts/test-console.cjs --compose`
 from a second terminal. The test reads the temporary codes from Compose
 logs, changes policies and ends all sessions. Clean up as in step 7.
+
+## Explore administration and security operations
+
+Run `python -m scripts.model_demo` in the development environment with
+local Docker Compose. Use the printed loopback address and session code.
+The disposable Security, Platform and Payments teams each contribute
+signed synthetic decisions. The demo uses simulated model providers.
+
+| View | Try this |
+| --- | --- |
+| Devices | Inspect an [agent registration](agent-identity.md) and its parent. |
+| Audit and Findings | Open a decision trace and [assign an investigation](findings.md). |
+| Intelligence | [Prepare four scoped cases](audit-learning.md#policy-intelligence) from a recurring review. |
+| Organization | Compare aggregate team evidence using a [separate reporting grant](audit-learning.md#central-security-console). |
+| AI & Models | Compare [registered profiles](model-gateway.md), check for conflicting inputs and [score downloaded ratings](model-gateway.md#score-a-downloaded-comparison-offline). |
+| Independent review | Start the demo with `--review`. Submit a model change in one session and review its destinations in the second. |
+
+Only policy preview cases stay local. Model evaluation samples go to the
+gateway and may be sent to a configured provider. Use synthetic data.
 
 ## Use an existing API
 
@@ -114,7 +143,7 @@ issuer access token also requires a fresh process.
   audit view pages through retained records in groups of 50. Filters
   use exact matches. Counts can include observation and synthetic
   replays. A deny in observation mode still leaves the host in charge.
-- A draft loaded from history needs a fresh revision. Test inputs stay
+- A draft loaded from history needs a fresh revision. Policy preview cases stay
   on the operator workstation. Submitted rule text, including any
   embedded paths or command literals, is stored in PostgreSQL. Rejected
   and withdrawn proposals remain in the database. Keep secrets out of

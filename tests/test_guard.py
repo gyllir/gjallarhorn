@@ -308,7 +308,8 @@ def test_guard_example_corpus():
     assert not report["coverage"]["uncovered_new_allows"]
 
 
-def test_terminal_reviewer_roundtrip(tmp_path):
+@pytest.mark.parametrize("browser_view", [False, True])
+def test_terminal_reviewer_roundtrip(tmp_path, browser_view):
     """Use a disposable pty and the installed entry points. Never run the test command."""
     pytest.importorskip("cryptography")
     import os
@@ -334,7 +335,8 @@ def test_terminal_reviewer_roundtrip(tmp_path):
         master, slave = pty.openpty()
         try:
             with subprocess.Popen(
-                [cli, "reviewer", "--socket", path, "--key", key],
+                [cli, "reviewer", "--socket", path, "--key", key]
+                + (["--browser-view"] if browser_view else []),
                 stdin=slave,
                 stdout=slave,
                 stderr=slave,
@@ -365,8 +367,17 @@ def test_terminal_reviewer_roundtrip(tmp_path):
                                         assert select.select([master], [], [], 5)[0]
                                         screen += os.read(master, 4096)
                                     assert f"Step {i + 1}/{count}".encode() in screen
+                                    pages = list(path.parent.glob("review-*/request.html"))
+                                    if browser_view:
+                                        [page] = pages
+                                        assert page.stat().st_mode & 0o777 == 0o600
+                                        assert text in page.read_text()
+                                        assert b"Type " + match[1] not in page.read_bytes()
+                                    else:
+                                        assert not pages
                                     os.write(master, match[1] + b"\n")
                                 assert client.wait(timeout=5) == 0
+                                assert not list(path.parent.glob("review-*"))
                                 assert (
                                     json.loads(client.stdout.read())["confirmation"]["count"]
                                     == count
@@ -381,3 +392,239 @@ def test_terminal_reviewer_roundtrip(tmp_path):
             os.close(master)
             os.close(slave)
         assert not path.exists()
+
+
+ESCALATE = (
+    POLICY
+    + """
+[judge]
+profile="local"
+share="analysis"
+escalate=true
+"""
+)
+
+
+@pytest.mark.parametrize("answers", [[True, True], [True, False], [False]])
+def test_escalation_signed_receipt(tmp_path, monkeypatch, answers):
+    from gjallarhorn.confirmation import Reviewer
+    from gjallarhorn.event import Event
+
+    ask = Reviewer.ask
+
+    def managed(self, event, *args):
+        event.update(organization="org", team="test", device="one")
+        return ask(self, event, *args)
+
+    monkeypatch.setattr(Reviewer, "ask", managed)
+    monkeypatch.setattr(
+        "gjallarhorn.judge.advise",
+        lambda *a, **kw: {"status": "ok", "verdict": "deny", "risk": "high"},
+    )
+    with interactive(tmp_path, "git status -s", answers) as (cfg, steps):
+        (tmp_path / "policy.toml").write_text(ESCALATE)
+        cfg.write_text(
+            cfg.read_text()
+            + """
+[judge]
+profile="local"
+provider="openai_chat"
+model="fake"
+port=8888
+timeout_ms=1500
+max_calls_per_day=5
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+        )
+        result = attempt(cfg, "git status -s")
+        assert result["reason"] == "judge_escalation"
+        assert result["response"] == ("continue" if all(answers) else "block")
+        assert len(steps) == len(answers)
+    record = json.loads((tmp_path / "events").read_text())
+    Event.model_validate(record)
+    assert record["judge_delay"] in ("under_1s", "under_3s", "at_least_3s")
+    for change in (
+        {"judge_delay": "under_3s" if record["judge_delay"] != "under_3s" else "under_1s"},
+        {"rule_id": "grey"},
+        {"reason": "no_match", "verdict": "review"},
+        {"advice": {"status": "error"}},
+        {"advice": {"status": "cached", "risk": "high", "verdict": "deny"}},
+    ):
+        with pytest.raises(ValueError):
+            Event.model_validate(record | change)
+
+
+@pytest.mark.parametrize("mode", ["advise", "guard", "enforce", "observe", "explain"])
+def test_missing_judge_never_removes_review(tmp_path, mode):
+    cfg = config(tmp_path, mode)
+    (tmp_path / "policy.toml").write_text(ESCALATE)
+    result = attempt(cfg, "git status -s")
+    assert result["reason"] == "judge_review"
+    assert result["advice"] == {"status": "disabled"}
+    assert result["response"] == ("continue" if mode in ("observe", "explain") else "block")
+    assert attempt(cfg, "git status")["reason"] == "review_rule"
+    assert attempt(cfg, "pwd")["verdict"] == "allow"
+    assert attempt(cfg, "git clean -fd")["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("change", ['share="shape"', "escalate=1", 'escalate="false"'])
+def test_escalation_contract(change):
+    with pytest.raises(ValueError):
+        Policy.parse(
+            ESCALATE.replace(
+                'share="analysis"' if change.startswith("share") else "escalate=true", change
+            ).encode()
+        )
+
+
+def test_static_guidance_covers_later_danger(tmp_path):
+    cfg = config(tmp_path, extra='language="de"\n')
+    assert attempt(cfg, "git status && git clean -fdx")["explanation"]["category"] == "git.clean"
+    assert (
+        attempt(cfg, "git status && git reset --hard HEAD~1")["explanation"]["category"]
+        == "git.discard"
+    )
+    assert attempt(cfg, "git status && echo ok")["explanation"]["category"] == "shell.chain"
+    assert "git.clean" in categories(Bash("git clean -fd -- -n"))
+    assert "git.clean" not in categories(Bash("git clean -ndx"))
+
+
+def test_advise_preview_counts_judge_fallback():
+    from gjallarhorn.policy import Mode, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    before = Policy.parse(POLICY.encode())
+    after = Policy.parse(ESCALATE.replace("guard1", "guard2").encode())
+    preview = simulate(
+        before, after, [Case("unknown", Bash("git status -s"), Verdict.REVIEW)], Mode.ADVISE
+    )
+    assert preview["summary"]["response_changes"] == 1
+    assert preview["judge"]["after"]["escalate"]
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("git -C /workspace branch -D old", "git.delete_ref"),
+        ("git -c color.ui=false reset --hard HEAD", "git.discard"),
+        ("git --git-dir /workspace/.git clean -fd", "git.clean"),
+        ("helm -n payments uninstall service", "helm.uninstall"),
+        ("docker --context staging volume remove app", "docker.volume_remove"),
+        ("kubectl delete statefulset/example", "cluster.workload"),
+    ],
+)
+def test_restrictive_class_with_common_options(command, expected):
+    assert expected in categories(Bash(command))
+
+
+def test_private_review_page_escapes_all_action_text_and_cleans_up(tmp_path):
+    import time
+
+    from gjallarhorn.review_page import preview
+
+    challenge = {
+        "action": {"command": "</pre><script>alert(1)</script>"},
+        "event": {"reason": "judge_review"},
+        "expires": int(time.time()) + 15,
+        "details": {"language": "de"},
+    }
+    with (
+        pytest.raises(TimeoutError),
+        preview(tmp_path, challenge, "<img src=x>", "</section><a href='x'>") as url,
+    ):
+        [page] = tmp_path.glob("review-*/request.html")
+        assert url == page.as_uri()
+        html = page.read_text()
+        assert "<script" not in html and "<img" not in html and "<a " not in html
+        assert "Freigabe prüfen" in html and "default-src 'none'" in html
+        assert "&lt;script&gt;" in html
+        raise TimeoutError
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("answers", [[True, True], [True, False]])
+def test_signed_full_command_two_steps(tmp_path, monkeypatch, answers):
+    pytest.importorskip("cryptography")
+    from gjallarhorn.judge import _assessment
+    from scripts.judge_stability import configure
+
+    def high(config, local, job):
+        assert job["action"]["command"] == "git status -s"
+        return _assessment(
+            job, {"category": "shell.exec", "verdict": "deny", "risk": "high", "confidence": 99}
+        )
+
+    monkeypatch.setattr("gjallarhorn.judge._call", high)
+    with interactive(tmp_path, "git status -s", answers) as (reviewer, steps):
+        cfg = configure(tmp_path, 8080, "fake")
+        cfg.write_text(
+            cfg.read_text().replace('language="de"', 'language="en"')
+            + "\n[reviewer]"
+            + reviewer.read_text().split("[reviewer]")[1]
+        )
+        result = attempt(cfg, "git status -s")
+        assert result["reason"] == "judge_escalation"
+        assert result["response"] == ("continue" if all(answers) else "block")
+        assert len(steps) == 2
+        assert result["explanation"]["local_recommendation"] == "deny"
+    assert "git status" not in (tmp_path / "events").read_text()
+
+
+@pytest.mark.parametrize(
+    "invalid", ["port=true", 'model=""', 'profile="a b"', 'provider="unknown"']
+)
+def test_endpoint_approval_requires_valid_baseline(invalid, tmp_path):
+    base = 'version=3\nrevision="org"\nrules=[]\n[command_judge]\n'
+    fields = ['profile="demo"', "port=8080", 'provider="ollama_chat"', 'model="local"']
+    valid = base + "\n".join(fields)
+    bad = base + "\n".join(
+        invalid if line.split("=")[0] == invalid.split("=")[0] else line for line in fields
+    )
+    with pytest.raises(ValueError):
+        Policy.parse(bad.encode(), deny_only=True)
+    with pytest.raises(ValueError):
+        Policy.parse(valid.encode())
+    cfg = config(tmp_path, extra='personal="local.toml"\n')
+    (tmp_path / "local.toml").write_text(valid)
+    assert attempt(cfg, "pwd")["reason"] == "invalid_policy"
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_review_page_separates_sources_and_escapes_advice(language):
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.catalog import describe
+    from gjallarhorn.hook import explain_text
+    from gjallarhorn.review_page import render
+
+    details = describe(Bash("git reset --hard HEAD"), language=language)
+    details.update(
+        revision="A1",
+        guidance={"rationale": "<script>policy</script>"},
+        model={
+            "effect": "</dd><script>model</script>",
+            "danger": "Lost work",
+            "recovery": "From a copy",
+            "alternative": "Make a copy",
+            "recommendation": "deny",
+            "reason": "Unsaved changes",
+        },
+    )
+    challenge = {
+        "details": details,
+        "action": {"command": "<script>command</script>"},
+        "event": {"reason": "<script>event</script>"},
+        "expires": 1234567890,
+    }
+    html = render(challenge, "Stop", explain_text(details))
+    assert html.count("<dt>") == 5 and html.count("Unsaved changes") == 1
+    assert "<script" not in html and html.count("&lt;script&gt;") == 4
+    assert ("Begründung der Richtlinie" if language == "de" else "Policy guidance") in html
+    assert ("Nicht ausführen" if language == "de" else "Do not proceed") in html
+    details.pop("model")
+    details["local_recommendation"] = "review"
+    fallback = render(challenge, "Stop", explain_text(details))
+    assert (
+        "Keine nutzbare KI-Erklärung" if language == "de" else "No usable AI explanation"
+    ) in fallback
+    assert "Unsaved changes" not in fallback

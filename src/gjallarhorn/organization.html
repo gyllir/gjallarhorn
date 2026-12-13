@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security overview · $organization · Gjallarhorn</title>
+<style>$style
+.groups{display:grid;grid-template-columns:1.2fr 1fr;gap:20px;align-items:start}
+.groups section{min-width:0}
+.pitch{max-width:740px;font-size:15px}
+.groups section>p{padding:0 22px 14px}
+.summary{padding:18px 22px;display:flex;align-items:center;gap:18px;border-left:4px solid #22998b}
+.summary strong{font-size:30px}
+@media(max-width:850px){.groups{display:block}}
+</style>
+</head>
+<body>
+<header><div><div class="brand">Gjallarhorn</div>
+<nav aria-label="Report"><a href="#activity">Activity</a><a href="#review">Human review</a><a href="#trend">Daily trend</a></nav>
+</div></header>
+<main>
+<div class="intro"><div><p class="eyebrow">$organization / Organization</p><h1>Security overview</h1></div>
+<p>Seven UTC dates through $generated UTC</p></div>
+<p class="pitch">Reviews, denials and errors across teams. Each row needs at least $minimum distinct team and device pairs. Missing rows and dashes can mean no activity or too few devices.</p>
+<section class="summary"><strong>$escalations</strong><div><h2>High-risk model escalations</h2><p>Unmatched actions raised to deny by the model. A reviewer can still confirm an exception.</p></div></section>
+<div class="groups">
+<section id="activity"><div class="heading"><h2>Action classes</h2></div>
+<p>Compare verdicts with the response returned to the host.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Action classes">$decisions</div></section>
+<section id="review"><div class="heading"><h2>Human review</h2></div>
+<p>Unavailable reviewers contribute no vote.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Human review">$answers</div></section>
+</div>
+<section id="trend"><div class="heading"><h2>Daily trend</h2><p>By receipt time. Today is incomplete.</p></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Daily trend">$days</div></section>
+<footer>Excludes observation, Kiro replay and allow verdicts. Groups are suppressed independently, so totals may differ. Responses do not establish execution. Restrict access to this snapshot.</footer>
+</main></body></html>

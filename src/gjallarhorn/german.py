@@ -259,6 +259,36 @@ DETAILS = {
         "unklar",
         "Einfache Einzelbefehle verwenden",
     ),
+    "git.delete_ref": (
+        "Einen Git-Zweig oder eine Markierung löschen",
+        "Arbeit kann schwer auffindbar werden. Bei einem geteilten Zweig betrifft das auch andere",
+        "abhängig von weiteren Kopien und der gespeicherten Historie",
+        "Prüfen, ob die Arbeit übernommen wurde, und den letzten Stand sichern",
+    ),
+    "cluster.workload": (
+        "Eine Anwendung aus dem Cluster entfernen",
+        "Laufende Instanzen können stoppen und der Dienst kann ausfallen",
+        "Konfiguration und gespeicherte Daten erforderlich",
+        "Zielumgebung und abhängige Dienste prüfen",
+    ),
+    "helm.uninstall": (
+        "Eine mit Helm installierte Anwendung entfernen",
+        "Dienste und zugehörige Ressourcen können verschwinden",
+        "abhängig von gesicherter Konfiguration und Daten",
+        "Installation und Abhängigkeiten prüfen",
+    ),
+    "docker.volume_remove": (
+        "Einen Speicherbereich für Container entfernen",
+        "Dauerhaft gespeicherte Anwendungsdaten können verloren gehen",
+        "separate Sicherung nötig",
+        "Inhalt prüfen und Wiederherstellung aus einer Sicherung testen",
+    ),
+    "git.clean": (
+        "Dateien löschen, die Git nicht verwaltet",
+        "Je nach Optionen gehen auch Dateien verloren, die Git normalerweise ignoriert",
+        "nur mit einer anderen Kopie",
+        "Zuerst die Liste der betroffenen Dateien anzeigen und wichtige Dateien sichern",
+    ),
     "git.inspect": (
         "Git-Zustand prüfen",
         "Ausgabe kann vertrauliche Inhalte enthalten",

@@ -15,8 +15,8 @@ flowchart LR
         H[Host] -->|PreToolUse| L[Local hook]
         L -->|Response| H
         F[Local file or signed cache] --> L
-        L -->|Optional review only| J[Loopback judge]
-        J -->|Advisory risk| L
+        L -->|Optional assessment| J[Local judge]
+        J -->|Risk and explanation| L
         L -->|Decision metadata| Q[Private audit log]
         Q --> C[Managed client]
         C -->|Verified replacement| F
@@ -27,19 +27,31 @@ flowchart LR
         K[Organization reviewers] -->|Signed plan| O
         O[Operator] -->|Baseline and grants| D[(PostgreSQL)]
         S <--> D
+        S -->|Optional inference| M[Judge gateway]
+        M <--> D
         R[Team reader] -->|Rollout and events| S
         S -->|Signed assignment| C
         C -->|Delivery and installation reports| S
     end
+    L -->|Eligible shell action over HTTPS| S
+    M -->|Primary assessment| L
+    M -->|Registered source| U[Inference service]
 ```
 
-The host waits only for local work. Each hook process reads its configuration,
+Default decisions use local state. Each hook process reads its configuration,
 decodes one event, loads the current policy and, outside standalone explain
 mode, attempts to append a decision record. An optional [reviewer](guardrails.md)
 can answer a live request on a local socket before the hook responds.
 An invalid configuration blocks before an audit path can be trusted.
 A separate client handles API requests and cache replacement. Only matching
-team and device configurations enable a bounded loopback request for advice. Standalone
+team and device configurations enable a bounded request for advice from a local judge
+or the optional [model gateway](model-gateway.md).
+In gateway mode the hook waits for the primary response up to its worker
+timeout. The server may attempt a second, analysis-only comparison after
+the response. Only the primary result can escalate an unmatched review.
+Managed full-command requests also require a matching
+[signed organization approval](guardrails.md#approve-full-commands-for-a-managed-judge).
+Standalone
 installations use a local TOML policy and require only the Python standard
 library for default checks. The reviewer needs the managed extra. Standalone installations have no distribution or central reporting.
 
@@ -80,6 +92,16 @@ uses an execution check. The disposable demo only replays inputs.
 | Separate organization and team generations | A team cannot remove a shared denial. Each layer advances independently. Reusing an old revision for a rollback would erase the distinction between two deployments. |
 | Verify the signed cache on every request | Offline use depends on the local clock, pinned keys and cache integrity. A revoked device can retain access until its last snapshot expires, at most an hour after issuance under a correct clock. |
 | Acknowledge and retry audit events | Request IDs allow duplicate deliveries. A bounded queue can remove acknowledged prefixes. Optional chain commitments and heartbeats expose gaps and drift. Unobserved attempts can still escape detection. |
+
+## Operations and authority
+
+| Capability | Authority and boundary |
+| --- | --- |
+| [Agent identity](agent-identity.md) | The operator registers the adapter and tool types. The signed assignment carries this upper bound. Model, repository and task labels describe intended use. |
+| [Policy intelligence](audit-learning.md#policy-intelligence) | An explicitly designated organization reader can see suppressed aggregates. Detailed traces and scoped policy changes remain team operations. |
+| [Findings](findings.md) | Team admins assign and document investigations. A finding never changes enforcement. |
+| [Model routing](model-gateway.md) | Operators control sources, credentials and model admins. Those admins can change the downstream model behind an approved route. |
+| [Git policy](git-policy.md) | The CLI reads committed policy blobs and requires independent review. The control plane still signs assignments. |
 
 ## Review the implementation
 

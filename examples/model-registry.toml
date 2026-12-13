@@ -1,0 +1,22 @@
+# Replace the organization, admin identity, origins and model IDs before use.
+organization = "demo"
+# Set true and list two different personal admin IDs to require a second reviewer.
+independent_review = false
+admins = [{ team = "Security", id = "lead" }]
+
+[sources.private]
+kind = "ollama"
+origin = "http://127.0.0.1:11434"
+region = "internal"
+models = ["example-local"]
+minimum_micros = 1
+
+[sources.eu]
+kind = "openai"
+origin = "https://models.example.invalid"
+region = "eu"
+models = ["example-fast", "example-reasoning"]
+effort_models = ["example-reasoning"]
+key_file = "/keys/models/eu-key"
+minimum_micros = 500
+allow_command = false

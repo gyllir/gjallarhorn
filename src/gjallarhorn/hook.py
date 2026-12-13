@@ -1,6 +1,7 @@
 """Shared local policy and audit boundary for action adapters."""
 
 import sys
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,7 +14,7 @@ from .actions import Action, parse_action
 from .catalog import describe
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
-from .policy import Decision, MinimumError, Mode, Response, Verdict
+from .policy import Decision, JudgeEndpoint, MinimumError, Mode, Policy, Response, Verdict
 
 type HookSource = Literal[
     "claude_code",
@@ -50,6 +51,26 @@ def _minimum_violation(config: Config, path: Path) -> bool:
     return False
 
 
+def _judge_enabled(config: Config, policy: Policy) -> bool:
+    request = policy.judge
+    local = config.judge
+    if not request or not local or request.profile != local.profile:
+        return False
+    if local.provider == "gateway" and (not config.trust or request.share == "shape"):
+        return False
+    if request.share != "command":
+        return True
+    if not local.allow_command:
+        return False
+    if not config.trust:
+        # Standalone command advice remains available, never command escalation.
+        return not request.escalate
+    approval = policy.baseline.command_judge if policy.baseline else None
+    return approval == JudgeEndpoint(
+        local.profile, local.provider, local.port, local.model, host=local.host
+    )
+
+
 def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["action_json"]) -> dict:
     request_id = str(uuid4())
     kind = (
@@ -76,6 +97,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
 
     action: Action | None = None
     advice = None
+    judge_delay = None
+    denial_explanation = None
     model_text = None
     revision = None
     baseline_revision = None
@@ -108,9 +131,14 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         if policy.baseline:
             baseline_revision = policy.baseline.revision
         failure = "engine_failure"
-        decision = policy.evaluate(action)
+        decision = (
+            Decision(Verdict.DENY, "agent_scope")
+            if policy.agent and not policy.agent.permits(source, kind)
+            else policy.evaluate(action)
+        )
         if (
-            source != "kiro_replay"
+            decision.reason != "agent_scope"
+            and source != "kiro_replay"
             and policy.judge
             and config.judge
             and (
@@ -126,13 +154,36 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             from .judge import advise
 
             denied = decision.verdict is Verdict.DENY
-            advice = advise(
-                config, policy.judge, action, f"{revision}/{baseline_revision}", denied=denied
-            )
+            started = time.monotonic()
+            if _judge_enabled(config, policy):
+                advice = advise(
+                    config, policy.judge, action, f"{revision}/{baseline_revision}", denied=denied
+                )
+            else:
+                advice = {"status": "disabled"}
+            if (
+                decision.reason == "no_match"
+                and policy.judge.escalate
+                and advice
+                and advice.get("status") in ("ok", "timeout", "error", "uncertain")
+            ):
+                elapsed = time.monotonic() - started
+                judge_delay = (
+                    "under_1s" if elapsed < 1 else "under_3s" if elapsed < 3 else "at_least_3s"
+                )
             if advice and (words := advice.pop("explanation", None)):
                 model_text = {**words, "recommendation": advice["verdict"]}
             if denied:
+                if advice:
+                    denial_explanation = advice["status"]
+                    if denial_explanation in ("ok", "cached"):
+                        denial_explanation = "available" if model_text else "no_text"
                 advice = None
+        if source != "kiro_replay":
+            routed = policy.route(decision, high=bool(advice and advice.get("verdict") == "deny"))
+            if routed != decision:
+                advice = advice or {"status": "disabled"}
+                decision = routed
     except MinimumError:
         config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, "minimum_mode")
@@ -172,6 +223,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             description["revision"] = layer.revision
     if description and model_text:
         description["model"] = model_text
+    elif description and decision.reason in ("judge_review", "judge_escalation"):
+        # Never suggest execution from a missing or unusable explanation.
+        description["local_recommendation"] = (
+            "deny" if decision.reason == "judge_escalation" else "review"
+        )
     event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
@@ -184,8 +240,12 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         "reason": decision.reason,
         "response": response,
     }
+    if denial_explanation and decision.verdict is Verdict.DENY:
+        event["denial_explanation"] = denial_explanation
     if advice:
         event["advice"] = advice
+        if judge_delay and decision.reason in ("judge_review", "judge_escalation"):
+            event["judge_delay"] = judge_delay
     if baseline_revision:
         event["baseline_revision"] = baseline_revision
     if config.trust:
@@ -205,7 +265,16 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         and source != "kiro_replay"
         and config.mode in (Mode.GUARD, Mode.ADVISE, Mode.ENFORCE)
         and response is Response.BLOCK
-        and decision.reason in ("matched", "class_rule", "review_rule", "no_match", "personal_deny")
+        and decision.reason
+        in (
+            "matched",
+            "class_rule",
+            "review_rule",
+            "no_match",
+            "personal_deny",
+            "judge_review",
+            "judge_escalation",
+        )
         and decision.verdict in (Verdict.REVIEW, Verdict.DENY)
     ):
         try:
@@ -287,37 +356,62 @@ def format_reason(result: dict) -> str:
     return reason
 
 
+def model_sections(details: dict) -> list[tuple[str, str]]:
+    model = details["model"]
+    de = details.get("language") == "de"
+    labels = (
+        (
+            "Was passiert?",
+            "Warum ist das riskant?",
+            "Kann ich das rückgängig machen?",
+            "Sicherere Alternative",
+        )
+        if de
+        else ("What happens?", "What could go wrong?", "Can I undo it?", "Safer alternative")
+    )
+    choices = (
+        {"allow": "Fortfahren", "review": "Zuerst prüfen", "deny": "Nicht ausführen"}
+        if de
+        else {"allow": "Proceed", "review": "Check first", "deny": "Do not proceed"}
+    )
+    sections = [
+        (label, model[k])
+        for label, k in zip(labels, ("effect", "danger", "recovery", "alternative"), strict=True)
+    ]
+    title = "Empfehlung" if de else "Recommendation"
+    sections.append((title, choices[model["recommendation"]] + ". " + model["reason"]))
+    return sections
+
+
 def explain_text(details: dict) -> str:
-    if model := details.get("model"):
+    if details.get("model"):
         de = details.get("language") == "de"
-        labels = (
-            (
-                "Was passiert?",
-                "Warum ist das riskant?",
-                "Kann ich das rückgängig machen?",
-                "Sicherere Alternative",
-            )
-            if de
-            else ("What happens?", "What could go wrong?", "Can I undo it?", "Safer alternative")
-        )
-        choices = (
-            {"allow": "Fortfahren", "review": "Zuerst prüfen", "deny": "Nicht ausführen"}
-            if de
-            else {"allow": "Proceed", "review": "Check first", "deny": "Do not proceed"}
-        )
-        lines = ["KI-Einschätzung" if de else "AI assessment"]
-        lines.extend(
-            f"{label} {model[k]}"
-            for label, k in zip(
-                labels, ("effect", "danger", "recovery", "alternative"), strict=True
-            )
-        )
-        title = "Empfehlung" if de else "Recommendation"
-        lines.append(f"{title} · {choices[model['recommendation']]}. {model['reason']}")
-        if details.get("guidance"):
-            lines.append(_static_text(details))
+        lines = [
+            _static_text(details),
+            "",
+            "KI-Einschätzung · Bitte prüfen" if de else "AI assessment · Verify before acting",
+        ]
+        sections = model_sections(details)
+        lines.extend(f"{label} {value}" for label, value in sections[:-1])
+        lines.append(" · ".join(sections[-1]))
         return "\n".join(lines)
-    return _static_text(details)
+    text = _static_text(details)
+    if fallback := details.get("local_recommendation"):
+        de = details.get("language") == "de"
+        if fallback == "deny":
+            recommendation = (
+                "Nicht ausführen. Prüfe zuerst, was verloren gehen könnte."
+                if de
+                else "Do not proceed. Check what could be lost first."
+            )
+        else:
+            recommendation = (
+                "Zuerst Ziel und Auswirkungen prüfen. Bei Unsicherheit abbrechen."
+                if de
+                else "Check the target and consequences first. Cancel if unsure."
+            )
+        text += ("\nLokale Empfehlung · " if de else "\nLocal recommendation · ") + recommendation
+    return text
 
 
 def _static_text(details: dict) -> str:
@@ -347,6 +441,14 @@ def _static_text(details: dict) -> str:
             ]
         )
 
-    if details.get("language") == "de":
-        return f"{details['action']}. {details['risk']}. Umkehrbarkeit ({details['reversible']}). {details['alternative']}."
-    return f"{details['action']}. {details['risk']}. Recovery depends on the action ({details['reversible']}). {details['alternative']}."
+    plain_labels = (
+        ("Was passiert?", "Was kann schiefgehen?", "Umkehrbarkeit ·", "Alternative ·")
+        if details.get("language") == "de"
+        else ("What happens?", "What could go wrong?", "Recovery ·", "Safer next step ·")
+    )
+    return "\n".join(
+        f"{label} {details[key]}."
+        for label, key in zip(
+            plain_labels, ("action", "risk", "reversible", "alternative"), strict=True
+        )
+    )

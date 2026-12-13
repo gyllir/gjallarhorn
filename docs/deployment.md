@@ -7,6 +7,9 @@ An optional [two-replica configuration](#two-api-replicas) adds a disruption bud
 PostgreSQL and credentials are external. There is no public ingress,
 registry publication, cluster installation or automatic migration step.
 
+For optional centralized inference see [model registry and Helm Secret setup](model-gateway.md#configure-the-collector).
+Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its name.
+
 ## Verify locally
 
 Use a local Docker daemon with Buildx, the `postgres:16-alpine` test image,
@@ -82,6 +85,24 @@ readiness checks database connectivity and schema versions. Independently
 check certificate trust and hostname from a client, since Kubernetes
 [HTTPS probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 skip certificate verification.
+
+## Organization access and models
+
+An optional values file can enable [aggregate organization reports](audit-learning.md#central-security-console)
+and mount the [model registry](model-gateway.md). Each reader needs an active
+membership. Specify the exact identifiers, without wildcards. The reader
+grant does not confer model administration rights.
+
+```yaml
+securityReaders:
+  - organization: pilot
+    team: Security
+    id: lead
+modelRegistrySecret: judge-credentials
+```
+
+The chart validates the grant list and Secret name locally. Verify that
+the Secret exists and contains the expected registry and keys before rollout.
 
 ## Two API replicas
 

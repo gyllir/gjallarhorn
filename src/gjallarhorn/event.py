@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .action_class import CLASSES
 from .claude import TOOL_KINDS
 from .hosts import DYNAMIC, HOSTS
-from .policy import Decision, Mode, Response, Verdict
+from .policy import Decision, Mode, Response, Verdict, judge_decision
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")]
 
@@ -85,6 +85,20 @@ class Event(BaseModel):
         "unknown",
     ]
     advice: Advice | Unavailable | None = None
+    denial_explanation: (
+        Literal[
+            "available",
+            "no_text",
+            "disabled",
+            "budget",
+            "timeout",
+            "error",
+            "circuit_open",
+            "uncertain",
+        ]
+        | None
+    ) = None
+    judge_delay: Literal["under_1s", "under_3s", "at_least_3s"] | None = None
     action_class: str | None = None
     incident: str | None = None
     chain: Link | None = None
@@ -100,9 +114,12 @@ class Event(BaseModel):
         "class_rule",
         "organization_class",
         "review_rule",
+        "agent_scope",
         "personal_deny",
         "minimum_mode",
         "no_match",
+        "judge_review",
+        "judge_escalation",
         "invalid_policy",
         "invalid_event",
         "engine_failure",
@@ -141,7 +158,41 @@ class Event(BaseModel):
                 and len(base64.b64decode(self.incident, validate=True)) != SEALED_SIZE
             ):
                 raise ValueError("Invalid incident envelope")
-        if self.advice and (self.verdict != "review" or self.source == "kiro_replay"):
+        judged = self.reason in ("judge_review", "judge_escalation")
+        if self.denial_explanation is not None and (
+            self.verdict != "deny"
+            or not self.revision
+            or self.mode == "observe"
+            or self.source == "kiro_replay"
+            or self.advice
+            or self.reason
+            not in (
+                "matched",
+                "organization_deny",
+                "class_rule",
+                "organization_class",
+                "personal_deny",
+            )
+        ):
+            raise ValueError("Unexpected denial explanation")
+        if self.judge_delay is not None and (
+            not judged
+            or not self.advice
+            or self.advice.status not in ("ok", "timeout", "error", "uncertain")
+        ):
+            raise ValueError("Unexpected judge timing")
+        if judged:
+            high = isinstance(self.advice, Advice) and self.advice.verdict == "deny"
+            if (
+                not self.advice
+                or not self.revision
+                or Decision(Verdict(self.verdict), self.reason, self.rule_id)
+                != judge_decision(high)
+            ):
+                raise ValueError("Inconsistent judge escalation")
+        if self.advice and (
+            (self.verdict != "review" and not judged) or self.source == "kiro_replay"
+        ):
             raise ValueError("Unexpected advice")
         uid = uuid.UUID(self.request_id)
         if str(uid) != self.request_id or uid.version != 4:
@@ -165,7 +216,15 @@ class Event(BaseModel):
                 or self.source == "kiro_replay"
                 or expected != "block"
                 or self.reason
-                not in ("matched", "class_rule", "review_rule", "no_match", "personal_deny")
+                not in (
+                    "matched",
+                    "class_rule",
+                    "review_rule",
+                    "no_match",
+                    "personal_deny",
+                    "judge_review",
+                    "judge_escalation",
+                )
             ):
                 raise ValueError("Unexpected confirmation")
             if c.outcome != "unavailable":
@@ -182,7 +241,17 @@ class Event(BaseModel):
             raise ValueError("Invalid response")
         if self.baseline_revision and not self.revision:
             raise ValueError("Missing team revision")
-        if self.reason == "personal_deny":
+        if judged:
+            return self
+        if self.reason == "agent_scope":
+            if (
+                self.verdict != "deny"
+                or self.rule_id
+                or not self.revision
+                or self.mode not in ("enforce", "guard")
+            ):
+                raise ValueError("Invalid delegation restriction")
+        elif self.reason == "personal_deny":
             if self.verdict != "deny" or self.rule_id or not self.revision:
                 raise ValueError("Bad personal restriction")
         elif self.reason in ("organization_deny", "organization_class"):

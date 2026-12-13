@@ -8,6 +8,7 @@ from importlib.resources import files
 import psycopg
 from psycopg.types.json import Jsonb
 
+from ..agent import Agent
 from ..policy import Policy, label
 from . import approvals
 from .impact import checked_digest
@@ -26,6 +27,11 @@ MIGRATIONS = (
     "011.sql",
     "012.sql",
     "013.sql",
+    "014.sql",
+    "015.sql",
+    "016.sql",
+    "017.sql",
+    "018.sql",
 )
 
 
@@ -65,6 +71,7 @@ def enroll(
     kind: str,
     *,
     persist: Callable[[str], None] | None = None,
+    agent: Agent | None = None,
 ) -> str:
     """Create one identity and return the credential exactly once."""
     scope = (label(org), label(team))
@@ -77,9 +84,41 @@ def enroll(
                VALUES (%s,%s,%s,%s,%s)""",
             (*scope, label(name), kind, digest(token)),
         )
+        if agent:
+            from dataclasses import asdict
+
+            if kind != "device":
+                raise ValueError("Only devices can be agents")
+            lock_team(conn, scope)
+            if agent.parent:
+                row = conn.execute(
+                    """SELECT registration FROM agent_registrations a JOIN principals p
+                  ON (p.organization,p.team,p.id)=(a.organization,a.team,a.device)
+                  WHERE a.organization=%s AND a.team=%s AND a.device=%s AND p.active""",
+                    (*scope, agent.parent),
+                ).fetchone()
+                if not row:
+                    raise ValueError("Unknown or inactive parent")
+                parent = Agent.parse(row[0])
+                if agent.repository != parent.repository or not set(agent.kinds) <= set(
+                    parent.kinds
+                ):
+                    raise ValueError("Delegation exceeds parent scope")
+            conn.execute(
+                "INSERT INTO agent_registrations(organization,team,device,registration) VALUES(%s,%s,%s,%s)",
+                (*scope, name, Jsonb(asdict(agent))),
+            )
         if persist:
             persist(token)
     return token
+
+
+def registration(db, scope, device):
+    row = db.execute(
+        "SELECT registration FROM agent_registrations WHERE organization=%s AND team=%s AND device=%s",
+        (*scope, device),
+    ).fetchone()
+    return row["registration"] if row else None
 
 
 def rotate(
@@ -114,10 +153,13 @@ def revoke(dsn: str, org: str, team: str, name: str) -> None:
     with psycopg.connect(dsn) as conn:
         lock_team(conn, (label(org), label(team)))
         result = conn.execute(
-            "UPDATE principals SET active=false WHERE organization=%s AND team=%s AND id=%s",
-            (label(org), label(team), label(name)),
+            """WITH RECURSIVE tree(id) AS (
+                SELECT %s::text UNION SELECT a.device FROM agent_registrations a JOIN tree t ON t.id=a.parent
+                WHERE a.organization=%s AND a.team=%s)
+                UPDATE principals SET active=false WHERE organization=%s AND team=%s AND id IN (SELECT id FROM tree)""",
+            (label(name), org, team, org, team),
         )
-        if result.rowcount != 1:
+        if result.rowcount < 1:
             raise ValueError("Principal not found")
 
 
@@ -202,6 +244,45 @@ def publish_baseline(
     return {"generation": current + 1, "revision": baseline.revision}
 
 
+def _recovery_digests(conn, org):
+    """Stream fixed-size row fingerprints in primary key order, without exporting payloads."""
+    from psycopg import sql
+
+    conn.execute("SET LOCAL TIME ZONE 'UTC'")
+    conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
+    tables = {
+        "agent_registrations": ("team", "device"),
+        "judge_catalogs": ("generation",),
+        "model_proposals": ("id",),
+        "model_decisions": ("id",),
+        "judge_usage": ("day", "team", "generation", "profile", "purpose"),
+        "judge_comparisons": (
+            "day",
+            "generation",
+            "team",
+            "primary_profile",
+            "shadow_profile",
+            "primary_verdict",
+            "shadow_verdict",
+        ),
+        "finding_updates": ("team", "serial"),
+    }
+    result = {}
+    for table, order in tables.items():
+        query = sql.SQL(
+            "SELECT sha256(convert_to(to_jsonb(t)::text,'UTF8')) AS fingerprint FROM {} t WHERE organization=%s ORDER BY {}"
+        ).format(sql.Identifier(table), sql.SQL(",").join(map(sql.Identifier, order)))
+        digest = hashlib.sha256()
+        count = 0
+        with conn.cursor(name="inventory_rows") as cursor:
+            cursor.execute(query, (org,))
+            for row in cursor:
+                digest.update(row["fingerprint"])
+                count += 1
+        result[table] = {"rows": count, "sha256": digest.hexdigest()}
+    return result
+
+
 def inventory(dsn: str, org: str) -> dict:
     """A stable recovery reference without credentials, digests of tokens or command text."""
     from psycopg.rows import dict_row
@@ -258,6 +339,7 @@ def inventory(dsn: str, org: str) -> dict:
         return {
             "organization": org,
             "rollouts": trials,
+            "recovery_digests": _recovery_digests(conn, org),
             "review_settings": settings,
             "proposals": proposals,
             "principals": principals,

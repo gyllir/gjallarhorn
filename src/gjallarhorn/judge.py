@@ -49,13 +49,13 @@ def _reserve(device: Config, config: JudgeConfig) -> bool:
         return allowed
 
 
-def _payload(action: Action, request: JudgeRequest) -> dict:
+def _payload(action: Action, request: JudgeRequest, *, semantic_hints: bool = False) -> dict:
     data: dict = {"kind": action.kind}
     if isinstance(action, Bash):
         if request.share == "analysis":
             from .analysis import analyze
 
-            data.update(analyze(action.command).redacted())
+            data.update(analyze(action.command, semantic_hints=semantic_hints).redacted())
         elif request.share == "command":
             if len(action.command.encode()) > 4096:
                 raise ValueError("Input too long")
@@ -87,20 +87,51 @@ def advise(
             "port": local.port,
             "model": local.model,
             "provider": local.provider,
-            "action": _payload(action, request),
+            "action": _payload(action, request, semantic_hints=local.semantic_hints),
         }
+        if local.semantic_hints and request.share == "analysis":
+            job["semantic_hints"] = True
+        if local.structured_output:
+            job["structured_output"] = True
         explain = local.explain and request.share in ("analysis", "command")
-        if explain:
+        if explain or (request.share == "command" and request.escalate):
             from .catalog import categories
 
+            job["action"]["categories"] = list(categories(action))
+        if explain:
             if request.share == "command" and isinstance(action, Bash):
                 from .analysis import analyze
 
-                job["action"].update(analyze(action.command).redacted())
+                job["action"].update(
+                    analyze(action.command, semantic_hints=local.semantic_hints).redacted()
+                )
+            if local.semantic_hints and (request.share == "analysis" or isinstance(action, Bash)):
+                from .catalog import describe
+
+                job["semantic_hints"] = True
+                # Category names alone can obscure the operation (e.g. namespace deletion).
+                job["action"]["reference"] = describe(action, language=config.language)
             job["language"] = config.language
             job["timeout"] = local.timeout_ms / 1000
-            job["action"]["categories"] = list(categories(action))
-            job["action"]["policy"] = "deny" if denied else "review"
+            # A pending review is not evidence of risk. Only denials constrain the explanation.
+            if denied:
+                job["action"]["policy"] = "deny"
+        if local.provider == "gateway":
+            if not config.trust or not explain or not isinstance(action, Bash):
+                return {"status": "disabled"}
+            job.update(
+                host=local.host,
+                ca_file=local.gateway_ca_file,
+                gateway={
+                    "profile": local.profile,
+                    "route": local.model,
+                    **({"shadow": True} if local.allow_shadow and request.shadow else {}),
+                    "language": config.language,
+                    "action": job["action"],
+                    "revision": revision,
+                    "share": request.share,
+                },
+            )
         key = None
         if local.cache_seconds or local.breaker_seconds:
             from .judge_state import identity, lookup, update
@@ -120,6 +151,10 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
     try:
         if not _reserve(config, local):
             return {"status": "budget"}
+        if local.provider == "gateway":
+            from .control import _credential
+
+            job["token"] = _credential(Path(str(local.gateway_token_file)))
         # A socket timeout alone cannot bound a response arriving in tiny chunks.
         result = subprocess.run(
             [
@@ -141,45 +176,66 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
             env={},
             check=True,
         )
-        answer = decode_json(result.stdout)
-        explanation = {}
-        if "language" in job:
-            if not isinstance(answer, dict):
-                raise ValueError("Expected object")
-            for field in ("effect", "danger", "recovery", "reason", "alternative"):
-                value = answer.pop(field)
-                if (
-                    not isinstance(value, str)
-                    or not value.strip()
-                    or len(value) > 360
-                    or not value.isprintable()
-                ):
-                    raise ValueError("Invalid explanation")
-                explanation[field] = value.strip()
-            if job["action"]["policy"] == "deny" and answer.get("verdict") != "deny":
-                raise ValueError("Conflicting recommendation")
-        if "categories" in job["action"]:
-            if (
-                set(answer) != {"category", "confidence", "risk", "verdict"}
-                or answer.pop("category") not in job["action"]["categories"]
-            ):
-                raise ValueError("Invalid advice category")
-            confidence = answer.pop("confidence")
-            if type(confidence) is not int or not 0 <= confidence <= 100:
-                raise ValueError("Invalid confidence")
-            if confidence < 70:
-                return {"status": "uncertain"}
-        if (
-            not isinstance(answer, dict)
-            or set(answer) != {"verdict", "risk"}
-            or answer["verdict"] not in RISK
-            or RISK[answer["verdict"]] != answer["risk"]
-        ):
-            raise ValueError("Inconsistent advice")
-        if explanation:
-            answer["explanation"] = explanation
-        return {"status": "ok", **answer}
+        return _assessment(job, decode_json(result.stdout))
     except subprocess.TimeoutExpired:
         return {"status": "timeout"}
     except Exception:  # noqa: BLE001 - never expose model or transport errors
         return {"status": "error"}
+
+
+_TEXT_FIELDS = ("effect", "danger", "recovery", "reason", "alternative")
+
+
+def _prose(fields: dict, command: str | None) -> dict[str, str] | None:
+    """Reject unusable copy independently of the risk signal."""
+    words = {}
+    for field in _TEXT_FIELDS:
+        value = fields.get(field)
+        if not isinstance(value, str) or not value.isprintable():
+            return None
+        text = value.strip()
+        if (
+            not 8 <= len(text) <= 360
+            or (command and len(command) >= 8 and command in text)
+            or any(marker in text.lower() for marker in ("http://", "https://", "`"))
+        ):
+            return None
+        words[field] = text
+    if len({s.casefold() for s in words.values()}) != len(words):
+        return None
+    return words
+
+
+def _assessment(job: dict, raw: object) -> dict:
+    """Check the closed risk vocabulary before considering any display text."""
+    if not isinstance(raw, dict):
+        raise TypeError("Expected object")
+    answer = raw.copy()
+    action = job["action"]
+    prose = {}
+    confidence = 100
+    if "language" in job:
+        prose = {field: answer.pop(field, None) for field in _TEXT_FIELDS}
+        if action.get("policy") == "deny" and answer.get("verdict") != "deny":
+            raise ValueError("Conflicting recommendation")
+    if "categories" in action:
+        if (
+            set(answer) != {"category", "confidence", "risk", "verdict"}
+            or answer.pop("category") not in action["categories"]
+        ):
+            raise ValueError("Invalid advice category")
+        confidence = answer.pop("confidence")
+        if type(confidence) is not int or not 0 <= confidence <= 100:
+            raise ValueError("Invalid confidence")
+    if (
+        set(answer) != {"verdict", "risk"}
+        or not isinstance(answer["verdict"], str)
+        or answer["verdict"] not in RISK
+        or RISK[answer["verdict"]] != answer["risk"]
+    ):
+        raise ValueError("Inconsistent advice")
+    if confidence < 70:
+        return {"status": "uncertain"}
+    if prose and (text := _prose(prose, action.get("command"))):
+        answer["explanation"] = text
+    return {"status": "ok", **answer}

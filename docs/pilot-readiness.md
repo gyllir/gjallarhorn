@@ -32,7 +32,14 @@ and operating system isolation remain necessary.
 | Can an older database be recovered? | [Database tests](../tests/managed/test_database.py) restore an archive, reconcile grants and policies, migrate an old schema and use restricted runtime privileges. | Changes after the backup need an independent record. No recovery time guarantee. |
 | Can a second API process continue serving? | [Two-process drill](deployment.md#local-process-failure-drill) checks writer conflicts, receipt replay, revocation and replacement. | Manual endpoint selection and one database. No cluster failover timing. |
 | Has the service been deployed? | [Deployment checks](deployment.md) validate templates and run the local image against PostgreSQL. | No live cluster rollout or public endpoint test. |
-| Can model advice change a decision? | [Loopback tests](../tests/test_judge.py) check advisory isolation, response validation, disclosure, timeouts and budgets. | [Offline evaluation](evaluation.md) uses synthetic labels. Model efficacy remains unmeasured. |
+| Can model advice change a decision? | [Loopback tests](../tests/test_judge.py) check advisory isolation, response validation, disclosure, timeouts and budgets. | [A small CPU trial](evaluation.md#development-trial-on-a-cpu) missed all six critical escalations. No field validation. |
+| Does agent delegation widen tool access? | [Agent tests](../tests/managed/test_agent.py) check signed limits, enrollment and revocation. | Tool types cannot constrain the behavior of an allowed program. |
+| What can a central security reader see? | [Aggregation tests](../tests/managed/test_intelligence.py) cover suppression, revocation and membership boundaries. | Repeated measurements and small populations can still reveal changes. |
+| Can an author redirect model traffic alone? | [Independent model review](model-gateway.md#require-independent-review) checks distinct administrators and pauses inference when the registry changes. | Opt-in. Operators control registry files, credential contents and deployment. Use the [preflight check](model-gateway.md#check-a-registry-before-rollout). |
+| Can reduced inputs hide a distinction? | [Offline overlap checks](evaluation.md#when-redaction-hides-the-distinction) compare the actual evaluation inputs on three synthetic sets. | Identical structure can hide different targets. No accuracy or confidentiality guarantee. |
+| Can a shadow model override the primary answer? | [Gateway tests](../tests/managed/test_model_gateway.py) exercise delayed disagreement, budgets and source restrictions. | Hosted providers use fixtures. [Local Qwen results](evaluation.md#local-gateway-prompt-comparison) do not support live deployment. |
+| Are finding dispositions policy changes? | [Workflow tests](../tests/managed/test_findings.py) cover competing updates and expiry. | The webhook receiver is simulated. Risk acceptance only records a decision. |
+| Can an approved Git plan be reused for another commit? | [Git tests](../tests/managed/test_git_policy.py) exercise commit changes and drift. | The repository and branch controls remain external. |
 
 ## Trust and data flow
 
@@ -53,7 +60,11 @@ still reveal an action to anyone who knows its definition. Use neutral IDs
 and restrict access to exported reports and backups. The optional local
 model recorder sends the supplied synthetic commands and brief to the
 explicitly selected loopback service. Separately, a [live judge](policy-v2.md#optional-advisory-judge)
-can receive command strings when both device and team opt in.
+can receive command strings when both device and team opt in. Managed
+devices also require a [signed endpoint approval](guardrails.md#approve-full-commands-for-a-managed-judge).
+The [repeatability exercise](evaluation.md#repeatability-of-full-command-assessments)
+measures synthetic CLI responses and local replay. It does not validate
+a production inference service or establish the safety of a command.
 
 ## Before moving beyond disposable tests
 

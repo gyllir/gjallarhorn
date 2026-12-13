@@ -1,12 +1,15 @@
 """Deterministic local policy decisions."""
 
+import re
 import tomllib
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from enum import StrEnum
 from functools import cached_property
 
 from . import shell
 from .actions import Action, Bash, label, parse_action
+from .agent import Agent
 from .catalog import CATALOG, categories
 
 
@@ -44,7 +47,7 @@ class Decision:
 
     def response(self, mode: Mode) -> Response:
         if mode in (Mode.OBSERVE, Mode.EXPLAIN) or (
-            mode is Mode.ADVISE and self.verdict is Verdict.REVIEW
+            mode is Mode.ADVISE and self.verdict is Verdict.REVIEW and self.reason != "judge_review"
         ):
             return Response.CONTINUE
         if self.verdict is Verdict.ALLOW:
@@ -55,13 +58,51 @@ class Decision:
         return Response.BLOCK
 
 
+def judge_decision(high: bool) -> Decision:
+    """An opted-in unknown action always needs at least one human decision."""
+    if high:
+        return Decision(Verdict.DENY, "judge_escalation")
+    return Decision(Verdict.REVIEW, "judge_review")
+
+
+@dataclass(frozen=True)
+class JudgeEndpoint:
+    profile: str
+    provider: str
+    port: int
+    model: str
+    host: str | None = dc_field(default=None, kw_only=True)
+
+    def __post_init__(self):
+        label(self.profile)
+        if self.provider == "gateway":
+            if not isinstance(self.host, str) or not re.fullmatch(
+                r"[a-z0-9][a-z0-9.-]{0,252}", self.host
+            ):
+                raise ValueError("Expected gateway hostname")
+        elif self.host is not None or self.provider not in ("openai_chat", "ollama_chat"):
+            raise ValueError("Unsupported judge")
+        if type(self.port) is not int or not 1 <= self.port <= 65535:
+            raise ValueError("Invalid judge port")
+        if not isinstance(self.model, str) or not re.fullmatch(
+            r"[a-zA-Z0-9._:/-]{1,128}", self.model
+        ):
+            raise ValueError("Invalid model")
+
+
 @dataclass(frozen=True)
 class JudgeRequest:
     profile: str
     share: str
+    escalate: bool = False
+    shadow: bool = False
 
     def __post_init__(self):
         label(self.profile)
+        if type(self.shadow) is not bool or (self.shadow and self.share != "analysis"):
+            raise ValueError("Shadow comparisons require analysis")
+        if type(self.escalate) is not bool or (self.escalate and self.share == "shape"):
+            raise ValueError("Escalation requires analysis or command")
         if self.share not in ("shape", "command", "analysis"):
             raise ValueError("Invalid disclosure")
 
@@ -100,7 +141,7 @@ def _action(version: int, fields: dict, effect: Verdict) -> Action:
         if isinstance(action, Bash):
             raise ValueError("Use argv or steps for shell rules")
         return action
-    return shell.from_rule(fields, allow=effect is Verdict.ALLOW)
+    return shell.from_rule(fields, allow=effect is Verdict.ALLOW, scoped_chain=version == 3)
 
 
 @dataclass(frozen=True)
@@ -114,6 +155,8 @@ class Policy:
     minimum: Mode | None = None
     personal: "Policy | None" = None
     reviewer_keys: tuple[str, ...] | None = None
+    command_judge: JudgeEndpoint | None = None
+    agent: Agent | None = None
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
@@ -124,6 +167,7 @@ class Policy:
         class_rules = []
         minimum = None
         reviewer_keys = None
+        command_judge = None
         if version == 3:
             groups = data.pop("classes", {})
             if not isinstance(groups, dict):
@@ -137,6 +181,15 @@ class Policy:
                 ):
                     raise ValueError("Classes may restrict only")
                 class_rules.append((name, effect))
+            if deny_only and "command_judge" in data:
+                endpoint = data.pop("command_judge")
+                required = {"profile", "provider", "port", "model"}
+                if not isinstance(endpoint, dict) or set(endpoint) not in (
+                    required,
+                    required | {"host"},
+                ):
+                    raise ValueError("Invalid command judge approval")
+                command_judge = JudgeEndpoint(**endpoint)
             if deny_only and "reviewer_keys" in data:
                 keys = data.pop("reviewer_keys")
                 if (
@@ -156,7 +209,9 @@ class Policy:
         judge = None
         if version >= 2 and not deny_only and "judge" in data:
             options = data.pop("judge")
-            if not isinstance(options, dict) or set(options) != {"profile", "share"}:
+            required = {"profile", "share"}
+            allowed = required | {"escalate", "shadow"} if version == 3 else required
+            if not isinstance(options, dict) or not required <= options.keys() <= allowed:
                 raise ValueError("Invalid judge request")
             judge = JudgeRequest(**options)
         if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
@@ -189,6 +244,7 @@ class Policy:
             class_rules=tuple(class_rules),
             minimum=minimum,
             reviewer_keys=reviewer_keys,
+            command_judge=command_judge,
         )
 
     @cached_property
@@ -214,12 +270,21 @@ class Policy:
     def guidance_for(self, rule_id):
         return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
 
+    def route(self, decision: Decision, *, high: bool = False) -> Decision:
+        if decision.reason == "no_match" and self.judge and self.judge.escalate:
+            return judge_decision(high)
+        return decision
+
     def check_mode(self, mode: Mode):
+        if self.agent and mode not in (Mode.ENFORCE, Mode.GUARD):
+            raise MinimumError("Registered agents require enforcement")
         minimum = self.baseline.minimum if self.baseline else None
         if minimum and mode not in (Mode.ENFORCE, minimum):
             raise MinimumError("Below signed minimum mode")
 
     def evaluate(self, action: Action) -> Decision:
+        if self.agent and action.kind not in self.agent.kinds:
+            return Decision(Verdict.DENY, "agent_scope")
         result = self._evaluate(action)
         if self.personal and result.reason not in ("organization_deny", "organization_class"):
             restriction = self.personal._evaluate(action)

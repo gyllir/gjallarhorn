@@ -2,7 +2,32 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "required": ["replicaCount"],
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+    }
+  },
   "properties": {
-    "replicaCount": { "type": "integer", "enum": [1, 2] }
+    "replicaCount": { "type": "integer", "enum": [1, 2] },
+    "modelRegistrySecret": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "securityReaders": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["organization", "team", "id"],
+        "properties": {
+          "organization": { "$ref": "#/definitions/identifier" },
+          "team": { "$ref": "#/definitions/identifier" },
+          "id": { "$ref": "#/definitions/identifier" }
+        }
+      }
+    }
   }
 }
