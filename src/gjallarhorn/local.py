@@ -46,6 +46,8 @@ class JudgeConfig:
     allow_command: bool = False
     cache_seconds: int = 0
     breaker_seconds: int = 0
+    explain: bool = False
+    explain_denials: bool = False
 
     def __post_init__(self):
         label(self.profile)
@@ -55,13 +57,19 @@ class JudgeConfig:
             r"[a-zA-Z0-9._:/-]{1,128}", self.model
         ):
             raise ValueError("Invalid model")
+        if (
+            type(self.explain) is not bool
+            or type(self.explain_denials) is not bool
+            or (self.explain_denials and not self.explain)
+        ):
+            raise ValueError("Invalid explanation settings")
         if type(self.allow_command) is not bool:
             raise TypeError("Expected boolean")
         for value, minimum, maximum in (
             (self.cache_seconds, 0, 86400),
             (self.breaker_seconds, 0, 3600),
             (self.port, 1, 65535),
-            (self.timeout_ms, 1, 2000),
+            (self.timeout_ms, 1, 15000 if self.explain else 2000),
             (self.max_calls_per_day, 1, 1000000),
             (self.cost_per_call_micros, 0, 10**12),
             (self.max_cost_per_day_micros, 0, 10**12),

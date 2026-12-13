@@ -353,3 +353,107 @@ def test_analysis_advice_requires_supported_class_and_confidence(tmp_path, stub)
         result = assess(path, RAW, source="action_json")
         assert result["advice"]["status"] == status
         assert result["response"] == "block"
+
+
+def explanation(**changes):
+    fields = {
+        "verdict": "review",
+        "risk": "medium",
+        "category": "shell.exec",
+        "confidence": 90,
+        "effect": "Der Befehl gibt Text aus.",
+        "danger": "Andere könnten die Ausgabe sehen.",
+        "recovery": "Eine Offenlegung lässt sich nicht zurücknehmen.",
+        "alternative": "Verwende einen Testwert.",
+        "reason": "Prüfe zuerst den Inhalt.",
+    }
+    return json.dumps({**fields, **changes})
+
+
+@pytest.mark.parametrize("provider", ["openai_chat", "ollama_chat"])
+def test_plain_language_local_only(tmp_path, stub, provider):
+    from gjallarhorn.hook import format_reason
+
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", "analysis"),
+        provider=provider,
+        explain=True,
+        cache_seconds=600,
+    )
+    path.write_text('language="de"\n' + path.read_text())
+    stub.answer = explanation()
+    for _ in range(2):
+        result = assess(path, RAW, source="action_json")
+        text = format_reason(result)
+        assert "Prüfe zuerst den Inhalt" in text and "Was passiert?" in text
+        assert result["response"] == "block"
+    assert len(stub.requests) == 2 and "private" not in str(stub.requests)
+    assert "German" in str(stub.requests)
+    assert "Testwert" not in (tmp_path / "events.jsonl").read_text()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"reason": ""},
+        {"danger": "bad\x1b[0m"},
+        {"category": "alien"},
+        {"confidence": 45},
+        {"extra": True},
+        {"effect": "a" * 361},
+    ],
+)
+def test_explanation_fallback(tmp_path, stub, change):
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), explain=True)
+    stub.answer = explanation(**change)
+    result = assess(path, RAW, source="action_json")
+    assert result["response"] == "block" and result["explanation"]["alternative"]
+    assert "model" not in result["explanation"]
+
+
+def test_explain_denials_requires_opt_in_and_cannot_grant(tmp_path, stub):
+    raw = RAW.replace(b"echo private", b"date")
+    policy = POLICY.replace("shape", "command")
+    path = configure(tmp_path, stub, policy=policy, allow_command=True, explain=True)
+    assert assess(path, raw, source="action_json")["response"] == "block" and not stub.requests
+    path = configure(
+        tmp_path, stub, policy=policy, allow_command=True, explain=True, explain_denials=True
+    )
+    for verdict, risk in [("allow", "low"), ("deny", "high")]:
+        stub.answer = explanation(verdict=verdict, risk=risk)
+        result = assess(path, raw, source="action_json")
+        assert result["response"] == "block" and "advice" not in result
+        assert ("model" in result["explanation"]) == (verdict == "deny")
+    assert "date" in str(stub.requests) and "private" not in str(stub.requests)
+
+
+def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.bundle import encoded
+    from gjallarhorn.confirmation import respond
+
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), explain=True)
+    path.write_text('language="de"\n' + path.read_text().replace('mode="delegate"', 'mode="guard"'))
+    stub.answer = explanation()
+    details = assess(path, RAW, source="action_json")["explanation"]
+    raw = encoded(
+        {
+            "event": {"verdict": "review"},
+            "action": {"command": "echo private"},
+            "count": 1,
+            "details": details,
+            "expires": int(time.time()) + 15,
+        }
+    )
+
+    def refuse(prompt):
+        text = capsys.readouterr().err
+        assert "Prüfe zuerst den Inhalt" in text and "Regelurteil · review" in text
+        assert "Schritt 1/1" in prompt
+        return ""
+
+    assert respond(raw, Ed25519PrivateKey.generate(), refuse)["outcome"] == "declined"

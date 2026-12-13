@@ -162,6 +162,9 @@ def main() -> int:
         try:
             config = Config.load(args.config)
             policy = config.load_policy()
+            timeout = 5 + (config.reviewer.timeout if config.reviewer else 0)
+            if config.judge and config.judge.explain:
+                timeout += (config.judge.timeout_ms + 999) // 1000
             if args.command == "host-settings":
                 print(
                     json.dumps(
@@ -170,7 +173,7 @@ def main() -> int:
                             Path(sys.argv[0]).absolute(),
                             args.config,
                             config.mode,
-                            5 + (config.reviewer.timeout if config.reviewer else 0),
+                            timeout,
                         ),
                         indent=2,
                     )
@@ -182,7 +185,7 @@ def main() -> int:
                     args.config,
                     config.mode,
                     tools=tuple(args.tool or ["Bash"]),
-                    timeout=5 + (config.reviewer.timeout if config.reviewer else 0),
+                    timeout=timeout,
                 )
                 print(json.dumps(fragment, indent=2))
                 return 0

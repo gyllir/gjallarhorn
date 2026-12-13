@@ -56,7 +56,7 @@ def lookup(config: Config, key: str) -> dict | None:
     assert local
     with _state(config) as state:
         now = int(time.time())
-        if key in state["entries"]:
+        if not local.explain and key in state["entries"]:
             expiry, verdict = state["entries"][key]
             if now < expiry <= now + local.cache_seconds and verdict in RISK:
                 state["hits"] += 1
@@ -75,7 +75,7 @@ def update(config: Config, key: str, result: dict):
         now = int(time.time())
         if result["status"] == "ok":
             state["failures"] = state["until"] = 0
-            if local.cache_seconds:
+            if local.cache_seconds and not local.explain:
                 entries = state["entries"]
                 if len(entries) >= 128:
                     del entries[next(iter(entries))]
