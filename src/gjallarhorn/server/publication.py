@@ -5,10 +5,13 @@ from uuid import UUID, uuid4
 
 import psycopg
 from fastapi import HTTPException
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..canary import Canary
 from ..planning import state_digest
 from ..policy import Policy
+from . import canary
 from .store import lock_baseline, lock_team
 
 
@@ -17,26 +20,31 @@ class Publish(BaseModel):
     expected_generation: int = Field(ge=0)
     expected_state: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     policy: str = Field(max_length=1024 * 1024)
+    canary: Canary | None = None
 
 
 class Resolution(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     decision: Literal["approved", "rejected", "withdrawn"]
+    canary_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     expected_state: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
-def current(db, scope):
+def current(db, scope, device: str | None = None):
     layers = db.execute(
         """SELECT
             (SELECT row_to_json(t) FROM (
-                SELECT revision, generation, policy FROM revisions
-                WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 1
+                SELECT v.revision, v.generation, v.policy FROM revisions v
+                LEFT JOIN active_canaries c USING (organization,team,generation)
+                WHERE v.organization=%s AND v.team=%s
+                  AND (c.id IS NULL OR %s::text IS NULL OR %s=ANY(c.devices))
+                ORDER BY v.generation DESC LIMIT 1
             ) t) AS team,
             (SELECT row_to_json(b) FROM (
                 SELECT revision, generation, policy FROM baselines
                 WHERE organization=%s ORDER BY generation DESC LIMIT 1
             ) b) AS baseline""",
-        (*scope, scope[0]),
+        (*scope, device, device, scope[0]),
     ).fetchone()
     result = layers["team"] or {"generation": 0}
     if layers["baseline"]:
@@ -50,7 +58,11 @@ def policy_state(db, scope):
            WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 1""",
         scope,
     ).fetchone()
+    trial = db.execute(
+        "SELECT id FROM active_canaries WHERE organization=%s AND team=%s", scope
+    ).fetchone()
     return {
+        **({"rollout_id": str(trial["id"])} if trial else {}),
         "organization": scope[0],
         "team": scope[1],
         "review": setting or {"generation": 0, "required": False},
@@ -96,16 +108,22 @@ def _insert(db, scope, generation, revision, text, author):
 def submit(db, scope, author, body: Publish, *, propose: bool):
     policy = _parse(body.policy)
     state = _locked(db, scope, author)
+    if state.get("rollout_id"):
+        raise HTTPException(409, "Finish the current canary first")
     if state["review"]["required"] != propose:
         raise HTTPException(409, "Publication method does not match review setting")
-    if propose and not body.expected_state:
+    if (propose or body.canary) and not body.expected_state:
         raise HTTPException(422, "Missing policy context")
     if body.expected_state and body.expected_state != state_digest(state):
         raise HTTPException(409, "Policy context changed")
     if body.expected_generation != state["generation"]:
         raise HTTPException(409, "Stale generation")
+    info = canary.validate(db, scope, state, policy.revision, body.canary) if body.canary else None
     if not propose:
-        return _insert(db, scope, state["generation"] + 1, policy.revision, body.policy, author)
+        result = _insert(db, scope, state["generation"] + 1, policy.revision, body.policy, author)
+        if body.canary:
+            result["rollout_id"] = canary.start(db, scope, state, body.canary, info)
+        return result
     if db.execute(
         "SELECT 1 FROM revisions WHERE organization=%s AND team=%s AND revision=%s",
         (*scope, policy.revision),
@@ -114,8 +132,16 @@ def submit(db, scope, author, body: Publish, *, propose: bool):
     key = uuid4()
     db.execute(
         """INSERT INTO policy_proposals
-        (organization,team,id,author,revision,policy,base_digest) VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-        (*scope, key, author, policy.revision, body.policy, body.expected_state),
+        (organization,team,id,author,revision,policy,base_digest,canary) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            *scope,
+            key,
+            author,
+            policy.revision,
+            body.policy,
+            body.expected_state,
+            Jsonb(body.canary.model_dump()) if body.canary else None,
+        ),
     )
     return {"revision": policy.revision, "id": key, "status": "pending"}
 
@@ -124,10 +150,10 @@ def proposals(db, scope, *, key: UUID | None = None, state=None):
     if state is None:
         state = policy_state(db, scope)
     digest = state_digest(state)
-    fields = ",p.policy" if key else ""
+    fields = ",p.policy,p.canary" if key else ""
     clause = "AND p.id=%s" if key else ""
     rows = db.execute(
-        f"""SELECT p.id,p.author,p.revision,p.created_at,p.base_digest,
+        f"""SELECT p.id,p.author,p.revision,p.created_at,p.base_digest,p.canary IS NOT NULL AS staged,
           r.reviewer,r.created_at AS resolved_at,r.generation,
           coalesce(r.decision,CASE WHEN p.base_digest<>%s OR NOT a.active THEN 'stale'
                                     ELSE 'pending' END) AS status {fields}
@@ -153,13 +179,20 @@ def resolve(db, scope, key: UUID, reviewer, body: Resolution):
     if (row["author"] == reviewer) != (body.decision == "withdrawn"):
         raise HTTPException(403, "Independent review required")
     generation = None
+    rollout = None
     if body.decision == "approved":
         if row["status"] != "pending" or not state["review"]["required"]:
             raise HTTPException(409, "Proposal stale")
         # Only the stored candidate can be published. Revalidate under current engine rules.
         policy = _parse(row["policy"])
+        spec = Canary.model_validate(row["canary"]) if row["canary"] else None
+        info = canary.validate(db, scope, state, policy.revision, spec) if spec else None
+        if body.canary_digest != (info["digest"] if info else None) or state.get("rollout_id"):
+            raise HTTPException(409, "Confirm the exact canary plan")
         generation = state["generation"] + 1
         _insert(db, scope, generation, policy.revision, row["policy"], row["author"])
+        if spec:
+            rollout = canary.start(db, scope, state, spec, info)
     db.execute(
         """INSERT INTO policy_reviews (organization,team,id,reviewer,decision,generation)
                   VALUES (%s,%s,%s,%s,%s,%s)""",
@@ -168,6 +201,42 @@ def resolve(db, scope, key: UUID, reviewer, body: Resolution):
     return {
         "id": key,
         "status": body.decision,
+        **({"rollout_id": rollout} if rollout else {}),
         "generation": generation,
         "revision": row["revision"],
     }
+
+
+def finish(db, scope, key: UUID, actor, decision, signer):
+    state = _locked(db, scope, actor)
+    if state.get("rollout_id") != str(key):
+        raise HTTPException(409, "No matching active rollout")
+    trial = canary.status(db, scope, signer)
+    if trial["generation"] != state["generation"]:
+        raise HTTPException(409, "Rollout superseded")
+    if decision == "promoted":
+        if trial["reviewer"] and actor == trial["author"]:
+            raise HTTPException(403, "Independent promotion required")
+        if not trial["ready"]:
+            raise HTTPException(409, "Rollout blocked")
+        result = {"generation": state["generation"], "revision": state["revision"]}
+    else:
+        fallback = db.execute(
+            """SELECT rollback_policy FROM active_canaries
+            WHERE organization=%s AND team=%s AND id=%s""",
+            (*scope, key),
+        ).fetchone()
+        result = _insert(
+            db,
+            scope,
+            state["generation"] + 1,
+            trial["rollback_revision"],
+            fallback["rollback_policy"],
+            actor,
+        )
+    db.execute(
+        """INSERT INTO canary_decisions (organization,team,generation,decision,actor)
+                   VALUES (%s,%s,%s,%s,%s)""",
+        (*scope, state["generation"], decision, actor),
+    )
+    return {**result, "rollout_id": key, "decision": decision}

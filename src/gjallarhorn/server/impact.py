@@ -9,8 +9,14 @@ from ..bundle import encoded
 from ..policy import Policy, Verdict, label
 from ..simulation import subjects
 
-LATEST = """SELECT DISTINCT ON (team) team,generation,policy
-            FROM revisions WHERE organization=%s ORDER BY team, generation DESC"""
+# Include both live revisions. Promotion retires the stable row and invalidates a preview.
+LATEST = """WITH heads AS (
+    SELECT team,max(generation) AS latest FROM revisions WHERE organization=%s GROUP BY team
+)
+SELECT v.team,v.generation,v.policy FROM heads h JOIN revisions v ON v.team=h.team
+LEFT JOIN active_canaries c ON (c.organization,c.team,c.generation)=(v.organization,v.team,h.latest)
+WHERE v.organization=%s AND (v.generation=h.latest OR v.generation=c.generation-1)
+ORDER BY v.team, v.generation"""
 
 
 def _binding(db, org: str, raw: bytes, previous: tuple | None):
@@ -37,7 +43,7 @@ def checked_digest(db, org: str, raw: bytes) -> str:
     h = _binding(db, org, raw, _previous(db, org))
     with db.cursor(name="checked_teams") as cursor:
         cursor.itersize = 1
-        cursor.execute(LATEST, (org,))
+        cursor.execute(LATEST, (org, org))
         for team, generation, text in cursor:
             _team_binding(h, team, generation, text)
     return h.hexdigest()
@@ -63,7 +69,7 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
         h = _binding(db, org, raw, previous)
         with db.cursor(name="affected_teams") as cursor:
             cursor.itersize = 1
-            cursor.execute(LATEST, (org,))
+            cursor.execute(LATEST, (org, org))
             for team, generation, text in cursor:
                 _team_binding(h, team, generation, text)
                 policy = Policy.parse(text.encode())

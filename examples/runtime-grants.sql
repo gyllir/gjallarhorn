@@ -9,11 +9,16 @@ GRANT SELECT ON
     public.review_settings,
     public.policy_proposals,
     public.policy_reviews,
+    public.canary_rollouts,
+    public.canary_decisions,
+    public.active_canaries,
+    public.limited_revisions,
     public.revisions,
     public.baselines,
     public.device_reports,
     public.audit_events
 TO :"runtime_role";
+GRANT INSERT ON public.canary_rollouts, public.canary_decisions TO :"runtime_role";
 GRANT INSERT ON public.policy_proposals, public.policy_reviews, public.revisions, public.audit_events, public.device_reports
 TO :"runtime_role";
 GRANT UPDATE (generation, baseline_generation, signer, expires_at, last_report)

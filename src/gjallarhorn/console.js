@@ -377,6 +377,57 @@ async function trace(e) {
     txt("This record describes a requested response. The host controls execution."),
   );
 }
+function canaryPanel(trial) {
+  const count = trial.members.filter((m) => m.confirmed).length;
+  const actions = div("inline");
+  const block = panel(
+    "Canary · " + trial.revision,
+    badge(trial.ready ? "ready" : "pending"),
+    txt(
+      "Stable · " + trial.stable_revision + "   /   Rollback · " + trial.rollback_revision +
+      "   /   Confirmed · " + count + " of " + trial.members.length,
+    ),
+    table(
+      ["Device", "Installation", "Generation", "Last report", "Expires"],
+      trial.members.map((m) => [
+        m.id, badge(!m.active ? "revoked" : m.confirmed ? "current" : "pending"),
+        m.generation, ts(m.last_report), ts(m.expires_at),
+      ]),
+    ),
+  );
+  const reasons = {
+    baseline_changed: "Organization rules changed. Abort and review again.",
+    review_changed: "The review requirement changed. Abort and review again.",
+    admin_revoked: "A publication grant was revoked. Abort and review again.",
+    missing_confirmations: "Waiting for current installation reports from all test devices.",
+  };
+  for (const reason of trial.blockers) block.append(txt(reasons[reason] || reason));
+  if (trial.ready)
+    block.append(txt("All installations reported. Review observed behavior before promotion."));
+  if (!admin()) return block;
+  function decide(op, label, explanation) {
+    return btn(label, () =>
+      modal(label, txt(member.organization + " / " + member.team + " · " + explanation),
+        div("inline", btn("Cancel", () => dialog.close()), btn(label, async () => {
+          dialog.close();
+          const result = await rpc(op, { id: trial.id });
+          await go("Overview", true);
+          notice("Team policy · " + result.revision + " on next sync.");
+        }, "primary"))),
+      op === "promote" ? "primary" : "",
+    );
+  }
+  actions.append(decide("abort", "Abort canary",
+    "Restore " + trial.stable_revision + " as " + trial.rollback_revision +
+    " for every device on next sync. Offline devices retain their current snapshot until expiry."));
+  if (trial.reviewer && trial.author === member.id)
+    block.append(txt("A different administrator must promote this revision."));
+  else if (trial.ready)
+    actions.append(decide("promote", "Promote to team",
+      "Assign " + trial.revision + " to all devices on next sync. This ends the canary."));
+  block.append(actions);
+  return block;
+}
 async function overview() {
   const r = await rpc("report"),
     m = r.metrics.last_24h;
@@ -391,11 +442,13 @@ async function overview() {
       card("Blocked · 24h", count(m.responses.block), count(m.verdicts.deny) + " deny verdicts"),
       card("Review · 24h", count(m.verdicts.review), count(m.verdicts.error) + " errors"),
       card(
-        "Team policy",
-        latest?.revision || "—",
-        latest ? "Generation " + latest.generation : "No published revision",
+        r.rollout?.active ? "Stable policy" : "Team policy",
+        r.rollout?.stable_revision || latest?.revision || "—",
+        r.rollout?.active ? "Testing " + r.rollout.revision :
+          latest ? "Generation " + latest.generation : "No published revision",
       ),
     ),
+    ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
     panel(
       "Recent decisions",
@@ -557,11 +610,33 @@ function editor(state, row = null) {
     dirty = true;
     results.replaceChildren();
   };
-  for (const field of [policy, cases, mode]) field.oninput = change;
+  const delivery = select(["Whole team", "Canary"]),
+    cohort = el("input"),
+    fallback = el("textarea"),
+    trial = div("stack");
+  cohort.placeholder = "workstation, laptop";
+  fallback.spellcheck = false;
+  fallback.value = state.policy || "";
+  delivery.onchange = () => {
+    trial.replaceChildren();
+    if (delivery.value === "Canary")
+      trial.append(
+        txt("Enter active device IDs separated by commas. Leave at least one device outside the test."),
+        el("label", "", "Canary devices", cohort),
+        txt("Change only the rollback revision ID. The previous policy is restored under this new ID if the trial is stopped."),
+        input("Rollback TOML", fallback, true),
+      );
+    change();
+  };
+  for (const field of [policy, cases, mode, cohort, fallback]) field.oninput = change;
   const params = () => ({
     base: state.digest,
     id: row?.id,
     policy: proposal ? undefined : policy.value,
+    canary: !proposal && delivery.value === "Canary" ? {
+      devices: cohort.value.split(",").map((id) => id.trim()),
+      rollback: fallback.value,
+    } : undefined,
     cases: cases.value,
     mode: mode.value,
   });
@@ -601,8 +676,8 @@ function editor(state, row = null) {
       result = await rpc("preview", data);
     const summary = result.summary;
     const action = {
-      approve: "Approve and publish",
-      publish: "Publish revision",
+      approve: result.canary ? "Approve canary" : "Approve and publish",
+      publish: result.canary ? "Start canary" : "Publish revision",
       propose: "Submit for review",
     }[result.action];
     const missing = result.coverage.uncovered_new_allows;
@@ -630,6 +705,10 @@ function editor(state, row = null) {
         ]),
       ),
     );
+    const scope = result.canary
+      ? "Test only · " + result.canary.devices.join(", ") + " · Rollback " + result.canary.rollback_revision
+      : "Whole team";
+    results.prepend(txt(scope));
     if (result.coverage.uncovered_changes.length)
       results.append(
         title("Changes outside the cases"),
@@ -661,13 +740,14 @@ function editor(state, row = null) {
               " · " +
               summary.new_allows +
               " newly allowed. Judge disclosure · " +
-              judge(result.judge.after),
+              judge(result.judge.after) + " · " + scope,
             async () => {
               const saved = await rpc("apply", { ...data, plan: result.plan });
               if (!saved.applied) throw Error("Plan invalidated. Review again.");
               await finish(
                 saved.proposal
                   ? "Submitted " + result.candidate + " for independent review."
+                  : result.canary ? "Canary started · " + result.candidate
                   : "Published " + result.candidate + ". Devices receive it on their next sync.",
               );
             },
@@ -696,6 +776,13 @@ function editor(state, row = null) {
     proposal ? badge(row.status) : small("Current · " + (state.revision || "None")),
     txt(info),
   );
+  if (row?.canary)
+    block.append(
+      txt("Test only · " + row.canary.devices.join(", ")),
+      el("details", "", el("summary", "", "Preauthorized rollback"), el("pre", "", row.canary.rollback)),
+    );
+  if (!proposal && state.generation)
+    block.append(el("label", "", "Distribution", delivery), trial);
   if (state.baseline)
     block.append(
       el(
@@ -732,11 +819,14 @@ function editor(state, row = null) {
 }
 async function policies() {
   const report = await rpc("report");
-  if (admin()) {
+  const testing = report.rollout?.active;
+  if (testing) root.append(canaryPanel(report.rollout));
+  else if (admin()) {
     const state = await rpc("policy");
+    if (state.rollout_id) throw Error("A canary started. Refresh for details.");
     root.append(editor(state));
   }
-  const head = ["Generation", "Revision", "Author", "Reviewer", "Published"];
+  const head = ["Generation", "Revision", "Author", "Reviewer", "Canary", "Published"];
   if (admin()) head.push("");
   root.append(
     panel(
@@ -745,7 +835,8 @@ async function policies() {
       table(
         head,
         report.history.map((r) => {
-          const vals = [r.generation, r.revision, r.author, r.reviewer, ts(r.created_at)];
+          const stage = r.rollout ? r.rollout + (r.rollout_actor ? " · " + r.rollout_actor : "") : "—";
+          const vals = [r.generation, r.revision, r.author, r.reviewer, stage, ts(r.created_at)];
           if (admin())
             vals.push(
               btn(
@@ -755,11 +846,11 @@ async function policies() {
                   modal(
                     "Revision " + revision.revision,
                     el("pre", "", revision.policy),
-                    btn(
+                    testing ? "" : btn(
                       "Use as draft",
                       () => {
                         if (!canLeave()) return;
-                        const policy = $("textarea");
+                        const policy = $(".editor textarea");
                         policy.value = revision.policy;
                         policy.dispatchEvent(new Event("input"));
                         dialog.close();
@@ -787,7 +878,7 @@ async function reviews() {
       table(
         ["Revision", "Author", "Submitted", "Status", "Reviewer", ""],
         rows.map((r) => [
-          r.revision,
+          r.staged ? r.revision + " · Canary" : r.revision,
           r.author,
           ts(r.created_at),
           badge(r.status),

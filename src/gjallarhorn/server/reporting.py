@@ -8,7 +8,9 @@ WITH latest AS (
     SELECT coalesce(max(generation),0) AS baseline_target FROM baselines
     WHERE organization=%s
 )
-SELECT p.id,p.active,r.generation,r.last_report,v.revision,latest.target,
+SELECT p.id,p.active,r.generation,r.last_report,v.revision,
+       CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
+            THEN latest.target ELSE latest.target-1 END AS target,
        r.signer,r.expires_at,
        coalesce(r.baseline_generation,0) AS baseline_generation,org.baseline_target,
        CASE WHEN NOT p.active THEN 'revoked'
@@ -16,10 +18,12 @@ SELECT p.id,p.active,r.generation,r.last_report,v.revision,latest.target,
             WHEN r.expires_at<=now() THEN 'expired'
             WHEN r.signer IS NULL THEN 'unverified'
             WHEN r.signer<>%s THEN 'old_key'
-            WHEN r.generation<latest.target
+            WHEN r.generation<>CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
+                                      THEN latest.target ELSE latest.target-1 END
               OR coalesce(r.baseline_generation,0)<org.baseline_target THEN 'behind'
             ELSE 'current' END AS status
 FROM principals p CROSS JOIN latest CROSS JOIN org
+LEFT JOIN active_canaries c ON (c.organization,c.team,c.generation)=(p.organization,p.team,latest.target)
 LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
 LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)
 WHERE p.organization=%s AND p.team=%s AND p.kind='device'
@@ -127,8 +131,12 @@ def trace(db, scope, device, request_id):
 
 def history(db, scope):
     return db.execute(
-        """SELECT v.generation,v.revision,v.author,v.created_at,r.reviewer
+        """SELECT v.generation,v.revision,v.author,v.created_at,r.reviewer,
+                  CASE WHEN c.id IS NOT NULL THEN coalesce(d.decision,'testing') END AS rollout,
+                  d.actor AS rollout_actor,d.created_at AS rollout_decided_at
            FROM revisions v LEFT JOIN policy_reviews r USING (organization,team,generation)
+           LEFT JOIN canary_rollouts c USING(organization,team,generation)
+           LEFT JOIN canary_decisions d USING(organization,team,generation)
            WHERE v.organization=%s AND v.team=%s ORDER BY v.generation DESC LIMIT 100""",
         scope,
     ).fetchall()

@@ -292,7 +292,7 @@ Check each team's current revision and verdict changes. The arrays
 `allow_to_review` and `review_to_allow` when changing language versions.
 The two counts cover transitions between review and deny. A local denial
 remains a denial when an organization freeze is lifted. The preview
-considers the latest published policy per team. Teams without a policy,
+covers both live revisions during a canary. Teams without a policy,
 offline snapshots and later publications are outside the preview.
 
 After review, use the displayed digest as `$reviewed_plan`.
@@ -334,6 +334,10 @@ expiry, an offline client can still act under its previous signed rules.
 A baseline alone never activates a device without a team policy.
 
 ## Check a rollout
+
+For a [canary](canary.md), use `control rollout` to see the selected
+devices and promotion blockers. During the trial, devices outside the
+group can be current on the previous team revision.
 
 Use `history` for the latest 100 revision identifiers, authors, generations
 and timestamps. Use `devices` to compare each device's last reported

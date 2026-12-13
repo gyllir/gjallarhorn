@@ -9,6 +9,7 @@ from importlib.resources import files
 from urllib.parse import urlencode
 from uuid import UUID
 
+from .canary import Canary
 from .client import Client, Rejected
 from .json_input import decode_json
 from .planning import plan_bytes, state_digest
@@ -32,6 +33,12 @@ def dispatch(client: Client, data: dict):
         return client.request("GET", "/v1/memberships")
     team = label(data["team"])
     root = f"/v1/teams/{team}"
+    if operation in ("promote", "abort"):
+        return client.request(
+            "POST",
+            f"{root}/rollout/{UUID(data['id'])}",
+            {"decision": "promoted" if operation == "promote" else "aborted"},
+        )
     if operation in ("report", "members", "proposals"):
         return client.request("GET", root + "/" + operation)
     if operation == "policy":
@@ -90,6 +97,7 @@ def dispatch(client: Client, data: dict):
             digest,
             proposal=proposal,
             base_digest=data["base"],
+            canary=Canary.model_validate(data["canary"]) if "canary" in data else None,
         )
     raise ValueError("Unknown operation")
 

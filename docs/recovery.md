@@ -23,7 +23,9 @@ missing changes and checks that the original client can sync again.
 ## Upgrade an existing pilot
 
 Before upgrading, capture a recovery point as described below. Keep the
-matching application build, key and configuration. Stop the previous API,
+matching application build, key and configuration. Stop all previous API
+replicas and operator writers before migrating to schema 11. Older
+writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
 and start the new API. Migrations serialize on an

@@ -3,6 +3,7 @@
 import argparse
 import json
 import subprocess
+import sys
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
@@ -13,6 +14,7 @@ import psycopg
 from gjallarhorn.client import Client
 from gjallarhorn.console import Console
 from gjallarhorn.event import Event
+from gjallarhorn.local import Config
 from gjallarhorn.server.store import enroll, set_review
 from scripts.demo import ROOT, Team, database, running_server
 
@@ -48,7 +50,7 @@ def sample(dsn, server, workspace):
             "SELECT event FROM audit_events WHERE organization='demo' AND team='Platform'"
         ):
             Event.model_validate(raw)
-    return [team.admin, reviewer, reader]
+    return team, [team.admin, reviewer, reader]
 
 
 def main():
@@ -62,10 +64,9 @@ def main():
         running_server(dsn) as server,
         ExitStack() as stack,
     ):
+        team, clients = sample(dsn, server, Path(work))
         sessions = []
-        for role, client in zip(
-            ("Author", "Reviewer", "Reader"), sample(dsn, server, Path(work)), strict=True
-        ):
+        for role, client in zip(("Author", "Reviewer", "Reader"), clients, strict=True):
             console = stack.enter_context(Console(client))
             thread = Thread(target=console.serve_forever, daemon=True)
             thread.start()
@@ -79,18 +80,34 @@ def main():
             if args.screenshots:
                 args.screenshots.mkdir(mode=0o700, parents=True, exist_ok=False)
                 output = str(args.screenshots.resolve())
+            token = Path(work) / "workstation.token"
+            token.write_text(team.device.token)
+            token.chmod(0o600)
+            sync = [
+                str(Path(sys.executable).with_name("gjallarhorn")),
+                "control",
+                "sync",
+                "--config",
+                str(team.path),
+                "--token-file",
+                str(token),
+                "--url",
+                server[0],
+            ]
             subprocess.run(
                 ["node", "scripts/test-console.cjs"],
                 cwd=ROOT,
-                input=json.dumps({"sessions": sessions, "output": output}).encode(),
+                input=json.dumps({"sessions": sessions, "output": output, "sync": sync}).encode(),
                 timeout=100,
                 check=True,
             )
         else:
             print(
-                "Synthetic data. Use the B2 example. Press Enter to remove the disposable environment."
+                "Synthetic data. Type sync to refresh workstation. Press Enter to remove the disposable environment."
             )
-            input()
+            while input().strip() == "sync":
+                snapshot = team.device.sync(Config.load(team.path))
+                print(f"Installed {snapshot.policy.revision} on workstation", flush=True)
 
 
 if __name__ == "__main__":

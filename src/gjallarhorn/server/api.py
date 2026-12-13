@@ -16,10 +16,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import reporting
+from . import canary, reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
-from .publication import Publish, Resolution, current, policy_state, proposals, resolve, submit
+from .publication import (
+    Publish,
+    Resolution,
+    current,
+    finish,
+    policy_state,
+    proposals,
+    resolve,
+    submit,
+)
 from .requests import json_body
 from .store import digest, schema_current
 
@@ -138,6 +147,24 @@ def create_app(
             raise HTTPException(403, "Forbidden")
         return (principal["organization"], team)
 
+    finish_body = Depends(json_body(canary.Finish, 4096))
+
+    @app.get("/v1/teams/{team}/rollout")
+    def rollout(team: str, principal=authenticated, db=connection):
+        return canary.status(db, check(principal, team, "admin", "reader"), public_key)
+
+    @app.post("/v1/teams/{team}/rollout/{key}")
+    def decide_rollout(
+        team: str,
+        key: UUID,
+        body: canary.Finish = finish_body,
+        principal=authenticated,
+        db=connection,
+    ):
+        return finish(
+            db, check(principal, team, "admin"), key, principal["id"], body.decision, public_key
+        )
+
     @app.get("/v1/teams/{team}/members")
     def members(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin")
@@ -207,6 +234,8 @@ def create_app(
     @app.post("/v1/installed")
     def installed(report: Installed = report_body, principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
+        # Many devices can report together. Promotion waits for in-flight reports.
+        db.execute("SELECT pg_advisory_xact_lock_shared(hashtext(%s),hashtext(%s))", scope)
         if (report.signer is None) != (report.expires is None):
             raise HTTPException(422, "Incomplete signature metadata")
         if report.signer and report.signer != public_key:
@@ -225,6 +254,11 @@ def create_app(
             """INSERT INTO device_reports (organization,team,device,generation,baseline_generation,signer,expires_at)
                SELECT organization,team,%s,generation,%s,%s,to_timestamp(%s) FROM revisions
                WHERE organization=%s AND team=%s AND generation=%s AND revision=%s
+               AND NOT EXISTS (
+                 SELECT 1 FROM limited_revisions c
+                 WHERE (c.organization,c.team,c.generation)=(revisions.organization,revisions.team,revisions.generation)
+                   AND NOT (%s=ANY(c.devices))
+               )
                ON CONFLICT (organization,team,device) DO UPDATE
                SET generation=EXCLUDED.generation,last_report=now(),
                    baseline_generation=EXCLUDED.baseline_generation,
@@ -241,6 +275,7 @@ def create_app(
                 *scope,
                 report.generation,
                 report.revision,
+                principal["id"],
             ),
         ).fetchone()
         if not row:
@@ -268,6 +303,7 @@ def create_app(
             "team": team,
             "devices": devices,
             "history": reporting.history(db, scope),
+            "rollout": canary.status(db, scope, public_key),
             "events": reporting.events(db, scope),
             "metrics": reporting.metrics(db, scope, public_key),
         }
@@ -275,7 +311,7 @@ def create_app(
     @app.get("/v1/assignment")
     def assignment(principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
-        row = current(db, scope)
+        row = current(db, scope, principal["id"])
         if not row["generation"]:
             raise HTTPException(404, "No policy assigned")
         return issue(

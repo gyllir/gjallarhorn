@@ -21,6 +21,7 @@ MIGRATIONS = (
     "008.sql",
     "009.sql",
     "010.sql",
+    "011.sql",
 )
 
 
@@ -211,14 +212,24 @@ def inventory(dsn: str, org: str) -> dict:
         ).fetchall()
         proposals = conn.execute(
             """SELECT p.team,p.id::text,p.revision,p.author,p.base_digest,
+                      encode(sha256(convert_to(p.canary::text,'UTF8')),'hex') AS canary_sha256,
                       encode(sha256(convert_to(p.policy,'UTF8')),'hex') AS sha256,
                       r.reviewer,r.decision,r.generation
                FROM policy_proposals p LEFT JOIN policy_reviews r USING (organization,team,id)
                WHERE p.organization=%s ORDER BY p.team,p.id""",
             (org,),
         ).fetchall()
+        trials = conn.execute(
+            """SELECT c.team,c.generation,c.id::text,c.devices,c.rollback_revision,
+              encode(sha256(convert_to(c.rollback_policy,'UTF8')),'hex') AS rollback_sha256,
+              c.baseline_generation,c.review_generation,d.decision,d.actor
+              FROM canary_rollouts c LEFT JOIN canary_decisions d USING(organization,team,generation)
+              WHERE c.organization=%s ORDER BY c.team,c.generation""",
+            (org,),
+        ).fetchall()
         return {
             "organization": org,
+            "rollouts": trials,
             "review_settings": settings,
             "proposals": proposals,
             "principals": principals,

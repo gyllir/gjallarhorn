@@ -4,7 +4,9 @@ The CLI opens a temporary local web console for one credential. It uses
 the central team API for every protected operation. A federated user
 can switch between explicitly granted teams. Local tokens belong to one
 team. An operator can require a second admin for every policy publication
-in a team, including rollback revisions.
+in a team, including new rollback revisions. A
+[canary rollout](canary.md) lets reviewers authorize a specific fallback
+in advance and test the candidate on selected devices.
 
 ![Team overview with synthetic receipts and two devices](console.png)
 
@@ -50,7 +52,8 @@ CHROMIUM="$(command -v chromium)" .venv/bin/python -m scripts.console_demo \
 ## Use an existing API
 
 Stop older writers and follow the [upgrade procedure](recovery.md#upgrade-an-existing-pilot).
-Migration 010 adds review settings, proposals and decisions. Reapply the
+Migration 010 adds review settings, proposals and decisions.
+Migration 011 adds staged distribution and rollback. Reapply the
 [runtime grants](../examples/runtime-grants.sql) as the operator. Run
 matching versions of the CLI and service. Existing teams start in direct
 mode. Standalone installations need no database.

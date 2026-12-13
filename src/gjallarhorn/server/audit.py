@@ -25,8 +25,10 @@ def validate_event(db, scope, event: Event) -> None:
     if not event.revision:
         return
     row = db.execute(
-        "SELECT policy FROM revisions WHERE organization=%s AND team=%s AND revision=%s",
-        (*scope, event.revision),
+        """SELECT v.policy FROM revisions v LEFT JOIN limited_revisions c USING(organization,team,generation)
+           WHERE v.organization=%s AND v.team=%s AND v.revision=%s
+             AND (c.devices IS NULL OR %s=ANY(c.devices))""",
+        (*scope, event.revision, event.device),
     ).fetchone()
     if not row:
         raise HTTPException(422, "Unknown revision")

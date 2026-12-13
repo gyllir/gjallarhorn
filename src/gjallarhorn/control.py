@@ -142,6 +142,9 @@ def parser():
         "reject",
         "withdraw",
         "revision",
+        "rollout",
+        "promote",
+        "abort",
     ):
         op = sub.add_parser(cmd)
         op.add_argument("--url", default="http://127.0.0.1:8765")
@@ -161,7 +164,7 @@ def parser():
             op.add_argument("--port", default=0, type=int)
         elif cmd != "memberships":
             op.add_argument("--team", required=True)
-        if cmd in ("proposal", "review", "reject", "withdraw"):
+        if cmd in ("proposal", "review", "reject", "withdraw", "abort", "promote"):
             op.add_argument("--id", type=UUID, required=True)
         if cmd == "revision":
             op.add_argument("--generation", type=int, required=True)
@@ -172,6 +175,11 @@ def parser():
             op.add_argument("--request-id", type=UUID, required=True)
         if cmd == "dashboard":
             op.add_argument("--output", required=True, type=Path)
+        if cmd == "plan":
+            op.add_argument(
+                "--canary-device", action="append", help="Repeat for each device in the test group"
+            )
+            op.add_argument("--rollback", type=Path, help="Stable policy with a fresh revision")
         if cmd in ("plan", "publish"):
             op.add_argument("--policy", required=True, type=Path)
         if cmd in ("plan", "review"):
@@ -340,6 +348,12 @@ def remote(args):
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
+    if args.cmd in ("promote", "abort"):
+        return client.request(
+            "POST",
+            f"{path}/rollout/{args.id}",
+            {"decision": "promoted" if args.cmd == "promote" else "aborted"},
+        )
     if args.cmd == "revision":
         return client.request("GET", f"{path}/history/{args.generation}")
     if args.cmd in ("proposal", "reject", "withdraw"):
@@ -370,7 +384,16 @@ def remote(args):
     if args.cmd == "plan":
         from .planning import plan
 
-        return plan(client, args.team, args.policy, args.cases, args.mode, args.apply)
+        return plan(
+            client,
+            args.team,
+            args.policy,
+            args.cases,
+            args.mode,
+            args.apply,
+            devices=args.canary_device,
+            rollback=args.rollback,
+        )
     if args.cmd == "publish":
         return client.request(
             "PUT",

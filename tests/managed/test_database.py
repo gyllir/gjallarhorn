@@ -213,9 +213,34 @@ def test_restricted_database_login(postgres, tmp_path):
             {"expected_state": state_digest(state), "decision": "approved"},
         )
         assert decision["generation"] == 2
+
+        # Use the same restricted runtime for the staged publication and its rollback.
+        enroll(owner, "limited", "A", "control", "device")
+        set_review(owner, "limited", "A", 1, False)
+        state = team.admin.request("GET", path + "/policy/context")
+        spec = {"devices": ["client"], "rollback": B.replace("B1", "B3")}
+        trial = team.admin.request(
+            "PUT",
+            path + "/policy",
+            {
+                "expected_generation": 2,
+                "policy": A.replace("A1", "A2"),
+                "expected_state": state_digest(state),
+                "canary": spec,
+            },
+        )
+        assert team.sync().generation == 3
+        assert team.admin.request("GET", path + "/rollout")["ready"]
+        result = team.admin.request(
+            "POST", path + "/rollout/" + trial["rollout_id"], {"decision": "aborted"}
+        )
+        assert result["generation"] == 4
+        assert team.sync().policy.revision == "B3"
     for statement in (
         "UPDATE policy_proposals SET revision='other' WHERE false",
         "DELETE FROM policy_reviews WHERE false",
+        "DELETE FROM canary_decisions WHERE false",
+        "UPDATE canary_rollouts SET devices=ARRAY['other'] WHERE false",
         "INSERT INTO review_settings (organization,team,generation,required) VALUES ('limited','A',2,false)",
         "DELETE FROM audit_events WHERE false",
         "UPDATE revisions SET policy='' WHERE false",
