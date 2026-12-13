@@ -53,7 +53,11 @@ still reveal an action to anyone who knows its definition. Use neutral IDs
 and restrict access to exported reports and backups. The optional local
 model recorder sends the supplied synthetic commands and brief to the
 explicitly selected loopback service. Separately, a [live judge](policy-v2.md#optional-advisory-judge)
-can receive command strings when both device and team opt in.
+can receive command strings when both device and team opt in. Managed
+devices also require a [signed endpoint approval](guardrails.md#approve-full-commands-for-a-managed-judge).
+The [repeatability exercise](evaluation.md#repeatability-of-full-command-assessments)
+measures synthetic CLI responses and local replay. It does not validate
+a production inference service or establish the safety of a command.
 
 ## Before moving beyond disposable tests
 

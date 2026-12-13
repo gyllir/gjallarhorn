@@ -3,7 +3,6 @@
 import fcntl
 import json
 import os
-import re
 import stat
 import tempfile
 import time
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .json_input import decode_json
-from .policy import Mode, Policy, label
+from .policy import JudgeEndpoint, Mode, Policy
 
 if TYPE_CHECKING:
     from .bundle import Trust
@@ -34,11 +33,7 @@ def read_limited(path: Path, limit: int = 1024 * 1024) -> bytes:
 
 
 @dataclass(frozen=True)
-class JudgeConfig:
-    profile: str
-    provider: str
-    port: int
-    model: str
+class JudgeConfig(JudgeEndpoint):
     timeout_ms: int
     max_calls_per_day: int
     cost_per_call_micros: int
@@ -52,13 +47,7 @@ class JudgeConfig:
     explain_denials: bool = False
 
     def __post_init__(self):
-        label(self.profile)
-        if self.provider not in ("openai_chat", "ollama_chat"):
-            raise ValueError("Unsupported judge")
-        if not isinstance(self.model, str) or not re.fullmatch(
-            r"[a-zA-Z0-9._:/-]{1,128}", self.model
-        ):
-            raise ValueError("Invalid model")
+        super().__post_init__()
         if (
             type(self.structured_output) is not bool
             or type(self.semantic_hints) is not bool
@@ -72,7 +61,6 @@ class JudgeConfig:
         for value, minimum, maximum in (
             (self.cache_seconds, 0, 86400),
             (self.breaker_seconds, 0, 3600),
-            (self.port, 1, 65535),
             (self.timeout_ms, 1, 15000 if self.explain else 2000),
             (self.max_calls_per_day, 1, 1000000),
             (self.cost_per_call_micros, 0, 10**12),
@@ -234,8 +222,12 @@ class Config:
         policy.check_mode(self.mode)
         if self.personal:
             layer = Policy.parse(read_limited(self.personal), deny_only=True)
-            if layer.minimum is not None or layer.reviewer_keys is not None:
-                raise ValueError("Unexpected personal minimum")
+            if (
+                layer.minimum is not None
+                or layer.reviewer_keys is not None
+                or layer.command_judge is not None
+            ):
+                raise ValueError("Unexpected organization setting in personal rules")
             policy = replace(policy, personal=layer)
         return policy
 

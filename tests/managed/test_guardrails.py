@@ -414,3 +414,45 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
         assert result["verdict"] == expected
         assert result["response"] == ("continue" if expected == "allow" else "block")
     assert evaluate(target, "whoami")["response"] == "block"
+
+
+def test_command_judge_approval_and_revocation(database, server, tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    org = "command-approval"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\nescalate=true\n')
+    endpoint = '[command_judge]\nprofile="demo"\nmodel="fake"\nport=11434\nprovider="ollama_chat"\n'
+    team.path.write_text(
+        team.path.read_text()
+        + endpoint.replace("[command_judge]", "[judge]")
+        + """
+allow_command=true
+timeout_ms=1000
+max_calls_per_day=2
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    calls = []
+
+    def advice(*args, **kwargs):
+        calls.append(True)
+        return {"status": "ok", "verdict": "deny", "risk": "high"}
+
+    monkeypatch.setattr("gjallarhorn.judge.advise", advice)
+    team.sync()
+    assert evaluate(team, "git diff")["advice"]["status"] == "disabled"
+    for i, approved in enumerate((True, False)):
+        text = f'version=3\nrevision="org{i}"\nrules=[]\n' + (endpoint if approved else "")
+        publish_baseline(database, org, text.encode(), i)
+        team.sync()
+        result = evaluate(team, "git diff")
+        assert result["reason"] == ("judge_escalation" if approved else "judge_review")
+        assert result["response"] == "block"
+    assert len(calls) == 1
+    assert upload(team.device, team.config) == 3
+    rows = team.admin.request("GET", "/v1/teams/A/events")
+    event = next(r["event"] for r in rows if r["event"]["reason"] == "judge_escalation")
+    forged = dict(event, request_id=str(uuid4()), baseline_revision="org1")
+    reject(422, team.device.request, "POST", "/v1/events", forged)

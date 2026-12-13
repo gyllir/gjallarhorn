@@ -1,5 +1,6 @@
 """Deterministic local policy decisions."""
 
+import re
 import tomllib
 from dataclasses import dataclass
 from enum import StrEnum
@@ -63,6 +64,25 @@ def judge_decision(high: bool) -> Decision:
 
 
 @dataclass(frozen=True)
+class JudgeEndpoint:
+    profile: str
+    provider: str
+    port: int
+    model: str
+
+    def __post_init__(self):
+        label(self.profile)
+        if self.provider not in ("openai_chat", "ollama_chat"):
+            raise ValueError("Unsupported judge")
+        if type(self.port) is not int or not 1 <= self.port <= 65535:
+            raise ValueError("Invalid judge port")
+        if not isinstance(self.model, str) or not re.fullmatch(
+            r"[a-zA-Z0-9._:/-]{1,128}", self.model
+        ):
+            raise ValueError("Invalid model")
+
+
+@dataclass(frozen=True)
 class JudgeRequest:
     profile: str
     share: str
@@ -70,8 +90,8 @@ class JudgeRequest:
 
     def __post_init__(self):
         label(self.profile)
-        if type(self.escalate) is not bool or (self.escalate and self.share != "analysis"):
-            raise ValueError("Escalation requires redacted analysis")
+        if type(self.escalate) is not bool or (self.escalate and self.share == "shape"):
+            raise ValueError("Escalation requires analysis or command")
         if self.share not in ("shape", "command", "analysis"):
             raise ValueError("Invalid disclosure")
 
@@ -124,6 +144,7 @@ class Policy:
     minimum: Mode | None = None
     personal: "Policy | None" = None
     reviewer_keys: tuple[str, ...] | None = None
+    command_judge: JudgeEndpoint | None = None
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
@@ -134,6 +155,7 @@ class Policy:
         class_rules = []
         minimum = None
         reviewer_keys = None
+        command_judge = None
         if version == 3:
             groups = data.pop("classes", {})
             if not isinstance(groups, dict):
@@ -147,6 +169,16 @@ class Policy:
                 ):
                     raise ValueError("Classes may restrict only")
                 class_rules.append((name, effect))
+            if deny_only and "command_judge" in data:
+                endpoint = data.pop("command_judge")
+                if not isinstance(endpoint, dict) or set(endpoint) != {
+                    "profile",
+                    "provider",
+                    "port",
+                    "model",
+                }:
+                    raise ValueError("Invalid command judge approval")
+                command_judge = JudgeEndpoint(**endpoint)
             if deny_only and "reviewer_keys" in data:
                 keys = data.pop("reviewer_keys")
                 if (
@@ -201,6 +233,7 @@ class Policy:
             class_rules=tuple(class_rules),
             minimum=minimum,
             reviewer_keys=reviewer_keys,
+            command_judge=command_judge,
         )
 
     @cached_property

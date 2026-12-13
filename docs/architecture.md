@@ -39,7 +39,10 @@ mode, attempts to append a decision record. An optional [reviewer](guardrails.md
 can answer a live request on a local socket before the hook responds.
 An invalid configuration blocks before an audit path can be trusted.
 A separate client handles API requests and cache replacement. Only matching
-team and device configurations enable a bounded loopback request for advice. Standalone
+team and device configurations enable a bounded loopback request for advice.
+Managed full-command requests also require a matching
+[signed organization approval](guardrails.md#approve-full-commands-for-a-managed-judge).
+Standalone
 installations use a local TOML policy and require only the Python standard
 library for default checks. The reviewer needs the managed extra. Standalone installations have no distribution or central reporting.
 

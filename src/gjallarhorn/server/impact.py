@@ -1,7 +1,7 @@
 """Show the effect of replacing the organization deny list on each published team."""
 
 import hashlib
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import psycopg
 
@@ -121,6 +121,7 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
             {
                 "classes": dict(policy.class_rules),
                 "minimum_mode": policy.minimum,
+                "command_judge": asdict(policy.command_judge) if policy.command_judge else None,
                 "reviewer_keys": policy.reviewer_keys,
             }
             if policy

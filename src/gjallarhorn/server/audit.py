@@ -42,8 +42,9 @@ def validate_event(db, scope, event: Event) -> None:
         ).fetchone()
         if not layer:
             raise HTTPException(422, "Unknown baseline revision")
-    if layer and event.confirmation and event.confirmation.outcome != "unavailable":
-        keys = Policy.parse(layer["policy"].encode(), deny_only=True).reviewer_keys
+    baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
+    if baseline and event.confirmation and event.confirmation.outcome != "unavailable":
+        keys = baseline.reviewer_keys
         if keys is not None and event.confirmation.reviewer not in keys:
             raise HTTPException(422, "Unauthorized reviewer")
     if event.rule_id or event.advice or event.reason == "no_match":
@@ -54,8 +55,20 @@ def validate_event(db, scope, event: Event) -> None:
                 raise HTTPException(422, "Unexpected judge routing")
         if event.advice and not team.judge:
             raise HTTPException(422, "Unexpected advice")
+        if (
+            team.judge
+            and team.judge.escalate
+            and team.judge.share == "command"
+            and event.advice
+            and event.advice.status != "disabled"
+            and (
+                not baseline
+                or not baseline.command_judge
+                or baseline.command_judge.profile != team.judge.profile
+            )
+        ):
+            raise HTTPException(422, "Missing organization command judge approval")
         if not event.rule_id:
             return
-        baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
         if not matches(event, team, baseline):
             raise HTTPException(422, "Invalid match")

@@ -468,9 +468,7 @@ def test_missing_judge_never_removes_review(tmp_path, mode):
     assert attempt(cfg, "git clean -fd")["verdict"] == "deny"
 
 
-@pytest.mark.parametrize(
-    "change", ['share="command"', 'share="shape"', "escalate=1", 'escalate="false"']
-)
+@pytest.mark.parametrize("change", ['share="shape"', "escalate=1", 'escalate="false"'])
 def test_escalation_contract(change):
     with pytest.raises(ValueError):
         Policy.parse(
@@ -543,3 +541,50 @@ def test_private_review_page_escapes_all_action_text_and_cleans_up(tmp_path):
         assert "&lt;script&gt;" in html
         raise TimeoutError
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("answers", [[True, True], [True, False]])
+def test_signed_full_command_two_steps(tmp_path, monkeypatch, answers):
+    pytest.importorskip("cryptography")
+    from gjallarhorn.judge import _assessment
+    from scripts.judge_stability import configure
+
+    def high(config, local, job):
+        assert job["action"]["command"] == "git status -s"
+        return _assessment(
+            job, {"category": "shell.exec", "verdict": "deny", "risk": "high", "confidence": 99}
+        )
+
+    monkeypatch.setattr("gjallarhorn.judge._call", high)
+    with interactive(tmp_path, "git status -s", answers) as (reviewer, steps):
+        cfg = configure(tmp_path, 8080, "fake")
+        cfg.write_text(
+            cfg.read_text().replace('language="de"', 'language="en"')
+            + "\n[reviewer]"
+            + reviewer.read_text().split("[reviewer]")[1]
+        )
+        result = attempt(cfg, "git status -s")
+        assert result["reason"] == "judge_escalation"
+        assert result["response"] == ("continue" if all(answers) else "block")
+        assert len(steps) == 2
+        assert result["explanation"]["local_recommendation"] == "deny"
+    assert "git status" not in (tmp_path / "events").read_text()
+
+
+@pytest.mark.parametrize(
+    "invalid", ["port=true", 'model=""', 'profile="a b"', 'provider="unknown"']
+)
+def test_endpoint_approval_requires_valid_baseline(invalid, tmp_path):
+    base = 'version=3\nrevision="org"\nrules=[]\n[command_judge]\n'
+    fields = ['profile="demo"', "port=8080", 'provider="ollama_chat"', 'model="local"']
+    valid = base + "\n".join(fields)
+    bad = base + "\n".join(
+        invalid if line.split("=")[0] == invalid.split("=")[0] else line for line in fields
+    )
+    with pytest.raises(ValueError):
+        Policy.parse(bad.encode(), deny_only=True)
+    with pytest.raises(ValueError):
+        Policy.parse(valid.encode())
+    cfg = config(tmp_path, extra='personal="local.toml"\n')
+    (tmp_path / "local.toml").write_text(valid)
+    assert attempt(cfg, "pwd")["reason"] == "invalid_policy"

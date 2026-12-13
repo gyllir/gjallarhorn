@@ -14,7 +14,7 @@ from .actions import Action, parse_action
 from .catalog import describe
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
-from .policy import Decision, MinimumError, Mode, Response, Verdict
+from .policy import Decision, JudgeEndpoint, MinimumError, Mode, Policy, Response, Verdict
 
 type HookSource = Literal[
     "claude_code",
@@ -49,6 +49,22 @@ def _minimum_violation(config: Config, path: Path) -> bool:
     except Exception:  # noqa: BLE001 - preserve observation semantics without a valid assignment
         return False
     return False
+
+
+def _judge_enabled(config: Config, policy: Policy) -> bool:
+    request = policy.judge
+    local = config.judge
+    if not request or not local or request.profile != local.profile:
+        return False
+    if request.share != "command":
+        return True
+    if not local.allow_command:
+        return False
+    if not config.trust:
+        # Standalone command advice remains available, never command escalation.
+        return not request.escalate
+    approval = policy.baseline.command_judge if policy.baseline else None
+    return approval == JudgeEndpoint(local.profile, local.provider, local.port, local.model)
 
 
 def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["action_json"]) -> dict:
@@ -129,9 +145,12 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
 
             denied = decision.verdict is Verdict.DENY
             started = time.monotonic()
-            advice = advise(
-                config, policy.judge, action, f"{revision}/{baseline_revision}", denied=denied
-            )
+            if _judge_enabled(config, policy):
+                advice = advise(
+                    config, policy.judge, action, f"{revision}/{baseline_revision}", denied=denied
+                )
+            else:
+                advice = {"status": "disabled"}
             if (
                 decision.reason == "no_match"
                 and policy.judge.escalate
@@ -190,6 +209,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             description["revision"] = layer.revision
     if description and model_text:
         description["model"] = model_text
+    elif description and decision.reason in ("judge_review", "judge_escalation"):
+        # Never suggest execution from a missing or unusable explanation.
+        description["local_recommendation"] = (
+            "deny" if decision.reason == "judge_escalation" else "review"
+        )
     event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
@@ -348,7 +372,23 @@ def explain_text(details: dict) -> str:
         title = "Empfehlung" if de else "Recommendation"
         lines.append(f"{title} · {choices[model['recommendation']]}. {model['reason']}")
         return "\n".join(lines)
-    return _static_text(details)
+    text = _static_text(details)
+    if fallback := details.get("local_recommendation"):
+        de = details.get("language") == "de"
+        if fallback == "deny":
+            recommendation = (
+                "Nicht ausführen. Prüfe zuerst, was verloren gehen könnte."
+                if de
+                else "Do not proceed. Check what could be lost first."
+            )
+        else:
+            recommendation = (
+                "Zuerst Ziel und Auswirkungen prüfen. Bei Unsicherheit abbrechen."
+                if de
+                else "Check the target and consequences first. Cancel if unsure."
+            )
+        text += ("\nLokale Empfehlung · " if de else "\nLocal recommendation · ") + recommendation
+    return text
 
 
 def _static_text(details: dict) -> str:

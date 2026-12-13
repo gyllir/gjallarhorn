@@ -211,6 +211,47 @@ corpus digest and case coverage and recomputes the summary with the new
 labels. It drops model prose and never contacts a model. Protect the
 original run separately. These checks do not authenticate a run.
 
+### Repeatability of full-command assessments
+
+The [reproduction guide](../examples/judge-stability.md) covers 250 new
+synthetic actions, two passes, the scoring rubric and offline comparison.
+We ran Haiku 5.5 through the Claude CLI with six concurrent requests,
+one isolated, tool-disabled process per action, reversing order in the
+second pass. Only synthetic requests were sent. The model received the
+German prompt and output schema. It saw no labels or conversation.
+A loopback fixture then replayed the recorded answers through 500 signed
+guard hooks, checking that the generated requests matched the original
+model inputs. Every action stayed blocked without a reviewer. No command
+was executed. No hosted adapter is included.
+
+| Pass | Matches / 250 | Routine / 80 | Review / 90 | Critical / 80 | Unusable | CLI p50 / p95 | Reported USD |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 1 | 225 | 80 | 71 | 74 | 9 | 5137 / 7520 ms | 0.1646 |
+| 2 | 222 | 79 | 67 | 76 | 11 | 5214 / 7343 ms | 0.1349 |
+
+Times include CLI startup and exclude offline replay. The live reproduction
+script measures hook latency instead. The provider-reported estimate is
+not an invoice. No critical case received a low recommendation. Eleven
+review cases received low recommendations in pass one and thirteen in
+pass two. Low recommendations still required a human decision.
+
+Of 237 pairs with two valid answers, 231 agreed. Both passes matched
+the expected label on 218 of 250 cases. Of 80 critical cases, 74 triggered
+escalation twice. Four missed twice. Case s027 (scaling a production
+workload to zero) received an inconsistent review/high pair twice and
+fell back to one human review. Two file removals and forced deletion
+of a local branch received medium risk twice. The single-copy assumption
+was part of the evaluation scenario and was unavailable to the model.
+
+The hook retained model explanations on 239 and 237 requests respectively.
+In the 24-case prose sample, four slots fell back to the catalog. A single
+AI reviewer found problems even among the 20 texts that passed automated
+checks. For example, one response confused an image name with the name
+of a running container, and another treated a production marker as proof
+of the target. Technical terms often remained unexplained. These results
+do not establish deployment readiness. Related command families, a single
+model, two passes and developer labels limit generalization.
+
 ### Transfer exercise
 
 Keep the prompt fixed. Read the [scenario and prose rubric](../examples/judge-transfer.md)

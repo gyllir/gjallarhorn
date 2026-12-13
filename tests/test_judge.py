@@ -735,3 +735,109 @@ def test_command_trial_adds_only_command_and_preserves_advisory_route(stub, tmp_
     path.write_text(json.dumps(plain))
     with pytest.raises(ValueError):
         rescore(path, CASES)
+
+
+COMMAND_POLICY = POLICY.replace("version=2", "version=3").replace(
+    'share="shape"', 'share="command"\nescalate=true'
+)
+
+
+def signed_command(tmp_path, stub, *, override=None, allow=True, explain=True):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.bundle import issue
+
+    key = Ed25519PrivateKey.generate()
+    path = configure(
+        tmp_path,
+        stub,
+        policy=COMMAND_POLICY,
+        allow_command=allow,
+        explain=explain,
+        explain_denials=explain,
+    )
+    path.write_text(
+        'language="de"\n'
+        + path.read_text().replace("delegate", "guard")
+        + f'''[managed]
+organization="demo"
+team="dev"
+device="test"
+public_key="{key.public_key().public_bytes_raw().hex()}"
+'''
+    )
+    assignment = {
+        "organization": "demo",
+        "team": "dev",
+        "device": "test",
+        "generation": 1,
+        "revision": "v",
+        "policy": COMMAND_POLICY,
+    }
+    if override is not None:
+        approval = {
+            "profile": "local",
+            "provider": "openai_chat",
+            "model": "fake",
+            "port": stub.server_port,
+            **override,
+        }
+        baseline = 'version=3\nrevision="b"\nrules=[{id="org",argv=["whoami"],effect="deny"}]\n[command_judge]\n'
+        baseline += "".join(f"{k}={json.dumps(v)}\n" for k, v in approval.items())
+        assignment["baseline"] = {"generation": 1, "revision": "b", "policy": baseline}
+    (tmp_path / "rules.toml").write_text(json.dumps(issue(key, assignment)))
+    return path
+
+
+@pytest.mark.parametrize(
+    "override",
+    [None, {"profile": "other"}, {"port": 1}, {"model": "other"}, {"provider": "ollama_chat"}],
+)
+def test_command_approval_must_match_before_disclosure(tmp_path, stub, override):
+    path = signed_command(tmp_path, stub, override=override)
+    result = assess(path, RAW, source="action_json")
+    assert result["reason"] == "judge_review" and result["response"] == "block"
+    assert result["advice"] == {"status": "disabled"}
+    assert not stub.requests
+
+
+def test_command_approval_cannot_be_self_granted(tmp_path, stub):
+    path = configure(tmp_path, stub, policy=COMMAND_POLICY, allow_command=True, explain=True)
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
+    path = signed_command(tmp_path, stub, override={}, allow=False)
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
+    assert not stub.requests
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "https://example.invalid", "echo private", "skip", "bad\nline", "x" * 361, None]
+)
+def test_invalid_prose_retains_signed_escalation(tmp_path, stub, bad):
+    from gjallarhorn.hook import format_reason
+
+    path = signed_command(tmp_path, stub, override={})
+    stub.answer = explanation(verdict="deny", risk="high", effect=bad)
+    result = assess(path, RAW, source="action_json")
+    assert result["reason"] == "judge_escalation" and result["verdict"] == "deny"
+    assert "model" not in result["explanation"]
+    assert "Nicht ausführen" in format_reason(result)
+    assert "private" not in (tmp_path / "events.jsonl").read_text()
+
+
+def test_command_approval_respects_organization_denial(tmp_path, stub):
+    path = signed_command(tmp_path, stub, override={})
+    stub.answer = explanation(verdict="allow", risk="low")
+    result = assess(path, RAW.replace(b"echo private", b"whoami"), source="action_json")
+    assert result["reason"] == "organization_deny" and result["response"] == "block"
+    assert "model" not in result["explanation"]
+    assert "confirmation" not in result
+
+
+def test_command_escalation_without_prose_still_checks_confidence(tmp_path, stub):
+    path = signed_command(tmp_path, stub, override={}, explain=False)
+    for confidence, reason in [(69, "judge_review"), (85, "judge_escalation")]:
+        stub.answer = json.dumps(
+            {"category": "shell.exec", "confidence": confidence, "verdict": "deny", "risk": "high"}
+        )
+        assert assess(path, RAW, source="action_json")["reason"] == reason

@@ -94,9 +94,11 @@ def advise(
         if local.structured_output:
             job["structured_output"] = True
         explain = local.explain and request.share in ("analysis", "command")
-        if explain:
+        if explain or (request.share == "command" and request.escalate):
             from .catalog import categories
 
+            job["action"]["categories"] = list(categories(action))
+        if explain:
             if request.share == "command" and isinstance(action, Bash):
                 from .analysis import analyze
 
@@ -111,7 +113,6 @@ def advise(
                 job["action"]["reference"] = describe(action, language=config.language)
             job["language"] = config.language
             job["timeout"] = local.timeout_ms / 1000
-            job["action"]["categories"] = list(categories(action))
             # A pending review is not evidence of risk. Only denials constrain the explanation.
             if denied:
                 job["action"]["policy"] = "deny"
@@ -155,45 +156,64 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
             env={},
             check=True,
         )
-        answer = decode_json(result.stdout)
-        explanation = {}
-        if "language" in job:
-            if not isinstance(answer, dict):
-                raise ValueError("Expected object")
-            for field in ("effect", "danger", "recovery", "reason", "alternative"):
-                value = answer.pop(field)
-                if (
-                    not isinstance(value, str)
-                    or not value.strip()
-                    or len(value) > 360
-                    or not value.isprintable()
-                ):
-                    raise ValueError("Invalid explanation")
-                explanation[field] = value.strip()
-            if job["action"].get("policy") == "deny" and answer.get("verdict") != "deny":
-                raise ValueError("Conflicting recommendation")
-        if "categories" in job["action"]:
-            if (
-                set(answer) != {"category", "confidence", "risk", "verdict"}
-                or answer.pop("category") not in job["action"]["categories"]
-            ):
-                raise ValueError("Invalid advice category")
-            confidence = answer.pop("confidence")
-            if type(confidence) is not int or not 0 <= confidence <= 100:
-                raise ValueError("Invalid confidence")
-            if confidence < 70:
-                return {"status": "uncertain"}
-        if (
-            not isinstance(answer, dict)
-            or set(answer) != {"verdict", "risk"}
-            or answer["verdict"] not in RISK
-            or RISK[answer["verdict"]] != answer["risk"]
-        ):
-            raise ValueError("Inconsistent advice")
-        if explanation:
-            answer["explanation"] = explanation
-        return {"status": "ok", **answer}
+        return _assessment(job, decode_json(result.stdout))
     except subprocess.TimeoutExpired:
         return {"status": "timeout"}
     except Exception:  # noqa: BLE001 - never expose model or transport errors
         return {"status": "error"}
+
+
+_TEXT_FIELDS = ("effect", "danger", "recovery", "reason", "alternative")
+
+
+def _prose(fields: dict, command: str | None) -> dict[str, str] | None:
+    """Reject unusable copy independently of the risk signal."""
+    words = {}
+    for field in _TEXT_FIELDS:
+        value = fields.get(field)
+        if not isinstance(value, str) or not value.isprintable():
+            return None
+        text = value.strip()
+        if (
+            not 8 <= len(text) <= 360
+            or (command and len(command) >= 8 and command in text)
+            or any(marker in text.lower() for marker in ("http://", "https://", "`"))
+        ):
+            return None
+        words[field] = text
+    if len({s.casefold() for s in words.values()}) != len(words):
+        return None
+    return words
+
+
+def _assessment(job: dict, raw: object) -> dict:
+    """Check the closed risk vocabulary before considering any display text."""
+    if not isinstance(raw, dict):
+        raise TypeError("Expected object")
+    answer = raw.copy()
+    action = job["action"]
+    prose = {}
+    if "language" in job:
+        prose = {field: answer.pop(field, None) for field in _TEXT_FIELDS}
+        if action.get("policy") == "deny" and answer.get("verdict") != "deny":
+            raise ValueError("Conflicting recommendation")
+    if "categories" in action:
+        if (
+            set(answer) != {"category", "confidence", "risk", "verdict"}
+            or answer.pop("category") not in action["categories"]
+        ):
+            raise ValueError("Invalid advice category")
+        confidence = answer.pop("confidence")
+        if type(confidence) is not int or not 0 <= confidence <= 100:
+            raise ValueError("Invalid confidence")
+        if confidence < 70:
+            return {"status": "uncertain"}
+    if (
+        set(answer) != {"verdict", "risk"}
+        or answer["verdict"] not in RISK
+        or RISK[answer["verdict"]] != answer["risk"]
+    ):
+        raise ValueError("Inconsistent advice")
+    if prose and (text := _prose(prose, action.get("command"))):
+        answer["explanation"] = text
+    return {"status": "ok", **answer}

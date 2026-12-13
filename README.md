@@ -35,7 +35,8 @@ In [guard mode](docs/guardrails.md), an unfamiliar action pauses for one
 confirmation by default. Teams can [require two steps for high-risk
 model assessments](docs/guardrails.md#escalate-unknown-actions). A team
 denial takes two deliberate steps. An organization
-veto stands. The reviewer sees the proposed action, what could go wrong,
+veto stands. [Full-command escalation](docs/guardrails.md#approve-full-commands-for-a-managed-judge)
+requires a signed organization approval, team opt-in and device permission. The reviewer sees the proposed action, what could go wrong,
 whether recovery is possible and a safer alternative. Without a reviewer,
 the hook blocks requests that need confirmation.
 

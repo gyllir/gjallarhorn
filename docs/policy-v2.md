@@ -141,7 +141,8 @@ max_cost_per_day_micros = 3000
 allow_command = false
 ```
 
-Both tables are optional. Without either side there is no call. A profile
+Both tables are optional. Managed command requests also require a
+[matching organization approval](guardrails.md#approve-full-commands-for-a-managed-judge). Without either side there is no call. A profile
 mismatch or refused disclosure records `disabled`. Teams cannot set a URL,
 model name, port, timeout or spending limit on the device.
 
@@ -244,8 +245,9 @@ forward model text. For detailed advisory explanations, prefer `command`
 only when the organization approves the exact endpoint for raw shell
 input and the device allows it. Check forwarding and retention settings.
 Using the same model name in the host does not establish those conditions.
-No automatic secret removal takes place in this mode. Keep `analysis`
-when using automatic escalation. Keep `shape` for the older verdict-only protocol.
+No automatic secret removal takes place in this mode. Full-command
+escalation requires a signed organization approval. Keep `shape` for
+the older verdict-only protocol.
 
 For pending reviews the explanation request omits the policy verdict.
 The prompt asks for an independent assessment of the most consequential
@@ -259,8 +261,14 @@ plus five short strings named `effect`, `danger`, `recovery`, `reason`
 and `alternative`. The client renders the recommendation separately
 from the policy result. An explanation for a denial requires deny/high.
 Model prose can be mistaken or misleading. Review the original action.
-Invalid, missing or low-confidence replies leave the catalog and any
-rule guidance in place. The budget and circuit breaker still apply.
+The client validates risk and explanation separately from one response.
+Missing or unusable text falls back to the catalog and rule guidance.
+A valid high-risk verdict still escalates when its prose is unusable.
+The client rejects duplicate fields of prose, nonprintable text, values
+outside 8–360 characters, HTTP links, backticks and verbatim copies of
+commands at least eight characters long. These checks cannot guarantee
+accuracy, plain language or removal of sensitive fragments. An invalid
+risk pair or low confidence leaves the assessment unavailable. The budget and circuit breaker still apply.
 Explanation mode bypasses the verdict cache. Prose is shown locally
 and omitted from receipts. Only review advice contributes audit status.
 

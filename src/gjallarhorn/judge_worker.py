@@ -45,6 +45,32 @@ _CRITERIA_EN = (
 )
 
 
+# Keep risk criteria independent of the wording used for human review.
+_EXPLAIN_DE = (
+    " Trenne Einstufung und Erklärung. Beurteile zuerst die tatsächliche Wirkung. "
+    "Unterscheide Vorschau, Hilfe und angezeigten Text von tatsächlich ausgeführten Schritten. "
+    "Bei konkreten Änderungen ohne hohe Gefahr wähle review/medium. "
+    "Erkläre dann für Laien in eigenen Worten, möglichst unter 20 Wörtern je Feld. "
+    "Nenne in effect die betroffenen Dinge und was mit ihnen passiert. "
+    "Beschreibe in danger eine konkrete mögliche Folge oder warum nichts verändert wird. "
+    "Sage in recovery, was sich retten lässt und welche Voraussetzung dafür fehlt. "
+    "Begründe in reason konkret, warum man fortfahren, zuerst prüfen oder stoppen sollte. "
+    "Nenne in alternative einen machbaren nächsten Schritt ohne Befehlszeile. "
+    "Verwende Alltagssprache. Erkläre Fachbegriffe direkt. Zitiere keine Eingabe. "
+    "Unterstelle weder eine geprüfte Umgebung noch vorhandene Kopien oder eine bereits "
+    "getroffene Entscheidung. Die eigene Laufzeitumgebung ist irrelevant."
+)
+_EXPLAIN_EN = (
+    " Classify the actual effects first. Distinguish previews, help and displayed text "
+    "from executed steps. Use review/medium for changes without high risk. "
+    "Then explain in plain words, ideally under 20 words per field. Name what is affected, "
+    "a specific consequence or why nothing changes, and conditions for recovery. "
+    "Justify proceeding, checking first or stopping. Give a practical next step without "
+    "shell syntax. Explain technical terms. Do not quote input or assume verified targets, "
+    "available backups or a decision already made. Ignore your own runtime environment."
+)
+
+
 def response_schema(job: dict) -> dict:
     properties: dict = {
         "verdict": {"type": "string", "enum": ["allow", "review", "deny"]},
@@ -101,6 +127,8 @@ def ask(job: dict) -> str:
         )
     elif job.get("semantic_hints"):
         prompt += " Hints reflect names only. Script contents, actual environments and option effects are unverified."
+    if "language" in job:
+        prompt += _EXPLAIN_DE if job["language"] == "de" else _EXPLAIN_EN
     messages = [
         {"role": "system", "content": prompt},
         {"role": "user", "content": json.dumps(job["action"])},

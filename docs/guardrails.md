@@ -303,7 +303,7 @@ steps by the same reviewer. Without a reviewer the action stays blocked.
 Delegate blocks both outcomes. Observe and explain continue. Kiro replay
 keeps the original deterministic classification.
 
-| Analysis result | Event reason | Verdict |
+| Assessment | Event reason | Verdict |
 | --- | --- | --- |
 | Valid deny/high, including a cached result | `judge_escalation` | deny |
 | Allow, review, unavailable, disabled, malformed or uncertain | `judge_review` | review |
@@ -314,6 +314,57 @@ one-step fallback without contacting a model. Test with your selected
 model before rollout. The collector checks routing against the historical
 policy and validates signed answers. It cannot independently establish
 what the device sent to the model or whether the model was correct.
+
+### Approve full commands for a managed judge
+
+For a managed device, sharing the full shell command now requires all
+three settings below. This includes advisory requests and explanations
+of denials. Upgrade the collector and clients first. Older versions
+reject the new baseline field and cannot enforce its disclosure rules.
+An existing managed `command` profile without an approved baseline stops
+sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
+
+1. Publish a version 3 organization baseline with a new revision. Preserve
+   existing rules, class restrictions, minimum mode and reviewer keys.
+   Append this table at the end of the baseline.
+
+   ```toml
+   [command_judge]
+   profile = "local-review"
+   provider = "openai_chat"
+   port = 8080
+   model = "local-model"
+   ```
+
+2. Set the version 3 team policy's judge table to request that profile.
+
+   ```toml
+   [judge]
+   profile = "local-review"
+   share = "command"
+   escalate = true
+   ```
+
+3. In the [trusted device profile](policy-v2.md#optional-advisory-judge)
+   match all four endpoint fields exactly and set `allow_command = true`.
+   Keep the existing timeout and budget limits. For explanations set
+   `explain = true` and optionally `semantic_hints = true`. For German
+   set `language = "de"` at the top level. Regenerate host settings if
+   the hook timeout changes.
+
+The control plane signs the assignment containing both policy layers.
+A personal policy cannot supply the approval. The hook checks it before
+consulting cached advice or contacting the loopback service. If any gate
+is missing, command escalation falls back to one human review without
+a model request. Standalone installations can still use advisory command
+sharing. They cannot activate command escalation.
+
+A model name and local port identify a configuration. They cannot attest
+which process owns that port or where it forwards data. A full command
+can include secrets. Approve only a protected endpoint with suitable
+retention and forwarding controls. Removing the table in a new baseline
+revokes approval when each device receives the update. A disconnected
+device can retain its previous signed assignment until expiry.
 
 For opted-in unmatched actions the client records a coarse `judge_delay`
 bucket on valid, failed, uncertain and timed-out assessments. Values are
