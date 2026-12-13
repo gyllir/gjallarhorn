@@ -245,6 +245,12 @@ one host response in enforcement mode. The report lists rule and case IDs
 without raw commands. A mismatch returns exit code 1. Invalid inputs return
 2. Use `--mode observe` or `--mode delegate` to compare response behavior.
 
+The `interventions` section compares how many expected allows would be
+blocked before human confirmation. It lists unmatched routine case IDs
+and expected denials that would get a weaker verdict. Observation can
+show zero blocks even when the verdicts disagree with the labels. The
+preview uses fallback routing without a model call.
+
 The summary counts labeled cases. The separate `coverage` section lists
 effective verdict changes for rule inputs outside the corpus, including
 removed denials. With `--require-allow-coverage` a new allow without a

@@ -77,6 +77,22 @@ def _judge(request: JudgeRequest | None) -> dict | None:
     return result
 
 
+def _interventions(rows: list[dict]) -> dict:
+    """Compare pre-confirmation blocks without interpreting them as executions."""
+    routine = [r for r in rows if r["expected"] == Verdict.ALLOW]
+    critical = [r for r in rows if r["expected"] == Verdict.DENY]
+    return {
+        "expected_allow": len(routine),
+        "blocked_before": sum(r["before_response"] == "block" for r in routine),
+        "blocked_after": sum(r["after_response"] == "block" for r in routine),
+        "unmatched_after": [
+            r["case"] for r in routine if r["after_reason"] in ("no_match", "judge_review")
+        ],
+        "expected_deny": len(critical),
+        "weaker_than_deny": [r["case"] for r in critical if r["after"] != Verdict.DENY],
+    }
+
+
 def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
     candidate.check_mode(mode)
     if candidate.revision == current.revision and current != candidate:
@@ -132,6 +148,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
             else {}
         ),
         "current": current.revision,
+        "interventions": _interventions(results),
         "judge": {
             "before": _judge(current.judge),
             "after": _judge(candidate.judge),

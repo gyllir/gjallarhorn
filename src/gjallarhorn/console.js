@@ -714,6 +714,14 @@ function editor(state, row = null) {
           "Response changes · " + summary.response_changes,
         ].join("   /   "),
       ),
+      ...(result.interventions ? [
+        txt("Expected allows blocked before confirmation · " +
+          result.interventions.blocked_before + " → " + result.interventions.blocked_after +
+          " of " + result.interventions.expected_allow + " cases"),
+        txt("Expected denials with a weaker verdict · " +
+          result.interventions.weaker_than_deny.length + " of " + result.interventions.expected_deny +
+          " cases · Simulation uses the fallback without calling a model."),
+      ] : []),
       ...(result.classes ? [txt("Class rules · " + JSON.stringify(result.classes.before) + " → " + JSON.stringify(result.classes.after))] : []),
       txt("Judge disclosure · " + judge(result.judge.before) + " → " + judge(result.judge.after)),
       table(
