@@ -2,6 +2,8 @@
 
 import json
 
+MAX_EVENT = 1024 * 1024
+
 
 def _unique(pairs):
     fields = dict(pairs)

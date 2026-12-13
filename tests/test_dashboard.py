@@ -46,6 +46,7 @@ def sample():
             "event": {
                 "team": "Platform",
                 "mode": mode,
+                "source": "claude_code",
                 "response": response,
                 "verdict": verdict,
                 "reason": reason,

@@ -114,3 +114,34 @@ def test_http_request_limits(database, server, tmp_path):
     reject(422, publish, a.admin, "A", A + "#" + "å" * 524288)
     assert publish(a.admin, "A", A + "#" + "å" * 3000)["generation"] == 1
     assert a.sync().generation == 1
+
+
+def test_replay_receipts_remain_identifiable(database, server, tmp_path):
+    from gjallarhorn.dashboard import render
+    from gjallarhorn.hook import process
+    from gjallarhorn.policy import Response
+
+    from .support import EXAMPLES
+
+    team = Team(database, server, tmp_path, "replay", "A")
+    publish(team.admin, "A", A)
+    team.sync()
+    raw = (EXAMPLES / "kiro-status.json").read_bytes()
+    assert process(team.path, raw, source="kiro_replay")[0] is Response.CONTINUE
+    team.path.write_text(team.path.read_text().replace("enforce", "delegate"))
+    assert process(team.path, raw, source="kiro_replay")[0] is Response.BLOCK
+    assert upload(team.device, team.config) == 2
+    rows = team.admin.request("GET", "/v1/teams/A/events")
+    assert len(rows) == 2
+    assert render("A", [], [], rows).count("kiro_replay") == 2
+    stats = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]
+    assert stats["events"] == stats["kiro_replays"] == 2
+    allowed = next(r["event"] for r in rows if r["event"]["verdict"] == "allow")
+    denied = next(r["event"] for r in rows if r["event"]["verdict"] == "error")
+    assert denied["reason"] == "unsupported_mode"
+    for forged in (
+        dict(allowed, mode="delegate", response="approve"),
+        dict(denied, source="claude_code"),
+        dict(denied, mode="enforce"),
+    ):
+        reject(422, team.device.request, "POST", "/v1/events", forged)

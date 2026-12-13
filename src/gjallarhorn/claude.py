@@ -4,10 +4,8 @@ import json
 import shlex
 from pathlib import Path
 
-from .json_input import decode_json
+from .json_input import MAX_EVENT, decode_json
 from .policy import Bash, Mode, Response
-
-MAX_EVENT = 1024 * 1024
 
 
 def decode(raw: bytes) -> Bash:

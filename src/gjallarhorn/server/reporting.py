@@ -36,7 +36,7 @@ def metrics(db, scope, public_key):
         f"""
         WITH fleet AS ({ROLLOUT}),
         recent AS (
-            SELECT received_at, event->>'verdict' AS verdict,
+            SELECT received_at, event->>'source' AS source, event->>'verdict' AS verdict,
                    event->>'response' AS response, event->>'mode' AS mode
             FROM audit_events
             WHERE organization=%s AND team=%s
@@ -47,6 +47,7 @@ def metrics(db, scope, public_key):
                (SELECT jsonb_object_agg(status,total) FROM
                    (SELECT status, count(*) AS total FROM fleet GROUP BY status) counts) AS devices,
                count(*) AS events,
+               count(*) FILTER (WHERE source='kiro_replay') AS kiro_replays,
                max(received_at) AS latest_receipt,
                count(*) FILTER (WHERE verdict='allow') AS allowed,
                count(*) FILTER (WHERE verdict='deny') AS denied,
@@ -76,6 +77,7 @@ def metrics(db, scope, public_key):
         },
         "last_24h": {
             "events": row["events"],
+            "kiro_replays": row["kiro_replays"],
             "latest_receipt": row["latest_receipt"],
             "verdicts": {
                 "allow": row["allowed"],

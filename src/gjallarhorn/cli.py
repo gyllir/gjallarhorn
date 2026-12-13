@@ -7,12 +7,13 @@ from pathlib import Path
 
 from . import claude
 from .hook import process
+from .json_input import MAX_EVENT
 from .local import Config
 from .policy import Mode
 
 
 def run_hook(config_path: Path, raw: bytes) -> str:
-    return claude.encode(*process(config_path, raw, source="claude_code", decode=claude.decode))
+    return claude.encode(*process(config_path, raw, source="claude_code"))
 
 
 def main() -> int:
@@ -37,6 +38,8 @@ def main() -> int:
         "claude-settings", help="Print the Bash hook settings without installing them"
     )
     settings.add_argument("--config", type=Path, required=True)
+    replay = sub.add_parser("kiro-replay", help="Replay a synthetic Kiro shell fixture offline")
+    replay.add_argument("--config", type=Path, required=True)
     for name in ("hook", "validate"):
         sub.add_parser(name).add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
@@ -82,7 +85,16 @@ def main() -> int:
             )
         return 0
     try:
-        sys.stdout.write(run_hook(args.config, sys.stdin.buffer.read(claude.MAX_EVENT + 1)))
+        raw = sys.stdin.buffer.read(MAX_EVENT + 1)
+        if args.command == "kiro-replay":
+            from .policy import Response
+
+            response, reason = process(args.config, raw, source="kiro_replay")
+            if response is Response.CONTINUE:
+                return 0
+            print(f"Gjallarhorn: {reason}", file=sys.stderr)
+            return 2
+        sys.stdout.write(run_hook(args.config, raw))
     except Exception:  # noqa: BLE001 - final fail-closed response without input details
         print("Gjallarhorn: hook_failure", file=sys.stderr)
         return 2

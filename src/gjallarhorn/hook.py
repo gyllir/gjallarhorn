@@ -1,17 +1,18 @@
 """Shared local policy and audit boundary for shell hooks."""
 
 import sys
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
+from . import claude, kiro
 from .local import Config, append_event
-from .policy import Bash, Decision, Mode, Response, Verdict
+from .policy import Decision, Mode, Response, Verdict
 
 
 def process(
-    config_path: Path, raw: bytes, *, source: str, decode: Callable[[bytes], Bash]
+    config_path: Path, raw: bytes, *, source: Literal["claude_code", "kiro_replay"]
 ) -> tuple[Response, str]:
     request_id = str(uuid4())
     try:
@@ -24,7 +25,10 @@ def process(
     baseline_revision = None
     failure = "invalid_event"
     try:
-        action = decode(raw)
+        if source == "kiro_replay" and config.mode is Mode.DELEGATE:
+            failure = "unsupported_mode"
+            raise ValueError("No delegated approval in replay")
+        action = claude.decode(raw) if source == "claude_code" else kiro.decode(raw)
         failure = "invalid_policy"
         policy = config.load_policy()
         revision = policy.revision

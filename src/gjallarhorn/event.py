@@ -18,7 +18,7 @@ class Event(BaseModel):
     device: Identifier
     request_id: str = Field(max_length=36)
     timestamp: str = Field(max_length=40)
-    source: Literal["claude_code"]
+    source: Literal["claude_code", "kiro_replay"]
     kind: Literal["shell.exec"]
     mode: Literal["observe", "enforce", "delegate"]
     revision: Identifier | None
@@ -32,6 +32,7 @@ class Event(BaseModel):
         "invalid_policy",
         "invalid_event",
         "engine_failure",
+        "unsupported_mode",
     ]
     response: Literal["continue", "block", "approve"]
 
@@ -43,6 +44,11 @@ class Event(BaseModel):
         dt = datetime.fromisoformat(self.timestamp)
         if dt.tzinfo is None or dt.isoformat() != self.timestamp:
             raise ValueError("Invalid timestamp")
+        unsupported = self.source == "kiro_replay" and self.mode == "delegate"
+        if unsupported != (self.reason == "unsupported_mode"):
+            raise ValueError("Invalid host mode")
+        if unsupported and self.verdict != "error":
+            raise ValueError("Expected unsupported mode error")
         expected = Decision(Verdict(self.verdict), self.reason).response(Mode(self.mode))
         if self.response != expected:
             raise ValueError("Invalid response")

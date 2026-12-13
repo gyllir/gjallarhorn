@@ -16,6 +16,7 @@ and operating system isolation remain necessary.
 | --- | --- | --- |
 | Can a missing or malformed action receive delegated approval? | [Hook cases](../tests/test_hook.py) cover unexpected field layouts, unsupported options and invalid modes. | Applies only if the handler runs. |
 | Does the host honor the decision? | [Host probe](../scripts/host_probe.py) compares a marker file with the recorded response using the installed CLI. | Print mode, one tool, scripted local messages. A native denial may happen before the hook. |
+| What about Kiro? | [Replay](kiro-replay.md) exercises the proposed shell event and exit codes. | Synthetic fixtures only. Delegation is disabled. |
 | Can teams receive different policies? | [Pilot](../tests/managed/test_pilot.py) checks two workspaces and two teams, an update, rollback and conflicting writers. | Devices have one team each. A report is a claim by that device. |
 | Can a team override organization denials? | [Rollout tests](../tests/managed/test_rollout.py) cover precedence, independent generations and release under a new revision. | Offline clients keep the previous assignment until expiry. Observation never enforces a denial. |
 | What if a file is replaced or an update fails? | [Bundle tests](../tests/test_bundle.py) cover signatures, identity, interruption, expiry and rollback. | A principal controlling local storage can replace a cache with an older valid snapshot or disable the hook. |

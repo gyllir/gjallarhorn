@@ -80,6 +80,7 @@ def render(team: str, devices: list, history: list, records: list) -> str:
         (
             _time(r["received_at"]),
             r["device"],
+            e["source"],
             e["mode"],
             e["verdict"],
             e["response"],
@@ -111,9 +112,20 @@ def render(team: str, devices: list, history: list, records: list) -> str:
             (1,),
         ),
         event_table=_table(
-            ("Received", "Device", "Mode", "Verdict", "Response", "Team", "Org", "Rule", "Reason"),
+            (
+                "Received",
+                "Device",
+                "Source",
+                "Mode",
+                "Verdict",
+                "Response",
+                "Team",
+                "Org",
+                "Rule",
+                "Reason",
+            ),
             event_rows,
-            (3, 4),
+            (4, 5),
         ),
         history_table=_table(
             ("Generation", "Revision", "Published by", "Published at"), history_rows
