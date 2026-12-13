@@ -148,7 +148,7 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
         notifications.forward(database, args)
 
 
-def test_attention_is_filtered_before_pagination(database, server, tmp_path):
+def test_attention_is_filtered_before_pagination(database, server, tmp_path, capsys):
     org = "queue-pages"
     team = Team(database, server, tmp_path, org, "A")
     with psycopg.connect(database) as db:
@@ -171,3 +171,17 @@ def test_attention_is_filtered_before_pagination(database, server, tmp_path):
     assert len(first["rows"]) == 50 and len(second["rows"]) == 2 and second["before"] is None
     assert len({r["request_id"] for r in first["rows"] + second["rows"]}) == 52
     assert first["summary"] == second["summary"] == all_cases["summary"]
+
+    from gjallarhorn.control import main
+
+    token = tmp_path / "admin.token"
+    token.write_text(team.admin.token)
+    token.chmod(0o600)
+    args = ["finding-status", "--url", server[0], "--token-file", str(token), "--team", "A"]
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out) == first["summary"]
+    assert main(args + ["--fail-on-attention"]) == 2
+    assert json.loads(capsys.readouterr().out) == first["summary"]
+    token.write_text(team.device.token)
+    assert main(args + ["--fail-on-attention"]) == 1
+    assert not capsys.readouterr().out

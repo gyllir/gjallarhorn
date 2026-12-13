@@ -246,6 +246,7 @@ def parser():
         "events",
         "trace",
         "metrics",
+        "finding-status",
         "devices",
         "history",
         "dashboard",
@@ -289,6 +290,12 @@ def parser():
             op.add_argument("--generation", type=int, required=True)
         if cmd in ("upload", "refresh"):
             op.add_argument("--batch-size", type=int, choices=range(1, 11), default=1)
+        if cmd == "finding-status":
+            op.add_argument(
+                "--fail-on-attention",
+                action="store_true",
+                help="Return 2 if findings need attention",
+            )
         if cmd == "trace":
             op.add_argument("--device", required=True)
             op.add_argument("--request-id", type=UUID, required=True)
@@ -623,6 +630,17 @@ def remote(args):
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
+    if args.cmd == "finding-status":
+        summary = client.request("GET", path + "/findings?view=attention")["summary"]
+        fields = ("total", "unresolved", "attention", "expired", "unassigned")
+        if any(type(summary.get(k)) is not int or summary[k] < 0 for k in fields) or not (
+            max(summary["expired"], summary["unassigned"])
+            <= summary["attention"]
+            <= summary["unresolved"]
+            <= summary["total"]
+        ):
+            raise ValueError("Invalid finding counts")
+        return {key: summary[key] for key in fields}
     if args.cmd == "integrity":
         return client.request("GET", path + "/integrity")
     if args.cmd in ("promote", "abort"):
@@ -745,6 +763,8 @@ def main(argv):
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
+            if args.cmd == "finding-status" and args.fail_on_attention and result["attention"]:
+                return 2
             if args.cmd in ("git-plan", "git-drift") and not result["ok"]:
                 return 1
             if args.cmd in ("plan", "review") and not result["plan"]:

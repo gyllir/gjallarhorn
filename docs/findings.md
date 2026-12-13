@@ -30,6 +30,26 @@ Retiring audit content removes the underlying trace. The separate finding
 history remains. Treat notes as permanent and keep secrets, personal data
 and command text out of them.
 
+## Check the queue from a trusted admin session
+
+```sh
+gjallarhorn control finding-status --team Platform --url "$collector" \
+  --token-file "$admin_token_file" --fail-on-attention
+```
+
+The command prints only the five queue counts. `total` includes resolved
+cases. `unresolved` includes ongoing risk acceptances. `attention` counts
+each urgent case once even if it is both `expired` and `unassigned`.
+With the flag, exit 2 indicates outstanding work. Exit 0 indicates a
+successful query with no alert. Exit 1 indicates an unavailable or
+invalid result, including denied access. Without the flag either valid
+result returns 0.
+
+The client reads an administrator-only page and discards individual
+entries. The underlying credential still has team administrator privileges.
+Keep it off shared monitoring hosts. Use the signed webhook below to
+deliver updates to another system.
+
 ## Optional webhook delivery
 
 Run this operator command from a trusted environment with database access.
