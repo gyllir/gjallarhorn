@@ -95,3 +95,4 @@ for the reference version and limitations.
 - [Recovery drill](docs/recovery.md)
 - [Offline model evaluation](docs/evaluation.md)
 - [Hook latency benchmark](docs/performance.md)
+- [Container and Helm checks](docs/deployment.md)

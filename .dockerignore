@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!src/gjallarhorn/
+!src/gjallarhorn/*.py
+!src/gjallarhorn/*.html
+!src/gjallarhorn/server/
+!src/gjallarhorn/server/*.py
+!src/gjallarhorn/server/*.sql

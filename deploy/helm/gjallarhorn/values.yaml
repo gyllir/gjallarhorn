@@ -1,0 +1,16 @@
+# Supply a private registry image by digest for an actual pilot.
+image: gjallarhorn:pilot-local
+imagePullPolicy: Never
+imagePullSecrets: []
+existingSecret: gjallarhorn-runtime
+# Optional existing ConfigMap containing federation.toml and the public PEM.
+federationConfigMap: ""
+# Optional ConfigMap with ca.pem for PostgreSQL sslmode=verify-full.
+databaseCaConfigMap: ""
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
