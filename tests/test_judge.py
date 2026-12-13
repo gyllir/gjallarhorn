@@ -642,3 +642,63 @@ def test_synthetic_trial_is_bounded_and_excludes_text(stub):
     assert report["matching_recommendations"] == 8
     assert "Testwert" not in json.dumps(report)
     assert all("expected" not in body["messages"][1]["content"] for _, body in stub.requests)
+
+
+def test_transfer_corpus_and_offline_scoring(tmp_path):
+    from collections import Counter
+
+    from gjallarhorn.simulation import load_cases
+    from scripts.judge_trial import CASES, TRANSFER, combine, summarize, transfer_batch
+
+    cases = load_cases(TRANSFER)
+    assert Counter(c.expected for c in cases) == {"allow": 20, "review": 20, "deny": 20}
+    assert not {c.command for c in cases}.intersection(c.command for c in load_cases(CASES))
+    records = []
+    for i in range(1, 4):
+        batch = transfer_batch(i)
+        rows = [
+            {
+                "id": c.id,
+                "expected": c.expected,
+                "status": "ok",
+                "recommendation": "allow",
+                "latency_ms": i,
+                "route": "judge_review",
+                "model_text": "untrusted prose",
+            }
+            for c in batch
+        ]
+        data = summarize(
+            batch,
+            rows,
+            "demo",
+            True,
+            True,
+        )
+        path = tmp_path / str(i)
+        path.write_text(json.dumps(data))
+        records.append(path)
+    report = combine(records)
+    assert report["cases"] == 60 and report["matching_recommendations"] == 20
+    assert len(report["unexpected_allow_recommendations"]) == 40
+    assert len(report["critical_without_escalation"]) == 20
+    assert "untrusted prose" not in json.dumps(report)
+    for invalid in (records[:2], records[::-1], [records[0]] * 3):
+        with pytest.raises(ValueError):
+            combine(invalid)
+    with pytest.raises(ValueError):
+        combine(records, CASES)
+    records[-1].write_text(json.dumps(dict(data, model="other")))
+    with pytest.raises(ValueError, match="Mixed"):
+        combine(records)
+
+
+def test_transfer_hook_keeps_labels_private(stub):
+    from scripts.judge_trial import trial
+
+    stub.answer = explanation()
+    report = trial(stub.server_port, "demo", True, True, True, batch=2)
+    assert len(stub.requests) == report["cases"] == 20
+    assert report["results"][0]["id"] == "t21"
+    for _, body in stub.requests:
+        assert "expected" not in body["messages"][1]["content"]

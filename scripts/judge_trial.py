@@ -16,10 +16,26 @@ from gjallarhorn.policy import Verdict
 from gjallarhorn.simulation import Case, load_cases
 
 CASES = Path(__file__).resolve().parents[1] / "examples/judge-trial.toml"
+TRANSFER = CASES.with_name("judge-transfer.toml")
 
 
-def trial(port: int, model: str, structured: bool, hints: bool, show_text: bool) -> dict:
-    cases = load_cases(CASES)
+def transfer_batch(number: int) -> list[Case]:
+    cases = load_cases(TRANSFER)
+    if len(cases) != 60 or number not in (1, 2, 3):
+        raise ValueError("Invalid transfer batch")
+    return cases[(number - 1) * 20 : number * 20]
+
+
+def trial(
+    port: int,
+    model: str,
+    structured: bool,
+    hints: bool,
+    show_text: bool,
+    *,
+    batch: int | None = None,
+) -> dict:
+    cases = load_cases(CASES) if batch is None else transfer_batch(batch)
     if len(cases) > 30:
         raise ValueError("Trial exceeds call budget")
     rows = []
@@ -108,11 +124,15 @@ def rescore(record: Path, labels: Path) -> dict:
     """Replace labels from an independently reconciled corpus. Never contact an endpoint."""
     data = decode_json(read_limited(record))
     cases = load_cases(labels)
+    return _validate(data, cases, load_cases(CASES))
+
+
+def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
     expected = {case.id: case.expected for case in cases}
     if (
         not isinstance(data, dict)
         or data["corpus_sha256"] != corpus_id(cases)
-        or corpus_id(cases) != corpus_id(load_cases(CASES))
+        or corpus_id(cases) != corpus_id(original)
     ):
         raise ValueError("Mismatched corpus")
     if (
@@ -150,11 +170,34 @@ def rescore(record: Path, labels: Path) -> dict:
     return summarize(cases, rows, data["model"], data["structured_output"], data["semantic_hints"])
 
 
+def combine(records: list[Path], labels: Path = TRANSFER) -> dict:
+    """Validate three ordered transfer batches and score against the complete corpus."""
+    cases = load_cases(labels)
+    if len(records) != 3 or corpus_id(cases) != corpus_id(load_cases(TRANSFER)):
+        raise ValueError("Mismatched transfer corpus")
+    expected = {case.id: case for case in cases}
+    settings = None
+    rows = []
+    for number, path in enumerate(records, 1):
+        batch = transfer_batch(number)
+        report = _validate(decode_json(read_limited(path)), [expected[c.id] for c in batch], batch)
+        current = (report["model"], report["structured_output"], report["semantic_hints"])
+        if settings is not None and current != settings:
+            raise ValueError("Mixed trial settings")
+        settings = current
+        rows.extend(report["results"])
+    assert settings is not None
+    return summarize(cases, rows, *settings)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--port", type=int)
     mode.add_argument("--rescore", nargs=2, type=Path, metavar=("REPORT", "LABELS"))
+    mode.add_argument("--combine", nargs=3, type=Path, metavar=("FIRST", "SECOND", "THIRD"))
+    parser.add_argument("--labels", type=Path, help="Reconciled labels for --combine")
+    parser.add_argument("--transfer-batch", type=int, choices=(1, 2, 3))
     parser.add_argument("--model")
     parser.add_argument("--structured", action="store_true")
     parser.add_argument("--hints", action="store_true")
@@ -164,15 +207,28 @@ if __name__ == "__main__":
         help="Include untrusted model text in the local JSON report",
     )
     args = parser.parse_args()
-    if args.rescore:
-        if args.model or args.structured or args.hints or args.show_text:
-            parser.error("Use --rescore without live trial options")
+    if args.labels and not args.combine:
+        parser.error("--labels requires --combine")
+    if args.rescore or args.combine:
+        if args.model or args.structured or args.hints or args.show_text or args.transfer_batch:
+            parser.error("Offline scoring excludes live trial options")
         try:
-            report = rescore(*args.rescore)
+            report = (
+                combine(args.combine, args.labels or TRANSFER)
+                if args.combine
+                else rescore(*args.rescore)
+            )
         except (ValueError, TypeError, KeyError, OSError, RecursionError):
             parser.error("Invalid trial or mismatched review cases")
     else:
         if not args.model:
             parser.error("Supply --model with --port")
-        report = trial(args.port, args.model, args.structured, args.hints, args.show_text)
+        report = trial(
+            args.port,
+            args.model,
+            args.structured,
+            args.hints,
+            args.show_text,
+            batch=args.transfer_batch,
+        )
     print(json.dumps(report, indent=2))

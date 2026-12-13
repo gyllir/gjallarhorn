@@ -211,6 +211,60 @@ corpus digest and case coverage and recomputes the summary with the new
 labels. It drops model prose and never contacts a model. Protect the
 original run separately. These checks do not authenticate a run.
 
+### Transfer exercise
+
+Keep the prompt fixed. Read the [scenario and prose rubric](../examples/judge-transfer.md)
+before running the [60 new examples](../examples/judge-transfer.toml).
+Each explicit invocation below spends up to 20 local model calls. The
+combined report verifies input coverage, model name and feature flags,
+then discards model prose. Protect the individual files for text review.
+
+```sh
+mkdir -p .local
+for batch in 1 2 3; do
+  .venv/bin/python scripts/judge_trial.py --port 8080 --model local-model \
+    --structured --hints --show-text --transfer-batch "$batch" \
+    > ".local/transfer-$batch.json" || exit 1
+done
+.venv/bin/python scripts/judge_trial.py --combine \
+  .local/transfer-1.json .local/transfer-2.json .local/transfer-3.json
+```
+
+For offline rescoring add `--labels reviewed.toml` to the combine command.
+Use the blind workflow above with the transfer corpus and provide the
+scenario assumptions to reviewers separately. Retain the original case IDs.
+
+#### First transfer run
+
+We froze the German prompt and analysis hints at `d23b283` and used the
+same disposable hosted CLI method described below, one pass per model.
+All 120 hooks blocked. Neither model recommended low risk for a review
+or critical case. Counts include unusable answers as misses.
+
+| Model | Matches / 60 | Routine / 20 | Review / 20 | Critical / 20 | Unusable |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Haiku 5.5 | 19 | 5 | 4 | 10 | 34 |
+| GPT-6 Luna | 30 | 5 | 19 | 6 | 0 |
+
+Haiku returned 33 low-confidence responses and one error. Luna's review
+predictions account for most of its matches. A constant review prediction
+would match 20 cases and escalate none.
+
+The 60 actions yielded 43 distinct redacted inputs. Six groups contained
+conflicting labels. For example, Git stash pop and clear shared one input,
+as did Compose startup and shutdown with volume removal. Grouping by exact
+request content and summing the largest label count per group gives an
+upper bound of 51/60 for a deterministic classifier of those inputs.
+
+A single AI reviewer scored a shuffled sample without model names, verdict
+fields or labels. Of 12 selected cases per model, Haiku supplied three
+validated explanations and Luna supplied twelve. Zero and one respectively
+met all five criteria without unsupported claims. Only six of the fifteen
+available texts described the specific effect adequately. Generic reminders
+to check the command often omitted both the intended change and its risk.
+A production marker was sometimes presented as a verified environment.
+Treat these subjective ratings and developer labels as provisional.
+
 ### Explanation prompt experiment
 
 We compared two changes to the German explanation request at `093c8fa` on
