@@ -349,3 +349,23 @@ examples still get review because they lack a working directory and
 use different arguments. These results demonstrate regression coverage
 only. A lexical classifier can miss aliases, nested code, wrappers and
 unfamiliar options. Upgrade readers before activating new classes.
+
+Version 3 also accepts a directory on an explicit chain allow.
+
+```toml
+[[rules]]
+id = "branch-and-summary"
+effect = "allow"
+cwd = "/workspace"
+steps = [["git", "branch", "--show-current"], ["git", "diff", "--stat"]]
+operators = ["&&"]
+```
+
+This example uses TOML array-of-tables syntax. In a policy with an inline
+`rules = [ ... ]` list, add an inline table to that list instead. Do not mix
+both forms. The host must supply the **initial** working directory. The
+rule matches the entire sequence including operators. A different operator,
+another step or a missing directory cannot match this rule. Denied
+fragments and restrictive classes retain precedence. The hook cannot
+track directory changes inside a command. Review each step before allowing
+a sequence. Upgrade all readers before using this version 3 extension.

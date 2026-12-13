@@ -110,7 +110,7 @@ def _action(version: int, fields: dict, effect: Verdict) -> Action:
         if isinstance(action, Bash):
             raise ValueError("Use argv or steps for shell rules")
         return action
-    return shell.from_rule(fields, allow=effect is Verdict.ALLOW)
+    return shell.from_rule(fields, allow=effect is Verdict.ALLOW, scoped_chain=version == 3)
 
 
 @dataclass(frozen=True)

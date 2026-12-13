@@ -61,7 +61,8 @@ action = { kind = "file.read", path = "/workspace/README.md" }
 Shell input has `kind = "shell.exec"`, `command` and optional `cwd`. Hosts
 must supply a trustworthy current directory. For Claude Code it comes
 from the top-level `cwd`. Missing `cwd` cannot satisfy a scoped allow.
-Only single-step allows may specify a directory. An unscoped allow still
+In version 2 only single-step allows may specify a directory. Version 3
+also supports [scoped command chains](guardrails.md#scope-a-frequent-operation). An unscoped allow still
 applies everywhere, so remove broad rules when introducing a restriction.
 
 - One to eight steps, up to 64 words per step and 4096 characters total.
