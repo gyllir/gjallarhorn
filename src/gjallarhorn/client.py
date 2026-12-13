@@ -137,10 +137,14 @@ def _event(config: Config, line: bytes):
     return event
 
 
-def _send(client: Client, config: Config, line: bytes):
-    event = _event(config, line)
-    receipt = client.request("POST", "/v1/events", event.model_dump())
-    if receipt.get("request_id") != event.request_id:
+def _send(client: Client, events: list[dict]):
+    if len(events) == 1:
+        receipt = client.request("POST", "/v1/events", events[0])
+        confirmed = receipt.get("request_id") == events[0]["request_id"]
+    else:
+        receipt = client.request("POST", "/v1/events/batch", {"events": events})
+        confirmed = receipt.get("request_ids") == [item["request_id"] for item in events]
+    if not confirmed:
         raise ValueError("Invalid receipt")
 
 
@@ -199,10 +203,14 @@ def _compact(config: Config, stream) -> None:
         atomic_write(config.audit, tail)
 
 
-def upload(client: Client, config: Config, *, incremental: bool = False) -> int:
+def upload(
+    client: Client, config: Config, *, incremental: bool = False, batch_size: int = 1
+) -> int:
     """Full replay or one bounded refresh. The API accepts identical retries."""
     if not config.trust:
         raise ValueError("Expected managed configuration")
+    if type(batch_size) is not int or not 1 <= batch_size <= 10:
+        raise ValueError("Invalid upload batch size")
     cursor = config.audit.with_name(config.audit.name + ".cursor")
     count = 0
     with (
@@ -214,9 +222,12 @@ def upload(client: Client, config: Config, *, incremental: bool = False) -> int:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             _resume(stream, cursor, client.origin)
         while stream.tell() < end:
-            line = stream.readline(4097)
-            _send(client, config, line)
-            count += 1
+            events: list[dict] = []
+            size = min(100 - count, batch_size) if incremental else batch_size
+            while stream.tell() < end and len(events) < size:
+                events.append(_event(config, stream.readline(4097)).model_dump())
+            _send(client, events)
+            count += len(events)
             if incremental:
                 atomic_write(cursor, encoded(_cursor(stream, client.origin)))
                 if count == 100:

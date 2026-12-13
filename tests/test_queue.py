@@ -252,3 +252,56 @@ def test_status_detects_a_concurrent_append(queue, monkeypatch):
     monkeypatch.setattr(module, "_event", append_while_reading)
     report = module.status(config, "http://127.0.0.1")
     assert report["queue"]["status"] == "changed" and not report["ok"]
+
+
+def test_batched_upload_rejects_reordered_ids_and_advances_by_confirmed_groups(queue, monkeypatch):
+    path, config, client = queue
+    for _ in range(103):
+        assert run_hook(path, EVENT) == ""
+    original = ids(config)
+    groups = []
+
+    def receive(method, url, body):
+        if url == "/v1/events":
+            group = [body["request_id"]]
+        else:
+            assert url == "/v1/events/batch"
+            group = [e["request_id"] for e in body["events"]]
+        groups.append(group)
+        if len(groups) == 2:
+            return {"request_ids": group[::-1]}
+        if len(group) == 1:
+            return {"request_id": group[0]}
+        return {"request_ids": group}
+
+    monkeypatch.setattr(client, "request", receive)
+    with pytest.raises(ValueError, match="receipt"):
+        upload(client, config, incremental=True, batch_size=7)
+    assert ids(config) == original
+    assert upload(client, config, incremental=True, batch_size=7) == 96
+    assert groups[1] == groups[2]
+    assert [uid for batch in groups[:1] + groups[2:] for uid in batch] == original
+    for n in (False, 0, 11):
+        with pytest.raises(ValueError, match="batch"):
+            upload(client, config, batch_size=n)
+
+
+def test_batch_respects_refresh_limit_and_compacts_only_confirmed_prefix(queue, monkeypatch):
+    path, config, client = queue
+    for _ in range(110):
+        assert run_hook(path, EVENT) == ""
+    original = ids(config)
+    groups = []
+
+    def receive(method, url, body):
+        assert url == "/v1/events/batch"
+        group = [e["request_id"] for e in body["events"]]
+        groups.append(group)
+        return {"request_ids": group}
+
+    monkeypatch.setattr(client, "request", receive)
+    assert upload(client, config, incremental=True, batch_size=7) == 100
+    assert [len(g) for g in groups] == [7] * 14 + [2]
+    assert ids(config) == original[100:]
+    assert upload(client, config, incremental=True, batch_size=7) == 10
+    assert [uid for batch in groups for uid in batch] == original

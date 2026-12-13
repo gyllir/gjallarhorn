@@ -31,6 +31,11 @@ class Publish(BaseModel):
     policy: str = Field(max_length=1024 * 1024)
 
 
+class EventBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    events: list[Event] = Field(min_length=1, max_length=10)
+
+
 class Installed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     generation: int = Field(ge=1, le=2**63 - 1)
@@ -153,6 +158,7 @@ def create_app(
     publication = Depends(json_body(Publish, 8 * 1024 * 1024))
     report_body = Depends(json_body(Installed, 4096))
     event_body = Depends(json_body(Event, 4096))
+    batch_body = Depends(json_body(EventBatch, 42 * 1024))
 
     @app.put("/v1/teams/{team}/policy", status_code=201)
     def publish(team: str, body: Publish = publication, principal=authenticated, db=connection):
@@ -265,8 +271,7 @@ def create_app(
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
         )
 
-    @app.post("/v1/events")
-    def record(event: Event = event_body, principal=authenticated, db=connection):
+    def persist(event: Event, principal, db):
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
@@ -276,8 +281,8 @@ def create_app(
         if event.baseline_revision is None:
             payload.pop("baseline_revision")  # Keep pre-migration receipts idempotent.
         result = db.execute(
-            """INSERT INTO audit_events (organization,team,device,request_id,event)
-               VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+            """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
+               VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
             (*key, Jsonb(payload)),
         )
         if result.rowcount == 0:
@@ -290,7 +295,16 @@ def create_app(
             ).fetchone()
             if not previous or not previous["identical"]:
                 raise HTTPException(409, "Request ID already used")
-        return {"request_id": event.request_id}
+        return event.request_id
+
+    @app.post("/v1/events")
+    def record(event: Event = event_body, principal=authenticated, db=connection):
+        return {"request_id": persist(event, principal, db)}
+
+    @app.post("/v1/events/batch")
+    def batch(body: EventBatch = batch_body, principal=authenticated, db=connection):
+        # The request owns a single transaction. Any rejected item aborts the group.
+        return {"request_ids": [persist(event, principal, db) for event in body.events]}
 
     @app.get("/v1/teams/{team}/events")
     def events(team: str, principal=authenticated, db=connection):

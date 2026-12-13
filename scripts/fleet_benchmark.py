@@ -1,5 +1,6 @@
 """Exercise three bounded rollout waves using only a disposable local control plane."""
 
+import argparse
 import json
 import math
 import statistics
@@ -28,7 +29,7 @@ class Device:
     client: Client
     path: Path
 
-    def cycle(self, wave: int):
+    def cycle(self, wave: int, batch_size: int):
         config = Config.load(self.path)
         start = time.perf_counter()
         snapshot = self.client.sync(config)
@@ -45,7 +46,7 @@ class Device:
             elif result:
                 raise RuntimeError("Expected native permission handling")
         ready = time.perf_counter()
-        if upload(self.client, config, incremental=True) != BATCH:
+        if upload(self.client, config, incremental=True, batch_size=batch_size) != BATCH:
             raise RuntimeError("Incomplete upload")
         done = time.perf_counter()
         return (installed - start, ready - installed, done - ready, done - start)
@@ -59,7 +60,7 @@ def summarize(times):
     }
 
 
-def exercise(dsn, server, root):
+def exercise(dsn, server, root, batch_size):
     url, pin = server
     devices = []
     admins = {}
@@ -107,7 +108,7 @@ public_key = "{pin}"
             if wave == 3:
                 publish_baseline(dsn, "bench", (EXAMPLES / "organization.toml").read_bytes(), 0)
             start = time.perf_counter()
-            futures = [pool.submit(device.cycle, wave) for device in devices]
+            futures = [pool.submit(device.cycle, wave, batch_size) for device in devices]
             durations.extend(f.result() for f in futures)
             elapsed = time.perf_counter() - start
             totals = {}
@@ -128,6 +129,7 @@ public_key = "{pin}"
             )
     return {
         "devices": len(devices),
+        "batch_size": batch_size,
         "workers": 8,
         "cycles": len(durations),
         "events": len(durations) * BATCH,
@@ -144,13 +146,16 @@ public_key = "{pin}"
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--batch-size", type=int, choices=(1, BATCH), default=1)
+    args = parser.parse_args()
     try:
         with (
             tempfile.TemporaryDirectory() as work,
             database() as dsn,
             running_server(dsn) as server,
         ):
-            report = exercise(dsn, server, Path(work))
+            report = exercise(dsn, server, Path(work), args.batch_size)
         print(json.dumps(report, indent=2))
     except Exception as exc:  # noqa: BLE001 - prevent disclosure of connection details
         sys.exit(f"Fleet check failed ({type(exc).__name__})")

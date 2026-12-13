@@ -455,6 +455,32 @@ An unattended client must monitor failures and log space. Drain the backlog
 before rotating a log. The cursor detects common file replacements and
 truncations but cannot recover a deleted log.
 
+## Deliver a group of audit events
+
+The default sends one event per request. With a matching server version,
+`control refresh` and `control upload` accept `--batch-size` from 1 through
+10. The next example sends at most five records in each request.
+
+```sh
+gjallarhorn control refresh --config "$state/device.toml" --token-file "$state/laptop.token" --batch-size 5
+```
+
+The client validates each local record before sending a group. The server
+checks team, device, historical revisions and request IDs for every item
+in one transaction. A rejected record rolls back all new inserts in that
+group. Existing receipts from earlier calls remain intact. The response
+must acknowledge every ID in input order. A lost or inconsistent response
+leaves the cursor at the previous confirmed boundary. Replaying a group
+with identical payloads is safe. A final single record uses the original
+single-event endpoint.
+
+A refresh still processes at most 100 records. A full upload still starts
+at the beginning without changing the cursor. To narrow down a failure,
+retry with the default batch size and preserve the log. The client never
+silently skips an invalid event. An old server can reject the batch
+endpoint. Update the server first or use the default. See the [local timing
+comparison](performance.md#comparing-audit-delivery).
+
 ## Inspect a device offline
 
 Use the managed client and the same absolute config path and URL as

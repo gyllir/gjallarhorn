@@ -115,6 +115,8 @@ def parser():
             op.add_argument("--config", required=True, type=Path)
         else:
             op.add_argument("--team", required=True)
+        if cmd in ("upload", "refresh"):
+            op.add_argument("--batch-size", type=int, choices=range(1, 11), default=1)
         if cmd == "trace":
             op.add_argument("--device", required=True)
             op.add_argument("--request-id", type=UUID, required=True)
@@ -241,11 +243,15 @@ def remote(args):
         }
         if args.cmd == "refresh":
             result["acknowledged"] = (
-                upload(client, config, incremental=True) if config.audit.exists() else 0
+                upload(client, config, incremental=True, batch_size=args.batch_size)
+                if config.audit.exists()
+                else 0
             )
         return result
     if args.cmd == "upload":
-        return {"acknowledged": upload(client, Config.load(args.config))}
+        return {
+            "acknowledged": upload(client, Config.load(args.config), batch_size=args.batch_size)
+        }
     path = f"/v1/teams/{label(args.team)}"
     if args.cmd == "plan":
         from .planning import plan

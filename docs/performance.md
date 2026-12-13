@@ -70,3 +70,24 @@ Individual delivery took the most time in this run. The decision timings
 exclude interpreter startup, unlike the hook benchmark above. This small
 local experiment checks consistency under concurrency. It cannot establish
 a production capacity limit or predict workstation or WAN latency.
+
+## Comparing audit delivery
+
+Repeat the same rollout with `--batch-size 1` or `--batch-size 5`.
+The table follows the order of four local runs with the updated server.
+Each run started from an empty database. Each finished with the same
+verified counts for all 240 events.
+
+| Records per request | Five receipts, median | Five receipts, p95 | Full cycle, median | Total time across waves |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 358.58 ms | 440.13 ms | 550.82 ms | 3.54 s |
+| 5 | 92.16 ms | 127.30 ms | 303.16 ms | 1.99 s |
+| 5 | 95.49 ms | 122.37 ms | 314.30 ms | 2.02 s |
+| 1 | 356.07 ms | 398.48 ms | 553.90 ms | 3.44 s |
+
+Groups of five reduced median delivery time for these five records by
+about 74% in this experiment. Grouping shares one HTTP request, one
+database transaction and one durable cursor update. Each event still
+undergoes policy validation. An invalid event now holds up its group.
+[Delivery options](managed-pilot.md#deliver-a-group-of-audit-events)
+remain opt-in for compatibility with existing pilot installations.
