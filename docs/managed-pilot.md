@@ -223,6 +223,9 @@ unsupported. Recheck grants after upgrades and restores.
 
 ## Team permissions
 
+For separate platform and CSIRT duties use [specialist grants](accountability.md#split-policy-maintenance-from-incident-response).
+The table below covers the original general-purpose roles.
+
 Each local credential belongs to one team. Federated subjects can hold several grants. The operator uses the database for
 enrollment, role grants, revocation, inventory and organization rules.
 

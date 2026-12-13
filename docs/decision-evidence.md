@@ -83,3 +83,61 @@ It does not establish that a browser displayed it. The system cannot prove
 who held a key, that the person understood the text, or whether the action
 ran. Correlate with independently managed identity, policy and execution
 records. A local clock is not an independent time authority.
+
+## Verify an account mapping and prepare a private report
+
+A separate registrar verifies account ownership and reviewer key custody
+outside Gjallarhorn. The registrar signs a private JSON record covering
+one device, UID, account, reviewer key and validity interval. This is a
+historical assertion by that registrar. It is not a fresh SSO login or
+a guarantee of who was at the keyboard. Use UTC timestamps and a unique,
+opaque reviewer ID in the identity register.
+
+```json
+{
+  "organization": "demo", "team": "Payments", "device": "workstation",
+  "uid": 1001, "account": "synthetic-user",
+  "reviewer": "<reviewer's Ed25519 public key in hex>",
+  "from": "2026-01-01T00:00:00+00:00", "until": "2027-01-01T00:00:00+00:00"
+}
+```
+
+Generate a dedicated registrar key with `control keygen`. Protect both
+mapping files as plaintext. Only provide the signed mapping to authorized
+investigators for a specific case. Keep the registrar separate from the
+release signer and reviewer.
+
+```sh
+gjallarhorn control reviewer-enroll --key "$registrar_key" \
+  --input mapping.json --output enrollment.json
+```
+
+The investigator needs one complete JSON receipt from an independently
+verified team audit export. Use a single private file containing the
+matching line. Keep the original export with its provenance. Reconcile
+the reported device, reviewer key and receipt before running the check.
+
+```sh
+gjallarhorn control decision-report --case C42 --purpose incident \
+  --input decision.json --receipt receipt.json --reviewer "$reviewer_public" \
+  --grant grant.json --release-public "$release_public" \
+  --binding enrollment.json --registrar "$registrar_public" --output case.html
+```
+
+The verifier checks the historical grant, receipt, reviewer signatures
+and supplied enrollment. The reported attempt and every answer must fall
+inside the enrollment period. Omit both enrollment flags to leave the
+account unverified. A report can be generated after the disclosure window
+because the investigator already has plaintext. This offline operation
+cannot check revocation, key compromise or the original opening time.
+
+The HTML omits the action by default. Pass `--include-action` only if the
+investigator needs it. The explanation itself can contain sensitive text.
+The report is an unsigned derivative. Retain the source documents to
+repeat verification. The host response and receipt time are reported
+metadata. A reviewer signature alone cannot establish their provenance.
+
+For a sample, add `--report /absolute/new/path/case.html` to the
+[browser exercise](accountability.md#try-both-roles-in-a-browser).
+The synthetic report persists when the demo exits. Demo private keys
+and underlying records are disposable.

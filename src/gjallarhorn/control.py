@@ -107,6 +107,22 @@ def parser():
         step.add_argument("--case", required=True)
         for option in ("key", "access-log", "output"):
             step.add_argument("--" + option, type=Path, required=True)
+    attest = sub.add_parser("reviewer-enroll", help="Sign an offline account-to-key mapping")
+    summary = sub.add_parser(
+        "decision-report", help="Verify one decision against a receipt and render private HTML"
+    )
+    for option in ("input", "output"):
+        for stage in (attest, summary):
+            stage.add_argument("--" + option, type=Path, required=True)
+    attest.add_argument("--key", type=Path, required=True)
+    summary.add_argument("--grant", type=Path, required=True)
+    summary.add_argument("--release-public", required=True)
+    summary.add_argument("--receipt", type=Path, required=True)
+    summary.add_argument("--binding", type=Path)
+    summary.add_argument("--registrar")
+    summary.add_argument("--include-action", action="store_true")
+    for option in ("reviewer", "case", "purpose"):
+        summary.add_argument("--" + option, required=True)
     disclose = sub.add_parser(
         "decision-release", help="Authorize one encrypted reviewer record for a case"
     )
@@ -349,6 +365,12 @@ def tls_options(listen: ipaddress.IPv4Address, cert: Path | None, key: Path | No
 def operator(args):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+    if args.cmd in ("reviewer-enroll", "decision-report"):
+        from .case_report import attest
+        from .case_report import report as case_report
+
+        (attest if args.cmd == "reviewer-enroll" else case_report)(args)
+        return
     if args.cmd in ("decision-release", "decision-open"):
         from .evidence import case_action
 

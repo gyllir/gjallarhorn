@@ -144,6 +144,22 @@ def release(path, key, expected):
     return base64.b64encode(inner).decode("ascii")
 
 
+def verified_grant(path, release_public, scope, reviewer):
+    context(scope["challenge"])
+    doc = decode_json(read(path))
+    grant = doc["grant"]
+    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(release_public))
+    public.verify(bytes.fromhex(doc["signature"]), DOMAIN + b"release\0" + encoded(grant))
+    if (
+        grant["scope"] != scope
+        or grant["reviewer"] != reviewer
+        or bytes.fromhex(reviewer) == bytes.fromhex(release_public)
+        or not grant["issued"] < grant["expires"] <= grant["issued"] + 3600
+    ):
+        raise ValueError("Invalid disclosure grant")
+    return grant
+
+
 def case_action(args):
     """Run one custody stage, recording the attempt before any disclosure."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -184,16 +200,9 @@ def case_action(args):
     log("open_requested" if opening else "release_requested")
     authorization = DOMAIN + b"release\0"
     if opening:
-        doc = decode_json(read(args.input))
-        grant = doc["grant"]
-        public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(args.release_public))
-        public.verify(bytes.fromhex(doc["signature"]), authorization + encoded(grant))
-        if (
-            grant["scope"] != scope
-            or grant["reviewer"] != args.reviewer
-            or not grant["issued"] <= time.time() < grant["expires"] <= grant["issued"] + 3600
-        ):
-            raise ValueError("Invalid disclosure grant")
+        grant = verified_grant(args.input, args.release_public, scope, args.reviewer)
+        if not grant["issued"] <= time.time() < grant["expires"]:
+            raise ValueError("Expired disclosure grant")
         inner = base64.b64decode(grant["inner"], validate=True)
         raw = SUITE.decrypt(inner, key, info=b"second:" + context(args.challenge))
         decision = decode_json(raw)

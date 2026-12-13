@@ -2,15 +2,18 @@
 
 import argparse
 import json
+import os
 import socket
 import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Thread
 
+import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
@@ -26,7 +29,7 @@ from scripts.demo import ROOT, Team, database, running_server
 from scripts.model_demo import seed_reviews
 
 
-def incident(team, root):
+def incident(team, root, dsn, report_path):
     reviewer = Ed25519PrivateKey.generate()
     first, second, signer = (
         X25519PrivateKey.generate(),
@@ -132,12 +135,84 @@ second="{pub(second)}"
     decision = json.loads((root / "decision").read_text())["decision"]
     if decision["result"]["signature"] != proof["signature"]:
         raise ValueError("Decision mismatch")
+    with psycopg.connect(dsn) as db:
+        row = db.execute(
+            """SELECT event,received_at FROM audit_events
+          WHERE organization='demo' AND team=%s AND device='workstation' AND request_id=%s""",
+            (team.name, result["request_id"]),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Missing demo receipt")
+        event, received = row
+    _write(
+        root / "receipt",
+        json.dumps(
+            {
+                "schema": "gjallarhorn.audit.v1",
+                "event": event,
+                "received_at": received.astimezone(UTC).isoformat(),
+            }
+        ),
+    )
+    registrar = Ed25519PrivateKey.generate()
+    _write(root / "registrar", registrar.private_bytes_raw().hex())
+    now = datetime.now(UTC)
+    mapping = {
+        "account": "synthetic-user",
+        "organization": "demo",
+        "uid": os.getuid(),
+        "team": team.name,
+        "device": "workstation",
+        "reviewer": pub(reviewer),
+        "from": (now - timedelta(hours=1)).isoformat(),
+        "until": (now + timedelta(hours=1)).isoformat(),
+    }
+    _write(root / "mapping", json.dumps(mapping))
+    step(
+        "reviewer-enroll",
+        "--input",
+        root / "mapping",
+        "--output",
+        root / "enrolled",
+        "--key",
+        root / "registrar",
+    )
+    step(
+        "decision-report",
+        "--input",
+        root / "decision",
+        "--grant",
+        root / "grant",
+        "--release-public",
+        pub(signer),
+        "--receipt",
+        root / "receipt",
+        "--case",
+        "C42",
+        "--purpose",
+        "investigation",
+        "--reviewer",
+        pub(reviewer),
+        "--binding",
+        root / "enrolled",
+        "--registrar",
+        pub(registrar),
+        "--output",
+        report_path,
+        "--include-action",
+    )
+    html = report_path.read_text()
+    if "synthetic-user" not in html or html.count("UTC · Confirmed") != 2:
+        raise ValueError("Incomplete decision report")
     return result["request_id"]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser-test", action="store_true")
+    parser.add_argument(
+        "--report", type=Path, help="Save the synthetic private case as a new HTML file"
+    )
     args = parser.parse_args()
     with (
         tempfile.TemporaryDirectory() as work,
@@ -148,7 +223,7 @@ def main():
         root = Path(work)
         team = Team("Payments", dsn, server, root)
         seed_reviews(team, dsn)
-        request_id = incident(team, root)
+        request_id = incident(team, root, dsn, args.report or root / "report.html")
         set_review(dsn, "demo", team.name, 0, True)
         sessions = {}
         for name, kind in (("platform", "policy"), ("csirt", "responder")):
