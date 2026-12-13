@@ -183,3 +183,21 @@ These cases are development examples with author-assigned labels. Reserve
 a separate, independently reviewed set for release evaluation. Report
 hardware, model digest, server build, configuration, failed responses
 and critical actions that missed escalation alongside accuracy.
+
+### Development trial on a CPU
+
+A local Qwen2.5 1.5B Instruct Q4_K_M run with `--structured --hints`
+returned 13 valid assessments, six errors and one timeout across the
+20 examples. All 13 valid assessments recommended review. Four matched
+the expected label. None of six high-risk examples triggered escalation.
+The p95 was 12,561 ms. Even German responses contained inaccurate or
+unclear descriptions. Keep this model out of enforcement decisions.
+
+The trial used four inference threads on an Intel Core i5-9500T, a single
+4096-token slot, German explanations and a 15-second deadline. Other local
+work was active. Treat the latency as indicative only. For reproduction,
+use the [model file](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf)
+with SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`
+and llama.cpp server image
+`ghcr.io/ggml-org/llama.cpp@sha256:5fc51507788384a3ff965ce5a9e970a26e6d2d8a869c10447834c320018f5f2a`.
+The corpus digest was `21c980bc58ad768b0fa51adb5904b3f54eb5f09cda41c91dfe0030df45a5827a`.

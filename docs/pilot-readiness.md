@@ -32,7 +32,7 @@ and operating system isolation remain necessary.
 | Can an older database be recovered? | [Database tests](../tests/managed/test_database.py) restore an archive, reconcile grants and policies, migrate an old schema and use restricted runtime privileges. | Changes after the backup need an independent record. No recovery time guarantee. |
 | Can a second API process continue serving? | [Two-process drill](deployment.md#local-process-failure-drill) checks writer conflicts, receipt replay, revocation and replacement. | Manual endpoint selection and one database. No cluster failover timing. |
 | Has the service been deployed? | [Deployment checks](deployment.md) validate templates and run the local image against PostgreSQL. | No live cluster rollout or public endpoint test. |
-| Can model advice change a decision? | [Loopback tests](../tests/test_judge.py) check advisory isolation, response validation, disclosure, timeouts and budgets. | [Offline evaluation](evaluation.md) uses synthetic labels. Model efficacy remains unmeasured. |
+| Can model advice change a decision? | [Loopback tests](../tests/test_judge.py) check advisory isolation, response validation, disclosure, timeouts and budgets. | [A small CPU trial](evaluation.md#development-trial-on-a-cpu) missed all six critical escalations. No field validation. |
 
 ## Trust and data flow
 
