@@ -39,6 +39,7 @@ const views = {
   "AI & Models": models,
 };
 const admin = () => member.kind === "admin";
+const home = () => ({ policy: "Intelligence", responder: "Findings" })[member.kind] || "Overview";
 const ts = (t) => (t ? new Date(t).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—");
 const time = (t) => (t ? ts(t).slice(11, 19) : "—");
 const count = (n) => n.toLocaleString("en-US");
@@ -198,7 +199,9 @@ function nav() {
   for (const [name, path] of Object.entries(icons)) {
     if (name === "Organization" && !member.security_reader) continue;
     if (name === "AI & Models" && !member.model_admin) continue;
-    if (!admin() && ["Reviews", "Access", "Intelligence", "Findings"].includes(name)) continue;
+    if (member.kind === "policy" && !["Intelligence", "Policies", "Reviews", "Organization"].includes(name)) continue;
+    if (member.kind === "responder" && name !== "Findings") continue;
+    if (member.kind === "reader" && ["Reviews", "Access", "Intelligence", "Findings"].includes(name)) continue;
     const b = btn(name, () => go(name));
     if (name === page) b.setAttribute("aria-current", "page");
     const icon = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": true });
@@ -235,9 +238,9 @@ async function go(name, force = false) {
 async function switchTeam(next) {
   member = next;
   $("#org").textContent = next.organization;
-  $("#person").replaceChildren(next.id, small(next.kind === "admin" ? "Team admin" : "Reader"));
+  $("#person").replaceChildren(next.id, small(({ admin: "Team admin", reader: "Reader", policy: "Policy author", responder: "Incident responder" })[next.kind]));
   $("#team").value = next.team;
-  await go("Overview", true);
+  await go(home(), true);
 }
 $("#team").onchange = () =>
   task(async () => {
@@ -413,7 +416,7 @@ async function trace(e) {
       "Confirmed steps": e.confirmation?.count,
     }),
     txt("This record describes a requested response. The host controls execution."),
-    admin() && e.verdict !== "allow" && e.source !== "kiro_replay"
+    (admin() || member.kind === "responder") && e.verdict !== "allow" && e.source !== "kiro_replay"
       ? btn("Manage finding", () => finding(e.device, e.request_id), "primary")
       : "",
   );
@@ -453,7 +456,7 @@ function canaryPanel(trial) {
         div("inline", btn("Cancel", () => dialog.close()), btn(label, async () => {
           dialog.close();
           const result = await rpc(op, { id: trial.id });
-          await go("Overview", true);
+          await go(home(), true);
           notice("Team policy · " + result.revision + " on next sync.");
         }, "primary"))),
       op === "promote" ? "primary" : "",
@@ -680,7 +683,7 @@ function editor(state, row = null) {
     dirty = true;
     results.replaceChildren();
   };
-  const delivery = select(["Whole team", "Canary"], "Whole team"),
+  const delivery = select(admin() ? ["Whole team", "Canary"] : ["Whole team"], "Whole team"),
     cohort = el("input"),
     fallback = el("textarea"),
     trial = div("stack");
@@ -737,7 +740,7 @@ function editor(state, row = null) {
   }
   async function finish(message) {
     dirty = false;
-    await go("Overview", true);
+    await go(home(), true);
     notice(message);
   }
   async function preview() {
@@ -897,6 +900,11 @@ function editor(state, row = null) {
   return block;
 }
 async function policies() {
+  if (member.kind === "policy") {
+    const state = await rpc("policy");
+    root.append(state.rollout_id ? txt("A device rollout is in progress. Publication is paused.") : editor(state));
+    return;
+  }
   const report = await rpc("report");
   const testing = report.rollout?.active;
   if (testing) root.append(canaryPanel(report.rollout));
@@ -2123,7 +2131,20 @@ async function findings(before = null, view = "all") {
   }
   if (before) nav.append(btn("Newest", () => findings(null, view)));
   if (result.before) nav.append(btn("Older", () => findings(result.before, view)));
+  const lookup = el("input");
+  lookup.placeholder = "Request ID from the SIEM";
+  lookup.setAttribute("aria-label", "Request ID");
   root.replaceChildren(
+    ...(member.kind === "responder" ? [
+      panel("Investigate one decision", null,
+        div("inline", lookup, btn("Look up request", async () => {
+          const id = lookup.value.trim();
+          const record = await rpc("incident", { id });
+          await trace({ ...record.event, device: record.device, request_id: id });
+        }, "primary")),
+        small("Enter an exact request ID from this team. Ordinary allows and ambiguous matches are unavailable."),
+      ),
+    ] : []),
     panel(
       "Team findings",
       nav,
@@ -2138,7 +2159,9 @@ async function findings(before = null, view = "all") {
           ]
         : []),
       txt(
-        "Open a decision trace in Audit to start a finding. Risk acceptance records an analyst decision only. Hook rules stay in force.",
+        member.kind === "responder"
+          ? "Review the decision trace before opening a finding. Saving an update assigns it to you."
+          : "Open a decision trace in Audit to start a finding. Risk acceptance records an analyst decision only. Hook rules stay in force.",
       ),
       table(
         ["Updated", "Device", "Priority", "Owner", "Status", "Expires", ""],
@@ -2159,8 +2182,8 @@ async function findings(before = null, view = "all") {
 async function finding(device, id) {
   const history = await rpc("finding", { device, id });
   const latest = history.rows[0];
-  const admins = (await rpc("members"))
-    .filter((r) => r.active && r.kind === "admin")
+  const admins = member.kind === "responder" ? [member.id] : (await rpc("members"))
+    .filter((r) => r.active && ["admin", "responder"].includes(r.kind))
     .map((r) => r.id);
   const owner = select(admins, admins.includes(latest?.owner) ? latest.owner : member.id);
   const priority = select(["low", "medium", "high", "critical"], latest?.priority || "medium");

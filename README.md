@@ -70,6 +70,8 @@ host records. Optional [encrypted incident capture](docs/audit-learning.md#enabl
 requires two key holders. A misleading warning or an incorrect rule matters
 just as much as an override. The record should help establish either.
 
+[Try both roles in separate browser sessions](docs/accountability.md#try-both-roles-in-a-browser) with a disposable incident and two signed steps.
+
 Treat these as separate jobs. Existing team admins have broad access.
 Read the [access boundaries](docs/accountability.md) before assigning roles.
 

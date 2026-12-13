@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic sessions only. Both demos dispose of their own PostgreSQL projects.
+# Synthetic sessions only. These demos dispose of their own PostgreSQL projects.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ -z "${CHROMIUM:-}" ]]; then
@@ -17,3 +17,4 @@ fi
 python="${UV_PROJECT_ENVIRONMENT:-.venv}/bin/python"
 "$python" -m scripts.console_demo --browser-test
 "$python" -m scripts.model_demo --browser-test
+"$python" -m scripts.accountability_demo --browser-test

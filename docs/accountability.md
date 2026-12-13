@@ -70,3 +70,34 @@ as sensitive. This team-scoped grant is broader than an individual case.
 Opening [sealed evidence](decision-evidence.md) remains a separate custody
 operation. The legacy admin retains combined permissions. API checks use
 a shared service database role and cannot isolate a compromised service.
+
+## Try both roles in a browser
+
+From a Linux development checkout with uv, local Docker Compose and the
+PostgreSQL test image, run the disposable exercise below.
+
+```sh
+uv sync --locked --extra server
+docker pull postgres:16-alpine
+.venv/bin/python -m scripts.accountability_demo
+```
+
+Open the two loopback addresses in separate tabs. Use each tab's temporary
+code. Keep the terminal private. Sessions last up to 15 minutes.
+
+1. In **platform**, inspect Intelligence, Policies and Reviews. Recurring
+   synthetic reviews span three simulated devices. Check that the navigation
+   contains no individual audit records or investigation queue.
+2. In **csirt**, paste the printed request ID and choose **Look up request**.
+   Compare the original denial, two confirmed steps and requested response.
+   Choose **Manage finding**, add a rationale, then **Open finding**.
+3. Refresh the platform tab. The investigator's note stays out of that view.
+   An investigation does not change policy. Return to the terminal and press
+   Enter to dispose of the database, private keys and case files.
+
+Only the selected synthetic exception goes through the real terminal
+challenge protocol with simulated answers, two signatures, encryption and
+offline case verification. Background records use simulated reviewer
+receipts. All roles and temporary custodians share one demo host for this
+exercise. No host command runs and no SIEM connection is required. The
+browser shows decision metadata. Opening private evidence stays offline.
