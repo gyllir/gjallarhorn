@@ -1,0 +1,6 @@
+revision = "org1"
+
+[[rules]]
+id = "status-freeze"
+command = "git status"
+effect = "deny"

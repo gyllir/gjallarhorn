@@ -21,12 +21,15 @@ def run_hook(config_path: Path, raw: bytes) -> str:
         return claude.encode(Response.BLOCK, "invalid_config")
 
     revision = None
+    baseline_revision = None
     failure = "invalid_event"
     try:
         action = claude.decode(raw)
         failure = "invalid_policy"
         policy = config.load_policy()
         revision = policy.revision
+        if policy.baseline:
+            baseline_revision = policy.baseline.revision
         failure = "engine_failure"
         decision = policy.evaluate(action)
     except Exception:  # noqa: BLE001 - contain engine failures at the hook boundary
@@ -46,6 +49,8 @@ def run_hook(config_path: Path, raw: bytes) -> str:
         "reason": decision.reason,
         "response": response,
     }
+    if baseline_revision:
+        event["baseline_revision"] = baseline_revision
     if config.trust:
         event.update(
             organization=config.trust.organization,
@@ -75,6 +80,7 @@ def main() -> int:
     compare = sub.add_parser("compare", help="Check a candidate policy against labeled examples")
     for option in ("current", "candidate", "cases"):
         compare.add_argument("--" + option, type=Path, required=True)
+    compare.add_argument("--baseline", type=Path)
     compare.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
     for name in ("hook", "validate"):
         sub.add_parser(name).add_argument("--config", type=Path, required=True)
@@ -83,7 +89,9 @@ def main() -> int:
         from .simulation import compare_files
 
         try:
-            report = compare_files(args.current, args.candidate, args.cases, args.mode)
+            report = compare_files(
+                args.current, args.candidate, args.cases, args.mode, args.baseline
+            )
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid policy, revision or test corpus", file=sys.stderr)
             return 2
@@ -97,6 +105,10 @@ def main() -> int:
             print("Invalid config or policy", file=sys.stderr)
             return 1
         print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
+        if policy.baseline:
+            print(
+                f"organization: {policy.baseline.revision} ({len(policy.baseline.rules)} denials)"
+            )
         return 0
     try:
         sys.stdout.write(run_hook(args.config, sys.stdin.buffer.read(claude.MAX_EVENT + 1)))

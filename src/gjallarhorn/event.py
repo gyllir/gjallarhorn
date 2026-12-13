@@ -22,9 +22,17 @@ class Event(BaseModel):
     kind: Literal["shell.exec"]
     mode: Literal["observe", "enforce", "delegate"]
     revision: Identifier | None
+    baseline_revision: Identifier | None = None
     rule_id: Identifier | None
     verdict: Literal["allow", "deny", "review", "error"]
-    reason: Literal["matched", "no_match", "invalid_policy", "invalid_event", "engine_failure"]
+    reason: Literal[
+        "matched",
+        "organization_deny",
+        "no_match",
+        "invalid_policy",
+        "invalid_event",
+        "engine_failure",
+    ]
     response: Literal["continue", "block", "approve"]
 
     @model_validator(mode="after")
@@ -38,7 +46,12 @@ class Event(BaseModel):
         expected = Decision(Verdict(self.verdict), self.reason).response(Mode(self.mode))
         if self.response != expected:
             raise ValueError("Invalid response")
-        if self.verdict == "error":
+        if self.baseline_revision and not self.revision:
+            raise ValueError("Missing team revision")
+        if self.reason == "organization_deny":
+            if self.verdict != "deny" or not self.baseline_revision or not self.rule_id:
+                raise ValueError("Invalid organization denial")
+        elif self.verdict == "error":
             if self.reason in ("matched", "no_match") or self.rule_id is not None:
                 raise ValueError("Invalid failure")
         elif self.revision is None:

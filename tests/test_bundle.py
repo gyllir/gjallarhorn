@@ -163,3 +163,43 @@ def test_audit_boundary_rejects_extra_fields(signed, monkeypatch):
     monkeypatch.setattr(client, "request", lambda *args: pytest.fail("Unexpected network request"))
     with pytest.raises(ValueError):
         upload(client, config, incremental=True)
+
+
+def test_baseline_separate_rollback_and_release(signed):
+    from gjallarhorn.policy import Bash, Verdict
+
+    key, config, data = signed
+    layer = {"generation": 1, "revision": "A1", "policy": POLICY.replace("allow", "deny")}
+    original = bundle.issue(key, data)
+    activate(config, original)
+    activate(config, bundle.issue(key, dict(data, baseline=layer)))
+    assert config.load_policy().evaluate(Bash("git status")).reason == "organization_deny"
+    for stale in (
+        original,
+        bundle.issue(key, dict(data, generation=2)),
+        bundle.issue(key, dict(data, baseline=dict(layer, policy=layer["policy"] + "\n"))),
+    ):
+        with pytest.raises(ValueError, match="conflicting"):
+            activate(config, stale)
+    release = {"generation": 2, "revision": "reset", "policy": 'revision="reset"\nrules=[]'}
+    activate(config, bundle.issue(key, dict(data, baseline=release)))
+    assert config.load_policy().evaluate(Bash("git status")).verdict == Verdict.ALLOW
+    with pytest.raises(ValueError, match="conflicting"):
+        activate(config, bundle.issue(key, dict(data, generation=2, baseline=layer)))
+
+
+@pytest.mark.parametrize(
+    "layer",
+    [
+        None,
+        {},
+        {"generation": 1, "revision": "A1", "policy": POLICY},
+        {"generation": True, "revision": "A1", "policy": POLICY.replace("allow", "deny")},
+        {"generation": 1, "revision": "wrong", "policy": POLICY.replace("allow", "deny")},
+    ],
+)
+def test_bad_baseline_rejected_even_with_signature(signed, layer):
+    key, config, data = signed
+    with pytest.raises(ValueError):
+        activate(config, bundle.issue(key, dict(data, baseline=layer)))
+    assert not config.policy.exists()

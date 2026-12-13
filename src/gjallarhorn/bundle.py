@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from .policy import Policy, label
 
 LIFETIME = 3600
-MAX_BUNDLE = 8 * 1024 * 1024
+MAX_BUNDLE = 16 * 1024 * 1024
 CONTEXT = b"gjallarhorn:assignment:v1\0"
 
 
@@ -31,6 +31,35 @@ class Snapshot:
     expires: int
     policy: Policy
     text: str
+    baseline_generation: int = 0
+    baseline_text: str | None = None
+
+    def supersedes(self, old: "Snapshot") -> bool:
+        return (
+            (
+                self.generation > old.generation
+                or (self.generation == old.generation and self.text == old.text)
+            )
+            and (
+                self.baseline_generation > old.baseline_generation
+                or (
+                    self.baseline_generation == old.baseline_generation
+                    and self.baseline_text == old.baseline_text
+                )
+            )
+            and self.expires >= old.expires
+        )
+
+
+def _parse_layer(data: dict, *, deny_only: bool = False) -> Policy:
+    if type(data["generation"]) is not int or data["generation"] < 1:
+        raise ValueError("Invalid generation")
+    if not isinstance(data["policy"], str) or len(data["policy"].encode()) > 1024 * 1024:
+        raise ValueError("Invalid policy text")
+    policy = Policy.parse(data["policy"].encode(), deny_only=deny_only)
+    if policy.revision != data["revision"]:
+        raise ValueError("Mismatched policy revision")
+    return policy
 
 
 @dataclass(frozen=True)
@@ -59,7 +88,7 @@ class Trust:
             "issued",
             "expires",
         }
-        if not isinstance(p, dict) or set(p) != required:
+        if not isinstance(p, dict) or set(p) not in (required, required | {"baseline"}):
             raise ValueError("Invalid payload")
         key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key))
         try:
@@ -72,20 +101,25 @@ class Trust:
             self.device,
         ):
             raise ValueError("Assignment scope mismatch")
-        if any(type(p[k]) is not int for k in ("generation", "issued", "expires")):
+        if any(type(p[k]) is not int for k in ("issued", "expires")):
             raise ValueError("Invalid generation or clock")
         now = int(time.time())
-        if (
-            p["generation"] < 1
-            or p["issued"] > now + 30
-            or not 0 < p["expires"] - p["issued"] <= LIFETIME
-        ):
+        if p["issued"] > now + 30 or not 0 < p["expires"] - p["issued"] <= LIFETIME:
             raise ValueError("Invalid assignment")
         if not allow_expired and now >= p["expires"]:
             raise ValueError("Expired policy")
-        if not isinstance(p["policy"], str) or len(p["policy"].encode()) > 1024 * 1024:
-            raise ValueError("Invalid policy text")
-        policy = Policy.parse(p["policy"].encode())
-        if policy.revision != p["revision"]:
-            raise ValueError("Mismatched policy revision")
-        return Snapshot(p["generation"], p["expires"], policy, p["policy"])
+        team = _parse_layer(p)
+        if "baseline" not in p:
+            return Snapshot(p["generation"], p["expires"], team, p["policy"])
+        layer = p["baseline"]
+        if not isinstance(layer, dict) or set(layer) != {"generation", "revision", "policy"}:
+            raise ValueError("Invalid organization baseline")
+        baseline = _parse_layer(layer, deny_only=True)
+        return Snapshot(
+            p["generation"],
+            p["expires"],
+            Policy(team.revision, team.rules, baseline),
+            p["policy"],
+            layer["generation"],
+            layer["policy"],
+        )

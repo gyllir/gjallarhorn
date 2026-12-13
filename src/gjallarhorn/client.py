@@ -66,7 +66,11 @@ class Client:
         snapshot = activate(config, envelope)
         # Report only after the new file is durable and visible to local readers.
         # A failed report never rolls the local client back.
-        report = {"generation": snapshot.generation, "revision": snapshot.policy.revision}
+        report = {
+            "baseline_generation": snapshot.baseline_generation,
+            "generation": snapshot.generation,
+            "revision": snapshot.policy.revision,
+        }
         self.request("POST", "/v1/installed", report)
         return snapshot
 
@@ -85,10 +89,7 @@ def activate(config: Config, envelope: dict):
             pass
         else:
             old = trust.verify(json.loads(previous), allow_expired=True)
-            if new.generation < old.generation or (
-                new.generation == old.generation
-                and (new.text != old.text or new.expires < old.expires)
-            ):
+            if not new.supersedes(old):
                 raise ValueError("Stale or conflicting snapshot")
         atomic_write(target, encoded(envelope))
         return new

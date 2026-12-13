@@ -108,6 +108,36 @@ credential with `control revoke --org pilot --team A --name laptop`.
 That stops subsequent authenticated requests. An already issued snapshot
 can still work offline for up to an hour.
 
+## Organization-wide denials
+
+An operator with database access can publish an additional set of exact
+denials for every team in an existing organization. The first publication
+uses expected generation zero. For example, freeze the synthetic status
+check after running the example above.
+
+```sh
+gjallarhorn control baseline --org pilot --policy examples/organization.toml --expected-generation 0
+```
+
+Team admins can read this layer with `control show`. They can only publish
+their own team layer. The server signs both layers together. The device
+requires each generation to remain equal with identical contents or to
+advance. Once installed, a baseline cannot disappear on refresh. Each new
+baseline replaces the entire previous set. To release all denials, publish
+a new revision with `rules = []` and the current expected baseline generation.
+
+On the next sync the example blocks `git status` in both enforcement and
+delegation, even for Team A. Observation records the verdict and continues.
+The event includes both revisions and identifies the winning rule with
+`organization_deny`. For an offline preview use `compare --baseline
+examples/organization.toml` with the usual team policies and cases. The
+baseline applies to both sides of the comparison.
+
+Always update the client software before the first baseline publication.
+Older clients reject the new field. Until the next successful sync or
+expiry, an offline client can still act under its previous signed rules.
+A baseline alone never activates a device without a team policy.
+
 ## Check a rollout
 
 Use `history` for the latest 100 revision identifiers, authors, generations
@@ -116,8 +146,8 @@ generation to the current target. A download alone leaves a device
 unreported until it acknowledges the installed snapshot. If the report
 fails after installation, the local file stays in place. Retry sync.
 
-A status of `current` means that the last reported generation matches the
-target. Check `last_report` as well. A client may have gone offline since
+A status of `current` means the last reported team and organization
+generations both match their targets. Check `last_report` as well. A client may have gone offline since
 reporting, and a device report cannot prove which rules were enforced.
 Other statuses are `unreported`, `behind` and `revoked`.
 

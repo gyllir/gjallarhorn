@@ -328,6 +328,18 @@ public_key="{public_key}"
         assert json.loads(control("events", *admin))[0]["event"]["revision"] == "A1"
         assert json.loads(control("devices", *admin))[0]["status"] == "current"
         assert json.loads(control("history", *admin))[0]["author"] == "admin"
+        publication = control(
+            "baseline",
+            "--org",
+            "cli",
+            "--policy",
+            EXAMPLES / "organization.toml",
+            "--expected-generation",
+            "0",
+        )
+        assert json.loads(publication) == {"revision": "org1", "generation": 1}
+        assert json.loads(control("devices", *admin))[0]["status"] == "behind"
+        assert json.loads(control("sync", *device))["baseline_generation"] == 1
         control("revoke", *args, "--name", "device")
         assert json.loads(control("devices", *admin))[0]["status"] == "revoked"
         control("sync", *device, expected=1)
@@ -366,3 +378,58 @@ def test_device_rollout(database, server, tmp_path):
     for endpoint in ("history", "devices"):
         reject(403, b.admin.request, "GET", f"/v1/teams/A/{endpoint}")
         reject(403, a.device.request, "GET", f"/v1/teams/A/{endpoint}")
+
+
+def test_organization_denials(database, server, tmp_path):
+    from gjallarhorn.server.store import publish_baseline
+
+    a = Team(database, server, tmp_path, "shared", "A")
+    b = Team(database, server, tmp_path, "shared", "B")
+    other = Team(database, server, tmp_path, "independent", "A")
+    for team in (a, b, other):
+        publish(team.admin, team.name, A)
+        team.sync()
+
+    def status():
+        return a.admin.request("GET", "/v1/teams/A/devices")[0]
+
+    text = (EXAMPLES / "organization.toml").read_bytes()
+    with pytest.raises(ValueError, match="only deny"):
+        publish_baseline(database, "shared", A.encode(), 0)
+    publish_baseline(database, "shared", text, 0)
+    with pytest.raises(ValueError, match="Stale"):
+        publish_baseline(database, "shared", text, 0)
+    assert status()["status"] == "behind"
+    assert status()["baseline_target"] == 1
+    assert a.admin.request("GET", "/v1/teams/A/policy")["baseline"]["revision"] == "org1"
+    assert other.sync().baseline_generation == 0
+    assert b.sync().baseline_generation == 1
+    b.invoke("A1", "deny", False)
+    publish(a.admin, "A", A.replace("A1", "A2"), 1)
+    assert a.sync().generation == 2
+    assert status()["status"] == "current"
+    assert status()["baseline_generation"] == 1
+    ev = a.invoke("A2", "deny", False)
+    assert ev["reason"] == "organization_deny"
+    assert ev["baseline_revision"] == "org1"
+    for change in (
+        {"baseline_revision": None},
+        {"baseline_revision": "unknown"},
+        {"rule_id": "status"},
+        {"reason": "matched"},
+    ):
+        reject(422, a.device.request, "POST", "/v1/events", dict(ev, **change))
+    for generation in (0, 99):
+        reject(
+            409,
+            a.device.request,
+            "POST",
+            "/v1/installed",
+            {"generation": 2, "revision": "A2", "baseline_generation": generation},
+        )
+    publish_baseline(database, "shared", b'revision="org2"\nrules=[]', 1)
+    assert a.sync().baseline_generation == 2
+    a.invoke("A2", "allow", True)
+    # The earlier event must remain valid after the baseline changed.
+    assert upload(a.device, a.config) == 2
+    assert upload(a.device, a.config) == 2

@@ -1,7 +1,7 @@
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .local import read_limited
@@ -49,6 +49,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
                 "before": before.verdict,
                 "after": after.verdict,
                 "before_rule": before.rule_id,
+                "after_reason": after.reason,
                 "after_rule": after.rule_id,
                 "before_response": before.response(mode),
                 "after_response": after.response(mode),
@@ -58,6 +59,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     mismatches = [r for r in results if r["after"] != r["expected"]]
     return {
         "current": current.revision,
+        "baseline": candidate.baseline.revision if candidate.baseline else None,
         "candidate": candidate.revision,
         "mode": mode,
         "summary": {
@@ -74,10 +76,13 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     }
 
 
-def compare_files(current: Path, candidate: Path, cases: Path, mode: Mode) -> dict:
+def compare_files(
+    current: Path, candidate: Path, cases: Path, mode: Mode, baseline: Path | None = None
+) -> dict:
+    organization = Policy.parse(read_limited(baseline), deny_only=True) if baseline else None
     return simulate(
-        Policy.parse(read_limited(current)),
-        Policy.parse(read_limited(candidate)),
+        replace(Policy.parse(read_limited(current)), baseline=organization),
+        replace(Policy.parse(read_limited(candidate)), baseline=organization),
         load_cases(cases),
         mode,
     )

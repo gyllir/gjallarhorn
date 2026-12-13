@@ -6,7 +6,7 @@ from importlib.resources import files
 
 import psycopg
 
-from ..policy import label
+from ..policy import Policy, label
 
 
 def migrate(dsn: str) -> None:
@@ -16,7 +16,7 @@ def migrate(dsn: str) -> None:
         installed = conn.execute(
             "SELECT version FROM gjallarhorn_migrations ORDER BY version"
         ).fetchall()
-        migrations = ("001.sql", "002.sql")
+        migrations = ("001.sql", "002.sql", "003.sql")
         if installed != [(i + 1,) for i in range(len(installed))] or len(installed) > len(
             migrations
         ):
@@ -54,3 +54,26 @@ def revoke(dsn: str, org: str, team: str, name: str) -> None:
         )
         if result.rowcount != 1:
             raise ValueError("Principal not found")
+
+
+def publish_baseline(dsn: str, org: str, raw: bytes, expected: int) -> dict:
+    """A trusted operator can replace the full organization deny list."""
+    label(org)
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Policy too large")
+    baseline = Policy.parse(raw, deny_only=True)
+    with psycopg.connect(dsn) as conn:
+        if not conn.execute(
+            "SELECT id FROM organizations WHERE id=%s FOR UPDATE", (org,)
+        ).fetchone():
+            raise ValueError("Unknown organization")
+        current = conn.execute(
+            "SELECT coalesce(max(generation),0) FROM baselines WHERE organization=%s", (org,)
+        ).fetchone()[0]
+        if current != expected:
+            raise ValueError("Stale generation")
+        conn.execute(
+            "INSERT INTO baselines (organization,generation,revision,policy) VALUES (%s,%s,%s,%s)",
+            (org, current + 1, baseline.revision, raw.decode()),
+        )
+    return {"generation": current + 1, "revision": baseline.revision}

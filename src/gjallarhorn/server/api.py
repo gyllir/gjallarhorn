@@ -27,6 +27,7 @@ class Installed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     generation: int = Field(ge=1, le=2**63 - 1)
     revision: Identifier
+    baseline_generation: int = Field(default=0, ge=0, le=2**63 - 1)
 
 
 def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
@@ -63,16 +64,27 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
         return (principal["organization"], team)
 
     def current(db, scope):
-        return db.execute(
-            """SELECT revision, generation, policy FROM revisions
-               WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 1""",
-            scope,
+        # Read both layers from a single PostgreSQL statement snapshot.
+        layers = db.execute(
+            """SELECT
+                (SELECT row_to_json(t) FROM (
+                    SELECT revision, generation, policy FROM revisions
+                    WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 1
+                ) t) AS team,
+                (SELECT row_to_json(b) FROM (
+                    SELECT revision, generation, policy FROM baselines
+                    WHERE organization=%s ORDER BY generation DESC LIMIT 1
+                ) b) AS baseline""",
+            (*scope, scope[0]),
         ).fetchone()
+        result = layers["team"] or {"generation": 0}
+        if layers["baseline"]:
+            result["baseline"] = layers["baseline"]
+        return result
 
     @app.get("/v1/teams/{team}/policy")
     def read_policy(team: str, principal=authenticated, db=connection):
-        scope = check(principal, "admin", team)
-        return current(db, scope) or {"generation": 0}
+        return current(db, check(principal, "admin", team))
 
     @app.put("/v1/teams/{team}/policy", status_code=201)
     def publish(team: str, body: Publish, principal=authenticated, db=connection):
@@ -85,8 +97,10 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
         except (ValueError, TypeError, RecursionError):
             raise HTTPException(422, "Invalid policy") from None
         db.execute("SELECT id FROM teams WHERE organization=%s AND id=%s FOR UPDATE", scope)
-        last = current(db, scope)
-        generation = last["generation"] if last else 0
+        generation = db.execute(
+            "SELECT coalesce(max(generation),0) AS generation FROM revisions WHERE organization=%s AND team=%s",
+            scope,
+        ).fetchone()["generation"]
         if generation != body.expected_generation:
             raise HTTPException(409, "Stale generation")
         try:
@@ -111,15 +125,31 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
     @app.post("/v1/installed")
     def installed(report: Installed, principal=authenticated, db=connection):
         scope = check(principal, "device", principal["team"])
+        if (
+            report.baseline_generation
+            and not db.execute(
+                "SELECT 1 FROM baselines WHERE organization=%s AND generation=%s",
+                (scope[0], report.baseline_generation),
+            ).fetchone()
+        ):
+            raise HTTPException(409, "Unknown baseline")
         row = db.execute(
-            """INSERT INTO device_reports (organization,team,device,generation)
-               SELECT organization,team,%s,generation FROM revisions
+            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation)
+               SELECT organization,team,%s,generation,%s FROM revisions
                WHERE organization=%s AND team=%s AND generation=%s AND revision=%s
                ON CONFLICT (organization,team,device) DO UPDATE
-               SET generation=EXCLUDED.generation,last_report=now()
+               SET generation=EXCLUDED.generation,last_report=now(),
+                   baseline_generation=EXCLUDED.baseline_generation
                WHERE device_reports.generation<=EXCLUDED.generation
+                 AND coalesce(device_reports.baseline_generation,0)<=coalesce(EXCLUDED.baseline_generation,0)
                RETURNING generation""",
-            (principal["id"], *scope, report.generation, report.revision),
+            (
+                principal["id"],
+                report.baseline_generation or None,
+                *scope,
+                report.generation,
+                report.revision,
+            ),
         ).fetchone()
         if not row:
             raise HTTPException(409, "Unknown or stale device report")
@@ -132,25 +162,30 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
             """WITH latest AS (
                    SELECT max(generation) AS target FROM revisions
                    WHERE organization=%s AND team=%s
+               ), org AS (
+                   SELECT coalesce(max(generation),0) AS baseline_target FROM baselines
+                   WHERE organization=%s
                )
                SELECT p.id,p.active,r.generation,r.last_report,v.revision,latest.target,
+                      coalesce(r.baseline_generation,0) AS baseline_generation,org.baseline_target,
                       CASE WHEN NOT p.active THEN 'revoked'
                            WHEN r.generation IS NULL THEN 'unreported'
-                           WHEN r.generation<latest.target THEN 'behind'
+                           WHEN r.generation<latest.target
+                             OR coalesce(r.baseline_generation,0)<org.baseline_target THEN 'behind'
                            ELSE 'current' END AS status
-               FROM principals p CROSS JOIN latest
+               FROM principals p CROSS JOIN latest CROSS JOIN org
                LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
                LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)
                WHERE p.organization=%s AND p.team=%s AND p.kind='device'
                ORDER BY p.id""",
-            (*scope, *scope),
+            (*scope, scope[0], *scope),
         ).fetchall()
 
     @app.get("/v1/assignment")
     def assignment(principal=authenticated, db=connection):
         scope = check(principal, "device", principal["team"])
         row = current(db, scope)
-        if not row:
+        if not row["generation"]:
             raise HTTPException(404, "No policy assigned")
         return issue(
             signing_key,
@@ -169,12 +204,25 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
             ).fetchone()
             if not row:
                 raise HTTPException(422, "Unknown revision")
+            if event.baseline_revision:
+                layer = db.execute(
+                    "SELECT policy FROM baselines WHERE organization=%s AND revision=%s",
+                    (scope[0], event.baseline_revision),
+                ).fetchone()
+                if not layer:
+                    raise HTTPException(422, "Unknown baseline revision")
+                if event.reason == "organization_deny":
+                    row = layer
             if event.rule_id:
-                rules = Policy.parse(row["policy"].encode()).rules
+                rules = Policy.parse(
+                    row["policy"].encode(), deny_only=event.reason == "organization_deny"
+                ).rules
                 if not any(r.id == event.rule_id and r.effect == event.verdict for r in rules):
                     raise HTTPException(422, "Invalid match")
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
+        if event.baseline_revision is None:
+            payload.pop("baseline_revision")  # Keep pre-migration receipts idempotent.
         result = db.execute(
             """INSERT INTO audit_events (organization,team,device,request_id,event)
                VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",

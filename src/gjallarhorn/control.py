@@ -30,6 +30,10 @@ def parser():
     root = argparse.ArgumentParser(prog="gjallarhorn control")
     sub = root.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="Apply migrations to GJALLARHORN_DATABASE_URL")
+    baseline = sub.add_parser("baseline", help="Publish organization-wide deny rules")
+    baseline.add_argument("--org", required=True)
+    baseline.add_argument("--policy", required=True, type=Path)
+    baseline.add_argument("--expected-generation", required=True, type=int)
     gen = sub.add_parser("keygen", help="Create a signing key and display its public key")
     gen.add_argument("--key", required=True, type=Path)
     serve = sub.add_parser("serve", help="Serve the API on IPv4 loopback")
@@ -73,6 +77,11 @@ def operator(args):
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
     if args.cmd == "migrate":
         store.migrate(dsn)
+    elif args.cmd == "baseline":
+        result = store.publish_baseline(
+            dsn, args.org, read_limited(args.policy), args.expected_generation
+        )
+        print(json.dumps(result))
     elif args.cmd == "serve":
         import uvicorn
 
@@ -104,6 +113,7 @@ def remote(args):
         result = {
             "revision": snapshot.policy.revision,
             "generation": snapshot.generation,
+            "baseline_generation": snapshot.baseline_generation,
             "expires": snapshot.expires,
         }
         if args.cmd == "refresh":

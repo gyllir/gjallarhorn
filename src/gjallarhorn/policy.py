@@ -69,9 +69,10 @@ class Rule:
 class Policy:
     revision: str
     rules: tuple[Rule, ...]
+    baseline: "Policy | None" = None
 
     @classmethod
-    def parse(cls, raw: bytes) -> "Policy":
+    def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
         data = tomllib.loads(raw.decode("utf-8"))
         if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
             raise ValueError("Expected revision and rules")
@@ -87,12 +88,18 @@ class Policy:
             effect = Verdict(item["effect"])
             if effect not in (Verdict.ALLOW, Verdict.DENY):
                 raise ValueError("Invalid rule effect")
+            if deny_only and effect is not Verdict.DENY:
+                raise ValueError("Organization policies can only deny")
             rules.append(Rule(key, Bash(item["command"]), effect))
-        if not rules:
+        if not rules and not deny_only:
             raise ValueError("Empty policy")
         return cls(label(data["revision"]), tuple(rules))
 
     def evaluate(self, action: Bash) -> Decision:
+        if self.baseline:
+            for rule in self.baseline.rules:
+                if action == rule.action:
+                    return Decision(Verdict.DENY, "organization_deny", rule.id)
         result = Decision(Verdict.REVIEW, "no_match")
         for rule in self.rules:
             if action == rule.action:

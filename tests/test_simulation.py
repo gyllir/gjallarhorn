@@ -8,7 +8,7 @@ import pytest
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
-def compare(current, candidate, cases, mode="enforce"):
+def compare(current, candidate, cases, mode="enforce", *extra):
     return subprocess.run(
         [
             Path(sys.executable).with_name("gjallarhorn"),
@@ -21,6 +21,7 @@ def compare(current, candidate, cases, mode="enforce"):
             cases,
             "--mode",
             mode,
+            *extra,
         ],
         capture_output=True,
         check=False,
@@ -84,3 +85,20 @@ def test_bad_cases_fail_without_leaking(tmp_path, text):
     result = compare(EXAMPLES / "team-a.toml", EXAMPLES / "team-b.toml", bad)
     assert result.returncode == 2
     assert "private" not in result.stdout + result.stderr
+
+
+def test_delegation_cannot_override_baseline():
+    result = compare(
+        EXAMPLES / "team-b.toml",
+        EXAMPLES / "team-b-next.toml",
+        EXAMPLES / "acceptance.toml",
+        "delegate",
+        "--baseline",
+        EXAMPLES / "organization.toml",
+    )
+    assert result.returncode == 1
+    report = json.loads(result.stdout)
+    assert report["baseline"] == "org1"
+    assert report["summary"]["new_allows"] == 0
+    assert report["results"][0]["after_response"] == "block"
+    assert report["results"][0]["after_reason"] == "organization_deny"
