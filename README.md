@@ -109,7 +109,9 @@ as NDJSON for a log platform and reconcile them with retention plans.
 Use the [interactive team console](docs/team-console.md) to filter audit
 events, trace decisions, inspect rollout and review policy changes. Teams
 can require approval by a second administrator and
-[stage a policy on selected devices](docs/canary.md) before team-wide rollout. [Browser sign-in](docs/federation.md#browser-sign-in)
+[stage a policy on selected devices](docs/canary.md) before team-wide rollout.
+Operators can [require two signatures](docs/organization-review.md)
+for changes to organization-wide denials. [Browser sign-in](docs/federation.md#browser-sign-in)
 supports a local console without a token file. Try the three-role
 exercise with a disposable database.
 

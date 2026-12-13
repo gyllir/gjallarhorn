@@ -246,6 +246,8 @@ def test_restricted_database_login(postgres, tmp_path):
         "UPDATE revisions SET policy='' WHERE false",
         "UPDATE principals SET active=true WHERE false",
         "DELETE FROM baselines WHERE false",
+        "SELECT approvals FROM baselines",
+        "SELECT * FROM baseline_settings",
         "INSERT INTO teams VALUES ('limited','extra')",
         "UPDATE device_reports SET device='other' WHERE false",
         "DELETE FROM gjallarhorn_migrations WHERE false",
@@ -253,3 +255,29 @@ def test_restricted_database_login(postgres, tmp_path):
     ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(restricted) as db:
             db.execute(statement)
+
+
+def test_upgrade_preserves_direct_baseline(postgres):
+    from importlib.resources import files
+
+    from gjallarhorn.server.store import MIGRATIONS, inventory, publish_baseline
+
+    url, container = postgres
+    old = url.rsplit("/", 1)[0] + "/schema11"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "schema11")
+    legacy = """INSERT INTO baselines (organization,generation,revision,policy)
+                 VALUES ('old',%s,%s,%s)"""
+    with psycopg.connect(old) as db:
+        db.execute("CREATE TABLE gjallarhorn_migrations (version int PRIMARY KEY)")
+        for i, name in enumerate(MIGRATIONS[:11], 1):
+            db.execute(files("gjallarhorn.server").joinpath(name).read_text())
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (i,))
+        db.execute("INSERT INTO organizations VALUES ('old')")
+        db.execute(legacy, (1, "org1", (EXAMPLES / "organization.toml").read_text()))
+    migrate(old)
+    (first,) = inventory(old, "old")["baselines"]
+    assert first["review_generation"] == 0 and first["publisher"] is None
+    release = (EXAMPLES / "release.toml").read_bytes()
+    with pytest.raises(psycopg.errors.NotNullViolation), psycopg.connect(old) as db:
+        db.execute(legacy, (2, "org2", release.decode()))
+    assert publish_baseline(old, "old", release, 1)["generation"] == 2

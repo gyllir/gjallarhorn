@@ -141,7 +141,7 @@ def test_plan_waits_for_baseline_writer_then_rechecks(database, server, tmp_path
         with psycopg.connect(database) as db:
             lock_baseline(db, "writing", shared=False)
             db.execute(
-                "INSERT INTO baselines (organization,generation,revision,policy) VALUES (%s,1,%s,%s)",
+                "INSERT INTO baselines (organization,generation,revision,policy,review_generation) VALUES (%s,1,%s,%s,0)",
                 ("writing", "org1", (EXAMPLES / "organization.toml").read_text()),
             )
             result = pool.submit(reject, 409, b.admin.request, "PUT", PATH, body)

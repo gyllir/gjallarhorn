@@ -8,6 +8,7 @@ import psycopg
 from ..bundle import encoded
 from ..policy import Policy, Verdict, label
 from ..simulation import subjects
+from .approvals import settings
 
 # Include both live revisions. Promotion retires the stable row and invalidates a preview.
 LATEST = """WITH heads AS (
@@ -19,11 +20,12 @@ WHERE v.organization=%s AND (v.generation=h.latest OR v.generation=c.generation-
 ORDER BY v.team, v.generation"""
 
 
-def _binding(db, org: str, raw: bytes, previous: tuple | None):
+def _binding(db, org: str, raw: bytes, previous: tuple | None, review: dict):
     current = [previous[0], previous[1]] if previous else None
-    h = hashlib.sha256(b"gjallarhorn:baseline-review:v1\0")
+    h = hashlib.sha256(b"gjallarhorn:baseline-review:v2\0")
     h.update(encoded({"database": [db.info.host, db.info.port, db.info.dbname]}))
     h.update(encoded({"organization": org, "candidate": raw.decode(), "previous": current}))
+    h.update(encoded({"review": review}))
     return h
 
 
@@ -40,7 +42,7 @@ def _previous(db, org):
 
 def checked_digest(db, org: str, raw: bytes) -> str:
     """Recheck the content under the publication lock without evaluating any policies."""
-    h = _binding(db, org, raw, _previous(db, org))
+    h = _binding(db, org, raw, _previous(db, org), settings(db, org))
     with db.cursor(name="checked_teams") as cursor:
         cursor.itersize = 1
         cursor.execute(LATEST, (org, org))
@@ -66,7 +68,8 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
         previous = _previous(db, org)
         expected = previous[0] if previous else 0
         current = Policy.parse(previous[1].encode(), deny_only=True) if previous else None
-        h = _binding(db, org, raw, previous)
+        review = settings(db, org)
+        h = _binding(db, org, raw, previous, review)
         with db.cursor(name="affected_teams") as cursor:
             cursor.itersize = 1
             cursor.execute(LATEST, (org, org))
@@ -116,6 +119,7 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
     return {
         "organization": org,
         "generation": expected,
+        "review": review,
         "current": current.revision if current else None,
         "candidate": candidate.revision,
         "teams": teams,

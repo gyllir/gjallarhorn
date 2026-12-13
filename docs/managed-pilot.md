@@ -302,12 +302,14 @@ gjallarhorn control baseline-plan --org pilot --policy examples/organization.tom
 ```
 
 The digest binds the database host, port and name, organization, candidate,
-current baseline and all current published team policies. A changed team
+current baseline, reviewer configuration and all live team policies. A changed team
 invalidates the plan even if the baseline is unchanged. The operator
 rechecks these inputs under a lock shared by all current team writers.
 Run matching operator and server versions. Large organizations can delay
 team writes during this final check. The direct `control baseline` command
-checks the expected baseline generation only.
+checks the expected baseline generation only. It is unavailable when
+[two signatures are required](organization-review.md). In that mode pass
+two `--approval` files to `baseline-plan --apply`.
 
 Use `--policy examples/release.toml` without `--apply` to see which team
 rules would take effect after removing the freeze. Review every new allow.

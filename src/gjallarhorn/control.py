@@ -75,6 +75,21 @@ def parser():
     impact.add_argument("--org", required=True)
     impact.add_argument("--policy", required=True, type=Path)
     impact.add_argument("--apply", metavar="PLAN", help="Publish the reviewed baseline plan")
+    impact.add_argument(
+        "--approval", type=Path, action="append", help="Supply once per signer with --apply"
+    )
+    roster = sub.add_parser("baseline-review", help="Configure organization policy reviewers")
+    roster.add_argument("--org", required=True)
+    roster.add_argument("--expected-generation", required=True, type=int)
+    mode = roster.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--direct", action="store_true", help="Allow direct publication")
+    mode.add_argument("--reviewer", action="append", metavar="NAME=PUBLIC_KEY")
+    sign = sub.add_parser("baseline-sign", help="Recompute and sign a reviewed organization plan")
+    sign.add_argument("--org", required=True)
+    sign.add_argument("--policy", required=True, type=Path)
+    sign.add_argument("--plan", required=True)
+    sign.add_argument("--key", required=True, type=Path)
+    sign.add_argument("--output", required=True, type=Path)
     baseline = sub.add_parser("baseline", help="Publish organization-wide deny rules")
     baseline.add_argument("--org", required=True)
     baseline.add_argument("--policy", required=True, type=Path)
@@ -252,16 +267,35 @@ def operator(args):
         from .server.retention import retire
 
         print(json.dumps(retire(dsn, args.org, args.team, args.before, args.apply), indent=2))
-    elif args.cmd == "baseline-plan":
+    elif args.cmd == "baseline-review":
+        from .server.approvals import configure
+
+        print(json.dumps(configure(dsn, args.org, args.expected_generation, args.reviewer or [])))
+    elif args.cmd in ("baseline-plan", "baseline-sign"):
+        from .json_input import decode_json
+        from .server.approvals import sign
         from .server.impact import impact
 
         raw = read_limited(args.policy)
         result = impact(dsn, args.org, raw)
+        if args.cmd == "baseline-sign":
+            key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+            signature = sign(result, args.plan, key)
+            _write(args.output, json.dumps(signature))
+            print(json.dumps({"name": signature["name"], "plan": signature["plan"]}))
+            return
+        if args.approval and (args.apply is None or len(args.approval) != 2):
+            raise ValueError("Provide two approvals with --apply")
         if args.apply is not None:
             if args.apply != result["plan"]:
                 raise ValueError("Baseline plan mismatch")
             result["publication"] = store.publish_baseline(
-                dsn, args.org, raw, result["generation"], reviewed=args.apply
+                dsn,
+                args.org,
+                raw,
+                result["generation"],
+                reviewed=args.apply,
+                signatures=[decode_json(read_limited(path, 4096)) for path in args.approval or []],
             )
             result["applied"] = True
         print(json.dumps(result, indent=2))

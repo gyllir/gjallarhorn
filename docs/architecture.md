@@ -23,7 +23,9 @@ flowchart LR
         C -->|Verified replacement| F
     end
     subgraph Managed service
-        A[Team admin] -->|Publish| S[Team API]
+        A[Team admin] -->|Publish or propose| S[Team API]
+        P[Second team admin] -->|Review| S
+        K[Organization reviewers] -->|Signed plan| O
         O[Operator] -->|Baseline and grants| D[(PostgreSQL)]
         S <--> D
         R[Team reader] -->|Rollout and events| S
@@ -54,6 +56,14 @@ library. They have no distribution or central reporting.
    layers. Removing that denial would restore A's allow. B3 would still
    deny. The operator can [preview those effects](managed-pilot.md#organization-wide-denials)
    before making a change.
+
+During an optional [canary](canary.md), the API assigns B2 to selected
+devices while the rest of B stays on B1. The server stores the group,
+B3 fallback and rollout decision alongside the immutable team revisions.
+The signing and verification protocol stays the same. Both live revisions
+enter the organization impact plan. If the operator requires
+[organization review](organization-review.md), two separate reviewer
+keys must sign the exact digest before the operator CLI can publish.
 
 A device event records the requested response. Only an independent host
 observation can establish execution. The [acceptance test](two-team-pilot.md)

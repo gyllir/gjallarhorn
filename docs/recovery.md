@@ -51,11 +51,13 @@ GJALLARHORN_POSTGRES_TEST=1 uv run --locked --extra server pytest -q \
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 11. Older
+replicas and operator writers before migrating to schema 12. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
-and start the new API. Migrations serialize on an
+and start the new API. Schema 12 preserves previous organization
+policies in direct mode and adds [optional two-key review](organization-review.md).
+Regenerate any outstanding baseline plans. Migrations serialize on an
 advisory lock and run in a single transaction. An unexpected or missing
 version in the recorded sequence prevents migration.
 
@@ -99,7 +101,8 @@ pg_dump -Fc -f gjallarhorn.dump source
 3. Protect the archive, inventories and source files. The archive contains
    policy commands, audit events and credential digests. The inventory
    lists identity status, review settings, proposal and decision metadata,
-   and SHA-256 digests of the exact policy bytes.
+   rollout IDs and membership, fallback hashes, organization reviewer
+   rosters and signatures, and SHA-256 digests of the exact policy bytes.
    Save updated inventories after policy or credential changes to identify
    differences from the recovery point.
 
@@ -132,8 +135,20 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    review setting, proposal IDs and decisions. A restored open proposal
    might have been rejected after backup. Close disputed items and request
    a fresh review before reopening publication.
-4. Start the isolated API with the trusted signing key. Verify an existing
-   client, a revoked identity and the last installed generations. Compare
+   Check the organization reviewer keys and setting generation against
+   the independent record. For missing signed publications, regenerate
+   the impact plan and obtain fresh approvals on the recovery target.
+   Keep the original and recovery records together. Host, port or database
+   changes invalidate the old plan and the new evidence will differ.
+4. Start the isolated API with the trusted signing key. Reconcile every
+   rollout ID before making decisions or accepting syncs. A restored
+   canary can report `ready` even after an abort on the original service.
+   For a verified later abort, check the exact fallback hash, generation
+   and actor. Replay the abort on the isolated API and compare the resulting
+   policy bytes. Do not infer a promotion from old installation reports.
+   The [canary restore drill](../tests/managed/test_rollout_restore.py)
+   covers this case and preservation of two organization signatures.
+   Verify an existing client, a revoked identity and the last installed generations. Compare
    inventories again. Reopen access only after discrepancies are resolved.
 5. Reconcile [retired event payloads](managed-pilot.md#retire-older-server-event-payloads)
    against the recovered data before granting access.

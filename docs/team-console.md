@@ -150,7 +150,8 @@ accounts could control both. The operator and API service remain trusted.
 The server enforces the distinct principals and publication preconditions.
 The simulation and coverage gate run in the CLI and console. A custom API
 client can skip these local checks. Organization denials remain an
-operator workflow outside team review. Reconcile settings, pending
+[operator workflow](organization-review.md) with its own optional
+two-signature requirement. Reconcile settings, pending
 proposals and past decisions during [recovery](recovery.md).
 
 See the [review tests](../tests/managed/test_review.py),

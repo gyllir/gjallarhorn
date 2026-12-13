@@ -6,8 +6,10 @@ from collections.abc import Callable
 from importlib.resources import files
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from ..policy import Policy, label
+from . import approvals
 from .impact import checked_digest
 
 MIGRATIONS = (
@@ -22,6 +24,7 @@ MIGRATIONS = (
     "009.sql",
     "010.sql",
     "011.sql",
+    "012.sql",
 )
 
 
@@ -148,7 +151,13 @@ def lock_baseline(conn, org: str, *, shared: bool) -> None:
 
 
 def publish_baseline(
-    dsn: str, org: str, raw: bytes, expected: int, *, reviewed: str | None = None
+    dsn: str,
+    org: str,
+    raw: bytes,
+    expected: int,
+    *,
+    reviewed: str | None = None,
+    signatures: list[dict] | None = None,
 ) -> dict:
     """A trusted operator can replace the full organization deny list."""
     label(org)
@@ -173,9 +182,21 @@ def publish_baseline(
             reviewed, checked_digest(conn, org, raw)
         ):
             raise ValueError("Baseline plan mismatch")
+        review = approvals.settings(conn, org)
+        approvals.verify(review, reviewed, signatures or [])
         conn.execute(
-            "INSERT INTO baselines (organization,generation,revision,policy) VALUES (%s,%s,%s,%s)",
-            (org, current + 1, baseline.revision, raw.decode()),
+            """INSERT INTO baselines (organization,generation,revision,policy,
+                     review_generation,approval_plan,approvals,publisher)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,session_user)""",
+            (
+                org,
+                current + 1,
+                baseline.revision,
+                raw.decode(),
+                review["generation"],
+                reviewed,
+                Jsonb(signatures) if signatures else None,
+            ),
         )
     return {"generation": current + 1, "revision": baseline.revision}
 
@@ -202,8 +223,14 @@ def inventory(dsn: str, org: str) -> dict:
             (org,),
         ).fetchall()
         baselines = conn.execute(
-            """SELECT generation,revision,encode(sha256(convert_to(policy,'UTF8')),'hex') AS sha256
+            """SELECT generation,revision,review_generation,approval_plan,approvals,publisher,
+                      (created_at AT TIME ZONE 'UTC')::text AS published_utc,encode(sha256(convert_to(policy,'UTF8')),'hex') AS sha256
                FROM baselines WHERE organization=%s ORDER BY generation""",
+            (org,),
+        ).fetchall()
+        reviewers = conn.execute(
+            """SELECT generation,reviewers,configured_by,(created_at AT TIME ZONE 'UTC')::text AS configured_utc
+               FROM baseline_settings WHERE organization=%s ORDER BY generation""",
             (org,),
         ).fetchall()
         settings = conn.execute(
@@ -235,4 +262,5 @@ def inventory(dsn: str, org: str) -> dict:
             "principals": principals,
             "revisions": revisions,
             "baselines": baselines,
+            "baseline_settings": reviewers,
         }
