@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..canary import Canary
+from ..canary import Canary, check_devices
 from ..planning import state_digest
 from ..policy import Policy
 from . import canary
@@ -153,7 +153,7 @@ def proposals(db, scope, *, key: UUID | None = None, state=None):
     fields = ",p.policy,p.canary" if key else ""
     clause = "AND p.id=%s" if key else ""
     rows = db.execute(
-        f"""SELECT p.id,p.author,p.revision,p.created_at,p.base_digest,p.canary IS NOT NULL AS staged,
+        f"""SELECT p.id,p.author,p.revision,p.created_at,p.base_digest,p.canary->'devices' AS cohort,
           r.reviewer,r.created_at AS resolved_at,r.generation,
           coalesce(r.decision,CASE WHEN p.base_digest<>%s OR NOT a.active THEN 'stale'
                                     ELSE 'pending' END) AS status {fields}
@@ -164,6 +164,17 @@ def proposals(db, scope, *, key: UUID | None = None, state=None):
           ORDER BY p.created_at DESC,p.id LIMIT 100""",
         (digest, *scope, key) if key else (digest, *scope),
     ).fetchall()
+    active = None
+    for row in rows:
+        cohort = row.pop("cohort")
+        row["staged"] = cohort is not None
+        if cohort is not None and row["status"] == "pending":
+            if active is None:
+                active = canary.active_devices(db, scope)
+            try:
+                check_devices(cohort, active)
+            except ValueError:
+                row["status"] = "stale"
     if key:
         if not rows:
             raise HTTPException(404, "Unknown proposal")
@@ -211,6 +222,8 @@ def finish(db, scope, key: UUID, actor, decision, signer):
     state = _locked(db, scope, actor)
     if state.get("rollout_id") != str(key):
         raise HTTPException(409, "No matching active rollout")
+    if decision == "promoted":
+        canary.lock_reports(db, scope, shared=False)
     trial = canary.status(db, scope, signer)
     if trial["generation"] != state["generation"]:
         raise HTTPException(409, "Rollout superseded")

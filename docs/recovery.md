@@ -49,6 +49,11 @@ GJALLARHORN_POSTGRES_TEST=1 uv run --locked --extra server pytest -q \
 
 ## Upgrade an existing pilot
 
+When upgrading from builds through `96dfad4`, stop all old API instances
+before starting new ones. The lock shared between installation reports
+and canary promotion changed. Mixing versions loses this coordination.
+Finish or abort active trials before the transition.
+
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
 replicas and operator writers before migrating to schema 12. Older

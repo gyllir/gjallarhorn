@@ -8,6 +8,11 @@ groups. Each client updates on its next successful sync.
 
 ![Synthetic team rollout with one test device](canary.png)
 
+A revoked test device blocks promotion with `device_revoked`. Abort and
+submit a new cohort. Pending proposals become stale when a selected device
+is revoked or no active device remains outside the trial. A reviewer can
+reject a stale proposal and its author can withdraw it.
+
 ## Try it in the console
 
 Start a fresh [three-role demo](team-console.md#try-the-whole-flow).

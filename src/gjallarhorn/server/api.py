@@ -235,7 +235,7 @@ def create_app(
     def installed(report: Installed = report_body, principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
         # Many devices can report together. Promotion waits for in-flight reports.
-        db.execute("SELECT pg_advisory_xact_lock_shared(hashtext(%s),hashtext(%s))", scope)
+        canary.lock_reports(db, scope, shared=True)
         if (report.signer is None) != (report.expires is None):
             raise HTTPException(422, "Incomplete signature metadata")
         if report.signer and report.signer != public_key:

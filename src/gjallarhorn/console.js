@@ -54,7 +54,7 @@ function btn(name, fn, cls = "") {
 function select(values, initial) {
   const s = el("select");
   for (const v of values) s.add(new Option(v || "All", v));
-  s.value = initial || "";
+  if (initial !== undefined) s.value = initial;
   return s;
 }
 function svg(tag, attrs) {
@@ -399,6 +399,7 @@ function canaryPanel(trial) {
     baseline_changed: "Organization rules changed. Abort and review again.",
     review_changed: "The review requirement changed. Abort and review again.",
     admin_revoked: "A publication grant was revoked. Abort and review again.",
+    device_revoked: "A test device was revoked. Abort and review a new cohort.",
     missing_confirmations: "Waiting for current installation reports from all test devices.",
   };
   for (const reason of trial.blockers) block.append(txt(reasons[reason] || reason));
@@ -475,8 +476,8 @@ async function devices() {
           d.id,
           badge(d.status),
           d.revision,
-          (d.generation ?? "—") + " / " + d.target,
-          (d.baseline_generation ?? "—") + " / " + d.baseline_target,
+          (d.generation ?? "—") + " / " + (d.target ?? "—"),
+          (d.baseline_generation ?? "—") + " / " + (d.baseline_target ?? "—"),
           ts(d.last_report),
           ts(d.expires_at),
         ]),

@@ -155,7 +155,10 @@ def test_failed_gate_and_monotonic_abort(database, server, tmp_path, change):
                     "UPDATE device_reports SET signer=repeat('0',64) WHERE organization=%s", (org,)
                 )
     reject(409, team.admin.request, "POST", path, {"decision": "promoted"})
-    assert not team.admin.request("GET", ROOT + "/rollout")["ready"]
+    trial = team.admin.request("GET", ROOT + "/rollout")
+    assert not trial["ready"]
+    if change == "device":
+        assert trial["blockers"] == ["device_revoked"]
     result = team.admin.request("POST", path, {"decision": "aborted"})
     assert result["generation"] == 3 and result["revision"] == "B3"
     assert other.sync(config).policy.revision == "B3"
@@ -301,3 +304,47 @@ def test_revoked_author_blocks_promotion_but_not_rollback(database, server, tmp_
     assert peer.request("GET", ROOT + "/rollout")["blockers"] == ["admin_revoked"]
     reject(409, peer.request, "POST", path, {"decision": "promoted"})
     assert peer.request("POST", path, {"decision": "aborted"})["revision"] == "B3"
+
+
+def test_installation_does_not_wait_for_unrelated_team_writes(database, server, tmp_path):
+    from gjallarhorn.server.store import lock_team
+
+    org = "report-lock"
+    team, _, _ = setup(database, server, tmp_path, org)
+    with psycopg.connect(database) as db:
+        lock_team(db, (org, "A"))
+        assert team.sync().generation == 1
+
+
+@pytest.mark.parametrize("device", ["client", "other"])
+def test_cohort_losing_member_or_holdback_is_stale(database, server, tmp_path, device):
+    org = "stale-" + device
+    team, _, _ = setup(database, server, tmp_path, org)
+    peer = Client(server[0], enroll(database, org, "A", "peer", "admin"))
+    set_review(database, org, "A", 0, True)
+    data = body(team.admin)
+    proposal = team.admin.request("POST", ROOT + "/proposals", data)
+    path = ROOT + "/proposals/" + proposal["id"]
+    assert peer.request("GET", path)["status"] == "pending"
+    revoke(database, org, "A", device)
+    assert peer.request("GET", ROOT + "/proposals")[0]["status"] == "stale"
+    assert peer.request("GET", path)["status"] == "stale"
+    decision = {"decision": "approved", "expected_state": data["expected_state"]}
+    reject(409, peer.request, "POST", path + "/decision", decision)
+    assert (
+        peer.request("POST", path + "/decision", dict(decision, decision="rejected"))["status"]
+        == "rejected"
+    )
+
+
+def test_promotion_still_waits_for_uncommitted_installations(database, server, tmp_path):
+    from gjallarhorn.server.canary import lock_reports
+
+    org = "promotion-lock"
+    team, _, _ = setup(database, server, tmp_path, org)
+    path = start(team)
+    team.sync()
+    with psycopg.connect(database) as db:
+        lock_reports(db, (org, "A"), shared=True)
+        reject(503, team.admin.request, "POST", path, {"decision": "promoted"})
+    assert team.admin.request("POST", path, {"decision": "promoted"})["revision"] == "B2"

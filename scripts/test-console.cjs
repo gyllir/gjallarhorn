@@ -54,6 +54,16 @@ async function check(browser) {
   assert.equal(await reader.locator("textarea").count(), 0);
   await click(author, "Devices");
   await author.getByText("Installation reports").waitFor();
+  // Simulate the device list before a team publishes its first revision.
+  await reader.route("**/rpc", (route) => route.fulfill({
+    json: { devices: [{ id: "new-device", active: true, status: "pending",
+      target: null, baseline_target: null }] },
+  }), { times: 1 });
+  await click(reader, "Devices");
+  await reader.getByText("new-device").waitFor();
+  assert.equal(await reader.getByText("— / —", { exact: true }).count(), 2);
+  await click(reader, "Policies");
+  await reader.waitForSelector("table");
   await click(author, "Audit");
   await click(author, "Older →");
   await author.getByText("Page 2").waitFor();
@@ -67,6 +77,7 @@ async function check(browser) {
   await click(author, "Access");
   await author.getByText("Human grants").waitFor();
   await click(author, "Policies");
+  assert.equal(await author.getByLabel("Distribution").inputValue(), "Whole team");
   await author.getByLabel("Load Policy TOML").setInputFiles("examples/team-b-next.toml");
   await author.waitForFunction(() => document.querySelector("textarea").value.includes("B2"));
   const cases = fs.readFileSync("examples/acceptance.toml", "utf8");

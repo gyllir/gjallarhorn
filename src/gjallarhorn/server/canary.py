@@ -15,17 +15,28 @@ class Finish(BaseModel):
     decision: Literal["promoted", "aborted"]
 
 
+def active_devices(db, scope) -> set[str]:
+    rows = db.execute(
+        """SELECT id FROM principals WHERE organization=%s AND team=%s
+        AND kind='device' AND active""",
+        scope,
+    )
+    return {row["id"] for row in rows}
+
+
+def lock_reports(db, scope, *, shared: bool):
+    # Only promotion needs an exclusive view of installation reports. A writer
+    # waiting on the organization baseline must not stall device refreshes.
+    lock = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+    db.execute(f"SELECT {lock}(hashtextextended(%s || ':' || %s, 2))", scope)
+
+
 def validate(db, scope, state, candidate, spec: Canary):
     if not state["generation"]:
         raise HTTPException(409, "Publish a stable policy first")
     try:
         info = spec.verify(Policy.parse(state["policy"].encode()), candidate)
-        active = db.execute(
-            """SELECT id FROM principals WHERE organization=%s AND team=%s
-            AND kind='device' AND active""",
-            scope,
-        )
-        check_devices(spec.devices, {row["id"] for row in active})
+        check_devices(spec.devices, active_devices(db, scope))
     except (ValueError, TypeError, RecursionError):
         raise HTTPException(422, "Invalid canary or rollback") from None
     if db.execute(
@@ -100,6 +111,10 @@ def status(db, scope, signer):
         )
         if not row.pop(flag)
     ]
-    if len(members) != len(row.pop("devices")) or any(not item["confirmed"] for item in members):
+    if any(not item["active"] for item in members):
+        blocked.append("device_revoked")
+    if len(members) != len(row.pop("devices")) or any(
+        item["active"] and not item["confirmed"] for item in members
+    ):
         blocked.append("missing_confirmations")
     return {**row, "active": True, "members": members, "blockers": blocked, "ready": not blocked}
