@@ -1,6 +1,7 @@
 """Process boundary for the local hook."""
 
 import argparse
+import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -71,9 +72,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="gjallarhorn")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("control", help="Manage the optional pilot server and sync clients")
+    compare = sub.add_parser("compare", help="Check a candidate policy against labeled examples")
+    for option in ("current", "candidate", "cases"):
+        compare.add_argument("--" + option, type=Path, required=True)
+    compare.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
     for name in ("hook", "validate"):
         sub.add_parser(name).add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "compare":
+        from .simulation import compare_files
+
+        try:
+            report = compare_files(args.current, args.candidate, args.cases, args.mode)
+        except (OSError, ValueError, TypeError, RecursionError):
+            print("Invalid policy, revision or test corpus", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2))
+        return 1 if report["summary"]["mismatches"] else 0
     if args.command == "validate":
         try:
             config = Config.load(args.config)

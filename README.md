@@ -28,6 +28,20 @@ a copy of the config to `team-b.toml` in the same directory. The hook prints
 a JSON denial and exits zero. **Always inspect the JSON** when implementing
 a host.
 
+## Preview a policy change
+
+```sh
+.venv/bin/gjallarhorn compare --current examples/team-b.toml \
+  --candidate examples/team-b-next.toml --cases examples/acceptance.toml
+```
+
+This offline check evaluates five labeled cases without running their commands
+or writing audit events. Switching from B1 to B2 changes two verdicts but only
+one host response in enforcement mode. The report lists rule and case IDs
+without raw commands. A mismatch returns exit code 1. Invalid inputs return
+2. Use `--mode observe` or `--mode delegate` to compare response behavior.
+These labels describe the intended pilot policy, not a safety benchmark.
+
 ## Try the managed pilot
 
 [Run the two-team pilot](docs/managed-pilot.md) to distribute signed policies,

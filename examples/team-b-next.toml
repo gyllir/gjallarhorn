@@ -1,0 +1,11 @@
+revision = "B2"
+
+[[rules]]
+id = "status"
+command = "git status"
+effect = "allow"
+
+[[rules]]
+id = "hide-user"
+command = "whoami"
+effect = "deny"

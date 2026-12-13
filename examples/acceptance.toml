@@ -1,0 +1,25 @@
+# Expected outcomes for B2. These cases test the policy contract, not command safety.
+[[cases]]
+id = "plain-status"
+command = "git status"
+expected = "allow"
+
+[[cases]]
+id = "identity"
+command = "whoami"
+expected = "deny"
+
+[[cases]]
+id = "short-status"
+command = "git status --short"
+expected = "review"
+
+[[cases]]
+id = "two-steps"
+command = "git status && pwd"
+expected = "review"
+
+[[cases]]
+id = "alternate-spacing"
+command = "git  status"
+expected = "review"
