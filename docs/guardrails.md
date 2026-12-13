@@ -141,7 +141,11 @@ performed by one person. Two independent custodians are required for
 Add `--browser-view` to the reviewer command above to print a temporary
 `file://` URL for each request. Open it in a trusted, isolated browser.
 The page shows the exact proposed action, policy details, assessment and
-expiration time. It contains no signature, confirmation code, executable
+expiration time. The assessment separates effects, risk, recovery,
+alternatives and the recommendation from policy guidance. When an
+unmatched action has no usable explanation, the local recommendation
+remains visible. Expand the request details to inspect the event.
+The page contains no signature, confirmation code, executable
 script or network resources. Enter each code in the original protected
 terminal. The page cannot submit an answer. The reviewer now stops waiting
 when the challenge expires.

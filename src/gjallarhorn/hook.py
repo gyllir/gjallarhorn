@@ -349,37 +349,44 @@ def format_reason(result: dict) -> str:
     return reason
 
 
+def model_sections(details: dict) -> list[tuple[str, str]]:
+    model = details["model"]
+    de = details.get("language") == "de"
+    labels = (
+        (
+            "Was passiert?",
+            "Warum ist das riskant?",
+            "Kann ich das rückgängig machen?",
+            "Sicherere Alternative",
+        )
+        if de
+        else ("What happens?", "What could go wrong?", "Can I undo it?", "Safer alternative")
+    )
+    choices = (
+        {"allow": "Fortfahren", "review": "Zuerst prüfen", "deny": "Nicht ausführen"}
+        if de
+        else {"allow": "Proceed", "review": "Check first", "deny": "Do not proceed"}
+    )
+    sections = [
+        (label, model[k])
+        for label, k in zip(labels, ("effect", "danger", "recovery", "alternative"), strict=True)
+    ]
+    title = "Empfehlung" if de else "Recommendation"
+    sections.append((title, choices[model["recommendation"]] + ". " + model["reason"]))
+    return sections
+
+
 def explain_text(details: dict) -> str:
-    if model := details.get("model"):
+    if details.get("model"):
         de = details.get("language") == "de"
-        labels = (
-            (
-                "Was passiert?",
-                "Warum ist das riskant?",
-                "Kann ich das rückgängig machen?",
-                "Sicherere Alternative",
-            )
-            if de
-            else ("What happens?", "What could go wrong?", "Can I undo it?", "Safer alternative")
-        )
-        choices = (
-            {"allow": "Fortfahren", "review": "Zuerst prüfen", "deny": "Nicht ausführen"}
-            if de
-            else {"allow": "Proceed", "review": "Check first", "deny": "Do not proceed"}
-        )
         lines = [
             _static_text(details),
             "",
             "KI-Einschätzung · Bitte prüfen" if de else "AI assessment · Verify before acting",
         ]
-        lines.extend(
-            f"{label} {model[k]}"
-            for label, k in zip(
-                labels, ("effect", "danger", "recovery", "alternative"), strict=True
-            )
-        )
-        title = "Empfehlung" if de else "Recommendation"
-        lines.append(f"{title} · {choices[model['recommendation']]}. {model['reason']}")
+        sections = model_sections(details)
+        lines.extend(f"{label} {value}" for label, value in sections[:-1])
+        lines.append(" · ".join(sections[-1]))
         return "\n".join(lines)
     text = _static_text(details)
     if fallback := details.get("local_recommendation"):

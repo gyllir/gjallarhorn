@@ -588,3 +588,43 @@ def test_endpoint_approval_requires_valid_baseline(invalid, tmp_path):
     cfg = config(tmp_path, extra='personal="local.toml"\n')
     (tmp_path / "local.toml").write_text(valid)
     assert attempt(cfg, "pwd")["reason"] == "invalid_policy"
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_review_page_separates_sources_and_escapes_advice(language):
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.catalog import describe
+    from gjallarhorn.hook import explain_text
+    from gjallarhorn.review_page import render
+
+    details = describe(Bash("git reset --hard HEAD"), language=language)
+    details.update(
+        revision="A1",
+        guidance={"rationale": "<script>policy</script>"},
+        model={
+            "effect": "</dd><script>model</script>",
+            "danger": "Lost work",
+            "recovery": "From a copy",
+            "alternative": "Make a copy",
+            "recommendation": "deny",
+            "reason": "Unsaved changes",
+        },
+    )
+    challenge = {
+        "details": details,
+        "action": {"command": "<script>command</script>"},
+        "event": {"reason": "<script>event</script>"},
+        "expires": 1234567890,
+    }
+    html = render(challenge, "Stop", explain_text(details))
+    assert html.count("<dt>") == 5 and html.count("Unsaved changes") == 1
+    assert "<script" not in html and html.count("&lt;script&gt;") == 4
+    assert ("Begründung der Richtlinie" if language == "de" else "Policy guidance") in html
+    assert ("Nicht ausführen" if language == "de" else "Do not proceed") in html
+    details.pop("model")
+    details["local_recommendation"] = "review"
+    fallback = render(challenge, "Stop", explain_text(details))
+    assert (
+        "Keine nutzbare KI-Erklärung" if language == "de" else "No usable AI explanation"
+    ) in fallback
+    assert "Unsaved changes" not in fallback
