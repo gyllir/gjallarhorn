@@ -65,7 +65,7 @@ test conflicting updates and inspect team-scoped audit events. The optional
 server uses FastAPI and PostgreSQL. Install the `managed` extra for a client
 or `server` for both roles. Standalone use needs neither.
 
-Team admins can export a [local dashboard](docs/managed-pilot.md#export-a-team-dashboard)
+Team readers and admins can export a [local dashboard](docs/managed-pilot.md#export-a-team-dashboard)
 with device rollout, recent hook responses and policy history. The report
 opens offline in a browser.
 
@@ -91,6 +91,6 @@ for the reference version and limitations.
 
 - [Action contract and operating modes](docs/action-contract.md)
 - [Two-team acceptance scenario](docs/two-team-pilot.md)
-- [Federated admin access](docs/federation.md)
+- [Federated team access](docs/federation.md)
 - [Recovery drill](docs/recovery.md)
 - [Hook latency benchmark](docs/performance.md)

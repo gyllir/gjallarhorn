@@ -589,6 +589,8 @@ def test_explicit_federated_memberships(database, server, tmp_path, issuer):
                 cli,
                 "control",
                 "bind",
+                "--kind",
+                "admin",
                 "--federation",
                 path,
                 "--name",
@@ -622,3 +624,33 @@ def test_explicit_federated_memberships(database, server, tmp_path, issuer):
         )
         assert json.loads(result)[0]["author"] == "second-role"
         assert "subject-01" not in json.dumps(inventory(database, org))
+
+
+def test_reader_grants_are_team_scoped_and_only_return_metadata(database, server, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, revoke
+
+    config, issue, _ = issuer
+    org = config.organization
+    a = Team(database, server, tmp_path, org, "Readers")
+    publish(a.admin, "Readers", A)
+    bind(database, org, "Readers", "viewer", config.binding("view-only"), "reader")
+    bind(database, org, "Readers", "lead-sso", config.binding("full"), "admin")
+    opaque = enroll(database, org, "Readers", "auditor", "reader")
+    with running_server(database, federation=config) as (origin, _):
+
+        def read_only(client):
+            for metadata in ("devices", "history", "events"):
+                result = client.request("GET", f"/v1/teams/Readers/{metadata}")
+                assert "git status" not in json.dumps(result)
+                reject(403, client.request, "GET", f"/v1/teams/Other/{metadata}")
+            reject(403, publish, client, "Readers", B, 1)
+            reject(403, client.request, "GET", "/v1/teams/Readers/policy")
+            reject(403, client.request, "GET", "/v1/assignment")
+
+        read_only(Client(origin, opaque))
+        read_only(Client(origin, issue(sub="view-only")))
+        read_only(Client(origin, issue(sub="view-only", scope="gjallarhorn:read")))
+        read_only(Client(origin, issue(sub="full", scope="gjallarhorn:read")))
+        publish(Client(origin, issue(sub="full")), "Readers", B, 1)
+        revoke(database, org, "Readers", "auditor")
+        reject(401, Client(origin, opaque).request, "GET", "/v1/teams/Readers/devices")

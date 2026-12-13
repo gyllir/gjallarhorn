@@ -10,10 +10,10 @@ from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
 def test_access_token_has_stable_issuer_scoped_binding(issuer):
     config, issue, _ = issuer
     binding = config.binding("subject-01")
-    assert binding == config.authenticate(issue())
-    assert binding == config.authenticate(issue(headers={"typ": "application/at+jwt"}))
+    assert binding == config.authenticate(issue()).binding
+    assert binding == config.authenticate(issue(headers={"typ": "application/at+jwt"})).binding
     assert binding != replace(config, issuer="https://other.example.test").binding("subject-01")
-    assert binding != config.authenticate(issue(sub="another"))
+    assert binding != config.authenticate(issue(sub="another")).binding
     assert config.authenticate(issue(signer=generate_private_key(65537, 2048))) is None
 
 

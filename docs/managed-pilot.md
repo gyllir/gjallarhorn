@@ -108,6 +108,28 @@ credential with `control revoke --org pilot --team A --name laptop`.
 That stops subsequent authenticated requests. An already issued snapshot
 can still work offline for up to an hour.
 
+## Team permissions
+
+Each credential belongs to one team. The operator uses the database for
+enrollment, role grants, revocation, inventory and organization rules.
+
+| Operation | Reader | Admin | Device |
+| --- | --- | --- | --- |
+| View rollout, event metadata and revision history | Yes | Yes | No |
+| Generate a team dashboard | Yes | Yes | No |
+| Read policy command text or publish team rules | No | Yes | No |
+| Fetch the signed local assignment | No | No | Own assignment |
+| Report installation and submit events | No | No | Own identity |
+
+For a dashboard-only workflow issue a reader credential in the operator shell.
+
+```sh
+gjallarhorn control enroll --org pilot --team A --kind reader --name audit --output "$state/reader.token"
+```
+
+A reader can still see sensitive device names, timestamps, revision and
+rule identifiers. Use opaque identifiers and protect exported reports.
+
 ## Organization-wide denials
 
 An operator with database access can publish an additional set of exact
@@ -162,10 +184,10 @@ reporting. The report is a client claim and cannot prove enforcement.
 
 ## Export a team dashboard
 
-From the team admin shell in the example above, create a private HTML file.
+In a client shell, use the reader credential above to create a private HTML file.
 
 ```sh
-gjallarhorn control dashboard --team A --token-file "$state/lead.token" --output "$state/team-a.html"
+gjallarhorn control dashboard --team A --token-file "$state/reader.token" --output "$state/team-a.html"
 ```
 
 Open the file locally. Choose a new output name for each export. The CLI
@@ -251,7 +273,7 @@ replacement. Reserve space and monitor errors separately.
 
 - The operator controls the signing key, database and enrollment. Each
   local grant has one organization, one team and one role. Reusing an ID in
-  a different organization does not grant access. Optional [federated admins](federation.md)
+  a different organization does not grant access. Optional [federated users](federation.md)
   can have a separate grant in each team.
 - The agent must trust its local clock, mode, verification key, executable
   and storage. A local administrator can disable the hook. A user who can

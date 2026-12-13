@@ -67,16 +67,19 @@ def create_app(
         ):
             raise unauthorized
         if "." in key:
-            binding = federation.authenticate(key) if federation else None
-            if not binding:
+            access = federation.authenticate(key) if federation else None
+            if not access:
                 raise unauthorized
             row = db.execute(
                 """SELECT organization,team,id,kind FROM principals
-                   WHERE active AND kind='admin' AND organization=%s AND team=%s AND external_subject=%s""",
-                (federation.organization, request.path_params.get("team"), binding),
+                   WHERE active AND kind IN ('admin','reader') AND organization=%s AND team=%s AND external_subject=%s""",
+                (federation.organization, request.path_params.get("team"), access.binding),
             ).fetchone()
             if not row:
                 raise HTTPException(403, "Forbidden")
+            # A token can only narrow the operator's explicit grant.
+            if not access.admin:
+                row["kind"] = "reader"
             return row
         row = db.execute(
             "SELECT organization,team,id,kind FROM principals WHERE active AND token_digest=%s",
@@ -88,8 +91,8 @@ def create_app(
 
     authenticated = Depends(identity, scope="function")
 
-    def check(principal, role, team):
-        if principal["kind"] != role or team != principal["team"]:
+    def check(principal, team, *roles):
+        if principal["kind"] not in roles or team != principal["team"]:
             raise HTTPException(403, "Forbidden")
         return (principal["organization"], team)
 
@@ -114,11 +117,11 @@ def create_app(
 
     @app.get("/v1/teams/{team}/policy")
     def read_policy(team: str, principal=authenticated, db=connection):
-        return current(db, check(principal, "admin", team))
+        return current(db, check(principal, team, "admin"))
 
     @app.put("/v1/teams/{team}/policy", status_code=201)
     def publish(team: str, body: Publish, principal=authenticated, db=connection):
-        scope = check(principal, "admin", team)
+        scope = check(principal, team, "admin")
         try:
             raw = body.policy.encode()
             if len(raw) > 1024 * 1024:
@@ -145,7 +148,7 @@ def create_app(
 
     @app.get("/v1/teams/{team}/history")
     def history(team: str, principal=authenticated, db=connection):
-        scope = check(principal, "admin", team)
+        scope = check(principal, team, "admin", "reader")
         return db.execute(
             """SELECT generation,revision,author,created_at FROM revisions
                WHERE organization=%s AND team=%s ORDER BY generation DESC LIMIT 100""",
@@ -154,7 +157,7 @@ def create_app(
 
     @app.post("/v1/installed")
     def installed(report: Installed, principal=authenticated, db=connection):
-        scope = check(principal, "device", principal["team"])
+        scope = check(principal, principal["team"], "device")
         if (report.signer is None) != (report.expires is None):
             raise HTTPException(422, "Incomplete signature metadata")
         if report.signer and report.signer != public_key:
@@ -197,7 +200,7 @@ def create_app(
 
     @app.get("/v1/teams/{team}/devices")
     def devices(team: str, principal=authenticated, db=connection):
-        scope = check(principal, "admin", team)
+        scope = check(principal, team, "admin", "reader")
         return db.execute(
             """WITH latest AS (
                    SELECT max(generation) AS target FROM revisions
@@ -227,7 +230,7 @@ def create_app(
 
     @app.get("/v1/assignment")
     def assignment(principal=authenticated, db=connection):
-        scope = check(principal, "device", principal["team"])
+        scope = check(principal, principal["team"], "device")
         row = current(db, scope)
         if not row["generation"]:
             raise HTTPException(404, "No policy assigned")
@@ -238,7 +241,7 @@ def create_app(
 
     @app.post("/v1/events")
     def record(event: Event, principal=authenticated, db=connection):
-        scope = check(principal, "device", principal["team"])
+        scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
         if event.revision:
@@ -284,7 +287,7 @@ def create_app(
 
     @app.get("/v1/teams/{team}/events")
     def events(team: str, principal=authenticated, db=connection):
-        scope = check(principal, "admin", team)
+        scope = check(principal, team, "admin", "reader")
         return db.execute(
             """SELECT organization,team,device,received_at,event FROM audit_events
                WHERE organization=%s AND team=%s ORDER BY received_at DESC LIMIT 100""",

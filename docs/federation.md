@@ -1,9 +1,9 @@
-# Federated admin access
+# Federated team access
 
 This optional pilot feature lets the API validate short-lived OAuth access
 tokens issued by one identity provider for one organization. It is disabled
 unless the operator supplies `--federation`. Device credentials remain
-separate. Existing local admin credentials continue to work until revoked.
+separate. Existing local team credentials continue to work until revoked.
 
 The CLI consumes a token obtained through a trusted external login tool.
 It has no browser login, discovery, automatic key refresh, group mapping
@@ -22,13 +22,18 @@ made during validation.
   `typ` only. Require RS256, a matching key ID and `at+jwt` or
   `application/at+jwt`. ID tokens are rejected.
 - Verify the exact HTTPS issuer, a single string audience, the client ID
-  and the space-delimited scope `gjallarhorn:admin`. Require a nonempty
+  and a scope of `gjallarhorn:admin` or `gjallarhorn:read`. Require a nonempty
   subject and token ID. Validate issue time, expiry and any not-before time.
   The maximum lifetime is 15 minutes. Keep clocks synchronized.
 - Resolve the verified issuer and subject to an active grant for the team
   in the request path and the organization in the trusted configuration.
   Ignore group, organization and role claims. Each membership is an
   independent grant. A device still belongs to exactly one team.
+
+The effective role is the narrower of the token scope and the local
+grant. An admin token with a reader grant can only read telemetry. A read
+token with an admin grant has the same restriction. See the [permission
+matrix](managed-pilot.md#team-permissions).
 
 The provider must guarantee a stable, unique subject within its issuer.
 Use a dedicated audience and client. A bearer token can be reused until
@@ -44,18 +49,19 @@ API does not query the issuer for early token revocation.
    RSA public key (at least 2048 bits) in the named PEM file. Relative paths
    resolve from the configuration file.
 2. From the operator shell, use a verified subject identifier and a unique
-   local name. The local name appears in publication history. Keep identifiers
+   local name. Choose `--kind reader` for telemetry or `--kind admin` for
+   policy access. The local name appears in publication history. Keep identifiers
    opaque. The database stores a digest of the issuer and subject pair in
    the grant. Treat this digest and inventory exports as sensitive.
 
 ```sh
-gjallarhorn control bind --federation "$state/federation.toml" --team A --name lead-sso --subject subject-01
+gjallarhorn control bind --federation "$state/federation.toml" --team A --kind admin --name lead-sso --subject subject-01
 gjallarhorn control serve --key "$state/signer.key" --federation "$state/federation.toml"
 ```
 
 3. In the client shell, supply a private regular file containing the access
    token with permissions 0600. The CLI accepts up to 16 KiB of token data.
-   Use the same team commands as a local admin.
+   Use the same team commands as a local user with the corresponding role.
 
 ```sh
 gjallarhorn control history --team A --token-file "$state/access.token"

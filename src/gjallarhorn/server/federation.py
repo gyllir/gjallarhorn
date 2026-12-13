@@ -30,6 +30,12 @@ def _identifier(value):
 
 
 @dataclass(frozen=True)
+class Access:
+    binding: bytes
+    admin: bool
+
+
+@dataclass(frozen=True)
 class Federation:
     organization: str
     issuer: str
@@ -66,7 +72,7 @@ class Federation:
         pair = json.dumps([self.issuer, _identifier(subject)], separators=(",", ":"))
         return hashlib.sha256(pair.encode()).digest()
 
-    def authenticate(self, token: str) -> bytes | None:
+    def authenticate(self, token: str) -> Access | None:
         if len(token) > MAX_TOKEN or not token.isascii():
             return None
         try:
@@ -95,8 +101,9 @@ class Federation:
             _identifier(claims["jti"])
             if claims["client_id"] != self.client_id or not isinstance(claims["scope"], str):
                 return None
-            if "gjallarhorn:admin" not in claims["scope"].split(" "):
+            scopes = set(claims["scope"].split(" "))
+            if not scopes.intersection({"gjallarhorn:admin", "gjallarhorn:read"}):
                 return None
-            return self.binding(claims["sub"])
+            return Access(self.binding(claims["sub"]), "gjallarhorn:admin" in scopes)
         except (jwt.PyJWTError, ValueError, TypeError, OverflowError, RecursionError):
             return None

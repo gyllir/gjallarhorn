@@ -46,9 +46,10 @@ def parser():
     serve = sub.add_parser("serve", help="Serve the API on IPv4 loopback")
     serve.add_argument("--key", required=True, type=Path)
     serve.add_argument("--federation", type=Path)
-    bind = sub.add_parser("bind", help="Grant a federated subject the team admin role")
+    bind = sub.add_parser("bind", help="Grant a federated subject a team role")
     for option in ("team", "name", "subject"):
         bind.add_argument("--" + option, required=True)
+    bind.add_argument("--kind", choices=["admin", "reader"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
     for cmd in ("enroll", "revoke"):
@@ -57,7 +58,7 @@ def parser():
         op.add_argument("--team", required=True)
         op.add_argument("--name", required=True)
         if cmd == "enroll":
-            op.add_argument("--kind", required=True, choices=["admin", "device"])
+            op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
             op.add_argument("--output", required=True, type=Path)
     for cmd in (
         "sync",
@@ -106,7 +107,12 @@ def operator(args):
         federation = Federation.load(args.federation)
     if args.cmd == "bind":
         store.bind(
-            dsn, federation.organization, args.team, args.name, federation.binding(args.subject)
+            dsn,
+            federation.organization,
+            args.team,
+            args.name,
+            federation.binding(args.subject),
+            args.kind,
         )
     elif args.cmd == "migrate":
         store.migrate(dsn)

@@ -16,7 +16,7 @@ def migrate(dsn: str) -> None:
         installed = conn.execute(
             "SELECT version FROM gjallarhorn_migrations ORDER BY version"
         ).fetchall()
-        migrations = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql")
+        migrations = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql")
         if installed != [(i + 1,) for i in range(len(installed))] or len(installed) > len(
             migrations
         ):
@@ -46,13 +46,13 @@ def enroll(dsn: str, org: str, team: str, name: str, kind: str) -> str:
     return token
 
 
-def bind(dsn: str, org: str, team: str, name: str, binding: bytes) -> None:
-    """Grant an existing team's admin role without issuing an opaque token."""
+def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "admin") -> None:
+    """Grant an existing team's admin or reader role without issuing an opaque token."""
     with psycopg.connect(dsn) as conn:
         conn.execute(
             """INSERT INTO principals (organization,team,id,kind,external_subject)
-               VALUES (%s,%s,%s,'admin',%s)""",
-            (label(org), label(team), label(name), binding),
+               VALUES (%s,%s,%s,%s,%s)""",
+            (label(org), label(team), label(name), kind, binding),
         )
 
 
