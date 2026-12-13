@@ -1,0 +1,104 @@
+import json
+from http.client import HTTPConnection
+from threading import Thread
+
+import pytest
+
+from gjallarhorn.client import Client
+from gjallarhorn.console import Console
+
+
+class Local(Client):
+    def __init__(self):
+        super().__init__("http://127.0.0.1:8765", "private-test-credential")
+        self.paths = []
+
+    def request(self, method, path, body=None):
+        self.paths.append((method, path))
+        if path == "/v1/memberships":
+            return [{"organization": "demo", "team": "A", "kind": "reader", "id": "read"}]
+        raise OSError("private-test-credential")
+
+
+@pytest.fixture
+def console():
+    with Console(Local()) as server:
+        thread = Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join(2)
+
+
+def request(server, body=None, path="/rpc", headers=None):
+    connection = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+    try:
+        if body is None:
+            connection.request("GET", path, headers=headers or {})
+        else:
+            fields = {
+                "Content-Type": "application/json",
+                "Origin": server.origin,
+                "X-Console-Session": server.key,
+            }
+            fields.update(headers or {})
+            connection.request("POST", path, body=body, headers=fields)
+        result = connection.getresponse()
+        raw = result.read()
+        assert server.client.token.encode() not in raw and server.key.encode() not in raw
+        assert result.getheader("Cache-Control") == "no-store"
+        assert "frame-ancestors 'none'" in result.getheader("Content-Security-Policy")
+        return result.status, raw
+    finally:
+        connection.close()
+
+
+def test_only_static_assets_are_public(console):
+    for path in ("/", "/console.js", "/console.css"):
+        assert request(console, path=path)[0] == 200
+    for path in ("/config.toml", "/rpc", "/console.py"):
+        assert request(console, path=path)[0] == 404
+    assert request(console, path="/", headers={"Host": "localhost"})[0] == 404
+    assert not console.client.paths
+
+
+def test_console_session_scope_and_expiry(console):
+    payload = b'{"op":"teams"}'
+    for override in (
+        {"Origin": "https://other.invalid"},
+        {"Origin": "null"},
+        {"Host": "other.invalid"},
+        {"X-Console-Session": "other"},
+    ):
+        assert request(console, payload, headers=override)[0] == 403
+    assert request(console, payload, headers={"Content-Type": "text/plain"})[0] == 400
+    assert not console.client.paths
+    status, raw = request(console, payload)
+    assert status == 200 and json.loads(raw)[0]["kind"] == "reader"
+    assert request(console, b'{"op":"close"}')[0] == 200
+    assert request(console, payload)[0] == 403
+    assert console.client.paths == [("GET", "/v1/memberships")]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"op":"teams","op":"teams"}',
+        b'{"op":"other","team":"A"}',
+        b'{"op":"report","team":"A/B"}',
+        b'{"op":"apply","team":"A","policy":"bad","base":"invalid"}',
+        b'{"op":"trace","device":"name","team":"A","id":"bad"}',
+        b"[]",
+        b'{"op":"audit","team":"A","filters":{"unrecognized":true}}',
+    ],
+)
+def test_bad_request_never_forwarded(console, body):
+    assert request(console, body)[0] == 422
+    assert not console.client.paths
+
+
+def test_upstream_errors_are_redacted(console):
+    assert request(console, b'{"op":"report","team":"A"}')[0] == 502
+    assert console.client.paths == [("GET", "/v1/teams/A/report")]

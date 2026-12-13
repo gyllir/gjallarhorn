@@ -1,0 +1,409 @@
+"""Small team-scoped pilot API. Every role and scope comes from the credential."""
+
+import time
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+import psycopg
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..bundle import LIFETIME, issue
+from ..event import Event, Identifier
+from . import canary, reporting
+from .audit import validate_event
+from .federation import MAX_TOKEN, Federation
+from .publication import (
+    Publish,
+    Resolution,
+    current,
+    finish,
+    policy_state,
+    proposals,
+    resolve,
+    submit,
+)
+from .requests import json_body
+from .store import digest, schema_current
+
+
+class EventBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    events: list[Event] = Field(min_length=1, max_length=10)
+
+
+class Installed(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    generation: int = Field(ge=1, le=2**63 - 1)
+    revision: Identifier
+    signer: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    expires: int | None = Field(default=None, ge=1, le=253402300799)
+    baseline_generation: int = Field(default=0, ge=0, le=2**63 - 1)
+
+
+def create_app(
+    dsn: str, signing_key: Ed25519PrivateKey, federation: Federation | None = None
+) -> FastAPI:
+    public_key = signing_key.public_key().public_bytes_raw().hex()
+    app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, exc: RequestValidationError):
+        # The default error body can echo untrusted input.
+        return JSONResponse({"detail": "Invalid request"}, status_code=422)
+
+    def database(request: Request):
+        unavailable = HTTPException(503, "Service unavailable")
+        try:
+            with psycopg.connect(
+                dsn,
+                row_factory=dict_row,
+                connect_timeout=3,
+                options="-c statement_timeout=3000 -c lock_timeout=1500",
+            ) as db:
+                # Every read in a compound report must see the same policies,
+                # grants, device reports and receipts for the entire request.
+                if request.method == "GET":
+                    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                if not schema_current(db):
+                    raise unavailable
+                yield db
+        except psycopg.Error:
+            # Connection strings and SQL parameters must stay out of HTTP errors.
+            raise unavailable from None
+
+    # End the transaction before sending a successful response.
+    connection = Depends(database, scope="function")
+
+    @app.get("/health/ready")
+    def ready(db=connection):
+        return {"ready": True}
+
+    def grants(
+        request: Request, authorization: Annotated[str | None, Header()] = None, db=connection
+    ):
+        scheme, _, key = (authorization or "").partition(" ")
+        unauthorized = HTTPException(
+            401, "Invalid credentials", headers={"WWW-Authenticate": "Bearer"}
+        )
+        if (
+            len(request.headers.getlist("authorization")) != 1
+            or scheme.lower() != "bearer"
+            or not key
+            or len(key) > MAX_TOKEN
+        ):
+            raise unauthorized
+        if "." in key:
+            if federation is None:
+                raise unauthorized
+            access = federation.authenticate(key)
+            if not access:
+                raise unauthorized
+            rows = db.execute(
+                """SELECT organization,team,id,kind FROM principals
+                   WHERE active AND kind IN ('admin','reader') AND organization=%s
+                     AND external_subject=%s ORDER BY team""",
+                (federation.organization, access.binding),
+            ).fetchall()
+            if not rows:
+                raise HTTPException(403, "Forbidden")
+            if not access.admin:
+                for grant in rows:
+                    grant["kind"] = "reader"
+            return rows
+        row = db.execute(
+            "SELECT organization,team,id,kind FROM principals WHERE active AND token_digest=%s",
+            (digest(key),),
+        ).fetchone()
+        if not row:
+            raise unauthorized
+        return [row]
+
+    memberships = Depends(grants, scope="function")
+
+    @app.get("/v1/memberships")
+    def list_teams(rows=memberships):
+        if rows[0]["kind"] == "device":
+            raise HTTPException(403, "Forbidden")
+        return rows
+
+    def identity(request: Request, rows=memberships):
+        team = request.path_params.get("team")
+        for row in rows:
+            if row["team"] == team or (team is None and row["kind"] == "device"):
+                return row
+        raise HTTPException(403, "Forbidden")
+
+    authenticated = Depends(identity, scope="function")
+
+    def check(principal, team, *roles):
+        if principal["kind"] not in roles or team != principal["team"]:
+            raise HTTPException(403, "Forbidden")
+        return (principal["organization"], team)
+
+    finish_body = Depends(json_body(canary.Finish, 4096))
+
+    @app.get("/v1/teams/{team}/rollout")
+    def rollout(team: str, principal=authenticated, db=connection):
+        return canary.status(db, check(principal, team, "admin", "reader"), public_key)
+
+    @app.post("/v1/teams/{team}/rollout/{key}")
+    def decide_rollout(
+        team: str,
+        key: UUID,
+        body: canary.Finish = finish_body,
+        principal=authenticated,
+        db=connection,
+    ):
+        return finish(
+            db, check(principal, team, "admin"), key, principal["id"], body.decision, public_key
+        )
+
+    @app.get("/v1/teams/{team}/members")
+    def members(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin")
+        return db.execute(
+            """SELECT id,kind,active,
+            CASE WHEN external_subject IS NULL THEN 'local' ELSE 'federated' END AS source
+            FROM principals WHERE organization=%s AND team=%s AND kind IN ('reader','admin')
+            ORDER BY id""",
+            scope,
+        ).fetchall()
+
+    @app.get("/v1/teams/{team}/policy")
+    def read_policy(team: str, principal=authenticated, db=connection):
+        return current(db, check(principal, team, "admin"))
+
+    @app.get("/v1/teams/{team}/policy/context")
+    def read_context(team: str, principal=authenticated, db=connection):
+        return policy_state(db, check(principal, team, "admin"))
+
+    publication = Depends(json_body(Publish, 8 * 1024 * 1024))
+    resolution = Depends(json_body(Resolution, 4096))
+    report_body = Depends(json_body(Installed, 4096))
+    event_body = Depends(json_body(Event, 4096))
+    batch_body = Depends(json_body(EventBatch, 42 * 1024))
+
+    @app.put("/v1/teams/{team}/policy", status_code=201)
+    def publish(team: str, body: Publish = publication, principal=authenticated, db=connection):
+        return submit(db, check(principal, team, "admin"), principal["id"], body, propose=False)
+
+    @app.post("/v1/teams/{team}/proposals", status_code=201)
+    def propose(team: str, body: Publish = publication, principal=authenticated, db=connection):
+        return submit(db, check(principal, team, "admin"), principal["id"], body, propose=True)
+
+    @app.get("/v1/teams/{team}/proposals")
+    def queue(team: str, principal=authenticated, db=connection):
+        return proposals(db, check(principal, team, "admin"))
+
+    @app.get("/v1/teams/{team}/proposals/{key}")
+    def detail(team: str, key: UUID, principal=authenticated, db=connection):
+        return proposals(db, check(principal, team, "admin"), key=key)
+
+    @app.post("/v1/teams/{team}/proposals/{key}/decision")
+    def review(
+        team: str, key: UUID, body: Resolution = resolution, principal=authenticated, db=connection
+    ):
+        return resolve(db, check(principal, team, "admin"), key, principal["id"], body)
+
+    @app.get("/v1/teams/{team}/history/{generation}")
+    def historical_policy(team: str, generation: int, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin")
+        if not 1 <= generation < 2**63:
+            raise HTTPException(404, "Unknown generation")
+        row = db.execute(
+            """SELECT revision,author,created_at,policy,generation FROM revisions
+               WHERE organization=%s AND team=%s AND generation=%s""",
+            (*scope, generation),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Unknown generation")
+        return row
+
+    @app.get("/v1/teams/{team}/history")
+    def history(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin", "reader")
+        return reporting.history(db, scope)
+
+    @app.post("/v1/installed")
+    def installed(report: Installed = report_body, principal=authenticated, db=connection):
+        scope = check(principal, principal["team"], "device")
+        # Many devices can report together. Promotion waits for in-flight reports.
+        canary.lock_reports(db, scope, shared=True)
+        if (report.signer is None) != (report.expires is None):
+            raise HTTPException(422, "Incomplete signature metadata")
+        if report.signer and report.signer != public_key:
+            raise HTTPException(409, "Retired signing key")
+        if report.expires and report.expires > int(time.time()) + LIFETIME + 30:
+            raise HTTPException(422, "Invalid expiry")
+        if (
+            report.baseline_generation
+            and not db.execute(
+                "SELECT 1 FROM baselines WHERE organization=%s AND generation=%s",
+                (scope[0], report.baseline_generation),
+            ).fetchone()
+        ):
+            raise HTTPException(409, "Unknown baseline")
+        row = db.execute(
+            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation,signer,expires_at)
+               SELECT organization,team,%s,generation,%s,%s,to_timestamp(%s) FROM revisions
+               WHERE organization=%s AND team=%s AND generation=%s AND revision=%s
+               AND NOT EXISTS (
+                 SELECT 1 FROM limited_revisions c
+                 WHERE (c.organization,c.team,c.generation)=(revisions.organization,revisions.team,revisions.generation)
+                   AND NOT (%s=ANY(c.devices))
+               )
+               ON CONFLICT (organization,team,device) DO UPDATE
+               SET generation=EXCLUDED.generation,last_report=now(),
+                   baseline_generation=EXCLUDED.baseline_generation,
+                   signer=EXCLUDED.signer,expires_at=EXCLUDED.expires_at
+               WHERE device_reports.generation<=EXCLUDED.generation
+                 AND (device_reports.expires_at IS NULL OR device_reports.expires_at<=EXCLUDED.expires_at)
+                 AND coalesce(device_reports.baseline_generation,0)<=coalesce(EXCLUDED.baseline_generation,0)
+               RETURNING generation""",
+            (
+                principal["id"],
+                report.baseline_generation or None,
+                report.signer,
+                report.expires,
+                *scope,
+                report.generation,
+                report.revision,
+                principal["id"],
+            ),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "Unknown or stale device report")
+        return row
+
+    @app.get("/v1/teams/{team}/devices")
+    def devices(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin", "reader")
+        return reporting.devices(db, scope, public_key)
+
+    @app.get("/v1/teams/{team}/metrics")
+    def metrics(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin", "reader")
+        return reporting.metrics(db, scope, public_key)
+
+    @app.get("/v1/teams/{team}/report")
+    def team_report(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin", "reader")
+        devices = reporting.devices(db, scope, public_key)
+        for device in devices:
+            device.pop("signer", None)
+        return {
+            "organization": scope[0],
+            "team": team,
+            "devices": devices,
+            "history": reporting.history(db, scope),
+            "rollout": canary.status(db, scope, public_key),
+            "events": reporting.events(db, scope),
+            "metrics": reporting.metrics(db, scope, public_key),
+        }
+
+    @app.get("/v1/assignment")
+    def assignment(principal=authenticated, db=connection):
+        scope = check(principal, principal["team"], "device")
+        row = current(db, scope, principal["id"])
+        if not row["generation"]:
+            raise HTTPException(404, "No policy assigned")
+        return issue(
+            signing_key,
+            {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
+        )
+
+    def persist(event: Event, principal, db):
+        scope = check(principal, principal["team"], "device")
+        if (event.organization, event.team, event.device) != (*scope, principal["id"]):
+            raise HTTPException(403, "Event scope mismatch")
+        validate_event(db, scope, event)
+        key = (*scope, principal["id"], event.request_id)
+        payload = event.model_dump()
+        if event.advice is None:
+            payload.pop("advice")
+        if event.baseline_revision is None:
+            payload.pop("baseline_revision")  # Keep pre-migration receipts idempotent.
+        result = db.execute(
+            """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
+               VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
+            (*key, Jsonb(payload)),
+        )
+        if result.rowcount == 0:
+            previous = db.execute(
+                """SELECT CASE WHEN event IS NULL
+                             THEN receipt_hash=sha256(convert_to(%s::jsonb::text,'UTF8'))
+                             ELSE event=%s END AS identical
+                   FROM audit_events WHERE organization=%s AND team=%s AND device=%s AND request_id=%s""",
+                (Jsonb(payload), Jsonb(payload), *key),
+            ).fetchone()
+            if not previous or not previous["identical"]:
+                raise HTTPException(409, "Request ID already used")
+        return event.request_id
+
+    @app.post("/v1/events")
+    def record(event: Event = event_body, principal=authenticated, db=connection):
+        return {"request_id": persist(event, principal, db)}
+
+    @app.post("/v1/events/batch")
+    def batch(body: EventBatch = batch_body, principal=authenticated, db=connection):
+        # The request owns a single transaction. Any rejected item aborts the group.
+        return {"request_ids": [persist(event, principal, db) for event in body.events]}
+
+    @app.get("/v1/teams/{team}/events")
+    def events(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "admin", "reader")
+        return reporting.events(db, scope)
+
+    @app.get("/v1/teams/{team}/audit")
+    def audit_page(
+        team: str,
+        device: Identifier | None = None,
+        verdict: Identifier | None = None,
+        kind: Identifier | None = None,
+        rule_id: Identifier | None = None,
+        response: Identifier | None = None,
+        mode: Identifier | None = None,
+        before: datetime | None = None,
+        last_device: Identifier | None = None,
+        last_id: UUID | None = None,
+        principal=authenticated,
+        db=connection,
+    ):
+        scope = check(principal, team, "admin", "reader")
+        cursor = None
+        if before or last_device or last_id:
+            if not (before and before.tzinfo and last_device and last_id):
+                raise HTTPException(422, "Incomplete cursor")
+            cursor = (before, last_device, last_id)
+        return reporting.search(
+            db,
+            scope,
+            {
+                "device": device,
+                "verdict": verdict,
+                "kind": kind,
+                "rule_id": rule_id,
+                "response": response,
+                "mode": mode,
+            },
+            cursor,
+        )
+
+    @app.get("/v1/teams/{team}/events/{device}/{request_id}")
+    def trace(
+        team: str, device: Identifier, request_id: UUID, principal=authenticated, db=connection
+    ):
+        scope = check(principal, team, "admin", "reader")
+        found = reporting.trace(db, scope, device, request_id)
+        if not found:
+            raise HTTPException(404, "Event unavailable")
+        return found
+
+    return app

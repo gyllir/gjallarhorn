@@ -1,0 +1,266 @@
+"""Database lifecycle and trusted operator actions. No public enrollment endpoint."""
+
+import hashlib
+import secrets
+from collections.abc import Callable
+from importlib.resources import files
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from ..policy import Policy, label
+from . import approvals
+from .impact import checked_digest
+
+MIGRATIONS = (
+    "001.sql",
+    "002.sql",
+    "003.sql",
+    "004.sql",
+    "005.sql",
+    "006.sql",
+    "007.sql",
+    "008.sql",
+    "009.sql",
+    "010.sql",
+    "011.sql",
+    "012.sql",
+)
+
+
+def schema_current(db) -> bool:
+    row = db.execute(
+        "SELECT array_agg(version ORDER BY version) AS versions FROM gjallarhorn_migrations"
+    ).fetchone()
+    return row["versions"] == list(range(1, len(MIGRATIONS) + 1))
+
+
+def migrate(dsn: str) -> None:
+    with psycopg.connect(dsn) as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(144582677)")
+        conn.execute("CREATE TABLE IF NOT EXISTS gjallarhorn_migrations (version int PRIMARY KEY)")
+        installed = conn.execute(
+            "SELECT version FROM gjallarhorn_migrations ORDER BY version"
+        ).fetchall()
+        if installed != [(i + 1,) for i in range(len(installed))] or len(installed) > len(
+            MIGRATIONS
+        ):
+            raise RuntimeError("Unknown schema version")
+        for version, filename in enumerate(MIGRATIONS, 1):
+            if version > len(installed):
+                conn.execute(files(__package__).joinpath(filename).read_text())
+                conn.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (version,))
+
+
+def digest(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()
+
+
+def enroll(
+    dsn: str,
+    org: str,
+    team: str,
+    name: str,
+    kind: str,
+    *,
+    persist: Callable[[str], None] | None = None,
+) -> str:
+    """Create one identity and return the credential exactly once."""
+    scope = (label(org), label(team))
+    token = secrets.token_urlsafe(32)
+    with psycopg.connect(dsn) as conn:
+        conn.execute("INSERT INTO organizations VALUES (%s) ON CONFLICT DO NOTHING", (org,))
+        conn.execute("INSERT INTO teams VALUES (%s,%s) ON CONFLICT DO NOTHING", scope)
+        conn.execute(
+            """INSERT INTO principals (organization,team,id,kind,token_digest)
+               VALUES (%s,%s,%s,%s,%s)""",
+            (*scope, label(name), kind, digest(token)),
+        )
+        if persist:
+            persist(token)
+    return token
+
+
+def rotate(
+    dsn: str, org: str, team: str, name: str, expected: int, persist: Callable[[str], None]
+) -> None:
+    """Replace one active local credential. Save it before committing the change."""
+    token = secrets.token_urlsafe(32)
+    with psycopg.connect(dsn) as conn:
+        changed = conn.execute(
+            """UPDATE principals
+               SET token_digest=%s, credential_generation=credential_generation+1
+               WHERE organization=%s AND team=%s AND id=%s AND active
+                 AND external_subject IS NULL AND credential_generation=%s""",
+            (digest(token), label(org), label(team), label(name), expected),
+        )
+        if changed.rowcount != 1:
+            raise ValueError("No matching active local credential")
+        persist(token)
+
+
+def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "admin") -> None:
+    """Grant an existing team's admin or reader role without issuing an opaque token."""
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            """INSERT INTO principals (organization,team,id,kind,external_subject)
+               VALUES (%s,%s,%s,%s,%s)""",
+            (label(org), label(team), label(name), kind, binding),
+        )
+
+
+def revoke(dsn: str, org: str, team: str, name: str) -> None:
+    with psycopg.connect(dsn) as conn:
+        lock_team(conn, (label(org), label(team)))
+        result = conn.execute(
+            "UPDATE principals SET active=false WHERE organization=%s AND team=%s AND id=%s",
+            (label(org), label(team), label(name)),
+        )
+        if result.rowcount != 1:
+            raise ValueError("Principal not found")
+
+
+def lock_team(db, scope):
+    db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
+
+
+def set_review(dsn: str, org: str, team: str, expected: int, required: bool) -> dict:
+    scope = label(org), label(team)
+    with psycopg.connect(dsn) as db:
+        lock_team(db, scope)
+        row = db.execute(
+            "SELECT coalesce(max(generation),0) FROM review_settings WHERE organization=%s AND team=%s",
+            scope,
+        ).fetchone()
+        if not row or row[0] != expected:
+            raise ValueError("Stale review setting")
+        db.execute(
+            """INSERT INTO review_settings (organization,team,generation,required)
+                      VALUES (%s,%s,%s,%s)""",
+            (*scope, expected + 1, required),
+        )
+    return {"generation": expected + 1, "required": required}
+
+
+def lock_baseline(conn, org: str, *, shared: bool) -> None:
+    # Single bigint keys use a separate namespace from the team writer locks.
+    if shared:
+        conn.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 1))", (org,))
+    else:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))", (org,))
+
+
+def publish_baseline(
+    dsn: str,
+    org: str,
+    raw: bytes,
+    expected: int,
+    *,
+    reviewed: str | None = None,
+    signatures: list[dict] | None = None,
+) -> dict:
+    """A trusted operator can replace the full organization deny list."""
+    label(org)
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Policy too large")
+    baseline = Policy.parse(raw, deny_only=True)
+    with psycopg.connect(dsn) as conn:
+        lock_baseline(conn, org, shared=False)
+        if not conn.execute(
+            "SELECT id FROM organizations WHERE id=%s FOR UPDATE", (org,)
+        ).fetchone():
+            raise ValueError("Unknown organization")
+        row = conn.execute(
+            "SELECT coalesce(max(generation),0) FROM baselines WHERE organization=%s", (org,)
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Missing baseline generation")
+        current = row[0]
+        if current != expected:
+            raise ValueError("Stale generation")
+        if reviewed is not None and not secrets.compare_digest(
+            reviewed, checked_digest(conn, org, raw)
+        ):
+            raise ValueError("Baseline plan mismatch")
+        review = approvals.settings(conn, org)
+        approvals.verify(review, reviewed, signatures or [])
+        conn.execute(
+            """INSERT INTO baselines (organization,generation,revision,policy,
+                     review_generation,approval_plan,approvals,publisher)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,session_user)""",
+            (
+                org,
+                current + 1,
+                baseline.revision,
+                raw.decode(),
+                review["generation"],
+                reviewed,
+                Jsonb(signatures) if signatures else None,
+            ),
+        )
+    return {"generation": current + 1, "revision": baseline.revision}
+
+
+def inventory(dsn: str, org: str) -> dict:
+    """A stable recovery reference without credentials, digests of tokens or command text."""
+    from psycopg.rows import dict_row
+
+    label(org)
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        if not conn.execute("SELECT id FROM organizations WHERE id=%s", (org,)).fetchone():
+            raise ValueError("Unknown organization")
+        principals = conn.execute(
+            """SELECT team,id,kind,active,encode(external_subject,'hex') AS binding,
+                      CASE WHEN external_subject IS NULL THEN credential_generation END AS credential_generation
+               FROM principals WHERE organization=%s ORDER BY team,id""",
+            (org,),
+        ).fetchall()
+        revisions = conn.execute(
+            """SELECT team,generation,revision,author,
+                      encode(sha256(convert_to(policy,'UTF8')),'hex') AS sha256
+               FROM revisions WHERE organization=%s ORDER BY team,generation""",
+            (org,),
+        ).fetchall()
+        baselines = conn.execute(
+            """SELECT generation,revision,review_generation,approval_plan,approvals,publisher,
+                      (created_at AT TIME ZONE 'UTC')::text AS published_utc,encode(sha256(convert_to(policy,'UTF8')),'hex') AS sha256
+               FROM baselines WHERE organization=%s ORDER BY generation""",
+            (org,),
+        ).fetchall()
+        reviewers = conn.execute(
+            """SELECT generation,reviewers,configured_by,(created_at AT TIME ZONE 'UTC')::text AS configured_utc
+               FROM baseline_settings WHERE organization=%s ORDER BY generation""",
+            (org,),
+        ).fetchall()
+        settings = conn.execute(
+            "SELECT team,generation,required FROM review_settings WHERE organization=%s ORDER BY team,generation",
+            (org,),
+        ).fetchall()
+        proposals = conn.execute(
+            """SELECT p.team,p.id::text,p.revision,p.author,p.base_digest,
+                      encode(sha256(convert_to(p.canary::text,'UTF8')),'hex') AS canary_sha256,
+                      encode(sha256(convert_to(p.policy,'UTF8')),'hex') AS sha256,
+                      r.reviewer,r.decision,r.generation
+               FROM policy_proposals p LEFT JOIN policy_reviews r USING (organization,team,id)
+               WHERE p.organization=%s ORDER BY p.team,p.id""",
+            (org,),
+        ).fetchall()
+        trials = conn.execute(
+            """SELECT c.team,c.generation,c.id::text,c.devices,c.rollback_revision,
+              encode(sha256(convert_to(c.rollback_policy,'UTF8')),'hex') AS rollback_sha256,
+              c.baseline_generation,c.review_generation,d.decision,d.actor
+              FROM canary_rollouts c LEFT JOIN canary_decisions d USING(organization,team,generation)
+              WHERE c.organization=%s ORDER BY c.team,c.generation""",
+            (org,),
+        ).fetchall()
+        return {
+            "organization": org,
+            "rollouts": trials,
+            "review_settings": settings,
+            "proposals": proposals,
+            "principals": principals,
+            "revisions": revisions,
+            "baselines": baselines,
+            "baseline_settings": reviewers,
+        }

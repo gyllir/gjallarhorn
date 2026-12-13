@@ -1,0 +1,140 @@
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from gjallarhorn.client import Client, Rejected
+from gjallarhorn.local import Config
+from gjallarhorn.server.store import enroll
+
+EXAMPLES = Path(__file__).parents[2] / "examples"
+A = (EXAMPLES / "team-a.toml").read_text()
+B = (EXAMPLES / "team-b.toml").read_text()
+EVENT = (EXAMPLES / "status.json").read_bytes()
+
+
+def docker(*args, **kwargs):
+    return subprocess.check_output(["docker", *args], text=True, timeout=30, **kwargs).strip()
+
+
+def publish(admin, team, policy, generation=0):
+    return admin.request(
+        "PUT", f"/v1/teams/{team}/policy", {"expected_generation": generation, "policy": policy}
+    )
+
+
+def reject(status, func, *args):
+    with pytest.raises(Rejected) as exc:
+        func(*args)
+    assert exc.value.status == status
+
+
+class Team:
+    def __init__(self, database, server, tmp_path, org, name):
+        url, key = server
+        self.name = name
+        self.admin = Client(url, enroll(database, org, name, "lead", "admin"))
+        self.device = Client(url, enroll(database, org, name, "client", "device"))
+        self.root = tmp_path / org / name
+        self.root.mkdir(parents=True)
+        self.work = self.root / "repo"
+        self.work.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=self.work, check=True)
+        self.path = self.root / "config.toml"
+        self.path.write_text(f'''mode="enforce"
+policy="snapshot.json"
+audit="audit.jsonl"
+[managed]
+organization="{org}"
+team="{name}"
+device="client"
+public_key="{key}"
+''')
+
+    @property
+    def config(self):
+        return Config.load(self.path)
+
+    def sync(self):
+        return self.device.sync(self.config)
+
+    def invoke(self, revision, verdict, run):
+        if os.getenv("GJALLARHORN_HOST_TEST") == "1":
+            from scripts.host_probe import managed_status
+
+            allowed = managed_status(self.work, self.path, self.config.mode)
+        else:
+            result = subprocess.run(
+                [Path(sys.executable).with_name("gjallarhorn"), "hook", "--config", str(self.path)],
+                cwd=self.work,
+                input=EVENT,
+                check=True,
+                capture_output=True,
+            )
+            allowed = not result.stdout
+            if allowed:
+                subprocess.run(["git", "status"], cwd=self.work, check=True, capture_output=True)
+            else:
+                assert (
+                    json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+                )
+        assert allowed == run
+        event = json.loads(self.config.audit.read_text().splitlines()[-1])
+        assert (event["revision"], event["verdict"]) == (revision, verdict)
+        assert event["response"] == ("continue" if run else "block")
+        return event
+
+
+@contextmanager
+def replica(dsn, signer, tls, *, port=None):
+    root, cert, key = tls
+    if port is None:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+    url = f"https://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [
+            Path(sys.executable).with_name("gjallarhorn"),
+            "control",
+            "serve",
+            "--key",
+            signer,
+            "--tls-cert",
+            cert,
+            "--tls-key",
+            key,
+            "--port",
+            str(port),
+        ],
+        env={**os.environ, "GJALLARHORN_DATABASE_URL": dsn},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        probe = Client(url, "probe", ca_file=root)
+        for _ in range(150):
+            if proc.poll() is not None:
+                pytest.fail("Replica exited during startup")
+            try:
+                if probe.request("GET", "/health/ready") == {"ready": True}:
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("Replica readiness timeout")
+        yield url, proc
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)

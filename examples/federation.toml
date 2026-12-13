@@ -1,0 +1,7 @@
+# Issuer verification for admin access tokens. Supply the trusted public PEM separately.
+organization = "pilot"
+issuer = "https://issuer.example.test"
+audience = "urn:gjallarhorn:pilot"
+client_id = "admin-cli"
+key_id = "signing-1"
+public_key_file = "issuer.pem"

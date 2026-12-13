@@ -1,0 +1,394 @@
+"""Managed queue recovery, consent and local concurrency."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("cryptography")
+pytest.importorskip("pydantic")
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gjallarhorn.bundle import issue
+from gjallarhorn.cli import run_hook
+from gjallarhorn.client import Client, activate, upload
+from gjallarhorn.local import Config
+
+EXAMPLES = Path(__file__).parents[1] / "examples"
+EVENT = (EXAMPLES / "status.json").read_bytes()
+LIMIT = 65536
+
+
+@pytest.fixture
+def queue(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    path = tmp_path / "device.toml"
+    path.write_text(f'''mode = "enforce"
+audit_queue_bytes = {LIMIT}
+audit = "events.jsonl"
+policy = "snapshot.json"
+[managed]
+organization="test"
+team="A"
+device="workstation-for-log-rotation-tests-0001"
+public_key="{key.public_key().public_bytes_raw().hex()}"
+''')
+    config = Config.load(path)
+    activate(
+        config,
+        issue(
+            key,
+            {
+                "organization": "test",
+                "team": "A",
+                "device": "workstation-for-log-rotation-tests-0001",
+                "generation": 1,
+                "revision": "A1",
+                "policy": (EXAMPLES / "team-a.toml").read_text(),
+            },
+        ),
+    )
+    return path, config, Client("http://127.0.0.1:8000", "unused")
+
+
+@pytest.mark.parametrize("bad", ["0", "true", "65535", "16777217", '"65536"'])
+def test_queue_bounds(queue, bad):
+    path, _, _ = queue
+    path.write_text(path.read_text().replace(f"= {LIMIT}", f"= {bad}"))
+    with pytest.raises(ValueError):
+        Config.load(path)
+
+
+def test_standalone_retains_full_audit(tmp_path):
+    path = tmp_path / "local.toml"
+    path.write_text((EXAMPLES / "local.toml").read_text() + f"\naudit_queue_bytes={LIMIT}\n")
+    with pytest.raises(ValueError):
+        Config.load(path)
+
+
+def ids(config):
+    return [json.loads(line)["request_id"] for line in config.audit.read_text().splitlines()]
+
+
+def test_guard_timeout_preserves_existing_queue(queue):
+    path, config, _ = queue
+    assert not run_hook(path, EVENT)
+    before = config.audit.read_bytes()
+    with config.guard_queue():
+        assert "audit_unavailable" in run_hook(path, EVENT)
+    assert config.audit.read_bytes() == before
+    assert not run_hook(path, EVENT)
+    assert len(ids(config)) == 2
+
+
+def test_bounded_queue_full_then_drained(queue, monkeypatch):
+    path, config, client = queue
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: run_hook(path, EVENT), range(230)))
+    assert 0 < len(ids(config)) == results.count("") < len(results)
+    assert all(not result or "audit_unavailable" in result for result in results)
+    # A busy writer may time out on the guard while space remains. Fill
+    # any remaining slots serially before checking the byte limit.
+    for _ in range(230):
+        if run_hook(path, EVENT):
+            break
+    assert LIMIT - 1024 < config.audit.stat().st_size <= LIMIT
+    assert "audit_unavailable" in run_hook(path, EVENT)
+    path.write_text(path.read_text().replace("enforce", "observe"))
+    assert run_hook(path, EVENT) == ""
+    original = ids(config)
+    sent = []
+
+    def receive(method, url, body):
+        sent.append(body["request_id"])
+        return body
+
+    monkeypatch.setattr(client, "request", receive)
+    assert upload(client, config, incremental=True) == 100
+    assert ids(config) == original[100:]
+    assert run_hook(path, EVENT) == ""
+    new = ids(config)[-1]
+    remaining = len(original) - 99
+    while remaining:
+        batch = upload(client, config, incremental=True)
+        assert batch == min(remaining, 100)
+        remaining -= batch
+    assert sent == original + [new]
+    assert upload(client, config, incremental=True) == 0
+
+
+def test_append_during_network_and_interrupted_compaction(queue, monkeypatch):
+    path, config, client = queue
+    for _ in range(120):
+        assert run_hook(path, EVENT) == ""
+    initial = ids(config)
+    received = []
+
+    def send(method, url, body):
+        if not received:
+            # Callback runs while the uploader is waiting for the server.
+            assert run_hook(path, EVENT) == ""
+        received.append(body["request_id"])
+        return body
+
+    monkeypatch.setattr(client, "request", send)
+    import gjallarhorn.client as module
+
+    real = module.atomic_write
+
+    def fail(target, raw):
+        if target == config.audit:
+            raise OSError("no space")
+        real(target, raw)
+
+    monkeypatch.setattr(module, "atomic_write", fail)
+    with pytest.raises(OSError, match="no space"):
+        upload(client, config, incremental=True)
+    preserved = ids(config)
+    assert preserved[:-1] == initial
+    assert received == initial[:100]
+    monkeypatch.setattr(module, "atomic_write", real)
+    assert upload(client, config, incremental=True) == 21
+    assert received == preserved
+    assert config.audit.read_bytes() == b""
+    assert run_hook(path, EVENT) == ""
+    assert upload(client, config, incremental=True) == 1
+
+
+def test_successful_compaction_preserves_concurrent_tail(queue, monkeypatch):
+    path, config, client = queue
+    for _ in range(130):
+        run_hook(path, EVENT)
+    initial = ids(config)
+
+    def send(method, url, body):
+        if body["request_id"] == initial[-31]:
+            assert run_hook(path, EVENT) == ""
+        return body
+
+    monkeypatch.setattr(client, "request", send)
+    assert upload(client, config, incremental=True) == 100
+    assert ids(config)[:-1] == initial[100:]
+    assert len(ids(config)) == 31
+    assert upload(client, config, incremental=True) == 31
+
+
+def test_status_is_local_read_only_and_redacted(queue, monkeypatch):
+    import socket
+
+    from gjallarhorn.client import status
+
+    path, config, client = queue
+    url = "http://127.0.0.1:8000"
+    monkeypatch.setattr(
+        socket, "create_connection", lambda *a, **kw: pytest.fail("Unexpected network")
+    )
+    empty = status(config, url)
+    assert empty["ok"] and empty["queue"]["status"] == "empty"
+    assert empty["policy"]["revision"] == "A1"
+    assert not config.audit.exists() and not config.guard.exists()
+    run_hook(path, EVENT)
+    first = status(config, url)
+    assert first["queue"]["pending_bytes"] == config.audit.stat().st_size
+    assert first["queue"]["checked"] == 1
+    assert "git status" not in json.dumps(first) and client.token not in json.dumps(first)
+    assert config.trust.public_key not in json.dumps(first)
+    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    assert upload(client, config, incremental=True) == 1
+    cursor = config.audit.with_name(config.audit.name + ".cursor")
+    before = cursor.read_bytes()
+    assert status(config, url)["queue"]["pending_bytes"] == 0
+    assert status(config, url)["queue"]["cursor"] == "matched"
+    changed = status(config, "https://other.invalid")
+    assert changed["queue"]["cursor"] == "replay" and changed["queue"]["checked"] == 1
+    assert cursor.read_bytes() == before
+    config.audit.unlink()
+    assert status(config, url)["queue"]["status"] == "missing"
+
+
+def test_status_bounds_work_and_detects_pressure(queue):
+    from gjallarhorn.client import status
+
+    path, config, _ = queue
+    assert run_hook(path, EVENT) == ""
+    line = config.audit.read_bytes()
+    config.audit.write_bytes(line * (LIMIT // len(line)))
+    report = status(config, "http://127.0.0.1")
+    assert report["queue"]["checked"] == 100 and report["queue"]["more_pending"]
+    assert report["queue"]["status"] == "low_space" and not report["ok"]
+
+
+def test_status_cache_and_queue_failures_remain_separate(queue, monkeypatch):
+    import time
+
+    from gjallarhorn.client import status
+
+    path, config, _ = queue
+    assert run_hook(path, EVENT) == ""
+    expires = json.loads(config.policy.read_text())["payload"]["expires"]
+    monkeypatch.setattr(time, "time", lambda: expires)
+    report = status(config, "http://127.0.0.1")
+    assert not report["ok"] and report["policy"]["status"] == "expired"
+    assert report["policy"]["remaining_seconds"] == 0 and report["queue"]["status"] == "ok"
+    config.policy.write_text('{"payload":"secret"}')
+    config.audit.write_text("secret")
+    broken = status(config, "http://127.0.0.1")
+    assert not broken["ok"] and "secret" not in json.dumps(broken)
+    assert broken["policy"]["status"] == broken["queue"]["status"] == "invalid"
+    config.policy.unlink()
+    config.audit.chmod(0o644)
+    missing = status(config, "http://127.0.0.1")
+    assert missing["policy"]["status"] == "missing"
+    assert missing["queue"]["status"] == "unavailable"
+
+
+def test_device_status_cli_requires_no_token(queue):
+    import subprocess
+    import sys
+
+    path, config, _ = queue
+    cmd = [Path(sys.executable).with_name("gjallarhorn"), "control", "status", "--config", path]
+    assert json.loads(subprocess.check_output(cmd))["ok"]
+    config.policy.unlink()
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    assert proc.returncode == 1 and not json.loads(proc.stdout)["ok"] and not proc.stderr
+
+
+def test_status_detects_a_concurrent_append(queue, monkeypatch):
+    import gjallarhorn.client as module
+
+    path, config, _ = queue
+    assert run_hook(path, EVENT) == ""
+    read = module._event
+
+    def append_while_reading(config, line):
+        assert run_hook(path, EVENT) == ""
+        return read(config, line)
+
+    monkeypatch.setattr(module, "_event", append_while_reading)
+    report = module.status(config, "http://127.0.0.1")
+    assert report["queue"]["status"] == "changed" and not report["ok"]
+
+
+def test_batched_upload_rejects_reordered_ids_and_advances_by_confirmed_groups(queue, monkeypatch):
+    path, config, client = queue
+    for _ in range(103):
+        assert run_hook(path, EVENT) == ""
+    original = ids(config)
+    groups = []
+
+    def receive(method, url, body):
+        if url == "/v1/events":
+            group = [body["request_id"]]
+        else:
+            assert url == "/v1/events/batch"
+            group = [e["request_id"] for e in body["events"]]
+        groups.append(group)
+        if len(groups) == 2:
+            return {"request_ids": group[::-1]}
+        if len(group) == 1:
+            return {"request_id": group[0]}
+        return {"request_ids": group}
+
+    monkeypatch.setattr(client, "request", receive)
+    with pytest.raises(ValueError, match="receipt"):
+        upload(client, config, incremental=True, batch_size=7)
+    assert ids(config) == original
+    assert upload(client, config, incremental=True, batch_size=7) == 96
+    assert groups[1] == groups[2]
+    assert [uid for batch in groups[:1] + groups[2:] for uid in batch] == original
+    for n in (False, 0, 11):
+        with pytest.raises(ValueError, match="batch"):
+            upload(client, config, batch_size=n)
+
+
+def test_batch_respects_refresh_limit_and_compacts_only_confirmed_prefix(queue, monkeypatch):
+    path, config, client = queue
+    for _ in range(110):
+        assert run_hook(path, EVENT) == ""
+    original = ids(config)
+    groups = []
+
+    def receive(method, url, body):
+        assert url == "/v1/events/batch"
+        group = [e["request_id"] for e in body["events"]]
+        groups.append(group)
+        return {"request_ids": group}
+
+    monkeypatch.setattr(client, "request", receive)
+    assert upload(client, config, incremental=True, batch_size=7) == 100
+    assert [len(g) for g in groups] == [7] * 14 + [2]
+    assert ids(config) == original[100:]
+    assert upload(client, config, incremental=True, batch_size=7) == 10
+    assert [uid for batch in groups for uid in batch] == original
+
+
+def test_bounded_short_write_preserves_existing_records(queue, monkeypatch):
+    import os
+
+    path, config, client = queue
+    assert run_hook(path, EVENT) == ""
+    original = config.audit.read_bytes()
+    write = os.write
+
+    def partial(fd, raw):
+        if os.path.samestat(config.audit.stat(), os.fstat(fd)):
+            return write(fd, raw[:23])
+        return write(fd, raw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", partial)
+        assert "audit_unavailable" in run_hook(path, EVENT)
+    assert config.audit.read_bytes() == original
+    assert run_hook(path, EVENT) == ""
+    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    assert upload(client, config, incremental=True) == 2
+
+
+@pytest.mark.parametrize("field", ["organization", "team", "device"])
+def test_foreign_line_is_rejected_before_upload(queue, monkeypatch, field):
+    path, config, client = queue
+    run_hook(path, EVENT)
+    record = json.loads(config.audit.read_text())
+    record[field] = "elsewhere"
+    with config.audit.open("a") as out:
+        out.write(json.dumps(record) + "\n")
+    monkeypatch.setattr(client, "request", lambda *a: pytest.fail("Unexpected upload"))
+    with pytest.raises(ValueError, match="scope"):
+        upload(client, config, incremental=True, batch_size=2)
+    assert not config.audit.with_name(config.audit.name + ".cursor").exists()
+
+
+def test_broken_cursor_replays_without_losing_records(queue, monkeypatch):
+    path, config, client = queue
+    run_hook(path, EVENT)
+    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    assert upload(client, config, incremental=True) == 1
+    cursor = config.audit.with_name(config.audit.name + ".cursor")
+    cursor.write_bytes(b'{"offset":')
+    run_hook(path, EVENT)
+    assert upload(client, config, incremental=True) == 2
+
+
+def test_short_write_never_truncates_a_concurrent_change(queue, monkeypatch):
+    import os
+
+    path, config, _ = queue
+    run_hook(path, EVENT)
+    original = config.audit.read_bytes()
+    write = os.write
+
+    def unexpected_append(fd, raw):
+        if not os.path.samestat(config.audit.stat(), os.fstat(fd)):
+            return write(fd, raw)
+        written = write(fd, raw[:10])
+        with config.audit.open("ab") as out:
+            out.write(b"other writer\n")
+        return written
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", unexpected_append)
+        assert "audit_unavailable" in run_hook(path, EVENT)
+    after = config.audit.read_bytes()
+    assert after.startswith(original) and after.endswith(b"other writer\n")

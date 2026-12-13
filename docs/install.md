@@ -1,0 +1,195 @@
+# Install Gjallarhorn on a workstation
+
+Use this guide for the private Linux pilot. You need Python 3.13 or 3.14,
+`uv` and an approved [pilot package](packages.md). Claude Code is optional
+until the session test. No GitHub account or checkout is needed if your
+organization supplies the package.
+
+| What you want to do | Profile | Continue after installation |
+| --- | --- | --- |
+| Try a local rule without a server or model | `standalone` | [Local policy](#local-policy) |
+| Use your team's signed policy | `managed` | [Managed device](#managed-device) |
+| Review policies as a team admin | `managed` | [Team instructions](organization-rollout.md#publish-the-first-policy) |
+| Operate the service | `server` | [Organization rollout](organization-rollout.md) |
+
+## Install the CLI
+
+Use a fresh directory outside any agent workspace. In a Bash shell, point
+`package` at the directory containing `build.json`, `SHA256SUMS` and one
+wheel. Check the commit and manifest digest against an independently
+trusted copy before installing. The pilot has no public release. The
+version number alone does not identify a build.
+
+```sh
+package="$HOME/Downloads/gjallarhorn-pilot"
+cat "$package/build.json"
+sha256sum "$package/SHA256SUMS"
+(cd "$package" && sha256sum --check SHA256SUMS)
+```
+
+Stop on any mismatch. For automated intake, use the
+[offline verifier](integration.md#accept-a-package) before installation.
+Choose **one** profile below. Set `profile=managed`
+for a team device. Use `3.13` in place of `3.14` if needed. Run the
+following block once on a fresh machine. Stop on any error.
+
+```sh
+profile=standalone
+umask 077
+app="$HOME/.local/share/gjallarhorn"
+state="$HOME/.config/gjallarhorn"
+mkdir -p "$HOME/.local/share" "$HOME/.config"
+mkdir "$app" "$state"
+uv venv --python 3.14 "$app/venv"
+py="$app/venv/bin/python"
+gj="$app/venv/bin/gjallarhorn"
+if [ "$profile" != standalone ]; then
+  uv pip install --python "$py" --require-hashes -r "$package/$profile.requirements.txt"
+fi
+uv pip install --python "$py" --no-deps "$package"/*.whl
+uv pip check --python "$py"
+"$gj" --help
+```
+
+For a new shell restore the paths below. The CLI works without activating
+the environment. Protect these directories from modification by agents.
+
+```sh
+umask 077
+gj="$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn"
+state="$HOME/.config/gjallarhorn"
+```
+
+## Local policy
+
+Skip this section for a managed device. In a fresh installation create
+an observation-only configuration. The sample deliberately marks the
+harmless command `git status` as denied so you can see the difference
+between a policy verdict and the response sent to the host.
+
+```sh
+cat > "$state/device.toml" <<'TOML'
+mode = "observe"
+policy = "rules.toml"
+audit = "audit.jsonl"
+TOML
+cat > "$state/rules.toml" <<'TOML'
+revision = "B1"
+
+[[rules]]
+id = "status"
+command = "git status"
+effect = "deny"
+TOML
+```
+
+Continue with [check the installation](#check-the-installation).
+Edit `rules.toml` to change your local rules. Use a fresh revision and
+[validate the syntax](policy-v2.md) before the next session.
+
+## Managed device
+
+Use the `managed` profile. Obtain the API origin, trusted API CA,
+`device.toml` and a unique device token from the
+[operator](organization-rollout.md#prepare-a-device). Verify the
+organization, team, device ID, observation mode and public signing key
+with the operator. Keep secrets outside the workspace. This example
+assumes a private provisioning directory in `$handoff`. Set it first,
+for example `handoff="$HOME/provisioning/workstation"`. Replace the
+example origin with the one supplied by your operator.
+
+```sh
+api=https://gjallarhorn.example.org:8765
+install -m 600 "$handoff/device.toml" "$state/device.toml"
+install -m 600 "$handoff/device.token" "$state/device.token"
+install -m 600 "$handoff/ca.pem" "$state/ca.pem"
+"$gj" control sync --url "$api" --ca-file "$state/ca.pem" \
+  --token-file "$state/device.token" --config "$state/device.toml"
+```
+
+Check the returned revision and signer with the operator. A fresh pilot
+following the organization guide starts on B1. Future rules arrive by
+sync. Leave the signed snapshot intact. Restore `api` in new shells too.
+
+## Check the installation
+
+Run this synthetic Bash event. It does not execute the command or need
+a running model. On a managed device it creates a real queued event, so
+use a designated pilot identity.
+
+```sh
+"$gj" validate --config "$state/device.toml"
+printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' |
+  "$gj" hook --config "$state/device.toml"
+tail -n 1 "$state/audit.jsonl"
+```
+
+For B1 expect `observe: B1 (1 rules)`, empty hook output, and a record
+with `verdict` equal to `deny` and `response` equal to `continue`.
+The host retains its own permission checks. Other team policies may give
+a different verdict. Check the revision and mode before proceeding.
+
+**Managed devices only.** Deliver the event and check the queue. A new
+device with one event should show `acknowledged` equal to 1, then
+`pending_bytes` equal to 0. Have the team admin confirm the receipt.
+Arrange [scheduled refresh](organization-rollout.md#keep-devices-current)
+before ongoing use.
+
+```sh
+"$gj" control refresh --url "$api" --ca-file "$state/ca.pem" \
+  --token-file "$state/device.token" --config "$state/device.toml"
+"$gj" control status --url "$api" --config "$state/device.toml"
+```
+
+## Try one Claude Code session
+
+Generate and inspect a Bash-only settings file. This command leaves
+your existing Claude Code configuration untouched.
+
+```sh
+"$gj" claude-settings --config "$state/device.toml" > "$state/session.json"
+cat "$state/session.json"
+```
+
+Verify that the executable and configuration paths are absolute and
+trusted. In a disposable Git repository, start one authorized session
+with the [Claude Code settings flag](https://code.claude.com/docs/en/cli-reference).
+This uses your normal Claude Code account and may incur costs.
+
+```sh
+claude --settings "$state/session.json"
+```
+
+Ask Claude to run exactly `git status` using Bash. Check the command,
+the actual tool result and a **new** audit line with source `claude_code`.
+A receipt alone cannot establish execution. If there is no new event,
+check [host registration and competing hooks](action-contract.md#host-checks).
+Other [Claude Code settings](https://code.claude.com/docs/en/settings)
+may also apply. Keep native permissions enabled.
+
+For subsequent sessions reuse the flag or have the operator merge the
+reviewed `hooks.PreToolUse` entries into the appropriate settings scope.
+Preserve existing hooks. Regenerate the file after changing paths, mode
+or tool selection. [Additional handlers](action-contract.md#file-and-mcp-tools)
+are opt-in. The Bash example has no coverage for other tools.
+
+## Stop, upgrade or troubleshoot
+
+- **Stop the trial** by closing the session and starting normally without
+  the flag. Remove any persistent entries you added separately. If the
+  device is managed, follow the [retirement steps](organization-rollout.md#retire-a-device)
+  before removing local state.
+- **Upgrade** in a new virtual environment from an approved package.
+  Keep the existing policy, queue, cursor and trust configuration. Update
+  the executable path in settings and scheduled jobs together. Validate
+  and replay before switching. Keep the prior environment for recovery.
+- **Invalid configuration or missing policy** means you should check
+  absolute paths, ownership and the first sync. A broken configuration
+  can block a call even if you intended observation.
+- **HTTP 401 or 403** means the operator should verify the credential and
+  grant. **TLS errors** require checking the URL, CA and certificate.
+  **Expired snapshot** requires a successful sync. Keep the previous
+  files for diagnosis. See [device status](managed-pilot.md#inspect-a-device-offline).
+- **Enforcement** needs [separate acceptance](pilot-readiness.md). In
+  `enforce`, unknown actions routed to review are blocked. Only a
+  validated observation configuration leaves denials to the host.

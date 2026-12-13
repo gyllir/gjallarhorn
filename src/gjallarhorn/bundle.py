@@ -1,0 +1,145 @@
+"""Authenticated, device-scoped policy snapshots. Local verification requires no API connection."""
+
+import json
+import time
+from dataclasses import dataclass, replace
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from .policy import Policy, label
+
+LIFETIME = 3600
+MAX_BUNDLE = 16 * 1024 * 1024
+CONTEXT = b"gjallarhorn:assignment:v1\0"
+
+
+def encoded(document: dict) -> bytes:
+    return json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def issue(private_key: Ed25519PrivateKey, assignment: dict) -> dict:
+    issued = int(time.time())
+    payload = {**assignment, "issued": issued, "expires": issued + LIFETIME}
+    signature = private_key.sign(CONTEXT + encoded(payload))
+    return {"payload": payload, "signature": signature.hex()}
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    generation: int
+    expires: int
+    policy: Policy
+    text: str
+    signer: str
+    baseline_generation: int = 0
+    baseline_text: str | None = None
+
+    def supersedes(self, old: "Snapshot", next_key: str | None) -> bool:
+        return (
+            (
+                self.generation > old.generation
+                or (self.generation == old.generation and self.text == old.text)
+            )
+            and (
+                self.baseline_generation > old.baseline_generation
+                or (
+                    self.baseline_generation == old.baseline_generation
+                    and self.baseline_text == old.baseline_text
+                )
+            )
+            and self.expires >= old.expires
+            and (self.signer == old.signer or self.signer == next_key)
+        )
+
+
+def _parse_layer(data: dict, *, deny_only: bool = False) -> Policy:
+    if type(data["generation"]) is not int or data["generation"] < 1:
+        raise ValueError("Invalid generation")
+    if not isinstance(data["policy"], str) or len(data["policy"].encode()) > 1024 * 1024:
+        raise ValueError("Invalid policy text")
+    policy = Policy.parse(data["policy"].encode(), deny_only=deny_only)
+    if policy.revision != data["revision"]:
+        raise ValueError("Mismatched policy revision")
+    return policy
+
+
+@dataclass(frozen=True)
+class Trust:
+    organization: str
+    team: str
+    device: str
+    public_key: str
+    next_public_key: str | None = None
+
+    def __post_init__(self):
+        for value in (self.organization, self.team, self.device):
+            label(value)
+        keys = [self.public_key]
+        if self.next_public_key is not None:
+            keys.append(self.next_public_key)
+        for pin in keys:
+            if not isinstance(pin, str) or len(pin) != 64 or bytes.fromhex(pin).hex() != pin:
+                raise ValueError("Expected lowercase Ed25519 public key")
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin))
+        if self.public_key == self.next_public_key:
+            raise ValueError("Duplicate signing key")
+
+    def _signer(self, signature: bytes, message: bytes) -> str:
+        for pin in (self.public_key, self.next_public_key):
+            if pin is None:
+                continue
+            key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin))
+            try:
+                key.verify(signature, message)
+                return pin
+            except InvalidSignature:
+                continue
+        raise ValueError("Invalid signature")
+
+    def verify(self, envelope: dict, *, allow_expired: bool = False) -> Snapshot:
+        if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}:
+            raise ValueError("Invalid envelope")
+        p = envelope["payload"]
+        required = {
+            "organization",
+            "team",
+            "device",
+            "generation",
+            "revision",
+            "policy",
+            "issued",
+            "expires",
+        }
+        if not isinstance(p, dict) or set(p) not in (required, required | {"baseline"}):
+            raise ValueError("Invalid payload")
+        signer = self._signer(bytes.fromhex(envelope["signature"]), CONTEXT + encoded(p))
+        if (p["organization"], p["team"], p["device"]) != (
+            self.organization,
+            self.team,
+            self.device,
+        ):
+            raise ValueError("Assignment scope mismatch")
+        if any(type(p[k]) is not int for k in ("issued", "expires")):
+            raise ValueError("Invalid generation or clock")
+        now = int(time.time())
+        if p["issued"] > now + 30 or not 0 < p["expires"] - p["issued"] <= LIFETIME:
+            raise ValueError("Invalid assignment")
+        if not allow_expired and now >= p["expires"]:
+            raise ValueError("Expired policy")
+        team = _parse_layer(p)
+        if "baseline" not in p:
+            return Snapshot(p["generation"], p["expires"], team, p["policy"], signer)
+        layer = p["baseline"]
+        if not isinstance(layer, dict) or set(layer) != {"generation", "revision", "policy"}:
+            raise ValueError("Invalid organization baseline")
+        baseline = _parse_layer(layer, deny_only=True)
+        return Snapshot(
+            p["generation"],
+            p["expires"],
+            replace(team, baseline=baseline),
+            p["policy"],
+            signer,
+            layer["generation"],
+            layer["policy"],
+        )

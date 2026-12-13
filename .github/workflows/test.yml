@@ -1,0 +1,41 @@
+name: Pilot checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.13', '3.14']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.10'
+      - run: docker pull postgres:16-alpine
+      - run: scripts/check.sh
+        env:
+          GJALLARHORN_POSTGRES_TEST: '1'
+          UV_PYTHON: ${{ matrix.python }}
+      - name: Build and verify the private package and profile SBOMs
+        run: .venv/bin/python scripts/package.py
+        env:
+          UV_PYTHON: ${{ matrix.python }}

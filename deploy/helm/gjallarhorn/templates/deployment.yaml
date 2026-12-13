@@ -1,0 +1,157 @@
+{{- $image := required "Supply image" .Values.image -}}
+{{- $secret := required "Supply existingSecret" .Values.existingSecret -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "gjallarhorn.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if eq (int .Values.replicaCount) 2 }}
+  minReadySeconds: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  {{- else }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "gjallarhorn.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gjallarhorn.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if eq (int .Values.replicaCount) 2 }}
+      topologySpreadConstraints:
+        - topologyKey: kubernetes.io/hostname
+          minDomains: 2
+          maxSkew: 1
+          whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys:
+            - pod-template-hash
+          labelSelector:
+            matchLabels:
+              {{- include "gjallarhorn.labels" . | nindent 14 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: stage-keys
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          securityContext:
+            {{- include "gjallarhorn.security" . | nindent 12 }}
+          command: ["python", "-I", "-c"]
+          args:
+            - |
+              import os, shutil
+              os.umask(0o077)
+              for name in ("signer.key", "tls.key", "tls.crt"):
+                  shutil.copyfile("/input/" + name, "/keys/" + name)
+          volumeMounts:
+            - name: input
+              mountPath: /input
+              readOnly: true
+            - name: keys
+              mountPath: /keys
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      containers:
+        - name: api
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          securityContext:
+            {{- include "gjallarhorn.security" . | nindent 12 }}
+          args:
+            - control
+            - serve
+            - --listen
+            - "0.0.0.0"
+            - --key
+            - /keys/signer.key
+            - --tls-key
+            - /keys/tls.key
+            - --tls-cert
+            - /keys/tls.crt
+            {{- if .Values.federationConfigMap }}
+            - --federation
+            - /federation/federation.toml
+            {{- end }}
+          env:
+            - name: GJALLARHORN_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: database-url
+          ports:
+            - name: https
+              containerPort: 8765
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /health/ready
+              port: https
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 15
+          volumeMounts:
+            - name: keys
+              mountPath: /keys
+              readOnly: true
+            {{- if .Values.databaseCaConfigMap }}
+            - name: database-ca
+              mountPath: /database-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.federationConfigMap }}
+            - name: federation
+              mountPath: /federation
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: keys
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: input
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: signer.key, path: signer.key}
+              - {key: tls.key, path: tls.key}
+              - {key: tls.crt, path: tls.crt}
+        {{- if .Values.databaseCaConfigMap }}
+        - name: database-ca
+          configMap:
+            name: {{ .Values.databaseCaConfigMap | quote }}
+            items:
+              - {key: ca.pem, path: ca.pem}
+        {{- end }}
+        {{- if .Values.federationConfigMap }}
+        - name: federation
+          configMap:
+            name: {{ .Values.federationConfigMap | quote }}
+        {{- end }}

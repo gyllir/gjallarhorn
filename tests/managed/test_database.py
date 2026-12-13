@@ -1,0 +1,283 @@
+import json
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+pytest.importorskip("psycopg")
+import psycopg
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gjallarhorn.client import Client, upload
+from gjallarhorn.server.store import enroll, migrate
+from scripts.demo import running_server
+
+from .support import EXAMPLES, A, B, Team, docker, publish, reject
+
+
+def test_restore_to_fresh_database(postgres, tmp_path):
+    """Use pg_dump and pg_restore from the disposable server's exact build."""
+    from gjallarhorn.server.store import inventory, publish_baseline, revoke
+
+    url, container = postgres
+    # Leave unrelated test data out of both the archive and the restored service.
+    source = url.rsplit("/", 1)[0] + "/source"
+    restored = url.rsplit("/", 1)[0] + "/recovery"
+    for db in ("source", "recovery"):
+        docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", db)
+    migrate(source)
+    key = Ed25519PrivateKey.generate()
+    with running_server(source, key) as original:
+        a = Team(source, original, tmp_path, "recover", "A")
+        publish(a.admin, "A", A)
+        publish_baseline(source, "recover", (EXAMPLES / "organization.toml").read_bytes(), 0)
+        disabled = enroll(source, "recover", "A", "disabled", "device")
+        revoke(source, "recover", "A", "disabled")
+        retired = enroll(source, "recover", "A", "later", "device")
+        a.sync()
+        event = a.invoke("A1", "deny", False)
+        assert upload(a.device, a.config) == 1
+        docker(
+            "exec",
+            container,
+            "pg_dump",
+            "-U",
+            "postgres",
+            "-Fc",
+            "-f",
+            "/tmp/gjallarhorn.dump",
+            "source",
+        )
+        backup_state = inventory(source, "recover")
+        # These writes are outside the recovery point.
+        revoke(source, "recover", "A", "later")
+        publish(a.admin, "A", A.replace("A1", "A2"), 1)
+        assert a.sync().generation == 2
+
+    docker(
+        "exec",
+        container,
+        "pg_restore",
+        "-U",
+        "postgres",
+        "--no-owner",
+        "--exit-on-error",
+        "--single-transaction",
+        "-d",
+        "recovery",
+        "/tmp/gjallarhorn.dump",
+    )
+    migrate(restored)
+    assert inventory(restored, "recover") == backup_state
+    assert inventory(source, "recover") != backup_state
+    with running_server(restored, key) as (origin, public_key):
+        assert public_key == original[1]
+        admin = Client(origin, a.admin.token)
+        device = Client(origin, a.device.token)
+        reject(401, Client(origin, disabled).request, "GET", "/v1/assignment")
+        # A restore loses post-backup revocations. Reconcile before reopening access.
+        assert Client(origin, retired).request("GET", "/v1/assignment")
+        revoke(restored, "recover", "A", "later")
+        reject(401, Client(origin, retired).request, "GET", "/v1/assignment")
+        assert upload(device, a.config) == 1
+        events = admin.request("GET", "/v1/teams/A/events")
+        assert len(events) == 1 and events[0]["event"] == event
+        devices = admin.request("GET", "/v1/teams/A/devices")
+        report = next(d for d in devices if d["id"] == "client")
+        assert report["generation"] == 1 and report["baseline_generation"] == 1
+        with pytest.raises(ValueError, match="conflicting"):
+            device.sync(a.config)
+        assert a.config.load_policy().revision == "A2"
+        # Replay the exact missing revision and verify the existing cache can refresh.
+        publish(admin, "A", A.replace("A1", "A2"), 1)
+        assert device.sync(a.config).generation == 2
+        assert inventory(restored, "recover") == inventory(source, "recover")
+
+
+def test_upgrade_preserves_existing_device_and_policy(postgres):
+    from http.client import HTTPConnection
+    from importlib.resources import files
+    from urllib.parse import urlsplit
+
+    from gjallarhorn.server.store import MIGRATIONS, digest
+
+    url, container = postgres
+    old = url.rsplit("/", 1)[0] + "/upgrade"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "upgrade")
+    token = secrets.token_urlsafe(32)
+    with psycopg.connect(old) as db:
+        db.execute("CREATE TABLE gjallarhorn_migrations (version int PRIMARY KEY)")
+        for i in (1, 2):
+            db.execute(files("gjallarhorn.server").joinpath(f"{i:03}.sql").read_text())
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (i,))
+        db.execute("INSERT INTO organizations VALUES ('old')")
+        db.execute("INSERT INTO teams VALUES ('old','A')")
+        db.execute(
+            """INSERT INTO principals (organization,team,id,kind,token_digest) VALUES
+                   ('old','A','lead','admin',%s),('old','A','laptop','device',%s)""",
+            (digest(token), digest(secrets.token_urlsafe(32))),
+        )
+        db.execute(
+            """INSERT INTO revisions (organization,team,generation,revision,policy,author)
+                   VALUES ('old','A',1,'A1',%s,'lead')""",
+            (A,),
+        )
+        db.execute("""INSERT INTO device_reports (organization,team,device,generation)
+                   VALUES ('old','A','laptop',1)""")
+    with running_server(old) as (origin, _):
+
+        def probe():
+            conn = HTTPConnection("127.0.0.1", urlsplit(origin).port, timeout=5)
+            try:
+                conn.request("GET", "/health/ready")
+                response = conn.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+
+        client = Client(origin, token)
+        assert probe() == (503, {"detail": "Service unavailable"})
+        reject(503, client.request, "GET", "/v1/teams/A/policy")
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(migrate, [old, old]))
+        assert probe() == (200, {"ready": True})
+        assert client.request("GET", "/v1/teams/A/policy")["policy"] == A
+        report = client.request("GET", "/v1/teams/A/devices")[0]
+        assert report["id"] == "laptop" and report["status"] == "unverified"
+        assert publish(client, "A", B, 1)["generation"] == 2
+        with psycopg.connect(old) as db:
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (len(MIGRATIONS) + 1,))
+        assert probe()[0] == 503
+        with pytest.raises(RuntimeError, match="Unknown schema"):
+            migrate(old)
+
+
+def test_restricted_database_login(postgres, tmp_path):
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    from gjallarhorn.server.store import publish_baseline
+
+    url, container = postgres
+    owner = url.rsplit("/", 1)[0] + "/limited"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "limited")
+    migrate(owner)
+    password = secrets.token_urlsafe(32)
+    with psycopg.connect(owner) as db:
+        db.execute(
+            sql.SQL("CREATE ROLE pilot_runtime LOGIN PASSWORD {}").format(sql.Literal(password))
+        )
+    docker(
+        "exec",
+        "-i",
+        container,
+        "psql",
+        "-X",
+        "-U",
+        "postgres",
+        "-d",
+        "limited",
+        "-v",
+        "runtime_role=pilot_runtime",
+        input=(EXAMPLES / "runtime-grants.sql").read_text(),
+    )
+    restricted = make_conninfo(owner, user="pilot_runtime", password=password)
+    with running_server(restricted) as server:
+        team = Team(owner, server, tmp_path, "limited", "A")
+        publish(team.admin, "A", A)
+        team.sync()
+        team.invoke("A1", "allow", True)
+        publish_baseline(owner, "limited", (EXAMPLES / "organization.toml").read_bytes(), 0)
+        team.sync()
+        team.invoke("A1", "deny", False)
+        assert upload(team.device, team.config) == 2
+        assert upload(team.device, team.config) == 2
+        stats = team.admin.request("GET", "/v1/teams/A/metrics")
+        assert stats["last_24h"]["events"] == 2
+        assert stats["devices"]["current"] == 1
+        from gjallarhorn.planning import state_digest
+        from gjallarhorn.server.store import set_review
+
+        set_review(owner, "limited", "A", 0, True)
+        path = "/v1/teams/A"
+        state = team.admin.request("GET", path + "/policy/context")
+        request = team.admin.request(
+            "POST",
+            path + "/proposals",
+            {"expected_state": state_digest(state), "policy": B, "expected_generation": 1},
+        )
+        peer = Client(server[0], enroll(owner, "limited", "A", "peer", "admin"))
+        decision = peer.request(
+            "POST",
+            path + "/proposals/" + request["id"] + "/decision",
+            {"expected_state": state_digest(state), "decision": "approved"},
+        )
+        assert decision["generation"] == 2
+
+        # Use the same restricted runtime for the staged publication and its rollback.
+        enroll(owner, "limited", "A", "control", "device")
+        set_review(owner, "limited", "A", 1, False)
+        state = team.admin.request("GET", path + "/policy/context")
+        spec = {"devices": ["client"], "rollback": B.replace("B1", "B3")}
+        trial = team.admin.request(
+            "PUT",
+            path + "/policy",
+            {
+                "expected_generation": 2,
+                "policy": A.replace("A1", "A2"),
+                "expected_state": state_digest(state),
+                "canary": spec,
+            },
+        )
+        assert team.sync().generation == 3
+        assert team.admin.request("GET", path + "/rollout")["ready"]
+        result = team.admin.request(
+            "POST", path + "/rollout/" + trial["rollout_id"], {"decision": "aborted"}
+        )
+        assert result["generation"] == 4
+        assert team.sync().policy.revision == "B3"
+    for statement in (
+        "UPDATE policy_proposals SET revision='other' WHERE false",
+        "DELETE FROM policy_reviews WHERE false",
+        "DELETE FROM canary_decisions WHERE false",
+        "UPDATE canary_rollouts SET devices=ARRAY['other'] WHERE false",
+        "INSERT INTO review_settings (organization,team,generation,required) VALUES ('limited','A',2,false)",
+        "DELETE FROM audit_events WHERE false",
+        "UPDATE revisions SET policy='' WHERE false",
+        "UPDATE principals SET active=true WHERE false",
+        "DELETE FROM baselines WHERE false",
+        "SELECT approvals FROM baselines",
+        "SELECT * FROM baseline_settings",
+        "INSERT INTO teams VALUES ('limited','extra')",
+        "UPDATE device_reports SET device='other' WHERE false",
+        "DELETE FROM gjallarhorn_migrations WHERE false",
+        "CREATE TABLE public.unexpected (id int)",
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(restricted) as db:
+            db.execute(statement)
+
+
+def test_upgrade_preserves_direct_baseline(postgres):
+    from importlib.resources import files
+
+    from gjallarhorn.server.store import MIGRATIONS, inventory, publish_baseline
+
+    url, container = postgres
+    old = url.rsplit("/", 1)[0] + "/schema11"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "schema11")
+    legacy = """INSERT INTO baselines (organization,generation,revision,policy)
+                 VALUES ('old',%s,%s,%s)"""
+    with psycopg.connect(old) as db:
+        db.execute("CREATE TABLE gjallarhorn_migrations (version int PRIMARY KEY)")
+        for i, name in enumerate(MIGRATIONS[:11], 1):
+            db.execute(files("gjallarhorn.server").joinpath(name).read_text())
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (i,))
+        db.execute("INSERT INTO organizations VALUES ('old')")
+        db.execute(legacy, (1, "org1", (EXAMPLES / "organization.toml").read_text()))
+    migrate(old)
+    (first,) = inventory(old, "old")["baselines"]
+    assert first["review_generation"] == 0 and first["publisher"] is None
+    release = (EXAMPLES / "release.toml").read_bytes()
+    with pytest.raises(psycopg.errors.NotNullViolation), psycopg.connect(old) as db:
+        db.execute(legacy, (2, "org2", release.decode()))
+    assert publish_baseline(old, "old", release, 1)["generation"] == 2

@@ -1,0 +1,163 @@
+# Recovery drill
+
+The pilot uses a dedicated PostgreSQL database and a separate signing key.
+Run this exercise on disposable infrastructure. Keep the recovered API
+isolated from clients until credentials and policy generations have been
+reconciled. A backup can contain active credentials that were revoked later.
+
+## Reproduce the drill
+
+Use the [managed test prerequisites](managed-pilot.md#run-the-acceptance-test).
+
+```sh
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/managed/test_database.py::test_restore_to_fresh_database
+```
+
+The test creates two empty databases in one disposable PostgreSQL 16
+container. It archives the first, changes a policy and revokes a device,
+then restores the archive into the second. It verifies both the recovery
+point and the differences from the newer state. A client with a newer
+snapshot refuses to install the older assignment. The drill replays the
+missing changes and checks that the original client can sync again.
+
+## Exercise database loss and TLS rotation
+
+Use the local Docker fixture with a cached `postgres:16-alpine` image
+and the server extra. The [fault tests](../tests/managed/test_recovery_faults.py)
+create a separate database in a disposable container and bind HTTPS to
+loopback. They do not use the operator's database URL.
+
+```sh
+GJALLARHORN_POSTGRES_TEST=1 uv run --locked --extra server pytest -q \
+  tests/managed/test_recovery_faults.py tests/managed/test_replicas.py
+```
+
+- **Database unavailable.** The fixture refuses new database connections
+  while the API stays up. Readiness, sync and upload return 503. The test
+  checks the signed local snapshot, advances just the verifier clock to
+  expiry and checks that enforcement blocks. The upload cursor and queued
+  bytes survive the error. After access returns, the same process serves
+  a new revision. Incremental upload followed by full replay leaves one
+  copy of each event. This drill covers refusal of connections. Timeouts
+  and a real PostgreSQL failover require separate measurements.
+- **TLS root replacement.** First distribute a CA file containing the old
+  and new roots. Recreate clients to load it. Switch the server certificate
+  and key, then verify sync and upload at the same origin. The test checks
+  that an old-only client fails certificate verification and leaves local
+  state intact. Remove the old root after verifying the new chain on every
+  endpoint. The policy signing key stays unchanged throughout this drill.
+
+## Upgrade an existing pilot
+
+When upgrading from builds through `96dfad4`, stop all old API instances
+before starting new ones. The lock shared between installation reports
+and canary promotion changed. Mixing versions loses this coordination.
+Finish or abort active trials before the transition.
+
+Before upgrading, capture a recovery point as described below. Keep the
+matching application build, key and configuration. Stop all previous API
+replicas and operator writers before migrating to schema 12. Older
+writers cannot account for split assignments during a canary. Then
+install the updated server, run `gjallarhorn control migrate` with the
+operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
+and start the new API. Schema 12 preserves previous organization
+policies in direct mode and adds [optional two-key review](organization-review.md).
+Regenerate any outstanding baseline plans. Migrations serialize on an
+advisory lock and run in a single transaction. An unexpected or missing
+version in the recorded sequence prevents migration.
+
+Check `GET /health/ready` on loopback. A 200 response means PostgreSQL is
+reachable and the recorded migration versions match the running build.
+The endpoint requires no credentials and returns only a readiness flag.
+A connection failure or version mismatch yields 503. Requests to the team
+and device endpoints use the same schema check. A successful readiness
+probe cannot verify the actual table definitions, grants or issuer setup.
+Check a real client sync and an authenticated history read before rollout.
+
+The [upgrade test](../tests/managed/test_database.py) starts at schema 2 with
+a policy, two principals and an installation report. It checks refusal
+before migration, two simultaneous migrators, data preservation, a new
+publication and refusal of a newer schema. Legacy reports without key
+information show `unverified` until the next successful sync.
+
+Use a separate restored database with the matching previous build if an
+upgrade must be abandoned. Reconcile all post-backup changes. Editing
+migration rows to force a downgrade is unsupported.
+
+## Prepare a recovery point
+
+1. Keep the signing key in a separate protected backup. Record the active
+   public key and any pending rotation. Keep the original policy files for
+   each generation, including whitespace. Preserve a record of credential
+   changes separately from the database.
+2. Pause writes for a matching archive and inventory. With the operator
+   connection set to the source, run the commands below for a dedicated
+   database named `source`. Use a private, empty directory. PostgreSQL tools
+   use their normal connection settings. The Gjallarhorn CLI uses
+   `GJALLARHORN_DATABASE_URL`. Verify they point at the same database.
+   Repeat inventory for each organization.
+
+```sh
+umask 077
+gjallarhorn control inventory --org pilot > pilot.json
+pg_dump -Fc -f gjallarhorn.dump source
+```
+
+3. Protect the archive, inventories and source files. The archive contains
+   policy commands, audit events and credential digests. The inventory
+   lists identity status, review settings, proposal and decision metadata,
+   rollout IDs and membership, fallback hashes, organization reviewer
+   rosters and signatures, and SHA-256 digests of the exact policy bytes.
+   Save updated inventories after policy or credential changes to identify
+   differences from the recovery point.
+
+## Restore and reconcile
+
+Use the PostgreSQL 16 [archive](https://www.postgresql.org/docs/16/app-pgdump.html)
+and [restore](https://www.postgresql.org/docs/16/app-pgrestore.html) tools
+with a trusted archive and a fresh destination. The recovery drill uses one owner.
+For a separate [runtime login](managed-pilot.md#separate-the-database-roles),
+ensure the required roles exist and check effective privileges after restore.
+
+```sh
+createdb -T template0 recovery
+pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarhorn.dump
+```
+
+1. Point the operator connection at `recovery`. Run `gjallarhorn control
+   migrate` and compare the output of `control inventory --org pilot` with
+   both the saved inventory and the latest independent reference.
+2. Reapply later revocations before accepting traffic. A credential created
+   after the archive will be absent. A later token rotation may also be
+   lost. Compare credential generations and rotate affected tokens again. Enroll a replacement and distribute
+   it securely. Check for reused names and unexpected active principals.
+   If the current list is unavailable, keep access closed until all active
+   identities have been independently confirmed.
+3. Reconcile both team and organization generations. Replay missing
+   revisions in order with the original bytes and author identities.
+   Changed content under a previously installed generation is rejected.
+   Preserve existing client caches during recovery. Reconcile the independent
+   review setting, proposal IDs and decisions. A restored open proposal
+   might have been rejected after backup. Close disputed items and request
+   a fresh review before reopening publication.
+   Check the organization reviewer keys and setting generation against
+   the independent record. For missing signed publications, regenerate
+   the impact plan and obtain fresh approvals on the recovery target.
+   Keep the original and recovery records together. Host, port or database
+   changes invalidate the old plan and the new evidence will differ.
+4. Start the isolated API with the trusted signing key. Reconcile every
+   rollout ID before making decisions or accepting syncs. A restored
+   canary can report `ready` even after an abort on the original service.
+   For a verified later abort, check the exact fallback hash, generation
+   and actor. Replay the abort on the isolated API and compare the resulting
+   policy bytes. Do not infer a promotion from old installation reports.
+   The [canary restore drill](../tests/managed/test_rollout_restore.py)
+   covers this case and preservation of two organization signatures.
+   Verify an existing client, a revoked identity and the last installed generations. Compare
+   inventories again. Reopen access only after discrepancies are resolved.
+5. Reconcile [retired event payloads](managed-pilot.md#retire-older-server-event-payloads)
+   against the recovered data before granting access.
+6. Check event history separately. Replay retained files with `control
+   upload`. Matching request IDs are idempotent. Local queues may already
+   have removed acknowledged events newer than the backup. Record any
+   gap. This logical backup exercise cannot establish zero data loss.

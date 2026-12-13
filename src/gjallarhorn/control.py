@@ -1,0 +1,511 @@
+"""Management CLI. Operator commands use an explicit database, clients use HTTP."""
+
+import argparse
+import ipaddress
+import json
+import os
+import sys
+from pathlib import Path
+from uuid import UUID
+
+from .local import Config, private_file, read_limited
+from .policy import Mode, label
+
+
+def _credential(path: Path) -> str:
+    with private_file(path, os.O_RDONLY) as fd:
+        data = os.read(fd, 16387)
+    if not data or len(data) > 16386:
+        raise ValueError("Bad credential")
+    token = data.decode("ascii").strip()
+    if not token or len(token) > 16384 or any(not 33 <= ord(c) <= 126 for c in token):
+        raise ValueError("Invalid credential")
+    return token
+
+
+def _write(path: Path, value: str):
+    with private_file(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as fd:
+        try:
+            raw = value.encode("utf-8")
+            if os.write(fd, raw) != len(raw):
+                raise OSError("Short write")
+            os.fsync(fd)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except OSError:
+            if os.path.samestat(path.lstat(), os.fstat(fd)):
+                path.unlink()
+            raise
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="gjallarhorn control")
+    sub = root.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("migrate", help="Apply migrations to GJALLARHORN_DATABASE_URL")
+    inventory = sub.add_parser(
+        "inventory", help="List principals and policy digests for disaster recovery"
+    )
+    inventory.add_argument("--org", required=True)
+    export = sub.add_parser(
+        "export-events", help="Export one team's received audit metadata as private NDJSON"
+    )
+    for option in ("org", "team", "before"):
+        export.add_argument("--" + option, required=True)
+    export.add_argument("--since", help="First UTC day to include (default all earlier days)")
+    export.add_argument("--output", required=True, type=Path)
+    compare = sub.add_parser(
+        "reconcile-events", help="Check a local device sample against a team export offline"
+    )
+    for option in ("org", "team", "device", "sha256"):
+        compare.add_argument("--" + option, required=True)
+    for option in ("sample", "export"):
+        compare.add_argument("--" + option, required=True, type=Path)
+    retire = sub.add_parser(
+        "retire-events", help="Preview retirement of a team's older audit payloads"
+    )
+    for option in ("org", "team", "before"):
+        retire.add_argument("--" + option, required=True)
+    retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
+    impact = sub.add_parser(
+        "baseline-plan", help="Review the impact of an organization policy on every published team"
+    )
+    impact.add_argument("--org", required=True)
+    impact.add_argument("--policy", required=True, type=Path)
+    impact.add_argument("--apply", metavar="PLAN", help="Publish the reviewed baseline plan")
+    impact.add_argument(
+        "--approval", type=Path, action="append", help="Supply once per signer with --apply"
+    )
+    roster = sub.add_parser("baseline-review", help="Configure organization policy reviewers")
+    roster.add_argument("--org", required=True)
+    roster.add_argument("--expected-generation", required=True, type=int)
+    mode = roster.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--direct", action="store_true", help="Allow direct publication")
+    mode.add_argument("--reviewer", action="append", metavar="NAME=PUBLIC_KEY")
+    sign = sub.add_parser("baseline-sign", help="Recompute and sign a reviewed organization plan")
+    sign.add_argument("--org", required=True)
+    sign.add_argument("--policy", required=True, type=Path)
+    sign.add_argument("--plan", required=True)
+    sign.add_argument("--key", required=True, type=Path)
+    sign.add_argument("--output", required=True, type=Path)
+    baseline = sub.add_parser("baseline", help="Publish organization-wide deny rules")
+    baseline.add_argument("--org", required=True)
+    baseline.add_argument("--policy", required=True, type=Path)
+    baseline.add_argument("--expected-generation", required=True, type=int)
+    review = sub.add_parser("review-mode", help="Set the team publication requirement")
+    for option in ("org", "team"):
+        review.add_argument("--" + option, required=True)
+    review.add_argument("--expected-generation", type=int, required=True)
+    review.add_argument("--mode", choices=("independent", "direct"), required=True)
+    gen = sub.add_parser("keygen", help="Create a signing key and display its public key")
+    gen.add_argument("--key", required=True, type=Path)
+    serve = sub.add_parser("serve", help="Serve the API, using IPv4 loopback by default")
+    serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
+    serve.add_argument("--tls-cert", type=Path)
+    serve.add_argument("--tls-key", type=Path)
+    serve.add_argument("--key", required=True, type=Path)
+    serve.add_argument("--federation", type=Path)
+    login = sub.add_parser(
+        "login", help="Sign in with a browser and save a short-lived access token"
+    )
+    login.add_argument("--federation", type=Path, required=True)
+    login.add_argument("--ca-file", type=Path)
+    login.add_argument("--port", type=int, default=0)
+    login.add_argument("--scope", choices=("read", "admin"), default="read")
+    login.add_argument("--output", type=Path, required=True)
+    bind = sub.add_parser("bind", help="Grant a federated subject a team role")
+    for option in ("team", "name", "subject"):
+        bind.add_argument("--" + option, required=True)
+    bind.add_argument("--kind", choices=["admin", "reader"], required=True)
+    bind.add_argument("--federation", type=Path, required=True)
+    serve.add_argument("--port", default=8765, type=int)
+    for cmd in ("enroll", "rotate", "revoke"):
+        op = sub.add_parser(cmd)
+        op.add_argument("--org", required=True)
+        op.add_argument("--team", required=True)
+        op.add_argument("--name", required=True)
+        if cmd == "rotate":
+            op.add_argument("--expected-generation", required=True, type=int)
+        if cmd == "enroll":
+            op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
+        if cmd in ("enroll", "rotate"):
+            op.add_argument("--output", required=True, type=Path)
+    status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
+    status.add_argument("--config", type=Path, required=True)
+    status.add_argument("--url", default="http://127.0.0.1:8765")
+    for cmd in (
+        "sync",
+        "upload",
+        "refresh",
+        "plan",
+        "publish",
+        "show",
+        "events",
+        "trace",
+        "metrics",
+        "devices",
+        "history",
+        "dashboard",
+        "console",
+        "memberships",
+        "members",
+        "proposals",
+        "proposal",
+        "review",
+        "reject",
+        "withdraw",
+        "revision",
+        "rollout",
+        "promote",
+        "abort",
+    ):
+        op = sub.add_parser(cmd)
+        op.add_argument("--url", default="http://127.0.0.1:8765")
+        op.add_argument("--ca-file", type=Path)
+        if cmd == "console":
+            auth = op.add_mutually_exclusive_group(required=True)
+            auth.add_argument("--token-file", type=Path)
+            auth.add_argument("--federation", type=Path)
+            op.add_argument("--login-port", type=int)
+            op.add_argument("--issuer-ca-file", type=Path)
+            op.add_argument("--scope", choices=("read", "admin"))
+        else:
+            op.add_argument("--token-file", type=Path, required=True)
+        if cmd in ("sync", "upload", "refresh"):
+            op.add_argument("--config", required=True, type=Path)
+        elif cmd == "console":
+            op.add_argument("--port", default=0, type=int)
+        elif cmd != "memberships":
+            op.add_argument("--team", required=True)
+        if cmd in ("proposal", "review", "reject", "withdraw", "abort", "promote"):
+            op.add_argument("--id", type=UUID, required=True)
+        if cmd == "revision":
+            op.add_argument("--generation", type=int, required=True)
+        if cmd in ("upload", "refresh"):
+            op.add_argument("--batch-size", type=int, choices=range(1, 11), default=1)
+        if cmd == "trace":
+            op.add_argument("--device", required=True)
+            op.add_argument("--request-id", type=UUID, required=True)
+        if cmd == "dashboard":
+            op.add_argument("--output", required=True, type=Path)
+        if cmd == "plan":
+            op.add_argument(
+                "--canary-device", action="append", help="Repeat for each device in the test group"
+            )
+            op.add_argument("--rollback", type=Path, help="Stable policy with a fresh revision")
+        if cmd in ("plan", "publish"):
+            op.add_argument("--policy", required=True, type=Path)
+        if cmd in ("plan", "review"):
+            op.add_argument("--cases", required=True, type=Path)
+            op.add_argument("--mode", choices=list(Mode), type=Mode, default=Mode.ENFORCE)
+            op.add_argument("--apply", metavar="PLAN", help="Apply the reviewed plan")
+        if cmd == "publish":
+            op.add_argument("--expected-generation", required=True, type=int)
+    return root
+
+
+def tls_options(listen: ipaddress.IPv4Address, cert: Path | None, key: Path | None):
+    if cert is None and key is None and listen == ipaddress.IPv4Address("127.0.0.1"):
+        return {}
+    if cert is None or key is None:
+        raise ValueError("A TLS certificate and private key are required")
+    with private_file(key, os.O_RDONLY):
+        pass
+    return {"ssl_certfile": str(cert), "ssl_keyfile": str(key)}
+
+
+def operator(args):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    if args.cmd == "keygen":
+        key = Ed25519PrivateKey.generate()
+        _write(args.key, key.private_bytes_raw().hex())
+        print(key.public_key().public_bytes_raw().hex())
+        return
+
+    from .server import store
+
+    dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
+    if not dsn:
+        raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    federation = None
+    if getattr(args, "federation", None):
+        from .server.federation import Federation
+
+        federation = Federation.load(args.federation)
+    if args.cmd == "bind":
+        if federation is None:
+            raise ValueError("Missing federation configuration")
+        store.bind(
+            dsn,
+            federation.organization,
+            args.team,
+            args.name,
+            federation.binding(args.subject),
+            args.kind,
+        )
+    elif args.cmd == "review-mode":
+        print(
+            json.dumps(
+                store.set_review(
+                    dsn, args.org, args.team, args.expected_generation, args.mode == "independent"
+                )
+            )
+        )
+    elif args.cmd == "migrate":
+        store.migrate(dsn)
+    elif args.cmd == "inventory":
+        print(json.dumps(store.inventory(dsn, args.org), indent=2))
+    elif args.cmd == "export-events":
+        from .server.export import export_events
+
+        result = export_events(dsn, args.org, args.team, args.before, args.output, since=args.since)
+        print(json.dumps(result, indent=2))
+    elif args.cmd == "retire-events":
+        from .server.retention import retire
+
+        print(json.dumps(retire(dsn, args.org, args.team, args.before, args.apply), indent=2))
+    elif args.cmd == "baseline-review":
+        from .server.approvals import configure
+
+        print(json.dumps(configure(dsn, args.org, args.expected_generation, args.reviewer or [])))
+    elif args.cmd in ("baseline-plan", "baseline-sign"):
+        from .json_input import decode_json
+        from .server.approvals import sign
+        from .server.impact import impact
+
+        raw = read_limited(args.policy)
+        result = impact(dsn, args.org, raw)
+        if args.cmd == "baseline-sign":
+            key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+            signature = sign(result, args.plan, key)
+            _write(args.output, json.dumps(signature))
+            print(json.dumps({"name": signature["name"], "plan": signature["plan"]}))
+            return
+        if args.approval and (args.apply is None or len(args.approval) != 2):
+            raise ValueError("Provide two approvals with --apply")
+        if args.apply is not None:
+            if args.apply != result["plan"]:
+                raise ValueError("Baseline plan mismatch")
+            result["publication"] = store.publish_baseline(
+                dsn,
+                args.org,
+                raw,
+                result["generation"],
+                reviewed=args.apply,
+                signatures=[decode_json(read_limited(path, 4096)) for path in args.approval or []],
+            )
+            result["applied"] = True
+        print(json.dumps(result, indent=2))
+    elif args.cmd == "baseline":
+        result = store.publish_baseline(
+            dsn, args.org, read_limited(args.policy), args.expected_generation
+        )
+        print(json.dumps(result))
+    elif args.cmd == "serve":
+        import uvicorn
+
+        from .server.api import create_app
+
+        options = tls_options(args.listen, args.tls_cert, args.tls_key)
+        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+        uvicorn.run(
+            create_app(dsn, key, federation),
+            host=str(args.listen),
+            port=args.port,
+            access_log=False,
+            proxy_headers=False,
+            **options,
+        )
+    elif args.cmd == "revoke":
+        store.revoke(dsn, args.org, args.team, args.name)
+    elif args.cmd in ("enroll", "rotate"):
+
+        def persist(token):
+            _write(args.output, token)
+
+        if args.cmd == "enroll":
+            store.enroll(dsn, args.org, args.team, args.name, args.kind, persist=persist)
+        else:
+            store.rotate(dsn, args.org, args.team, args.name, args.expected_generation, persist)
+
+
+def remote(args):
+    from .client import Client, upload
+
+    expires = None
+    if args.cmd == "console" and args.federation:
+        from .login import login
+        from .server.federation import Federation
+
+        token, expires = login(
+            Federation.load(args.federation),
+            args.scope or "read",
+            args.login_port or 0,
+            args.issuer_ca_file,
+        )
+    else:
+        if args.cmd == "console" and any(
+            v is not None for v in (args.login_port, args.issuer_ca_file, args.scope)
+        ):
+            raise ValueError("Login options require federation")
+        token = _credential(args.token_file)
+    client = Client(args.url, token, ca_file=args.ca_file)
+    if args.cmd == "console":
+        from .console import serve
+
+        serve(client, args.port, expires=expires)
+        return {"console": "closed"}
+    if args.cmd in ("sync", "refresh"):
+        config = Config.load(args.config)
+
+        def deliver():
+            if not config.audit.exists():
+                return 0
+            return upload(client, config, incremental=True, batch_size=args.batch_size)
+
+        try:
+            snapshot = client.sync(config)
+        except Exception:
+            # Preserve the sync failure even when a separate upload also fails.
+            if args.cmd == "refresh":
+                try:
+                    count = deliver()
+                except Exception as exc:  # noqa: BLE001 - never echo event contents
+                    print(f"Audit upload failed ({type(exc).__name__})", file=sys.stderr)
+                else:
+                    print(f"Audit events acknowledged: {count}", file=sys.stderr)
+            raise
+        result = {
+            "revision": snapshot.policy.revision,
+            "generation": snapshot.generation,
+            "baseline_generation": snapshot.baseline_generation,
+            "expires": snapshot.expires,
+            "signer": snapshot.signer,
+        }
+        if args.cmd == "refresh":
+            result["acknowledged"] = deliver()
+        return result
+    if args.cmd == "upload":
+        return {
+            "acknowledged": upload(client, Config.load(args.config), batch_size=args.batch_size)
+        }
+    if args.cmd == "memberships":
+        return client.request("GET", "/v1/memberships")
+    path = f"/v1/teams/{label(args.team)}"
+    if args.cmd in ("promote", "abort"):
+        return client.request(
+            "POST",
+            f"{path}/rollout/{args.id}",
+            {"decision": "promoted" if args.cmd == "promote" else "aborted"},
+        )
+    if args.cmd == "revision":
+        return client.request("GET", f"{path}/history/{args.generation}")
+    if args.cmd in ("proposal", "reject", "withdraw"):
+        url = f"{path}/proposals/{args.id}"
+        row = client.request("GET", url)
+        if args.cmd == "proposal":
+            return row
+        return client.request(
+            "POST",
+            url + "/decision",
+            {
+                "decision": "withdrawn" if args.cmd == "withdraw" else "rejected",
+                "expected_state": row["base_digest"],
+            },
+        )
+    if args.cmd == "review":
+        from .planning import plan_bytes
+
+        return plan_bytes(
+            client,
+            args.team,
+            None,
+            read_limited(args.cases),
+            args.mode,
+            args.apply,
+            proposal=args.id,
+        )
+    if args.cmd == "plan":
+        from .planning import plan
+
+        return plan(
+            client,
+            args.team,
+            args.policy,
+            args.cases,
+            args.mode,
+            args.apply,
+            devices=args.canary_device,
+            rollback=args.rollback,
+        )
+    if args.cmd == "publish":
+        return client.request(
+            "PUT",
+            path + "/policy",
+            {
+                "expected_generation": args.expected_generation,
+                "policy": read_limited(args.policy).decode("utf-8"),
+            },
+        )
+    if args.cmd == "trace":
+        return client.request("GET", f"{path}/events/{label(args.device)}/{args.request_id}")
+    if args.cmd == "dashboard":
+        from .dashboard import render
+
+        report = render(args.team, client.request("GET", path + "/report"))
+        _write(args.output, report)
+        return {"team": args.team, "output": str(args.output)}
+    resource = "policy" if args.cmd == "show" else args.cmd
+    return client.request("GET", f"{path}/{resource}")
+
+
+def main(argv):
+    args = parser().parse_args(argv)
+    try:
+        from .client import CachedSnapshotError, Rejected
+
+        if args.cmd == "login":
+            from .login import login
+            from .server.federation import Federation
+
+            if os.path.lexists(args.output):
+                raise FileExistsError(args.output)
+            token, _ = login(Federation.load(args.federation), args.scope, args.port, args.ca_file)
+            _write(args.output, token)
+            print(json.dumps({"scope": args.scope, "output": str(args.output)}))
+            return 0
+        if args.cmd == "reconcile-events":
+            from .reconcile import reconcile
+
+            result = reconcile(
+                args.org, args.team, args.device, args.sample, args.export, args.sha256
+            )
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
+        if args.cmd == "status":
+            from .client import status
+
+            result = status(Config.load(args.config), args.url)
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
+        if hasattr(args, "url"):
+            result = remote(args)
+            print(json.dumps(result, indent=2))
+            if args.cmd in ("plan", "review") and not result["plan"]:
+                return 1
+        else:
+            operator(args)
+    except ImportError:
+        print("Install the managed or server extra", file=sys.stderr)
+        return 1
+    except (CachedSnapshotError, Rejected) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary
+        # Database exceptions and validation errors can contain credentials or raw input.
+        print(f"{args.cmd} failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    return 0

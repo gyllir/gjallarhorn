@@ -1,0 +1,307 @@
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from gjallarhorn.hook import assess
+from gjallarhorn.local import Config
+from gjallarhorn.policy import Policy
+
+POLICY = """version=2
+revision="v"
+rules=[{id="yes",effect="allow",argv=["pwd"]},{id="no",effect="deny",argv=["date"]}]
+[judge]
+profile="local"
+share="shape"
+"""
+RAW = b'{"kind":"shell.exec","command":"echo private","cwd":"/private/path"}'
+
+
+@pytest.fixture
+def stub():
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            server.requests.append((self.path, data))
+            message = {"role": "assistant", "content": server.answer}
+            if self.path == "/api/chat":
+                reply = {"message": message, "done": True, "done_reason": server.finish}
+            else:
+                reply = {"choices": [{"message": message, "finish_reason": server.finish}]}
+            time.sleep(server.delay)
+            self.send_response(server.status)
+            self.end_headers()
+            try:
+                self.wfile.write(json.dumps(reply).encode())
+            except BrokenPipeError:
+                pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.requests = []
+        server.answer = '{"verdict":"allow","risk":"low"}'
+        server.delay = 0
+        server.status = 200
+        server.finish = "stop"
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def configure(root, stub, *, policy=POLICY, **options):
+    config = root / "local.toml"
+    (root / "rules.toml").write_text(policy)
+    settings = {
+        "profile": "local",
+        "provider": "openai_chat",
+        "port": stub.server_port,
+        "model": "fake",
+        "timeout_ms": 1500,
+        "max_calls_per_day": 5,
+        "cost_per_call_micros": 2,
+        "max_cost_per_day_micros": 10,
+    }
+    settings.update(options)
+    config.write_text(
+        'mode="delegate"\npolicy="rules.toml"\naudit="events.jsonl"\n[judge]\n'
+        + "".join(f"{key}={json.dumps(value)}\n" for key, value in settings.items())
+    )
+    return config
+
+
+@pytest.mark.parametrize(
+    "provider,endpoint", [("openai_chat", "/v1/chat/completions"), ("ollama_chat", "/api/chat")]
+)
+def test_review_only_redacted_and_advisory(tmp_path, stub, provider, endpoint):
+    path = configure(tmp_path, stub, provider=provider)
+    for command in [b"pwd", b"date", b""]:
+        result = assess(path, RAW.replace(b"echo private", command), source="action_json")
+        assert "advice" not in result
+    assert not stub.requests
+    result = assess(path, RAW, source="action_json")
+    assert result["verdict"] == "review" and result["response"] == "block"
+    assert result["advice"] == {"status": "ok", "verdict": "allow", "risk": "low"}
+    [(url, job)] = stub.requests
+    assert url == endpoint and job["model"] == "fake"
+    assert json.loads(job["messages"][1]["content"]) == {
+        "kind": "shell.exec",
+        "argc": [2],
+        "operators": [],
+    }
+    assert (
+        "private"
+        not in json.dumps(job) + json.dumps(result) + (tmp_path / "events.jsonl").read_text()
+    )
+
+
+def test_explicit_disclosure_excludes_context(tmp_path, stub):
+    policy = POLICY.replace("shape", "command")
+    path = configure(tmp_path, stub, policy=policy)
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
+    path = configure(tmp_path, stub, policy=policy, allow_command=True, profile="other")
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
+    assert not stub.requests
+    path = configure(tmp_path, stub, policy=policy, allow_command=True)
+    event = b'{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/secret","tool_input":{"command":"echo private","description":"secret"}}'
+    assert assess(path, event, source="claude_code")["response"] == "block"
+    assert "echo private" in str(stub.requests)
+    assert "secret" not in str(stub.requests)
+    assess(path, b'{"kind":"file.read","path":"/secret"}', source="action_json")
+    assert len(stub.requests) == 2 and "secret" not in str(stub.requests)
+    assert "private" not in (tmp_path / "events.jsonl").read_text()
+
+
+def test_no_implicit_calls_or_replay_network(tmp_path, stub):
+    path = configure(tmp_path, stub, policy=POLICY.split("[judge]")[0])
+    assert "advice" not in assess(path, RAW, source="action_json")
+    path = configure(tmp_path, stub)
+    path.write_text(path.read_text().replace("delegate", "enforce"))
+    event = b'{"hook_event_name":"PreToolUse","tool_name":"shell","tool_input":{"command":"echo private"}}'
+    assert assess(path, event, source="kiro_replay")["verdict"] == "review"
+    path.write_text(path.read_text().split("[judge]")[0])
+    assert "advice" not in assess(path, RAW, source="action_json")
+    assert not stub.requests
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"verdict":"allow","risk":"high"}',
+        '{"verdict":"allow","risk":"low","detail":"secret"}',
+        '{"verdict":"deny","verdict":"allow","risk":"low"}',
+        "{}",
+        "secret",
+        "x" * 65537,
+        "truncated",
+        "redirect",
+    ],
+)
+def test_invalid_responses(tmp_path, stub, reply):
+    if reply == "truncated":
+        stub.finish = "length"
+    elif reply == "redirect":
+        stub.status = 302
+    else:
+        stub.answer = reply
+    result = assess(configure(tmp_path, stub), RAW, source="action_json")
+    assert len(stub.requests) == 1
+    assert result["advice"] == {"status": "error"} and result["response"] == "block"
+    assert "secret" not in (tmp_path / "events.jsonl").read_text()
+
+
+def test_budget_and_timeout(tmp_path, stub):
+    stub.delay = 1
+    path = configure(tmp_path, stub, timeout_ms=250, max_calls_per_day=1)
+    start = time.monotonic()
+    assert assess(path, RAW, source="action_json")["advice"] == {"status": "timeout"}
+    assert time.monotonic() - start < 0.9
+    assert assess(path, RAW, source="action_json")["advice"] == {"status": "budget"}
+    assert len(stub.requests) <= 1
+
+
+def test_concurrent_budget_and_damaged_state(tmp_path, stub):
+    path = configure(tmp_path, stub, max_cost_per_day_micros=3)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: assess(path, RAW, source="action_json"), range(12)))
+    assert len(stub.requests) == 1
+    assert sum(r["advice"]["status"] == "ok" for r in results) == 1
+    assert assess(path, RAW, source="action_json")["advice"] == {"status": "budget"}
+    Config.load(path).budget.write_text("")
+    assert assess(path, RAW, source="action_json")["advice"] == {"status": "error"}
+    assert len(stub.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"allow_command": "false"},
+        {"port": True},
+        {"timeout_ms": 2001},
+        {"provider": "custom"},
+        {"max_calls_per_day": -1},
+        {"cost_per_call_micros": -1},
+    ],
+)
+def test_config_rejected(tmp_path, stub, options):
+    with pytest.raises((TypeError, ValueError)):
+        Config.load(configure(tmp_path, stub, **options))
+    with pytest.raises(ValueError):
+        Policy.parse(POLICY.replace('effect="allow"', 'effect="deny"').encode(), deny_only=True)
+
+
+@pytest.mark.parametrize(
+    "source,tool,fields",
+    [
+        ("claude_read", "Read", {"file_path": "/secret.txt"}),
+        ("claude_write", "Write", {"file_path": "/secret.txt", "content": "secret"}),
+        ("claude_mcp", "mcp__secret__get", {"secret": "value"}),
+    ],
+)
+def test_non_shell_data_stays_out_of_model_and_audit(tmp_path, stub, source, tool, fields):
+    path = configure(tmp_path, stub, allow_command=True, policy=POLICY.replace("shape", "command"))
+    path.write_text(path.read_text().replace("delegate", "enforce"))
+    raw = json.dumps(
+        {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": fields}
+    ).encode()
+    result = assess(path, raw, source=source)
+    assert result["advice"]["status"] == "ok"
+    assert result["response"] == "block"
+    assert json.loads(stub.requests[0][1]["messages"][1]["content"]) == {"kind": result["kind"]}
+    assert "secret" not in json.dumps(stub.requests) + (tmp_path / "events.jsonl").read_text()
+
+
+def test_budget_creator_keeps_exclusive_initialization(tmp_path, stub, monkeypatch):
+    """Pause the first writer before making its reservation visible."""
+    from gjallarhorn import judge
+
+    path = configure(tmp_path, stub, max_calls_per_day=1)
+    budget = Config.load(path).budget
+    created = threading.Event()
+    proceed = threading.Event()
+    original = judge.atomic_write
+
+    def pause_creation(target, raw):
+        assert target == budget
+        created.set()
+        assert proceed.wait(5)
+        original(target, raw)
+
+    monkeypatch.setattr(judge, "atomic_write", pause_creation)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(assess, path, RAW, source="action_json")
+        try:
+            assert created.wait(5)
+            competing = assess(path, RAW, source="action_json")
+            assert competing["advice"]["status"] == "error"
+            assert not budget.exists()
+        finally:
+            proceed.set()
+        assert first.result()["advice"]["status"] == "ok"
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "budget"
+    assert len(stub.requests) == 1
+
+
+def test_budget_lock_cannot_alias_policy(tmp_path, stub):
+    path = configure(tmp_path, stub)
+    path.write_text(path.read_text().replace("rules.toml", "events.jsonl.budget.lock"))
+    with pytest.raises(ValueError, match="distinct"):
+        Config.load(path)
+
+
+def test_interrupted_budget_reservation_preserves_previous_state(tmp_path, stub, monkeypatch):
+    import os
+
+    path = configure(tmp_path, stub, max_calls_per_day=2)
+    budget = Config.load(path).budget
+
+    def interrupt(*args):
+        raise OSError("reservation interrupted")
+
+    for index in range(2):
+        before = budget.read_bytes() if index else None
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", interrupt)
+            assert assess(path, RAW, source="action_json")["advice"]["status"] == "error"
+        assert (budget.read_bytes() if budget.exists() else None) == before
+        assert len(stub.requests) == index
+        assert assess(path, RAW, source="action_json")["advice"]["status"] == "ok"
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "budget"
+    assert len(stub.requests) == 2
+
+
+def test_isolated_worker_uses_parent_package_without_site_packages(tmp_path, stub):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    path = configure(tmp_path, stub)
+    package_root = Path(__file__).resolve().parents[1] / "src"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-S",
+            "-c",
+            (
+                "import sys, pathlib; from gjallarhorn.hook import assess; "
+                "print(assess(pathlib.Path(sys.argv[1]), sys.stdin.buffer.read(), source='action_json')['advice']['status'])"
+            ),
+            path,
+        ],
+        cwd=tmp_path,
+        env={"PYTHONPATH": os.fspath(package_root)},
+        input=RAW,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    assert result.stdout.strip() == b"ok"

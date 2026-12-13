@@ -1,0 +1,39 @@
+[[cases]]
+id = "scoped"
+action = { kind = "shell.exec", command = "git status --short", cwd = "/workspace" }
+expected = "allow"
+
+[[cases]]
+id = "missing-cwd"
+command = "git status --short"
+expected = "review"
+
+[[cases]]
+id = "compound"
+command = "pwd && git status"
+expected = "allow"
+
+[[cases]]
+id = "chain-denied"
+command = "pwd && git clean -fd"
+expected = "deny"
+
+[[cases]]
+id = "file"
+action = { kind = "file.read", path = "/workspace/README.md" }
+expected = "allow"
+
+[[cases]]
+id = "empty"
+action = { kind = "file.write", path = "/workspace/new.txt", sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
+expected = "allow"
+
+[[cases]]
+id = "request"
+action = { kind = "http.request", method = "GET", url = "https://docs.example.org/index" }
+expected = "allow"
+
+[[cases]]
+id = "list"
+action = { kind = "mcp.call", server = "inventory", tool = "list", arguments = {archived = false, limit = 3} }
+expected = "allow"

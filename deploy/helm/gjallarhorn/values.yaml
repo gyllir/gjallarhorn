@@ -1,0 +1,18 @@
+# Two replicas require compatible API builds, a common signer and two eligible nodes.
+replicaCount: 1
+# Supply a private registry image by digest for an actual pilot.
+image: gjallarhorn:pilot-local
+imagePullPolicy: Never
+imagePullSecrets: []
+existingSecret: gjallarhorn-runtime
+# Optional existing ConfigMap containing federation.toml and all public PEM files.
+federationConfigMap: ""
+# Optional ConfigMap with ca.pem for PostgreSQL sslmode=verify-full.
+databaseCaConfigMap: ""
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi

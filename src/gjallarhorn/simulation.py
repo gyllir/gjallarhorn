@@ -1,0 +1,156 @@
+"""Offline regression checks for proposed policies. All commands are inert strings."""
+
+import tomllib
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+from .actions import Action, parse_action
+from .local import read_limited
+from .policy import Bash, Decision, Mode, Policy, Verdict, label
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    action: Action
+    expected: Verdict
+
+    @property
+    def command(self) -> str:
+        if not isinstance(self.action, Bash) or self.action.cwd is not None:
+            raise ValueError("Expected a command-only corpus")
+        return self.action.command
+
+
+def load_cases(path: Path, *, typed: bool = False) -> list[Case]:
+    return parse_cases(read_limited(path), typed=typed)
+
+
+def parse_cases(raw: bytes, *, typed: bool) -> list[Case]:
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Corpus too large")
+    data = tomllib.loads(raw.decode("utf-8"))
+    if set(data) != {"cases"} or not isinstance(data["cases"], list) or not data["cases"]:
+        raise ValueError("Expected at least one test case")
+    cases = []
+    ids = set()
+    actions = set()
+    for item in data["cases"]:
+        if not isinstance(item, dict):
+            raise TypeError("Invalid case")
+        action: Action
+        if set(item) == {"id", "command", "expected"}:
+            action = Bash(item["command"])
+        elif typed and set(item) == {"id", "action", "expected"}:
+            action = parse_action(item["action"])
+        else:
+            raise ValueError("Invalid fields")
+        case = Case(label(item["id"]), action, Verdict(item["expected"]))
+        if case.expected is Verdict.ERROR or case.id in ids or case.action in actions:
+            raise ValueError("Invalid or duplicate test case")
+        ids.add(case.id)
+        actions.add(case.action)
+        cases.append(case)
+    return cases
+
+
+def subjects(*policies: Policy) -> dict[Action, None]:
+    return dict.fromkeys(
+        rule.action
+        for policy in policies
+        for layer in (policy, policy.baseline)
+        if layer
+        for rule in layer.rules
+    )
+
+
+def effective(policy: Policy) -> dict[Action, Decision]:
+    return {action: policy.evaluate(action) for action in subjects(policy)}
+
+
+def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
+    if candidate.revision == current.revision and current != candidate:
+        raise ValueError("Revision reused for different rules")
+
+    labeled = {case.action for case in cases}
+    uncovered = []
+    for action in subjects(current, candidate):
+        if action in labeled:
+            continue
+        before = current.evaluate(action)
+        after = candidate.evaluate(action)
+        # A v2 allow can also accept spacing variants that v1 did not.
+        expanded = (
+            current.version == 1
+            and candidate.version == 2
+            and isinstance(action, Bash)
+            and after.verdict is Verdict.ALLOW
+        )
+        if before.verdict != after.verdict or expanded:
+            uncovered.append(
+                {
+                    "before": before.verdict,
+                    "after": after.verdict,
+                    "before_rule": before.rule_id,
+                    "after_rule": after.rule_id,
+                }
+            )
+
+    results = []
+    for case in cases:
+        before = current.evaluate(case.action)
+        after = candidate.evaluate(case.action)
+        results.append(
+            {
+                "case": case.id,
+                "expected": case.expected,
+                "before": before.verdict,
+                "after": after.verdict,
+                "before_rule": before.rule_id,
+                "after_reason": after.reason,
+                "after_rule": after.rule_id,
+                "before_response": before.response(mode),
+                "after_response": after.response(mode),
+            }
+        )
+
+    mismatches = [r for r in results if r["after"] != r["expected"]]
+    return {
+        "current": current.revision,
+        "judge": {
+            "before": asdict(current.judge) if current.judge else None,
+            "after": asdict(candidate.judge) if candidate.judge else None,
+        },
+        "baseline": candidate.baseline.revision if candidate.baseline else None,
+        "candidate": candidate.revision,
+        "mode": mode,
+        "summary": {
+            "cases": len(results),
+            "verdict_changes": sum(r["before"] != r["after"] for r in results),
+            "response_changes": sum(r["before_response"] != r["after_response"] for r in results),
+            "new_allows": sum(
+                r["before"] != Verdict.ALLOW and r["after"] == Verdict.ALLOW for r in results
+            ),
+            "unexpected_allows": sum(r["after"] == Verdict.ALLOW for r in mismatches),
+            "mismatches": len(mismatches),
+        },
+        "coverage": {
+            "uncovered_changes": uncovered,
+            "uncovered_new_allows": [
+                row["after_rule"] for row in uncovered if row["after"] == Verdict.ALLOW
+            ],
+        },
+        "results": results,
+    }
+
+
+def compare_files(
+    current: Path, candidate: Path, cases: Path, mode: Mode, baseline: Path | None = None
+) -> dict:
+    organization = Policy.parse(read_limited(baseline), deny_only=True) if baseline else None
+    return simulate(
+        replace(Policy.parse(read_limited(current)), baseline=organization),
+        replace(Policy.parse(read_limited(candidate)), baseline=organization),
+        load_cases(cases, typed=True),
+        mode,
+    )

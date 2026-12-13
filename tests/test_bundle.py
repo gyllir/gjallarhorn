@@ -1,0 +1,245 @@
+import os
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("cryptography")
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gjallarhorn import bundle
+from gjallarhorn.client import Client, activate
+from gjallarhorn.local import Config
+from gjallarhorn.policy import Mode
+
+POLICY = (Path(__file__).parents[1] / "examples/team-a.toml").read_text()
+
+
+@pytest.fixture
+def signed(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+    trust = bundle.Trust("pilot", "A", "test", pub)
+    config = Config(Mode.ENFORCE, tmp_path / "policy.json", tmp_path / "audit.jsonl", trust)
+    data = {
+        "organization": "pilot",
+        "team": "A",
+        "device": "test",
+        "generation": 1,
+        "revision": "A1",
+        "policy": POLICY,
+    }
+    return key, config, data
+
+
+def test_expired_fails_closed_but_can_be_refreshed(signed, monkeypatch):
+    key, config, data = signed
+    now = 1000
+    monkeypatch.setattr(bundle.time, "time", lambda: now)
+    first = bundle.issue(key, data)
+    activate(config, first)
+    now += bundle.LIFETIME - 1
+    assert config.load_policy().revision == "A1"
+    now += 1
+    with pytest.raises(ValueError, match="Expired"):
+        config.load_policy()
+    activate(config, bundle.issue(key, data))
+    assert config.load_policy().revision == "A1"
+
+
+@pytest.mark.parametrize("field", ["organization", "team", "device"])
+def test_correct_key_wrong_scope(signed, field):
+    key, config, data = signed
+    with pytest.raises(ValueError, match="scope"):
+        activate(config, bundle.issue(key, {**data, field: "other"}))
+
+
+def test_wrong_key_and_signature_corruption(signed):
+    key, config, data = signed
+    other = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    with pytest.raises(ValueError, match="signature"):
+        activate(
+            replace(config, trust=replace(config.trust, public_key=other)), bundle.issue(key, data)
+        )
+    envelope = bundle.issue(key, data)
+    envelope["payload"]["generation"] = 99
+    with pytest.raises(ValueError, match="signature"):
+        activate(config, envelope)
+    assert not config.policy.exists()
+
+
+def test_interrupted_activation_preserves_last_good_snapshot(signed, monkeypatch):
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    before = config.policy.read_bytes()
+
+    def interrupted(*args):
+        raise OSError("no space")
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(OSError):
+        activate(config, bundle.issue(key, dict(data, generation=2)))
+    assert config.policy.read_bytes() == before
+    assert len(list(config.policy.parent.iterdir())) == 2
+
+
+def test_same_generation_cannot_change_policy(signed):
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    with pytest.raises(ValueError, match="conflicting"):
+        activate(config, bundle.issue(key, dict(data, policy=POLICY.replace("allow", "deny"))))
+
+
+def test_future_bundle_rejected(signed, monkeypatch):
+    key, config, data = signed
+    envelope = bundle.issue(key, data)
+    monkeypatch.setattr(bundle.time, "time", lambda: envelope["payload"]["issued"] - 31)
+    with pytest.raises(ValueError, match="assignment"):
+        activate(config, envelope)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.org",
+        "https://x@invalid.example",
+        "https://example.org/url",
+        "ftp://localhost",
+    ],
+)
+def test_no_cleartext_or_ambiguous_origins(url):
+    with pytest.raises(ValueError):
+        Client(url, "unused")
+
+
+def test_incremental_retries_and_rotation(signed, monkeypatch):
+    from gjallarhorn.cli import run_hook
+    from gjallarhorn.client import upload
+
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    monkeypatch.setattr(Config, "load", lambda _: config)
+
+    def attempt():
+        run_hook(Path("test"), (Path(__file__).parents[1] / "examples/status.json").read_bytes())
+
+    client = Client("http://127.0.0.1:8000", "unused")
+    seen = set()
+
+    def receive(method, path, body):
+        if len(seen) == 1:
+            raise OSError("Network interruption")
+        seen.add(body["request_id"])
+        return body
+
+    for _ in range(3):
+        attempt()
+    monkeypatch.setattr(client, "request", receive)
+    with pytest.raises(OSError):
+        upload(client, config, incremental=True)
+    assert len(seen) == 1
+    monkeypatch.setattr(client, "request", lambda method, path, body: body)
+    assert upload(client, config, incremental=True) == 2
+    assert upload(client, config, incremental=True) == 0
+    attempt()
+    assert upload(client, config, incremental=True) == 1
+    config.audit.write_bytes(b"")
+    for _ in range(4):
+        attempt()
+    assert upload(client, config, incremental=True) == 4
+    config.audit.rename(config.audit.with_suffix(".old"))
+    attempt()
+    assert upload(client, config, incremental=True) == 1
+    assert upload(client, config) == 1
+
+
+def test_audit_boundary_rejects_extra_fields(signed, monkeypatch):
+    from gjallarhorn.client import upload
+
+    _, config, _ = signed
+    config.audit.write_bytes(b'{"command":"sensitive"}\n')
+    config.audit.chmod(0o600)
+    client = Client("http://127.0.0.1:8000", "unused")
+    monkeypatch.setattr(client, "request", lambda *args: pytest.fail("Unexpected network request"))
+    with pytest.raises(ValueError):
+        upload(client, config, incremental=True)
+
+
+def test_baseline_separate_rollback_and_release(signed):
+    from gjallarhorn.policy import Bash, Verdict
+
+    key, config, data = signed
+    layer = {"generation": 1, "revision": "A1", "policy": POLICY.replace("allow", "deny")}
+    original = bundle.issue(key, data)
+    activate(config, original)
+    activate(config, bundle.issue(key, dict(data, baseline=layer)))
+    assert config.load_policy().evaluate(Bash("git status")).reason == "organization_deny"
+    for stale in (
+        original,
+        bundle.issue(key, dict(data, generation=2)),
+        bundle.issue(key, dict(data, baseline=dict(layer, policy=layer["policy"] + "\n"))),
+    ):
+        with pytest.raises(ValueError, match="conflicting"):
+            activate(config, stale)
+    release = {"generation": 2, "revision": "reset", "policy": 'revision="reset"\nrules=[]'}
+    activate(config, bundle.issue(key, dict(data, baseline=release)))
+    assert config.load_policy().evaluate(Bash("git status")).verdict == Verdict.ALLOW
+    with pytest.raises(ValueError, match="conflicting"):
+        activate(config, bundle.issue(key, dict(data, generation=2, baseline=layer)))
+
+
+@pytest.mark.parametrize(
+    "layer",
+    [
+        None,
+        {},
+        {"generation": 1, "revision": "A1", "policy": POLICY},
+        {"generation": True, "revision": "A1", "policy": POLICY.replace("allow", "deny")},
+        {"generation": 1, "revision": "wrong", "policy": POLICY.replace("allow", "deny")},
+    ],
+)
+def test_bad_baseline_rejected_even_with_signature(signed, layer):
+    key, config, data = signed
+    with pytest.raises(ValueError):
+        activate(config, bundle.issue(key, dict(data, baseline=layer)))
+    assert not config.policy.exists()
+
+
+def test_duplicate_or_invalid_secondary_pin_rejected(signed):
+    _, config, _ = signed
+    for bad in (config.trust.public_key, "", "abc", False):
+        with pytest.raises(ValueError):
+            replace(config.trust, next_public_key=bad)
+
+
+def test_tls_configuration_requires_both_files_and_private_key(tls_files):
+    from ipaddress import IPv4Address
+
+    from gjallarhorn.control import tls_options
+
+    root, cert, key = tls_files
+    local = IPv4Address("127.0.0.1")
+    other = IPv4Address("192.0.2.1")
+    assert tls_options(local, None, None) == {}
+    assert tls_options(other, cert, key)["ssl_certfile"] == str(cert)
+    for address, certificate, private in (
+        (other, None, None),
+        (local, cert, None),
+        (local, None, key),
+    ):
+        with pytest.raises(ValueError):
+            tls_options(address, certificate, private)
+    key.chmod(0o644)
+    with pytest.raises(PermissionError):
+        tls_options(other, cert, key)
+    with pytest.raises(ValueError):
+        Client("http://127.0.0.1", "unused", ca_file=root)
+
+
+def test_origin_uses_effective_port_for_plan_and_cursor():
+    assert Client("https://HOST/", "").origin == Client("https://host:443", "").origin
+    assert Client("https://[::1]", "").origin == "https://[::1]:443"
+    assert Client("http://127.0.0.1", "").origin == "http://127.0.0.1:80"
+    assert Client("https://host:444", "").origin != Client("https://host", "").origin
+    with pytest.raises(ValueError):
+        Client("https://host:0", "")

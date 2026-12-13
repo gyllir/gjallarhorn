@@ -1,0 +1,39 @@
+version = 2
+revision = "structured-1"
+
+[[rules]]
+id = "status"
+effect = "allow"
+argv = ["git", "status", "--short"]
+cwd = "/workspace"
+
+[[rules]]
+id = "inspect"
+effect = "allow"
+steps = [["pwd"], ["git", "status"]]
+operators = ["&&"]
+
+[[rules]]
+id = "stop"
+effect = "deny"
+argv = ["git", "clean", "-fd"]
+
+[[rules]]
+id = "read"
+effect = "allow"
+action = { kind = "file.read", path = "/workspace/README.md" }
+
+[[rules]]
+id = "empty-file"
+effect = "allow"
+action = { kind = "file.write", path = "/workspace/new.txt", sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
+
+[[rules]]
+id = "docs"
+effect = "allow"
+action = { kind = "http.request", method = "GET", url = "https://docs.example.org/index" }
+
+[[rules]]
+id = "catalog"
+effect = "allow"
+action = { kind = "mcp.call", server = "inventory", tool = "list", arguments = {limit = 3, archived = false} }

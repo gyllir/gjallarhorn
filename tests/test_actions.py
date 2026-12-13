@@ -1,0 +1,230 @@
+import json
+import subprocess
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from gjallarhorn.actions import Bash, parse_action
+from gjallarhorn.hook import assess
+from gjallarhorn.policy import Mode, Policy, Verdict
+from gjallarhorn.simulation import load_cases, simulate
+
+EXAMPLES = Path(__file__).parents[1] / "examples"
+RAW = (EXAMPLES / "actions.toml").read_bytes()
+TEAM = Policy.parse(RAW)
+
+
+def config(root):
+    path = root / "config.toml"
+    path.write_bytes((EXAMPLES / "actions-local.toml").read_bytes())
+    (root / "actions.toml").write_bytes(RAW)
+    return path
+
+
+def test_typed_simulation_matches_engine_and_requires_new_allows():
+    cases = load_cases(EXAMPLES / "action-cases.toml", typed=True)
+    current = Policy("empty", ())
+    report = simulate(current, TEAM, cases, Mode.ENFORCE)
+    assert report["summary"]["mismatches"] == 0
+    assert report["summary"]["new_allows"] == 6
+    assert not report["coverage"]["uncovered_new_allows"]
+    assert "workspace" not in json.dumps(report)
+    missing = simulate(current, TEAM, cases[1:], Mode.ENFORCE)
+    assert missing["coverage"]["uncovered_new_allows"] == ["status"]
+    with pytest.raises(ValueError):
+        load_cases(EXAMPLES / "action-cases.toml")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git status",
+        "git status --short --branch",
+        "git 'status' --short",
+        "git status --short # note",
+        "git status --short\n",
+        "git status --short >file",
+        "pwd || git status",
+        "pwd && git status && pwd",
+        "pwd; git status",
+        "pwd | git status",
+        "git $sub --short",
+        "pwd &&",
+        "pwd && git status &",
+        "git status --short *",
+        "pwd",
+        "pwd && git status\npwd",
+        "pwd && git status" + " " * 4096,
+    ],
+)
+def test_no_implicit_compound_or_partial_approval(command):
+    assert TEAM.evaluate(Bash(command, "/workspace")).verdict == Verdict.REVIEW
+
+
+def test_spacing_cwd_and_legacy_behavior():
+    legacy = Policy.parse((EXAMPLES / "team-a.toml").read_bytes())
+    assert legacy.evaluate(Bash("git  status", "/workspace")).verdict == Verdict.REVIEW
+    assert legacy.evaluate(Bash("git status", "/workspace")).verdict == Verdict.ALLOW
+    assert TEAM.evaluate(Bash(" git\tstatus  --short ", "/workspace")).rule_id == "status"
+    assert TEAM.evaluate(Bash("git status --short", "/workspace/sub")).verdict == Verdict.REVIEW
+    assert TEAM.evaluate(Bash("pwd&&git status")).rule_id == "inspect"
+    assert TEAM.evaluate(Bash("pwd || git clean -fd | pwd")).rule_id == "stop"
+
+
+def test_layered_denials_and_migration():
+    legacy = Policy.parse(b'revision="old"\nrules=[{id="x",command="git  status",effect="deny"}]')
+    assert (
+        replace(TEAM, baseline=legacy).evaluate(Bash("pwd&&git status")).reason
+        == "organization_deny"
+    )
+    org = Policy.parse(b'version=2\nrevision="org"\nrules=[{id="a",argv=["pwd"],effect="deny"}]')
+    old = Policy.parse(
+        b'revision="one"\nrules=[{id="yes",command="pwd && git status",effect="allow"}]'
+    )
+    assert replace(old, baseline=org).evaluate(Bash("pwd && git status")).rule_id == "a"
+    assert "inspect" in simulate(old, TEAM, [], Mode.ENFORCE)["coverage"]["uncovered_new_allows"]
+    veto = Policy.parse(
+        RAW.replace(b'id = "inspect"\neffect = "allow"', b'id = "inspect"\neffect = "deny"')
+    )
+    assert veto.evaluate(Bash("date; pwd && git status | cat")).rule_id == "inspect"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        'argv=["git status"]',
+        'command="pwd"',
+        'argv=["$p"]',
+        'argv=["a=b","pwd"]',
+        'argv=["if"]',
+        "argv=[]",
+        'argv=["pwd"]\ncwd="../bad"',
+        'argv=["pwd"]\nextra=true',
+        'steps=[["pwd"], ["date"]]\noperators=["&"]',
+        'steps=[["pwd"]]\noperators=[]',
+        'action={kind="shell.exec",command="pwd"}',
+        'argv=["bad word "]',
+    ],
+)
+def test_invalid_rule(fields):
+    with pytest.raises(ValueError):
+        Policy.parse(
+            ('version=2\nrevision="v"\n[[rules]]\nid="r"\neffect="allow"\n' + fields).encode()
+        )
+
+
+def test_scoped_denials_rejected():
+    with pytest.raises(ValueError):
+        Policy.parse(RAW.replace(b"allow", b"deny"))
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"kind": "file.write", "path": "/workspace/new.txt", "sha256": "a" * 64},
+        {"kind": "file.read", "path": "/workspace/new.txt"},
+        {"kind": "http.request", "method": "HEAD", "url": "https://docs.example.org/index"},
+        {
+            "kind": "mcp.call",
+            "server": "inventory",
+            "tool": "list",
+            "arguments": {"limit": 3, "archived": 0},
+        },
+    ],
+)
+def test_no_cross_action_or_value_coercion(action):
+    assert TEAM.evaluate(parse_action(action)).verdict is Verdict.REVIEW
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"kind":"shell.exec","command":"pwd","command":"pwd && git status"}',
+        b'{"kind":"file.read","path":"/a/../b"}',
+        b'{"kind":"file.read","path":"//a/b"}',
+        b'{"kind":"file.write","path":"/tmp/test"}',
+        b'{"kind":"shell.exec","command":"pwd","cwd":null}',
+        b'{"kind":"file.read","path":"/workspace/README.md","mode":"delegate"}',
+        b'{"kind":"http.request","method":"GET","url":"https://user@docs.example.org/index"}',
+        b'{"kind":"mcp.call","server":"inventory","tool":"list","arguments":{"limit":3.0}}',
+        b'{"kind":"another.tool"}',
+        b"null",
+        b" " * 1048577,
+    ],
+)
+def test_bad_event_never_approved(tmp_path, raw):
+    result = assess(config(tmp_path), raw, source="action_json")
+    assert result["kind"] == "unknown"
+    assert result["response"] == "block" and result["reason"] == "invalid_event"
+
+
+def test_stdin_contract_and_redaction(tmp_path):
+    args = [Path(sys.executable).with_name("gjallarhorn"), "check", "--config", config(tmp_path)]
+    for path, code in [("README.md", 0), ("other", 2)]:
+        result = subprocess.run(
+            args,
+            capture_output=True,
+            check=False,
+            input=json.dumps({"kind": "file.read", "path": "/workspace/" + path}).encode(),
+        )
+        assert result.returncode == code
+        assert json.loads(result.stdout)["response"] == ("block" if code else "continue")
+        assert b"workspace" not in result.stdout + result.stderr
+    assert "workspace" not in (tmp_path / "actions.jsonl").read_text()
+
+
+def test_host_supplies_cwd(tmp_path):
+    event = json.loads((EXAMPLES / "status.json").read_bytes())
+    event["tool_input"]["command"] = "git status --short"
+    for cwd, expected in [("/workspace", "allow"), ("/other", "review"), (None, "error")]:
+        result = assess(
+            config(tmp_path), json.dumps(dict(event, cwd=cwd)).encode(), source="claude_code"
+        )
+        assert result["verdict"] == expected
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["foo"] * 65,
+        ["x" * 4097],
+        ["A=B"],
+        ["case"],
+        ["x", "word with space"],
+        ["pwd", "a&&b"],
+        ["git", ""],
+        [None],
+        [["nested"]],
+        ["pwd", 1],
+    ],
+)
+def test_rule_word_limits(argv):
+    from gjallarhorn.shell import from_rule
+
+    with pytest.raises(ValueError):
+        from_rule({"argv": argv}, allow=True)
+
+
+def test_literal_rules_round_trip_through_host_parser():
+    from itertools import product
+
+    from gjallarhorn.shell import from_rule, parse
+
+    for argv in (["x" * 4096], ["x"] * 64, ["git", "--format=a", "./a-b", "=+", "--"], ["./if"]):
+        rule = from_rule({"argv": argv}, allow=True)
+        assert parse(rule.command).steps == (" ".join(argv),)
+    for operators in product((";", "&&", "||", "|"), repeat=3):
+        rule = from_rule(
+            {
+                "steps": [["pwd"], ["git", "status"], ["date"], ["whoami"]],
+                "operators": list(operators),
+            },
+            allow=True,
+        )
+        chain = parse(rule.command)
+        assert chain.render() == rule.command
+        assert chain.operators == operators
+        assert chain.steps == ("pwd", "git status", "date", "whoami")

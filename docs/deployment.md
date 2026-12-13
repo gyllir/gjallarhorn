@@ -1,0 +1,137 @@
+# Private pilot deployment artifacts
+
+The [Dockerfile](../Dockerfile) builds the API and command-line client from
+the locked server dependencies. The [Helm chart](../deploy/helm/gjallarhorn/Chart.yaml)
+defaults to one API replica, a ClusterIP service and an ingress NetworkPolicy.
+An optional [two-replica configuration](#two-api-replicas) adds a disruption budget.
+PostgreSQL and credentials are external. There is no public ingress,
+registry publication, cluster installation or automatic migration step.
+
+## Verify locally
+
+Use a local Docker daemon with Buildx, the `postgres:16-alpine` test image,
+uv, Kubernetes Helm and kubeconform. The first run downloads public build
+images, Python packages and Kubernetes schemas. Run from the checkout.
+
+```sh
+scripts/check-deployment.sh
+```
+
+With Nix, select Kubernetes Helm explicitly if another binary uses the
+same name.
+
+```sh
+UV_PYTHON="$(command -v python3)" nix shell nixpkgs#kubernetes-helm nixpkgs#kubeconform --command scripts/check-deployment.sh
+```
+
+The check lints the chart, renders the default, federated and replicated
+configurations, rejects unsupported replica counts and validates the
+resources against Kubernetes 1.35 schemas. It also builds the local image
+and tests it against an isolated PostgreSQL instance. The container runs as UID
+65532 with a read-only root filesystem and all Linux capabilities dropped.
+The test exercises the chart's key staging code, TLS readiness and an
+authenticated metrics request. No API port is published on the host.
+
+The test does not exercise a Kubernetes scheduler, Secret projection,
+network enforcement, service DNS or rollout. Test these in an isolated
+namespace before any pilot use.
+
+## Prepare a pilot
+
+1. Build and review the image. For local rendering the chart defaults to
+   `gjallarhorn:pilot-local` with pull policy `Never`. For a private registry
+   supply `image` by digest, `imagePullPolicy` and any `imagePullSecrets`.
+   No image is published by this repository.
+2. Initialize the separate database using the operator account. Prepare
+   [runtime grants](managed-pilot.md#separate-the-database-roles). Supply
+   only the runtime connection string to the API. For a remote database,
+   configure server identity verification and a trusted database CA.
+   Set `databaseCaConfigMap` to an existing ConfigMap containing `ca.pem`.
+   Use `sslmode=verify-full` and `sslrootcert=/database-ca/ca.pem` in the
+   connection settings.
+3. Provision the existing Secret named by `existingSecret`. The table below
+   describes the keys. Keep secret values outside Git and Helm values.
+4. Optionally point `federationConfigMap` at a trusted ConfigMap containing
+   [federation.toml](federation.md) and all referenced public PEM files. Protect
+   write access to this configuration as carefully as the trust store.
+5. The Service name equals the Helm release name. Use a DNS-compatible
+   release name starting with a letter. Issue a certificate covering the
+   actual Service DNS name clients use. Validate with a client connected
+   over [HTTPS](managed-pilot.md#test-https-locally).
+6. The chart allows inbound TCP traffic on 8765 from same-namespace pods
+   labeled `gjallarhorn-client=<release-name>`. Check that the network
+   plugin enforces [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+   Other policies may add permissions. Restrict who can create or relabel
+   pods. Plan database and DNS egress separately.
+
+| Secret key | Contents |
+| --- | --- |
+| `database-url` | PostgreSQL runtime DSN |
+| `signer.key` | Hex-encoded Ed25519 private key from `control keygen` |
+| `tls.crt` | Server certificate chain in PEM format |
+| `tls.key` | Private PEM key matching the server certificate |
+
+The init container copies only the three key and certificate files into
+an in-memory volume using mode 0600. The API mounts that volume read-only.
+Replace the pod after changing any secret or federation setting. The
+single-replica Recreate strategy implies downtime. Plan upgrades within the
+client cache lifetime and follow the [recovery drill](recovery.md).
+
+The TCP liveness probe checks that the process is listening. HTTPS
+readiness checks database connectivity and schema versions. Independently
+check certificate trust and hostname from a client, since Kubernetes
+[HTTPS probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
+skip certificate verification.
+
+## Two API replicas
+
+Set `replicaCount: 2` for a controlled redundancy trial. The default
+`replicaCount: 1` keeps the original Recreate strategy. The chart accepts
+only these two counts. Inspect the result without contacting a cluster.
+
+```sh
+helm template pilot deploy/helm/gjallarhorn --set replicaCount=2
+```
+
+- Both replicas must use the **same** PostgreSQL database, policy signer,
+  issuer configuration, trust roots and compatible API and schema versions.
+  Keep clocks synchronized. Budget connections for both processes and
+  temporary overlap during replacement. The clients retain a single
+  Service address. Recheck a policy generation before retrying a write
+  whose outcome is unknown.
+- The [Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+  requests zero unavailable pods, one surge pod and ten seconds of
+  readiness before a replacement counts as available. Allow capacity
+  for a third pod. These settings apply to compatible rollouts only.
+  Stop all old writers for a schema change or signer switch. Follow the
+  [upgrade drill](recovery.md#upgrade-an-existing-pilot). A rolling
+  transition between two different active policy signers can cause
+  mismatched device reports and refused snapshots.
+- The scheduler constraint uses hostnames, a maximum skew of one and
+  two minimum domains. [Revision matching](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
+  uses `matchLabelKeys` with `pod-template-hash` so old pods do not count
+  towards the distribution of their replacements. Check that the cluster
+  supports this field and provide at least two eligible nodes. A pod may
+  remain pending if only one node qualifies. Check placement again after
+  scaling or replacement. The [disruption budget](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
+  asks for one available pod during voluntary evictions. It cannot
+  prevent a machine failure or enforce the rollout strategy.
+- Before a trial, check Service routing to each pod, readiness after
+  a database outage, the effect of withdrawing one endpoint and the
+  ability to reconcile any unacknowledged writes. Keep an independent
+  recovery plan for PostgreSQL, credentials and policy keys.
+
+### Local process failure drill
+
+```sh
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/managed/test_replicas.py
+```
+
+The [test](../tests/managed/test_replicas.py) starts two separate TLS
+API processes on loopback with one signing key and a disposable database.
+Two writes target the same generation. Exactly one succeeds. The test
+stops one process abruptly after a committed event, replays that event
+against the survivor and checks for a single receipt. It then verifies
+a new revision and revocation on the survivor and checks the state of a
+replacement process. Clients select the endpoints explicitly. Kubernetes
+routing, failover timing and PostgreSQL availability remain unmeasured.

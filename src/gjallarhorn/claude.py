@@ -1,0 +1,122 @@
+"""Claude Code PreToolUse input and output. Never evaluate shell code."""
+
+import hashlib
+import json
+import shlex
+from pathlib import Path
+
+from .actions import Action, parse_action
+from .json_input import MAX_EVENT, decode_json
+from .policy import Bash, Mode, Response
+
+TOOL_KINDS = {"claude_read": "file.read", "claude_write": "file.write", "claude_mcp": "mcp.call"}
+
+
+def decode(raw: bytes) -> Bash:
+    if len(raw) > MAX_EVENT:
+        raise ValueError("Oversized event")
+    event = decode_json(raw)
+    if not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse":
+        raise ValueError("Unexpected event")
+    tool = event.get("tool_input")
+    if event.get("tool_name") != "Bash" or not isinstance(tool, dict):
+        raise ValueError("Expected Bash")
+    # This pilot understands foreground Bash calls only. A new execution
+    # option must not inherit delegated approval from the command alone.
+    if set(tool) - {"command", "description", "timeout", "run_in_background"}:
+        raise ValueError("Unknown Bash option")
+    if tool.get("run_in_background", False) is not False:
+        raise ValueError("Unsupported background option")
+    if "timeout" in tool and (type(tool["timeout"]) is not int or tool["timeout"] <= 0):
+        raise ValueError("Invalid timeout")
+    if not isinstance(tool.get("description", ""), str):
+        raise TypeError("Invalid description")
+    command = tool.get("command")
+    if not isinstance(command, str):
+        raise TypeError("Expected command text")
+    if "cwd" in event and not isinstance(event["cwd"], str):
+        raise ValueError("Invalid cwd")
+    return Bash(command, event.get("cwd"))
+
+
+def decode_file(raw: bytes, *, write: bool) -> Action:
+    """The registered handler fixes the tool. Never open the requested path."""
+    if len(raw) > MAX_EVENT:
+        raise ValueError("Oversized event")
+    event = decode_json(raw)
+    if (
+        not isinstance(event, dict)
+        or event.get("hook_event_name") != "PreToolUse"
+        or event.get("tool_name") != ("Write" if write else "Read")
+    ):
+        raise ValueError("Unexpected event")
+    tool = event.get("tool_input")
+    fields = {"file_path", "content"} if write else {"file_path"}
+    if not isinstance(tool, dict) or set(tool) != fields:
+        raise ValueError("Unsupported file input")
+    if not write:
+        return parse_action({"kind": "file.read", "path": tool["file_path"]})
+    content = tool["content"]
+    if not isinstance(content, str) or "\0" in content:
+        raise ValueError("Expected text")
+    return parse_action(
+        {
+            "kind": "file.write",
+            "path": tool["file_path"],
+            "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        }
+    )
+
+
+def decode_mcp(raw: bytes) -> Action:
+    if len(raw) > MAX_EVENT:
+        raise ValueError("Oversized event")
+    event = decode_json(raw)
+    if not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse":
+        raise ValueError("Unexpected event")
+    name = event.get("tool_name")
+    if not isinstance(name, str) or not name.startswith("mcp__") or "___" in name:
+        raise ValueError("Unexpected tool name")
+    _, server, tool = name.split("__")
+    if event.get("mcp_server_name", server) != server or event.get("mcp_tool_name", tool) != tool:
+        raise ValueError("Conflicting MCP identifiers")
+    return parse_action(
+        {"kind": "mcp.call", "server": server, "tool": tool, "arguments": event.get("tool_input")}
+    )
+
+
+def encode(response: Response, reason: str) -> str:
+    if response is Response.CONTINUE:
+        return ""
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow" if response is Response.APPROVE else "deny",
+                "permissionDecisionReason": f"Gjallarhorn: {reason}",
+            }
+        }
+    )
+
+
+def hook_settings(
+    binary: Path, config: Path, mode: Mode, *, tools: tuple[str, ...] = ("Bash",)
+) -> dict:
+    """Keep the original Bash-only registration unless the operator chooses tools."""
+    if any(not path.is_absolute() or not str(path).isprintable() for path in (binary, config)):
+        raise ValueError("Expected printable absolute paths")
+    if not tools or len(set(tools)) != len(tools) or set(tools) - {"Bash", "Read", "Write", "MCP"}:
+        raise ValueError("Invalid tool selection")
+    handlers = []
+    for tool in tools:
+        args = [str(binary), "hook", "--config", str(config)]
+        if tool != "Bash":
+            if mode is Mode.DELEGATE:
+                raise ValueError("Delegation unavailable for this tool")
+            args.extend(["--tool", tool])
+        hook = {"type": "command", "command": shlex.join(args), "timeout": 5}
+        if mode is not Mode.OBSERVE:
+            hook["onFailure"] = "block"
+        matcher = "^mcp__" if tool == "MCP" else f"^{tool}$"
+        handlers.append({"matcher": matcher, "hooks": [hook]})
+    return {"hooks": {"PreToolUse": handlers}}

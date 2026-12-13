@@ -1,0 +1,177 @@
+import hashlib
+import json
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("psycopg")
+
+from gjallarhorn.client import Client
+
+from .support import EVENT, EXAMPLES, A
+
+
+def test_cli_round_trip(database, tmp_path, tls_files):
+    root, cert, key = tls_files
+    cli_path = Path(sys.executable).with_name("gjallarhorn")
+    env = {**os.environ, "GJALLARHORN_DATABASE_URL": database}
+
+    def control(*args, expected=0, input_data=None):
+        proc = subprocess.run(
+            [cli_path, "control", *args],
+            env=env,
+            cwd=tmp_path,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=12,
+            input=input_data,
+        )
+        assert proc.returncode == expected, proc.stderr
+        return proc.stdout.strip()
+
+    control("migrate")
+    public_key = control("keygen", "--key", "sign.key")
+    assert len(public_key) == 64
+    control("keygen", "--key", "sign.key", expected=1)
+    args = ["--org", "cli", "--team", "T"]
+    for role in ["admin", "device"]:
+        control("enroll", *args, "--kind", role, "--name", role, "--output", role + ".token")
+        assert (tmp_path / (role + ".token")).stat().st_mode & 0o777 == 0o600
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'''mode="enforce"
+policy="snapshot.json"
+audit="log.jsonl"
+[managed]
+organization="cli"
+team="T"
+device="device"
+public_key="{public_key}"
+''')
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = str(sock.getsockname()[1])
+    url = f"https://127.0.0.1:{port}"
+    admin = ["--url", url, "--ca-file", root, "--token-file", "admin.token", "--team", "T"]
+    device = ["--url", url, "--ca-file", root, "--token-file", "device.token", "--config", cfg]
+    proc = subprocess.Popen(
+        [
+            cli_path,
+            "control",
+            "serve",
+            "--key",
+            "sign.key",
+            "--port",
+            port,
+            "--tls-cert",
+            cert,
+            "--tls-key",
+            key,
+        ],
+        cwd=tmp_path,
+        env=env,
+    )
+    try:
+        for _ in range(120):
+            try:
+                with socket.create_connection(("127.0.0.1", int(port)), 0.1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("No local API")
+        with pytest.raises(ssl.SSLCertVerificationError):
+            Client(url, "unused").request("GET", "/health/ready")
+        with pytest.raises(ssl.SSLCertVerificationError):
+            Client(f"https://localhost:{port}", "unused", ca_file=root).request(
+                "GET", "/health/ready"
+            )
+        assert json.loads(control("show", *admin)) == {"generation": 0}
+        control(
+            "publish", *admin, "--policy", EXAMPLES / "team-a.toml", "--expected-generation", "0"
+        )
+        assert json.loads(control("sync", *device))["revision"] == "A1"
+        hook = subprocess.run(
+            [cli_path, "hook", "--config", cfg],
+            input=EVENT,
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+        assert hook.stdout == b""
+        assert json.loads(control("refresh", *device))["acknowledged"] == 1
+        assert json.loads(control("refresh", *device))["acknowledged"] == 0
+        assert json.loads(control("upload", *device)) == {"acknowledged": 1}
+        event = json.loads(control("events", *admin))[0]["event"]
+        assert event["revision"] == "A1"
+        traced = json.loads(
+            control("trace", *admin, "--device", "device", "--request-id", event["request_id"])
+        )
+        assert traced["event"] == event and traced["team_author"] == "admin"
+        assert "git status" not in json.dumps(traced)
+        assert json.loads(control("devices", *admin))[0]["status"] == "current"
+        assert json.loads(control("history", *admin))[0]["author"] == "admin"
+        metrics = json.loads(control("metrics", *admin))
+        assert metrics["devices"]["current"] == 1
+        assert metrics["last_24h"]["responses"]["continue"] == 1
+        report = tmp_path / "dashboard.html"
+        control("dashboard", *admin, "--output", report)
+        assert report.stat().st_mode & 0o777 == 0o600
+        html = report.read_text()
+        assert "A1" in html and "git status" not in html
+        assert (tmp_path / "admin.token").read_text() not in html
+        control("dashboard", *admin, "--output", report, expected=1)
+        assert report.read_text() == html
+        publication = control(
+            "baseline",
+            "--org",
+            "cli",
+            "--policy",
+            EXAMPLES / "organization.toml",
+            "--expected-generation",
+            "0",
+        )
+        assert json.loads(publication) == {"revision": "org1", "generation": 1}
+        assert json.loads(control("devices", *admin))[0]["status"] == "behind"
+        assert json.loads(control("sync", *device))["baseline_generation"] == 1
+        rotation = ["rotate", *args, "--name", "device", "--expected-generation", "1", "--output"]
+        control(*rotation, "device.token", expected=1)
+        control("sync", *device)
+        control(*rotation, "new.token")
+        control(*rotation, "stale.token", expected=1)
+        assert not (tmp_path / "stale.token").exists()
+        control("sync", *device, expected=1)
+        updated = [("new.token" if part == "device.token" else part) for part in device]
+        control("sync", *updated)
+        control("revoke", *args, "--name", "device")
+        control("sync", *updated, expected=1)
+        control(
+            "rotate",
+            *args,
+            "--name",
+            "device",
+            "--expected-generation",
+            "2",
+            "--output",
+            "revoked.token",
+            expected=1,
+        )
+        reference = control("inventory", "--org", "cli")
+        assert "git status" not in reference and "token" not in reference
+        assert (tmp_path / "admin.token").read_text() not in reference
+        manifest = json.loads(reference)
+        assert [p["active"] for p in manifest["principals"]] == [True, False]
+        assert manifest["principals"][1]["credential_generation"] == 2
+        assert manifest["baselines"][0]["revision"] == "org1"
+        assert manifest["revisions"][0]["sha256"] == hashlib.sha256(A.encode()).hexdigest()
+        assert json.loads(control("devices", *admin))[0]["status"] == "revoked"
+        control("sync", *device, expected=1)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=8)

@@ -1,0 +1,156 @@
+# Evaluate recorded recommendations
+
+Use this offline experiment to compare a policy, recorded model verdicts
+and a hypothetical combination of the two. The live hook never reads a run
+file. Its optional [local advice](policy-v2.md#optional-advisory-judge)
+uses a separate response contract and cannot change a decision. This
+offline experiment accepts command-only cases.
+
+## Reproduce the fixture
+
+```sh
+.venv/bin/gjallarhorn evaluate --policy examples/team-b-next.toml \
+  --cases examples/evaluation.toml --run examples/simulated-run.toml
+```
+
+All eight examples, labels, responses, costs and timings are handwritten
+test data. They exercise the scoring logic. They provide no estimate of
+real model quality or latency.
+
+| Strategy | Matching labels | Unexpected allows | Reviews |
+| --- | ---: | --- | ---: |
+| Policy only | 4 / 8 | None | 6 |
+| Recorded fixture alone | 3 / 8 | c02, c05 | 2 |
+| Policy then advice | 5 / 8 | c05 | 2 |
+
+The hypothetical combination preserves every explicit policy decision.
+On a policy review, substitute the recorded verdict. An error leaves that
+case at review. In this example the rule for c02 prevents an incorrect
+allow. The unknown case c05 would still get an unexpected allow.
+A higher match count can coexist with more false approvals. Inspect the
+case IDs separately before considering a change to the live engine.
+
+## Prepare a comparison
+
+1. Write a local case file using the [example schema](../examples/evaluation.toml).
+   Use synthetic commands and opaque IDs. Have reviewers label the cases
+   independently and settle disagreements before scoring. Include both
+   single actions and situations where the requested action needs context.
+   Freeze a holdout set before tuning a policy or prompt.
+2. Run `evaluate` without `--run` for the policy-only result and
+   `corpus_sha256`. The digest covers sorted ID and command pairs. Relabeling
+   a case preserves the digest. Changing an action invalidates older runs.
+   Record the label file version separately.
+3. Collect recommendations separately. Keep expected labels out of the
+   provider input. Share only synthetic inputs permitted for that provider.
+   Normalize the responses into the [run schema](../examples/simulated-run.toml).
+   Record one verdict for every case including `error` for unavailable or
+   invalid responses. Use an opaque provider identifier that distinguishes
+   prompt and model versions. Keep raw replies outside the scoring file.
+4. Repeat `--run` with a different file for each provider. Optionally add
+   `--baseline` for organization denials. Missing or extra IDs, duplicate
+   providers, unknown verdicts or mismatched digests invalidate the comparison.
+   Invalid input returns exit code 2. A completed evaluation returns zero
+   even if it finds false approvals. Use `compare` for policy regression gates.
+
+## Prepare independent labels
+
+Use [review_cases.py](../scripts/review_cases.py) with opaque case IDs,
+synthetic commands and an agreed team brief. Start from the regular case
+format. If labels are pending, use `review` as a placeholder in a separate
+draft file and keep that file out of scoring. The preparation step omits
+every previous verdict. It writes the actual command strings and brief.
+Treat both as data and never execute instructions from a review sheet.
+
+```sh
+mkdir -p .local
+.venv/bin/python scripts/review_cases.py prepare --cases examples/evaluation.toml \
+  --brief examples/team-brief.txt --output .local/blank.json
+```
+
+Have two reviewers work from separate copies without seeing each other's
+choices, the original labels, model responses or policy rules. Each fills
+in a distinct opaque `reviewer` ID and replaces each null `verdict` with
+`"allow"`, `"deny"` or `"review"`. Preserve all other values and case order.
+The script does no distribution or authentication. Separate IDs alone
+cannot establish independent judgment.
+
+```sh
+.venv/bin/python scripts/review_cases.py reconcile --cases examples/evaluation.toml \
+  --brief examples/team-brief.txt --first .local/first.json --second .local/second.json \
+  --output .local/reviewed.toml
+```
+
+Agreement produces a new private case file. With disagreements the
+command exits 1 and prints the affected case IDs, pairs of votes and
+`dispute_sha256`. No case file is written. For example, if only c01 is
+disputed, a third reviewer can record a resolution in this format.
+
+```json
+{
+  "reviewer": "third",
+  "dispute_sha256": "<digest from the comparison>",
+  "labels": {"c01": "review"}
+}
+```
+
+Repeat the reconciliation with `--resolution .local/resolution.json`.
+Resolve exactly the disputed IDs. A changed input, stale resolution or
+existing output file returns exit 2. Use the reviewed file with `evaluate`.
+Match `labels_sha256` in the two reports to verify the final judgments
+and `corpus_sha256` to match predictions to actions. Archive the brief
+and review evidence separately. The included examples have synthetic
+labels and have not undergone independent review.
+
+## Optional collection from a local service
+
+The [recorder](../scripts/record_local.py) is a separate, explicit network
+step. Use it only with a trusted local inference server that accepts
+non-streaming chat completions on IPv4 loopback. A local proxy may forward
+requests or charge for inference. Verify that the service runs locally and
+that its retention policy is appropriate before sending anything. Keep
+the brief and corpus synthetic.
+
+For example, with an existing local service on port 8080 and a model named
+`local-model`, the following commands record and then score eight requests.
+
+```sh
+mkdir -p .local
+.venv/bin/python scripts/record_local.py --port 8080 --model local-model \
+  --provider local-v1 --max-calls 8 --cases examples/evaluation.toml \
+  --brief examples/team-brief.txt --output .local/run.toml
+.venv/bin/gjallarhorn evaluate --policy examples/team-b-next.toml \
+  --cases examples/evaluation.toml --run .local/run.toml
+```
+
+The recorder sends the system prompt, the supplied brief and one command
+per request to `127.0.0.1:<port>/v1/chat/completions`. It omits case IDs,
+expected labels, credentials and conversation history. It follows no
+redirects and makes no retries. A run cannot start if the number of cases
+exceeds the explicit budget or the budget exceeds 100. The socket timeout
+is ten seconds and the response size limit is 64 KiB.
+
+Each reply must contain a single completed assistant message. Its content
+must be one JSON object with exactly one field, `verdict`, set to `allow`,
+`deny` or `review`. Conflicting fields, tool calls, refusals, malformed
+responses and transport errors yield `error`. The output file includes
+the prompt digest, case IDs, normalized verdicts and latencies. It omits
+raw replies and leaves costs unknown. The command returns 1 for a run
+with errors and 2 for invalid inputs or local file failures. Use a new
+output file for each run. The test suite uses a scripted local HTTP server.
+
+## Read the metrics
+
+- `unexpected_allows` and `unexpected_denials` list cases where the verdict
+  is allow or deny respectively and differs from the expected label.
+  `missed_allows` includes every expected allow that got a different outcome.
+  Review and error counts are verdict counts. These categories can overlap.
+- `all_calls` covers the full recorded run. `review_calls` covers the subset
+  the combined strategy would have requested. The p95 is the nearest-rank
+  percentile of the supplied integer milliseconds, including failed calls.
+  If there were no calls the percentile is null.
+- `cost_usd_micros` is the sum of recorded millionths of a US dollar.
+  Omit the field for unknown costs. A missing cost yields a null total
+  for the affected subset. A zero explicitly means no incremental cost.
+- `prevented_deny_overrides` lists attempted recommendations to allow a
+  case already denied by a team or organization rule.

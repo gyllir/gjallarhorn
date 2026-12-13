@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gjallarhorn · Team console</title>
+    <link rel="stylesheet" href="/console.css" />
+    <script defer src="/console.js"></script>
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" class="symbols">
+      <symbol id="horn" viewBox="0 0 42 42">
+        <path
+          d="M4 13Q21 20 34 3L40 17Q21 18 19 29Q18 36 27 34L31 31M6 10L3 17M28 10L32 17M10 15L8 21Q24 28 20 37Q30 42 35 33L31 30"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.6"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        />
+      </symbol>
+    </svg>
+    <section id="gate">
+      <form id="login" class="panel">
+        <div class="brand">
+          <svg aria-hidden="true"><use href="#horn" /></svg>Gjallarhorn
+        </div>
+        <h1>Team console</h1>
+        <p>Enter the temporary code shown by <code>control console</code> in your terminal.</p>
+        <label
+          >Session code<input
+            id="code"
+            type="password"
+            required
+            autocomplete="off"
+            spellcheck="false"
+            autofocus
+            maxlength="64"
+        /></label>
+        <button class="primary">Open console →</button>
+        <p role="alert" id="login-error"></p>
+      </form>
+    </section>
+    <div id="app" hidden>
+      <aside>
+        <div class="brand">
+          <svg aria-hidden="true"><use href="#horn" /></svg>Gjallarhorn
+        </div>
+        <label class="tenant"
+          ><span id="org"></span
+          ><select id="team" aria-label="Team"></select
+        ></label>
+        <nav aria-label="Workspace"></nav>
+        <footer><span id="person"></span><button id="logout">End session</button></footer>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <span class="eyebrow" id="context"></span>
+            <h1 id="title"></h1>
+          </div>
+          <div class="tools"><span id="sync"></span><button id="refresh">↻ Refresh</button></div>
+        </header>
+        <div id="notice" role="status" hidden></div>
+        <div id="content"></div>
+      </main>
+    </div>
+    <dialog aria-labelledby="modal-heading">
+      <div class="row">
+        <h2 id="modal-heading"></h2>
+        <button id="close" aria-label="Close dialog">✕</button>
+      </div>
+      <div id="detail"></div>
+    </dialog>
+  </body>
+</html>

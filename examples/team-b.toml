@@ -1,0 +1,6 @@
+revision = "B1"
+
+[[rules]]
+id = "status"
+command = "git status"
+effect = "deny"

@@ -8,7 +8,10 @@ the outcome without changing another team's policy?
 Use two isolated clients, A and B, each registered to a different team in
 the same organization. Give each client an identical disposable Git repository.
 Submit `git status` through the agent integration on each client at every step.
-Use a test harness to record whether Git actually ran.
+Configure the host to permit this test command independently of Gjallarhorn.
+Use a test harness to record whether Git actually ran. The
+[action contract](action-contract.md) also tests the case where the host
+itself denies execution.
 
 Both clients start in enforcement mode. Policy A1 allows the command. Policy
 B1 denies it solely to make the difference observable. Wait for each affected

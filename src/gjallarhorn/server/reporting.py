@@ -1,0 +1,178 @@
+"""Shared rollout status and bounded-cardinality team metrics."""
+
+ROLLOUT = """
+WITH latest AS (
+    SELECT max(generation) AS target FROM revisions
+    WHERE organization=%s AND team=%s
+), org AS (
+    SELECT coalesce(max(generation),0) AS baseline_target FROM baselines
+    WHERE organization=%s
+)
+SELECT p.id,p.active,r.generation,r.last_report,v.revision,
+       CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
+            THEN latest.target ELSE latest.target-1 END AS target,
+       r.signer,r.expires_at,
+       coalesce(r.baseline_generation,0) AS baseline_generation,org.baseline_target,
+       CASE WHEN NOT p.active THEN 'revoked'
+            WHEN r.generation IS NULL THEN 'unreported'
+            WHEN r.expires_at<=now() THEN 'expired'
+            WHEN r.signer IS NULL THEN 'unverified'
+            WHEN r.signer<>%s THEN 'old_key'
+            WHEN r.generation<>CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
+                                      THEN latest.target ELSE latest.target-1 END
+              OR coalesce(r.baseline_generation,0)<org.baseline_target THEN 'behind'
+            ELSE 'current' END AS status
+FROM principals p CROSS JOIN latest CROSS JOIN org
+LEFT JOIN active_canaries c ON (c.organization,c.team,c.generation)=(p.organization,p.team,latest.target)
+LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
+LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)
+WHERE p.organization=%s AND p.team=%s AND p.kind='device'
+"""
+
+
+def devices(db, scope, public_key):
+    return db.execute(ROLLOUT + " ORDER BY p.id", (*scope, scope[0], public_key, *scope)).fetchall()
+
+
+def metrics(db, scope, public_key):
+    # Use one statement so counts describe the same database snapshot.
+    row = db.execute(
+        f"""
+        WITH fleet AS ({ROLLOUT}),
+        recent AS (
+            SELECT received_at, event->>'source' AS source, event->>'verdict' AS verdict,
+                   event->>'response' AS response, event->>'mode' AS mode
+            FROM audit_events
+            WHERE organization=%s AND team=%s
+              AND event IS NOT NULL
+              AND received_at >= transaction_timestamp() - interval '24 hours'
+              AND received_at <= transaction_timestamp()
+        ), hourly AS (
+            SELECT least(23, floor(extract(epoch FROM transaction_timestamp()-received_at)/3600)::int) AS age,
+                   count(*) AS total,count(*) FILTER (WHERE response='block') AS blocked
+            FROM recent GROUP BY 1
+        )
+        SELECT transaction_timestamp() AS as_of,
+               (SELECT jsonb_agg(jsonb_build_object('total',coalesce(h.total,0),
+                     'blocked',coalesce(h.blocked,0)) ORDER BY n DESC)
+                FROM generate_series(0,23) n LEFT JOIN hourly h ON h.age=n) AS hours,
+               (SELECT jsonb_object_agg(status,total) FROM
+                   (SELECT status, count(*) AS total FROM fleet GROUP BY status) counts) AS devices,
+               count(*) AS events,
+               count(*) FILTER (WHERE source='kiro_replay') AS kiro_replays,
+               max(received_at) AS latest_receipt,
+               count(*) FILTER (WHERE verdict='allow') AS allowed,
+               count(*) FILTER (WHERE verdict='deny') AS denied,
+               count(*) FILTER (WHERE verdict='review') AS reviews,
+               count(*) FILTER (WHERE verdict='error') AS errors,
+               count(*) FILTER (WHERE response='block') AS blocked,
+               count(*) FILTER (WHERE response='continue') AS continued,
+               count(*) FILTER (WHERE response='approve') AS approved,
+               count(*) FILTER (WHERE verdict='deny' AND mode='observe') AS observed_denials
+        FROM recent""",
+        (*scope, scope[0], public_key, *scope, *scope),
+    ).fetchone()
+    counts = row["devices"] or {}
+    return {
+        "as_of": row["as_of"],
+        "devices": {
+            status: counts.get(status, 0)
+            for status in (
+                "current",
+                "behind",
+                "expired",
+                "old_key",
+                "unverified",
+                "unreported",
+                "revoked",
+            )
+        },
+        "last_24h": {
+            "hours": row["hours"],
+            "events": row["events"],
+            "kiro_replays": row["kiro_replays"],
+            "latest_receipt": row["latest_receipt"],
+            "verdicts": {
+                "allow": row["allowed"],
+                "deny": row["denied"],
+                "review": row["reviews"],
+                "error": row["errors"],
+            },
+            "responses": {
+                "block": row["blocked"],
+                "continue": row["continued"],
+                "approve": row["approved"],
+            },
+            "observed_denials": row["observed_denials"],
+        },
+    }
+
+
+def trace(db, scope, device, request_id):
+    """Resolve the reported historical revisions even after a team has moved on."""
+    return db.execute(
+        """SELECT e.organization,e.team,e.device,e.received_at,e.event,
+                  r.generation AS team_generation,r.author AS team_author,pr.reviewer AS team_reviewer,
+                  r.created_at AS team_published_at,b.generation AS baseline_generation,
+                  b.created_at AS baseline_published_at
+           FROM audit_events e
+           LEFT JOIN revisions r
+             ON r.organization=e.organization AND r.team=e.team
+             AND r.revision=e.event->>'revision'
+           LEFT JOIN policy_reviews pr
+             ON (pr.organization,pr.team,pr.generation)=(r.organization,r.team,r.generation)
+           LEFT JOIN baselines b
+             ON b.organization=e.organization AND b.revision=e.event->>'baseline_revision'
+           WHERE e.organization=%s AND e.team=%s AND e.device=%s AND e.request_id=%s
+             AND e.event IS NOT NULL""",
+        (*scope, device, request_id),
+    ).fetchone()
+
+
+def history(db, scope):
+    return db.execute(
+        """SELECT v.generation,v.revision,v.author,v.created_at,r.reviewer,
+                  CASE WHEN c.id IS NOT NULL THEN coalesce(d.decision,'testing') END AS rollout,
+                  d.actor AS rollout_actor,d.created_at AS rollout_decided_at
+           FROM revisions v LEFT JOIN policy_reviews r USING (organization,team,generation)
+           LEFT JOIN canary_rollouts c USING(organization,team,generation)
+           LEFT JOIN canary_decisions d USING(organization,team,generation)
+           WHERE v.organization=%s AND v.team=%s ORDER BY v.generation DESC LIMIT 100""",
+        scope,
+    ).fetchall()
+
+
+def events(db, scope):
+    return db.execute(
+        """SELECT organization,team,device,received_at,event FROM audit_events
+           WHERE organization=%s AND team=%s AND event IS NOT NULL ORDER BY received_at DESC LIMIT 100""",
+        scope,
+    ).fetchall()
+
+
+def search(db, scope, filters, cursor):
+    """Keyset page in receipt order. Equal timestamps remain deterministic."""
+    clauses = ["organization=%s", "team=%s", "event IS NOT NULL"]
+    values = list(scope)
+    for name in ("device", "verdict", "kind", "rule_id", "response", "mode"):
+        if filters.get(name):
+            clauses.append("device=%s" if name == "device" else f"event->>'{name}'=%s")
+            values.append(filters[name])
+    if cursor:
+        clauses.append("(received_at,device,request_id) < (%s,%s,%s)")
+        values.extend(cursor)
+    rows = db.execute(
+        f"""SELECT organization,team,device,received_at,event
+        FROM audit_events WHERE {" AND ".join(clauses)}
+        ORDER BY received_at DESC,device DESC,request_id DESC LIMIT 51""",
+        values,
+    ).fetchall()
+    after = None
+    if len(rows) > 50:
+        last = rows[49]
+        after = {
+            "before": last["received_at"],
+            "last_device": last["device"],
+            "last_id": last["event"]["request_id"],
+        }
+    return {"rows": rows[:50], "after": after}
