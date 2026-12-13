@@ -1,0 +1,87 @@
+{
+  "development": {
+    "cases": 20,
+    "corpus": "21c980bc58ad768b0fa51adb5904b3f54eb5f09cda41c91dfe0030df45a5827a",
+    "labels": "430028f98eaf5f6da6c467655ca04c228ca5409ad970003f24c1fe31dc766647",
+    "views": {
+      "analysis": {
+        "cases_in_conflicts": 4,
+        "conflict_counts": [
+          {
+            "allow": 1,
+            "review": 1
+          },
+          {
+            "deny": 1,
+            "review": 1
+          }
+        ],
+        "conflicting_inputs": 2,
+        "distinct_inputs": 15,
+        "minimum_mismatches": 2
+      },
+      "with_hints": {
+        "cases_in_conflicts": 0,
+        "conflict_counts": [],
+        "conflicting_inputs": 0,
+        "distinct_inputs": 20,
+        "minimum_mismatches": 0
+      }
+    }
+  },
+  "matrix": {
+    "cases": 1500,
+    "corpus": "c8df149022db835e8f84de70023c8498f11279d6476ac3c0e96c3a17d472e81c",
+    "labels": "8a68a172e2b3d2f0ff700367abc16e48f0588e4571756adfaebf4118f241dfb6",
+    "views": {
+      "analysis": {
+        "cases_in_conflicts": 540,
+        "conflict_counts": [
+          {
+            "allow": 120,
+            "review": 20
+          },
+          {
+            "allow": 140,
+            "review": 80
+          },
+          {
+            "allow": 20,
+            "review": 100
+          },
+          {
+            "allow": 40,
+            "review": 20
+          }
+        ],
+        "conflicting_inputs": 4,
+        "distinct_inputs": 35,
+        "minimum_mismatches": 140
+      },
+      "with_hints": {
+        "cases_in_conflicts": 480,
+        "conflict_counts": [
+          {
+            "allow": 100,
+            "review": 20
+          },
+          {
+            "allow": 140,
+            "review": 60
+          },
+          {
+            "allow": 20,
+            "review": 80
+          },
+          {
+            "allow": 40,
+            "review": 20
+          }
+        ],
+        "conflicting_inputs": 4,
+        "distinct_inputs": 42,
+        "minimum_mismatches": 120
+      }
+    }
+  }
+}
