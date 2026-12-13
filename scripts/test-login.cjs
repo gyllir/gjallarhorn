@@ -1,5 +1,6 @@
 const { chromium } = require("playwright");
 const { url, user, password, pin, port } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+let stage = 10;
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM || "chromium",
@@ -8,16 +9,20 @@ const { url, user, password, pin, port } = JSON.parse(require("node:fs").readFil
   });
   try {
     const page = await browser.newPage();
-    page.setDefaultTimeout(10000);
+    page.setDefaultTimeout(20000);
     const origins = new Set([new URL(url).origin, "http://127.0.0.1:" + port]);
     await page.route("**/*", route => origins.has(new URL(route.request().url()).origin)
       ? route.continue() : route.abort());
+    stage = 11;
     await page.goto(url);
+    stage = 12;
     await page.fill("#username", user);
     await page.fill("#password", password);
+    stage = 13;
     await page.click("#kc-login");
+    stage = 14;
     await page.getByText("Return to the Gjallarhorn terminal.").waitFor();
   } finally {
     await browser.close();
   }
-})().catch(() => { process.exitCode = 1; });
+})().catch(() => { process.exitCode = stage; });

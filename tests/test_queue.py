@@ -71,12 +71,29 @@ def ids(config):
     return [json.loads(line)["request_id"] for line in config.audit.read_text().splitlines()]
 
 
+def test_guard_timeout_preserves_existing_queue(queue):
+    path, config, _ = queue
+    assert not run_hook(path, EVENT)
+    before = config.audit.read_bytes()
+    with config.guard_queue():
+        assert "audit_unavailable" in run_hook(path, EVENT)
+    assert config.audit.read_bytes() == before
+    assert not run_hook(path, EVENT)
+    assert len(ids(config)) == 2
+
+
 def test_bounded_queue_full_then_drained(queue, monkeypatch):
     path, config, client = queue
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda _: run_hook(path, EVENT), range(230)))
-    assert LIMIT - 1024 < config.audit.stat().st_size <= LIMIT
     assert 0 < len(ids(config)) == results.count("") < len(results)
+    assert all(not result or "audit_unavailable" in result for result in results)
+    # A busy writer may time out on the guard while space remains. Fill
+    # any remaining slots serially before checking the byte limit.
+    for _ in range(230):
+        if run_hook(path, EVENT):
+            break
+    assert LIMIT - 1024 < config.audit.stat().st_size <= LIMIT
     assert "audit_unavailable" in run_hook(path, EVENT)
     path.write_text(path.read_text().replace("enforce", "observe"))
     assert run_hook(path, EVENT) == ""

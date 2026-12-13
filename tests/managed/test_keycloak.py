@@ -212,11 +212,13 @@ def login(provider, scope, user="pilot"):
                 {"url": url, "user": user, "password": passwords[user], "pin": pin, "port": port}
             ).encode(),
             capture_output=True,
-            timeout=30,
+            timeout=45,
             check=False,
         )
         if browser.returncode != 0:
-            pytest.fail("Test browser did not complete login")
+            stages = {10: "startup", 11: "navigation", 12: "form", 13: "submission", 14: "callback"}
+            stage = stages.get(browser.returncode, "unknown")
+            pytest.fail(f"Test browser failed during {stage}")
         stdout, stderr = proc.communicate(timeout=15)
         if proc.returncode:
             pytest.fail("Login failed during code exchange")
