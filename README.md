@@ -336,7 +336,11 @@ with `UV_PYTHON=$(command -v python3) scripts/check.sh`.
 For the PostgreSQL tests, follow the
 [Docker prerequisites](docs/managed-pilot.md#run-the-acceptance-test) and
 run `GJALLARHORN_POSTGRES_TEST=1 scripts/check.sh`. The pull request
-workflow runs this variant for both Python versions.
+workflow runs this variant for both Python versions. The Python 3.14 job
+also runs [two browser exercises](docs/team-console.md) with Chromium,
+the locked Playwright test dependency and disposable PostgreSQL databases.
+Run them locally with `npm --prefix scripts ci --ignore-scripts` followed
+by `scripts/check-browser.sh`. Node and Playwright are development tools.
 
 The optional `.venv/bin/python scripts/host_probe.py` exercise uses an
 installed Claude Code CLI, a fresh temporary home and a scripted Messages

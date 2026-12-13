@@ -26,3 +26,5 @@ snapshot.json.lock
 
 *.ndjson
 *.summary.json
+
+/scripts/node_modules/

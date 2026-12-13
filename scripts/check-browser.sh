@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Synthetic sessions only. Both demos dispose of their own PostgreSQL projects.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -z "${CHROMIUM:-}" ]]; then
+    CHROMIUM=$(command -v chromium || command -v google-chrome || true)
+fi
+if [[ -z "$CHROMIUM" || ! -x "$CHROMIUM" ]]; then
+    echo 'Set CHROMIUM to the browser executable.' >&2
+    exit 1
+fi
+export CHROMIUM
+if [[ ! -f scripts/node_modules/playwright/package.json ]]; then
+    echo 'Run npm --prefix scripts ci --ignore-scripts first.' >&2
+    exit 1
+fi
+python="${UV_PROJECT_ENVIRONMENT:-.venv}/bin/python"
+"$python" -m scripts.console_demo --browser-test
+"$python" -m scripts.model_demo --browser-test

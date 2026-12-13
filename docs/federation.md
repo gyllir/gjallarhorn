@@ -175,7 +175,7 @@ of rotating the device policy signer.
 ## Reproduce the Keycloak test
 
 Use a local Docker daemon, the PostgreSQL test image, Chromium and Node
-with Playwright available. The integration test uses the pinned
+with [the locked Playwright dependency](team-console.md). The integration test uses the pinned
 [Keycloak container](https://www.keycloak.org/getting-started/getting-started-docker)
 for version 26.8.2 and [imports](https://www.keycloak.org/server/importExport)
 a disposable realm with synthetic accounts. The image must already be

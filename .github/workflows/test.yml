@@ -35,6 +35,11 @@ jobs:
         env:
           GJALLARHORN_POSTGRES_TEST: '1'
           UV_PYTHON: ${{ matrix.python }}
+      - name: Check team and model administration with synthetic browser sessions
+        if: matrix.python == '3.14'
+        run: |
+          npm --prefix scripts ci --ignore-scripts --no-audit --no-fund
+          scripts/check-browser.sh
       - name: Build and verify the private package and profile SBOMs
         run: .venv/bin/python scripts/package.py
         env:
