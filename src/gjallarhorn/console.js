@@ -2055,15 +2055,41 @@ async function intelligence(organization = false) {
   );
 }
 
-async function findings(before = null) {
-  const result = await rpc("findings", { before });
+async function findings(before = null, view = "all") {
+  const result = await rpc("findings", { before, view });
+  const summary = result.summary;
   const nav = div("inline");
-  if (before) nav.append(btn("Newest", () => findings()));
-  if (result.before) nav.append(btn("Older", () => findings(result.before)));
+  if (summary) {
+    for (const [key, label] of [
+      ["all", "All"],
+      ["unresolved", "Unresolved"],
+      ["attention", "Needs attention"],
+    ]) {
+      const filter = btn(
+        label + " · " + count(summary[key === "all" ? "total" : key]),
+        () => findings(null, key),
+        view === key ? "primary" : "",
+      );
+      filter.setAttribute("aria-pressed", String(view === key));
+      nav.append(filter);
+    }
+  }
+  if (before) nav.append(btn("Newest", () => findings(null, view)));
+  if (result.before) nav.append(btn("Older", () => findings(result.before, view)));
   root.replaceChildren(
     panel(
       "Team findings",
       nav,
+      ...(summary
+        ? [
+            txt(
+              count(summary.expired) +
+                " expired · " +
+                count(summary.unassigned) +
+                " with a revoked owner. Needs attention also includes escalations and critical cases without active acceptance.",
+            ),
+          ]
+        : []),
       txt(
         "Open a decision trace in Audit to start a finding. Risk acceptance records an analyst decision only. Hook rules stay in force.",
       ),
@@ -2100,7 +2126,7 @@ async function finding(device, id) {
   hours.type = "number";
   hours.min = "1";
   hours.max = "720";
-  hours.value = "24";
+  hours.placeholder = "1–720";
   const duration = el("label", "", "Acceptance duration in hours", hours);
   status.onchange = () => {
     duration.hidden = status.value !== "accepted";
@@ -2160,6 +2186,21 @@ async function finding(device, id) {
         if (!note.value.trim()) {
           note.focus();
           return;
+        }
+        if (status.value === "accepted") {
+          if (!hours.value || !hours.checkValidity()) {
+            hours.focus();
+            hours.reportValidity();
+            return;
+          }
+          if (
+            !confirm(
+              "Start a new " +
+                hours.value +
+                " hour risk acceptance period now? This does not change policy.",
+            )
+          )
+            return;
         }
         await rpc("updateFinding", {
           device,

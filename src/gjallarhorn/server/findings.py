@@ -72,18 +72,39 @@ def change(db, scope, actor, device, request_id: UUID, update: Change):
     ).fetchone()
 
 
-def queue(db, scope, before=None):
-    rows = db.execute(
+type QueueView = Literal["all", "unresolved", "attention"]
+
+
+def queue(db, scope, before=None, view: QueueView = "all"):
+    # Resolve the latest version before applying the cursor or the view.
+    result = db.execute(
         """WITH latest AS (
       SELECT DISTINCT ON (device,request_id) device,request_id,version,serial,priority,owner,state,created_at,expires_at
       FROM finding_updates WHERE organization=%s AND team=%s
-      ORDER BY device,request_id,version DESC)
-      SELECT latest.*,CASE WHEN expires_at<=now() THEN 'expired' ELSE state END AS status,p.active AS assigned
-      FROM latest JOIN principals p ON p.organization=%s AND p.team=%s AND p.id=latest.owner
-      WHERE (%s::bigint IS NULL OR serial<%s) ORDER BY serial DESC LIMIT 51""",
-        (*scope, *scope, before, before),
-    ).fetchall()
-    return {"rows": rows[:50], "before": rows[49]["serial"] if len(rows) > 50 else None}
+      ORDER BY device,request_id,version DESC),
+      visible AS (
+      SELECT latest.*,CASE WHEN expires_at<=now() THEN 'expired' ELSE state END AS status,p.active AS assigned,
+        state<>'resolved' AND (NOT p.active OR coalesce(expires_at<=now(),false)
+          OR state='escalated' OR (priority='critical' AND state<>'accepted')) AS attention
+      FROM latest JOIN principals p ON p.organization=%s AND p.team=%s AND p.id=latest.owner),
+      page AS (
+      SELECT * FROM visible
+      WHERE (%s::bigint IS NULL OR serial<%s) AND
+       CASE %s::text WHEN 'all' THEN true WHEN 'unresolved' THEN state<>'resolved' WHEN 'attention' THEN attention ELSE false END
+      ORDER BY serial DESC LIMIT 51)
+      SELECT count(*) AS total,count(*) FILTER(WHERE state<>'resolved') AS unresolved,
+        count(*) FILTER(WHERE attention) AS attention,
+        count(*) FILTER(WHERE status='expired') AS expired,
+        count(*) FILTER(WHERE NOT assigned AND state<>'resolved') AS unassigned,
+        (SELECT jsonb_agg(page ORDER BY serial DESC) FROM page) AS rows FROM visible""",
+        (*scope, *scope, before, before, view),
+    ).fetchone()
+    rows = result.pop("rows") or []
+    return {
+        "summary": result,
+        "rows": rows[:50],
+        "before": rows[49]["serial"] if len(rows) > 50 else None,
+    }
 
 
 def history(db, scope, device, request_id, before=None):

@@ -42,7 +42,14 @@ def dispatch(client: Client, data: dict):
         before = data.get("before")
         if before is not None and (type(before) is not int or not 1 <= before < 2**63):
             raise ValueError
-        return client.request("GET", route + (f"?before={before}" if before else ""))
+        query = {}
+        if before:
+            query["before"] = str(before)
+        if operation == "findings" and (view := data.get("view")):
+            if view not in ("all", "unresolved", "attention"):
+                raise ValueError
+            query["view"] = view
+        return client.request("GET", route + ("?" + urlencode(query) if query else ""))
     if operation == "models":
         generation = data.get("generation")
         if generation is not None and (type(generation) is not int or not 1 <= generation < 2**63):

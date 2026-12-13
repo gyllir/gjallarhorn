@@ -14,7 +14,17 @@ acceptances show as expired when the queue is refreshed. This is a risk
 tracking decision. It grants no permissions and sends no automatic
 notification. Changes to enforcement still require the policy workflow.
 
-The queue and history return 50 entries per page. The API accepts the
+Select **Needs attention** to find escalations, unresolved findings with a
+revoked owner, expired acceptances and critical cases without active risk
+acceptance. **Unresolved** includes current acceptances. The counts cover
+the entire team queue. One case can be expired and unassigned at the same
+time. Refresh to see changes. To renew an acceptance, explicitly enter a
+duration and confirm the new period.
+
+The queue and history return 50 entries per page. The queue accepts
+`view=all` (default), `view=unresolved` or `view=attention`. Use the same
+view on subsequent pages. The `summary` covers the latest version of
+each finding before filtering or pagination. The API accepts the
 returned `before` cursor. Findings reference retained receipt IDs.
 Retiring audit content removes the underlying trace. The separate finding
 history remains. Treat notes as permanent and keep secrets, personal data

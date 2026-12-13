@@ -78,6 +78,16 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
         )
     row = team.admin.request("GET", root)["rows"][0]
     assert row["status"] == "expired" and not row["assigned"]
+    attention = team.admin.request("GET", root + "?view=attention")
+    assert attention["rows"] == [row]
+    assert attention["summary"] == dict.fromkeys(
+        ("total", "attention", "expired", "unassigned", "unresolved"), 1
+    )
+    assert (
+        team.admin.request("GET", root + "?view=attention&before=1")["summary"]
+        == attention["summary"]
+    )
+    reject(422, team.admin.request, "GET", root + "?view=other")
     assert (
         team.admin.request("POST", path, dict(update, state="resolved", expected_version=2))[
             "version"
@@ -86,6 +96,10 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
     )
     assert [r["version"] for r in team.admin.request("GET", path)["rows"]] == [3, 2, 1]
     assert team.admin.request("GET", root + "?before=1")["rows"] == []
+    for view in ("unresolved", "attention"):
+        result = team.admin.request("GET", root + "?view=" + view)
+        assert not result["rows"] and result["summary"]["total"] == 1
+        assert result["summary"][view] == 0
     assert team.sync().policy.revision == "one"
 
     import hmac
@@ -132,3 +146,28 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
     Webhook.status = 307
     with pytest.raises(ValueError, match="refused"):
         notifications.forward(database, args)
+
+
+def test_attention_is_filtered_before_pagination(database, server, tmp_path):
+    org = "queue-pages"
+    team = Team(database, server, tmp_path, org, "A")
+    with psycopg.connect(database) as db:
+        for size, priority, state in [(52, "high", "escalated"), (55, "low", "open")]:
+            db.execute(
+                """WITH receipts AS (
+                INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
+                SELECT 'queue-pages','A','client',gen_random_uuid(),'{"verdict":"review"}'::jsonb,now()
+                FROM generate_series(1,%s::int) RETURNING request_id)
+                INSERT INTO finding_updates(organization,team,device,request_id,version,actor,owner,priority,state,note)
+                SELECT 'queue-pages','A','client',request_id,1,'lead','lead',%s,%s,'Review' FROM receipts""",
+                (size, priority, state),
+            )
+    root = "/v1/teams/A/findings"
+    all_cases = team.admin.request("GET", root)
+    assert not any(row["attention"] for row in all_cases["rows"])
+    assert all_cases["summary"]["total"] == 107
+    first = team.admin.request("GET", root + "?view=attention")
+    second = team.admin.request("GET", root + "?view=attention&before=" + str(first["before"]))
+    assert len(first["rows"]) == 50 and len(second["rows"]) == 2 and second["before"] is None
+    assert len({r["request_id"] for r in first["rows"] + second["rows"]}) == 52
+    assert first["summary"] == second["summary"] == all_cases["summary"]

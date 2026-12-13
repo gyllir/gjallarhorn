@@ -189,11 +189,12 @@ def create_app(
     @app.get("/v1/teams/{team}/findings")
     def cases(
         team: str,
+        view: findings.QueueView = "all",
         before: int | None = Query(default=None, gt=0, lt=2**63),
         principal=authenticated,
         db=connection,
     ):
-        return findings.queue(db, check(principal, team, "admin"), before)
+        return findings.queue(db, check(principal, team, "admin"), before, view)
 
     @app.get("/v1/teams/{team}/findings/{device}/{request_id}")
     def case_history(
