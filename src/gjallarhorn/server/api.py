@@ -167,8 +167,9 @@ def create_app(
         # A hash collision can only serialize unrelated transactions. All data
         # queries still use both original scope fields.
         db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
+        # A reviewed baseline replacement also depends on direct team publications.
+        lock_baseline(db, scope[0], shared=True)
         if body.expected_state is not None:
-            lock_baseline(db, scope[0], shared=True)
             state = policy_state(db, scope)
             if state_digest(state) != body.expected_state:
                 raise HTTPException(409, "Policy context changed")

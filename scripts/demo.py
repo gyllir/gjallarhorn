@@ -19,7 +19,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from gjallarhorn.client import Client, upload
 from gjallarhorn.dashboard import render
 from gjallarhorn.local import Config, private_file
+from gjallarhorn.planning import plan
+from gjallarhorn.policy import Mode
 from gjallarhorn.server.api import create_app
+from gjallarhorn.server.impact import impact
 from gjallarhorn.server.store import enroll, migrate, publish_baseline
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,14 +191,31 @@ def main():
         a.attempt(("allow", "continue"))
         b.attempt(("deny", "block"))
         b.attempt(("deny", "continue"), mode="observe")
-        b.publish("team-b-next.toml")
+        update = (
+            b.admin,
+            b.name,
+            EXAMPLES / "team-b-next.toml",
+            EXAMPLES / "acceptance.toml",
+            Mode.ENFORCE,
+        )
+        review = plan(*update, apply=None)
+        if not review["plan"] or review["summary"]["new_allows"] != 1:
+            raise RuntimeError("Unexpected team plan")
+        b.generation = plan(*update, apply=review["plan"])["publication"]["generation"]
         b.attempt(("allow", "continue"))
         a.attempt(("allow", "continue"))
         b.publish("team-b.toml", revision="B3")
         b.attempt(("deny", "block"))
-        publish_baseline(dsn, "demo", (EXAMPLES / "organization.toml").read_bytes(), 0)
+        freeze = (EXAMPLES / "organization.toml").read_bytes()
+        preview = impact(dsn, "demo", freeze)
+        publish_baseline(dsn, "demo", freeze, 0, reviewed=preview["plan"])
         a.attempt(("deny", "block"))
         b.attempt(("deny", "block"))
+        release = impact(dsn, "demo", (EXAMPLES / "release.toml").read_bytes())
+        affected = [row["team"] for row in release["teams"] if row["deny_to_allow"]]
+        if affected != ["A"] or release["new_allows"] != 1:
+            raise RuntimeError("Unexpected baseline plan")
+        print("Release preview only · Team A would regain one allow. Team B would still deny.")
         output = Path(tempfile.mkdtemp(prefix="reports-", dir=args.output.resolve()))
         for team in (a, b):
             team.report(output)

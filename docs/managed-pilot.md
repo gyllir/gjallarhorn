@@ -276,13 +276,39 @@ federated grants cannot be rotated this way.
 ## Organization-wide denials
 
 An operator with database access can publish an additional set of exact
-denials for every team in an existing organization. The first publication
-uses expected generation zero. For example, freeze the synthetic status
-check after running the example above.
+denials for every team in an existing organization. For the first publication, preview the synthetic status
+freeze after running the example above. Only the operator uses the database
+connection. Confirm the database target before running these commands.
 
 ```sh
-gjallarhorn control baseline --org pilot --policy examples/organization.toml --expected-generation 0
+gjallarhorn control baseline-plan --org pilot --policy examples/organization.toml
 ```
+
+Check each team's current revision and verdict changes. The arrays
+`allow_to_deny` and `deny_to_allow` identify team rule IDs. The other
+two counts cover transitions between review and deny. A local denial
+remains a denial when an organization freeze is lifted. The preview
+considers the latest published policy per team. Teams without a policy,
+offline snapshots and later publications are outside the preview.
+
+After review, use the displayed digest as `$reviewed_plan`.
+
+```sh
+gjallarhorn control baseline-plan --org pilot --policy examples/organization.toml --apply "$reviewed_plan"
+```
+
+The digest binds the database host, port and name, organization, candidate,
+current baseline and all current published team policies. A changed team
+invalidates the plan even if the baseline is unchanged. The operator
+rechecks these inputs under a lock shared by all current team writers.
+Run matching operator and server versions. Large organizations can delay
+team writes during this final check. The direct `control baseline` command
+checks the expected baseline generation only.
+
+Use `--policy examples/release.toml` without `--apply` to see which team
+rules would take effect after removing the freeze. Review every new allow.
+This report describes policy decisions. Actual hook responses also depend
+on the device mode.
 
 Team admins can read this layer with `control show`. They can only publish
 their own team layer. The server signs both layers together. The device

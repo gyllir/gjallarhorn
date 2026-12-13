@@ -8,6 +8,7 @@ from importlib.resources import files
 import psycopg
 
 from ..policy import Policy, label
+from .impact import checked_digest
 
 MIGRATIONS = (
     "001.sql",
@@ -121,7 +122,9 @@ def lock_baseline(conn, org: str, *, shared: bool) -> None:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))", (org,))
 
 
-def publish_baseline(dsn: str, org: str, raw: bytes, expected: int) -> dict:
+def publish_baseline(
+    dsn: str, org: str, raw: bytes, expected: int, *, reviewed: str | None = None
+) -> dict:
     """A trusted operator can replace the full organization deny list."""
     label(org)
     if len(raw) > 1024 * 1024:
@@ -141,6 +144,10 @@ def publish_baseline(dsn: str, org: str, raw: bytes, expected: int) -> dict:
         current = row[0]
         if current != expected:
             raise ValueError("Stale generation")
+        if reviewed is not None and not secrets.compare_digest(
+            reviewed, checked_digest(conn, org, raw)
+        ):
+            raise ValueError("Baseline plan mismatch")
         conn.execute(
             "INSERT INTO baselines (organization,generation,revision,policy) VALUES (%s,%s,%s,%s)",
             (org, current + 1, baseline.revision, raw.decode()),

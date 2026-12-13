@@ -54,6 +54,12 @@ def parser():
     for option in ("org", "team", "before"):
         retire.add_argument("--" + option, required=True)
     retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
+    impact = sub.add_parser(
+        "baseline-plan", help="Review the impact of an organization policy on every published team"
+    )
+    impact.add_argument("--org", required=True)
+    impact.add_argument("--policy", required=True, type=Path)
+    impact.add_argument("--apply", metavar="PLAN", help="Publish the reviewed baseline plan")
     baseline = sub.add_parser("baseline", help="Publish organization-wide deny rules")
     baseline.add_argument("--org", required=True)
     baseline.add_argument("--policy", required=True, type=Path)
@@ -165,6 +171,19 @@ def operator(args):
         from .server.retention import retire
 
         print(json.dumps(retire(dsn, args.org, args.team, args.before, args.apply), indent=2))
+    elif args.cmd == "baseline-plan":
+        from .server.impact import impact
+
+        raw = read_limited(args.policy)
+        result = impact(dsn, args.org, raw)
+        if args.apply is not None:
+            if args.apply != result["plan"]:
+                raise ValueError("Baseline plan mismatch")
+            result["publication"] = store.publish_baseline(
+                dsn, args.org, raw, result["generation"], reviewed=args.apply
+            )
+            result["applied"] = True
+        print(json.dumps(result, indent=2))
     elif args.cmd == "baseline":
         result = store.publish_baseline(
             dsn, args.org, read_limited(args.policy), args.expected_generation

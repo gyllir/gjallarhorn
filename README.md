@@ -82,7 +82,8 @@ uv run --locked --extra server python scripts/demo.py
 The demo starts a disposable PostgreSQL instance and a loopback API,
 enrolls two teams and uses the installed hook to replay the same Bash
 event eight times. It checks enforcement, observation, a policy change,
-rollback and an organization-wide denial. The demo never executes the
+rollback and an organization-wide denial. It then previews the effect of
+lifting the denial without applying that change. The demo never executes the
 proposed command. It shuts down both services and prints the path to
 two private HTML reports in `.local/`. The reports include one deliberately
 unreported device per team. Use `--output DIR` to choose another parent
