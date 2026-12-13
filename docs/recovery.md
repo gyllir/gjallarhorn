@@ -20,6 +20,33 @@ point and the differences from the newer state. A client with a newer
 snapshot refuses to install the older assignment. The drill replays the
 missing changes and checks that the original client can sync again.
 
+## Exercise database loss and TLS rotation
+
+Use the local Docker fixture with a cached `postgres:16-alpine` image
+and the server extra. The [fault tests](../tests/managed/test_recovery_faults.py)
+create a separate database in a disposable container and bind HTTPS to
+loopback. They do not use the operator's database URL.
+
+```sh
+GJALLARHORN_POSTGRES_TEST=1 uv run --locked --extra server pytest -q \
+  tests/managed/test_recovery_faults.py tests/managed/test_replicas.py
+```
+
+- **Database unavailable.** The fixture refuses new database connections
+  while the API stays up. Readiness, sync and upload return 503. The test
+  checks the signed local snapshot, advances just the verifier clock to
+  expiry and checks that enforcement blocks. The upload cursor and queued
+  bytes survive the error. After access returns, the same process serves
+  a new revision. Incremental upload followed by full replay leaves one
+  copy of each event. This drill covers refusal of connections. Timeouts
+  and a real PostgreSQL failover require separate measurements.
+- **TLS root replacement.** First distribute a CA file containing the old
+  and new roots. Recreate clients to load it. Switch the server certificate
+  and key, then verify sync and upload at the same origin. The test checks
+  that an old-only client fails certificate verification and leaves local
+  state intact. Remove the old root after verifying the new chain on every
+  endpoint. The policy signing key stays unchanged throughout this drill.
+
 ## Upgrade an existing pilot
 
 Before upgrading, capture a recovery point as described below. Keep the

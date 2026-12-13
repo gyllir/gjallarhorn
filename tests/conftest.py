@@ -56,6 +56,17 @@ public_key_file="issuer.pem"
 
 @pytest.fixture
 def tls_files(tmp_path):
+    return _tls_files(tmp_path)
+
+
+@pytest.fixture
+def renewed_tls(tmp_path):
+    path = tmp_path / "renewed"
+    path.mkdir()
+    return _tls_files(path, "New test root")
+
+
+def _tls_files(tmp_path, issuer="Ephemeral test root"):
     from datetime import UTC, datetime, timedelta
     from ipaddress import IPv4Address
 
@@ -66,7 +77,7 @@ def tls_files(tmp_path):
 
     root = ec.generate_private_key(ec.SECP256R1())
     key = ec.generate_private_key(ec.SECP256R1())
-    ca = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Ephemeral test root")])
+    ca = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, issuer)])
     now = datetime.now(UTC)
 
     def certificate(name, public, is_ca):

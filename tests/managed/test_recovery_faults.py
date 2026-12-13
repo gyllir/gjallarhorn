@@ -1,0 +1,124 @@
+"""Interrupt a disposable API's database and rotate its TLS trust root."""
+
+import json
+import ssl
+from types import SimpleNamespace
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from gjallarhorn import bundle
+from gjallarhorn.cli import run_hook
+from gjallarhorn.client import Client, Rejected, upload
+from gjallarhorn.server.store import migrate
+
+from .support import EVENT, A, Team, publish, reject, replica
+
+
+@pytest.fixture
+def outage_database(postgres):
+    maintenance, _ = postgres
+    dsn = maintenance.rsplit("/", 1)[0] + "/outage"
+    with psycopg.connect(maintenance, autocommit=True) as db:
+        db.execute("CREATE DATABASE outage TEMPLATE template0")
+        try:
+            migrate(dsn)
+            yield db, dsn
+        finally:
+            db.execute("DROP DATABASE outage WITH (FORCE)")
+
+
+def test_database_unavailable(outage_database, tmp_path, tls_files, signing_key, monkeypatch):
+    db, dsn = outage_database
+    signer, public = signing_key
+    with replica(dsn, signer, tls_files) as (origin, process):
+        team = Team(dsn, (origin, public), tmp_path, "offline", "A")
+        team.path.write_text("audit_queue_bytes=65536\n" + team.path.read_text())
+        config = team.config
+        admin = Client(origin, team.admin.token, ca_file=tls_files[0])
+        device = Client(origin, team.device.token, ca_file=tls_files[0])
+        publish(admin, "A", A)
+        first = device.sync(config)
+        original = config.policy.read_bytes()
+        assert not run_hook(team.path, EVENT)
+        assert upload(device, config, incremental=True) == 1
+        cursor = config.audit.with_suffix(".jsonl.cursor")
+        acknowledged = cursor.read_bytes()
+        db.execute("ALTER DATABASE outage ALLOW_CONNECTIONS false")
+        try:
+            reject(503, admin.request, "GET", "/health/ready")
+            reject(503, device.sync, config)
+            assert config.policy.read_bytes() == original
+            assert not run_hook(team.path, EVENT)
+            with monkeypatch.context() as frozen:
+                frozen.setattr(bundle, "time", SimpleNamespace(time=lambda: first.expires))
+                response = json.loads(run_hook(team.path, EVENT))
+                assert response["hookSpecificOutput"]["permissionDecision"] == "deny"
+            saved = config.audit.read_bytes()
+            records = list(map(json.loads, saved.splitlines()))
+            assert len(records) == 3 and records[-1]["reason"] == "invalid_policy"
+            with pytest.raises(Rejected) as exc:
+                upload(device, config, incremental=True, batch_size=10)
+            assert exc.value.status == 503
+            assert config.audit.read_bytes() == saved
+            assert cursor.read_bytes() == acknowledged
+        finally:
+            db.execute("ALTER DATABASE outage ALLOW_CONNECTIONS true")
+        assert process.poll() is None
+        assert admin.request("GET", "/health/ready") == {"ready": True}
+        publish(admin, "A", A.replace("A1", "A2").replace("allow", "deny"), 1)
+        assert device.sync(config).policy.revision == "A2"
+        assert (
+            json.loads(run_hook(team.path, EVENT))["hookSpecificOutput"]["permissionDecision"]
+            == "deny"
+        )
+        assert upload(device, config, incremental=True, batch_size=10) == 3
+        assert upload(device, config, incremental=True) == 0
+        assert upload(device, config) == 4
+        rows = admin.request("GET", "/v1/teams/A/events")
+        assert len(rows) == 4
+        assert sorted((row["event"] for row in rows), key=lambda r: r["request_id"]) == sorted(
+            map(json.loads, config.audit.read_bytes().splitlines()),
+            key=lambda r: r["request_id"],
+        )
+
+
+def test_tls_root_rollover(database, tmp_path, tls_files, renewed_tls, signing_key):
+    signer, public = signing_key
+    overlap = tmp_path / "overlap.pem"
+    overlap.write_bytes(tls_files[0].read_bytes() + renewed_tls[0].read_bytes())
+    with replica(database, signer, tls_files) as (origin, _):
+        team = Team(database, (origin, public), tmp_path, "tls-rollover", "A")
+        config = team.config
+        admin = Client(origin, team.admin.token, ca_file=overlap)
+        device = Client(origin, team.device.token, ca_file=overlap)
+        old = Client(origin, team.device.token, ca_file=tls_files[0])
+        new = Client(origin, team.device.token, ca_file=renewed_tls[0])
+        publish(admin, "A", A)
+        old.sync(config)
+        assert device.sync(config).generation == 1
+        with pytest.raises(ssl.SSLCertVerificationError):
+            new.sync(config)
+        assert not run_hook(team.path, EVENT)
+        assert upload(device, config, incremental=True) == 1
+
+    # Restart at the same origin. Only the transport trust changes.
+    assert not run_hook(team.path, EVENT)
+    cursor = config.audit.with_suffix(".jsonl.cursor")
+    ack = cursor.read_bytes()
+    snapshot = config.policy.read_bytes()
+    with replica(database, signer, renewed_tls, port=device.port) as (replacement, _):
+        assert replacement == origin
+        publish(admin, "A", A.replace("A1", "A2"), 1)
+        with pytest.raises(ssl.SSLCertVerificationError):
+            old.sync(config)
+        with pytest.raises(ssl.SSLCertVerificationError):
+            upload(old, config, incremental=True)
+        assert cursor.read_bytes() == ack
+        assert config.policy.read_bytes() == snapshot
+        assert device.sync(config).generation == 2
+        assert upload(device, config, incremental=True) == 1
+        assert new.sync(config).signer == public
+        assert upload(new, config, incremental=True) == 0
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 2

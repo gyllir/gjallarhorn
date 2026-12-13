@@ -65,3 +65,15 @@ def server(database):
 
     with running_server(database) as instance:
         yield instance
+
+
+@pytest.fixture
+def signing_key(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate()
+    signer = tmp_path / "signer.key"
+    signer.write_text(key.private_bytes_raw().hex())
+    signer.chmod(0o600)
+    public = key.public_key().public_bytes_raw().hex()
+    return signer, public

@@ -1,7 +1,10 @@
 import json
 import os
+import socket
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -86,3 +89,52 @@ public_key="{key}"
         assert (event["revision"], event["verdict"]) == (revision, verdict)
         assert event["response"] == ("continue" if run else "block")
         return event
+
+
+@contextmanager
+def replica(dsn, signer, tls, *, port=None):
+    root, cert, key = tls
+    if port is None:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+    url = f"https://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [
+            Path(sys.executable).with_name("gjallarhorn"),
+            "control",
+            "serve",
+            "--key",
+            signer,
+            "--tls-cert",
+            cert,
+            "--tls-key",
+            key,
+            "--port",
+            str(port),
+        ],
+        env={**os.environ, "GJALLARHORN_DATABASE_URL": dsn},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        probe = Client(url, "probe", ca_file=root)
+        for _ in range(150):
+            if proc.poll() is not None:
+                pytest.fail("Replica exited during startup")
+            try:
+                if probe.request("GET", "/health/ready") == {"ready": True}:
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("Replica readiness timeout")
+        yield url, proc
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
