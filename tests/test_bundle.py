@@ -234,3 +234,12 @@ def test_tls_configuration_requires_both_files_and_private_key(tls_files):
         tls_options(other, cert, key)
     with pytest.raises(ValueError):
         Client("http://127.0.0.1", "unused", ca_file=root)
+
+
+def test_origin_uses_effective_port_for_plan_and_cursor():
+    assert Client("https://HOST/", "").origin == Client("https://host:443", "").origin
+    assert Client("https://[::1]", "").origin == "https://[::1]:443"
+    assert Client("http://127.0.0.1", "").origin == "http://127.0.0.1:80"
+    assert Client("https://host:444", "").origin != Client("https://host", "").origin
+    with pytest.raises(ValueError):
+        Client("https://host:0", "")

@@ -460,13 +460,24 @@ outside this planned rollover procedure.
 ## Refresh without a long-running client
 
 For scheduled use run `control refresh` with the same arguments as `sync`.
-It replaces the signed cache first, then sends up to 100 pending events.
-A failed upload therefore does not undo a successful policy refresh. The
-private `.cursor` file beside the log advances only after each server
+It attempts sync first, then sends up to 100 pending events even when
+sync fails. Either failure results in a nonzero exit. On sync failure
+stderr reports upload progress or failure separately. A failed upload
+leaves a successfully installed policy in place. The private `.cursor` file beside the log advances only after each server
 acknowledgment. If a response is lost, the server recognizes an identical
 retry. Invalid lines stop delivery. Resolve the cause and preserve the log
 before attempting recovery. Use `upload` to replay the current file from
 the beginning without changing the cursor.
+
+If the cached snapshot cannot be verified, sync identifies the file
+and preserves it. Stop the refresh timer and check the device scope,
+signer pins, clock and known-good generations before restoring a trusted
+copy. Deleting the cache loses local rollback protection. If trust cannot
+be recovered, revoke the device and provision a new identity.
+
+Clients now normalize omitted ports to 443 for HTTPS and 80 for HTTP.
+Regenerate plans made with an omitted port. Old cursors with that spelling
+may replay acknowledged events once, subject to normal deduplication.
 
 The [service](../examples/systemd/gjallarhorn-refresh.service) and
 [timer](../examples/systemd/gjallarhorn-refresh.timer) illustrate a local

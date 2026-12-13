@@ -93,3 +93,38 @@ def test_lost_receipt_replays_and_cli_refreshes_without_duplicates(
     assert deliver("refresh", 6) == 0
     assert deliver("upload", 10) == 13
     assert len(a.admin.request("GET", "/v1/teams/A/events")) == 13
+
+
+def test_refresh_delivers_events_even_with_unverifiable_cache(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "broken-cache", "A")
+    publish(a.admin, "A", A)
+    a.sync()
+    assert run_hook(a.path, EVENT) == ""
+    a.config.policy.write_text("sensitive corrupted content")
+    key = tmp_path / "device.token"
+    key.write_text(a.device.token)
+    key.chmod(0o600)
+    for count in (1, 0):
+        proc = subprocess.run(
+            [
+                Path(sys.executable).with_name("gjallarhorn"),
+                "control",
+                "refresh",
+                "--config",
+                a.path,
+                "--token-file",
+                key,
+                "--url",
+                server[0],
+            ],
+            check=False,
+            capture_output=True,
+            timeout=15,
+            text=True,
+        )
+        assert proc.returncode == 1 and not proc.stdout
+        assert f"acknowledged: {count}" in proc.stderr
+        assert "snapshot.json" in proc.stderr
+        assert "sensitive" not in proc.stderr and a.device.token not in proc.stderr
+        assert a.config.policy.read_text() == "sensitive corrupted content"
+    assert len(a.admin.request("GET", "/v1/teams/A/events")) == 1

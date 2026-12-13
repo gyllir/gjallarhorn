@@ -63,7 +63,7 @@ not need a database password, API token or admin rights.
 | `gjallarhorn check --config FILE` | Send one [typed action](policy-v2.md#try-a-decision) as JSON on stdin. Read the JSON response and the exit code together. The check appends an audit event. |
 | `gjallarhorn hook --config FILE` | Accept a [Claude Code event](action-contract.md). A denial can exit 0 with JSON on stdout. Empty stdout on success leaves permission handling to the host. |
 | `gjallarhorn control sync` | Perform the first authenticated pull, verify and install the assignment, then report installation. A report failure can leave a valid new cache. |
-| `gjallarhorn control refresh` | Schedule independently of hook execution. Sync first, then deliver up to 100 queued events. Preserve the queue and cursor on failure. |
+| `gjallarhorn control refresh` | Schedule independently of hook execution. Attempt sync, then send up to 100 queued events even on sync failure. Either failure exits nonzero. Only acknowledgments advance the cursor. |
 | `gjallarhorn control status` | Inspect local validity, revision, remaining lifetime and queue state without network access. Exit 1 can indicate a warning, including low queue capacity. |
 
 For a custom adapter use `check`. `continue` retains native checks,

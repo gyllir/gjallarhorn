@@ -360,7 +360,24 @@ def remote(args):
         return {"console": "closed"}
     if args.cmd in ("sync", "refresh"):
         config = Config.load(args.config)
-        snapshot = client.sync(config)
+
+        def deliver():
+            if not config.audit.exists():
+                return 0
+            return upload(client, config, incremental=True, batch_size=args.batch_size)
+
+        try:
+            snapshot = client.sync(config)
+        except Exception:
+            # Preserve the sync failure even when a separate upload also fails.
+            if args.cmd == "refresh":
+                try:
+                    count = deliver()
+                except Exception as exc:  # noqa: BLE001 - never echo event contents
+                    print(f"Audit upload failed ({type(exc).__name__})", file=sys.stderr)
+                else:
+                    print(f"Audit events acknowledged: {count}", file=sys.stderr)
+            raise
         result = {
             "revision": snapshot.policy.revision,
             "generation": snapshot.generation,
@@ -369,11 +386,7 @@ def remote(args):
             "signer": snapshot.signer,
         }
         if args.cmd == "refresh":
-            result["acknowledged"] = (
-                upload(client, config, incremental=True, batch_size=args.batch_size)
-                if config.audit.exists()
-                else 0
-            )
+            result["acknowledged"] = deliver()
         return result
     if args.cmd == "upload":
         return {
@@ -452,7 +465,7 @@ def remote(args):
 def main(argv):
     args = parser().parse_args(argv)
     try:
-        from .client import Rejected
+        from .client import CachedSnapshotError, Rejected
 
         if args.cmd == "login":
             from .login import login
@@ -488,7 +501,7 @@ def main(argv):
     except ImportError:
         print("Install the managed or server extra", file=sys.stderr)
         return 1
-    except Rejected as exc:
+    except (CachedSnapshotError, Rejected) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary

@@ -4,7 +4,6 @@ import fcntl
 import hashlib
 import os
 import ssl
-import tempfile
 import time
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
@@ -12,7 +11,14 @@ from urllib.parse import urlsplit
 
 from .bundle import MAX_BUNDLE, encoded
 from .json_input import decode_json
-from .local import Config, private_file, read_limited
+from .local import Config, atomic_write, private_file, read_limited
+
+
+class CachedSnapshotError(ValueError):
+    def __init__(self, path: Path):
+        super().__init__(
+            f"Cannot verify cached snapshot {str(path)!a}. Check scope and signing pins."
+        )
 
 
 class Rejected(Exception):
@@ -40,9 +46,12 @@ class Client:
             self.context = None
         else:
             raise ValueError("HTTPS required outside IPv4 loopback")
-        self.origin = f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
         self.host = parsed.hostname
-        self.port = parsed.port
+        self.port = parsed.port if parsed.port is not None else (443 if self.context else 80)
+        if self.port == 0:
+            raise ValueError("Invalid server port")
+        authority = f"[{self.host}]" if ":" in self.host else self.host
+        self.origin = f"{parsed.scheme}://{authority}:{self.port}"
         self.token = token
 
     def request(self, method: str, path: str, body: dict | None = None):
@@ -94,31 +103,15 @@ def activate(config: Config, envelope: dict):
         new = trust.verify(envelope)
         try:
             previous = read_limited(target, MAX_BUNDLE)
-        except FileNotFoundError:
-            pass
-        else:
             old = trust.verify(decode_json(previous), allow_expired=True)
-            if not new.supersedes(old, trust.next_public_key):
-                raise ValueError("Stale or conflicting snapshot")
+        except FileNotFoundError:
+            old = None
+        except (ValueError, TypeError, OSError, RecursionError, OverflowError) as exc:
+            raise CachedSnapshotError(target) from exc
+        if old is not None and not new.supersedes(old, trust.next_public_key):
+            raise ValueError("Stale or conflicting snapshot")
         atomic_write(target, encoded(envelope))
         return new
-
-
-def atomic_write(target: Path, raw: bytes):
-    # Same-filesystem rename lets a concurrent hook read one complete version.
-    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
-        try:
-            tmp.write(raw)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            os.replace(tmp.name, target)
-            directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
 
 
 def _event(config: Config, line: bytes):
