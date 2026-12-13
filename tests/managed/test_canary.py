@@ -318,7 +318,7 @@ def test_installation_does_not_wait_for_unrelated_team_writes(database, server, 
 
 @pytest.mark.parametrize("device", ["client", "other"])
 def test_cohort_losing_member_or_holdback_is_stale(database, server, tmp_path, device):
-    org = "stale-" + device
+    org = "stale-canary-" + device
     team, _, _ = setup(database, server, tmp_path, org)
     peer = Client(server[0], enroll(database, org, "A", "peer", "admin"))
     set_review(database, org, "A", 0, True)
