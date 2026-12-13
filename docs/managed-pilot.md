@@ -549,6 +549,92 @@ unbounded log has no shared writer guard and does not attempt truncation.
 Preserve any damaged log and stop its writers before investigating. Check
 the local queue after recovery and reconcile with server receipts.
 
+## Export audit events
+
+Use `control export-events` on a trusted operator machine for a batch
+import into a log platform. This command uses the `server` extra and
+`GJALLARHORN_DATABASE_URL`. A separate login with SELECT on `teams`
+and `audit_events` and schema access is sufficient. That login can read
+across teams. Keep it with the operator and give consumers only their
+team's approved export.
+
+Choose a new file in a private directory on a local filesystem that
+supports hard links. Save the JSON summary alongside it. For example,
+to collect January receipts for one team, run in a fresh directory.
+
+```sh
+umask 077
+gjallarhorn control export-events --org pilot --team A \
+  --since 2026-01-01 --before 2026-02-01 --output A.ndjson > A.summary.json
+```
+
+Check the exit status first. On success, compare `sha256` with
+`sha256sum A.ndjson` and `events` with `wc -l < A.ndjson`. A nonzero
+`retired` count identifies receipts whose payloads have already been
+removed. The export excludes those rows, including their IDs and hashes.
+Treat an unsuccessful run as unverified, even if a file exists. A crash
+may leave a private staging file with prefix `.gjallarhorn-`.
+
+Each UTF-8 line is a JSON object with `schema` equal to
+`gjallarhorn.audit.v1`, a UTC `received_at` and one validated
+[event](../src/gjallarhorn/event.py). The exporter checks the stored
+organization, team, device and request ID against the receipt. Extra
+event fields or invalid records abort publication. The file is created
+privately and published in one step without overwriting an existing path.
+Keep the summary and data under the team's access and retention rules.
+Rule and device IDs can disclose operational information.
+
+- Dates refer to server receipt time, from 00:00 UTC on the first day up
+  to and excluding 00:00 UTC on the cutoff. The latest cutoff is today.
+  The device timestamp is a separate claim.
+- Rows are ordered by device and request ID within a read-only database
+  snapshot. For retries, deduplicate on organization, team, device and
+  request ID. A transaction still in flight at snapshot time can commit
+  later with an earlier receipt time. Reconcile overlapping windows
+  before retiring data. Long exports hold a database snapshot open.
+- Omit `--since` to include all available history before the cutoff.
+  Only this form returns a `retirement_plan` digest. Compare it with the
+  preview below and verify the import before considering retirement.
+  A date slice returns `null` for this field. Export never applies a plan.
+  The file checksum and plan digest are unsigned and cover different
+  inputs. Neither establishes that every device reported every action.
+
+## Reconcile a device sample offline
+
+Use the `managed` or `server` extra on an authorized review machine.
+Preserve a private copy of a managed device's audit entries **before**
+acknowledged queue entries are removed. Pause writers when copying the
+sample. Select 1 to 10,000 complete lines with unique request IDs from
+one device. Choose a server export covering their expected **receipt**
+times, allowing for delayed uploads. Keep the team's export on the review
+machine. Device operators may lack permission to read other devices' data.
+
+Set `digest` to the expected lowercase `sha256` from the trusted export
+summary. Both files must be private, owned by the reviewer and free of
+links. No server, credentials or database connection are needed.
+
+```sh
+gjallarhorn control reconcile-events --org pilot --team A --device client \
+  --sample client.jsonl --export A.ndjson --sha256 "$digest"
+```
+
+The check validates every export row and matches sample entries by
+organization, team, device and request ID. It compares all event fields
+including the device timestamp. An omitted optional field and an explicit
+null are equivalent. Other requests within the team are allowed.
+
+| Result | Exit | Meaning |
+| --- | ---: | --- |
+| `ok` is true | 0 | All sample entries matched once. |
+| `ok` is false | 1 | Inspect IDs in `missing` and `changed` before proceeding. |
+| No report | Nonzero | Invalid evidence, checksum mismatch or read failure. |
+
+Check the receipt window, unacknowledged uploads, retirement counts and
+recovery history when investigating differences. This test cannot detect
+an action absent from both sources. Collect independent execution records
+to measure host coverage. A matching checksum does not authenticate the
+source of either file.
+
 ## Retire older server event payloads
 
 The server keeps events until the operator explicitly applies a retention

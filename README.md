@@ -103,7 +103,8 @@ or `server` for both roles. Standalone use needs neither.
 
 Team readers and admins can export a [local dashboard](docs/managed-pilot.md#export-a-team-dashboard)
 with device rollout, recent hook responses and policy history. The report
-opens offline in a browser.
+opens offline in a browser. Operators can [export a team's audit events](docs/managed-pilot.md#export-audit-events)
+as NDJSON for a log platform and reconcile them with retention plans.
 
 Use the [interactive team console](docs/team-console.md) to filter audit
 events, trace decisions, inspect rollout and review policy changes. Teams

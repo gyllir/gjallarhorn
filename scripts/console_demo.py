@@ -12,6 +12,7 @@ import psycopg
 
 from gjallarhorn.client import Client
 from gjallarhorn.console import Console
+from gjallarhorn.event import Event
 from gjallarhorn.server.store import enroll, set_review
 from scripts.demo import ROOT, Team, database, running_server
 
@@ -26,8 +27,11 @@ def sample(dsn, server, workspace):
     # Backdate synthetic receipts in this disposable database only. The chart
     # illustrates audit navigation, not measured policy efficacy or adoption.
     with psycopg.connect(dsn) as db:
+        # Whole seconds keep PostgreSQL JSON timestamps in the device format.
+        db.execute("SET LOCAL TIME ZONE 'UTC'")
         db.execute("""WITH samples AS (
-            SELECT gen_random_uuid() AS id,i,age,now() - make_interval(hours=>age)
+            SELECT gen_random_uuid() AS id,i,age,
+                 date_trunc('second',now()) - make_interval(hours=>age)
                  - interval '1 minute' * (1+i*7%57) AS stamp
             FROM generate_series(0,23) age
             CROSS JOIN LATERAL generate_series(1,4+(age*7)%11+CASE WHEN age BETWEEN 1 AND 7 THEN 12 ELSE 0 END) i
@@ -40,6 +44,10 @@ def sample(dsn, server, workspace):
                         'timestamp',s.stamp),s.stamp
         FROM audit_events CROSS JOIN samples s
         WHERE organization='demo' AND team='Platform'""")
+        for (raw,) in db.execute(
+            "SELECT event FROM audit_events WHERE organization='demo' AND team='Platform'"
+        ):
+            Event.model_validate(raw)
     return [team.admin, reviewer, reader]
 
 

@@ -11,13 +11,31 @@ from ..policy import label
 FILTER = "organization=%s AND team=%s AND received_at < %s AND event IS NOT NULL"
 
 
-def retire(dsn: str, org: str, team: str, before: str, apply: str | None = None) -> dict:
-    day = date.fromisoformat(before)
-    if day.isoformat() != before or day > datetime.now(UTC).date():
+def utc_boundary(value: str) -> datetime:
+    day = date.fromisoformat(value)
+    if day.isoformat() != value or day > datetime.now(UTC).date():
         raise ValueError("Expected a past or current UTC day")
+    return datetime.combine(day, time.min, tzinfo=UTC)
+
+
+class RetirementPlan:
+    """Feed live payloads in database order by device and request ID."""
+
+    def __init__(self, org: str, team: str, before: str):
+        self._digest = hashlib.sha256(f"retire-v1/{org}/{team}/{before}\n".encode())
+
+    def include(self, device: str, uid, checksum: bytes) -> None:
+        self._digest.update(f"{device}/{uid}/".encode())
+        self._digest.update(checksum)
+
+    def fingerprint(self) -> str:
+        return self._digest.hexdigest()
+
+
+def retire(dsn: str, org: str, team: str, before: str, apply: str | None = None) -> dict:
     scope = (label(org), label(team))
-    params = (*scope, datetime.combine(day, time.min, tzinfo=UTC))
-    plan = hashlib.sha256(f"retire-v1/{org}/{team}/{before}\n".encode())
+    params = (*scope, utc_boundary(before))
+    plan = RetirementPlan(org, team, before)
     count = 0
     with psycopg.connect(dsn) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -31,10 +49,9 @@ def retire(dsn: str, org: str, team: str, before: str, apply: str | None = None)
                 params,
             )
             for device, uid, checksum in cursor:
-                plan.update(f"{device}/{uid}/".encode())
-                plan.update(checksum)
+                plan.include(device, uid, checksum)
                 count += 1
-        fingerprint = plan.hexdigest()
+        fingerprint = plan.fingerprint()
         if apply is not None:
             if not secrets.compare_digest(fingerprint, apply):
                 raise ValueError("Plan mismatch")

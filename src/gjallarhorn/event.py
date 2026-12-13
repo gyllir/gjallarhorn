@@ -1,10 +1,10 @@
 """Strict allowlist for telemetry on both sides of the network boundary."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .claude import TOOL_KINDS
 from .policy import Decision, Mode, Verdict
@@ -104,3 +104,18 @@ class Event(BaseModel):
         elif not self.rule_id or self.reason != "matched":
             raise ValueError("Missing match")
         return self
+
+
+class Receipt(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_id: Literal["gjallarhorn.audit.v1"] = Field(alias="schema")
+    received_at: str
+    event: Event
+
+    @field_validator("received_at")
+    @classmethod
+    def utc_time(cls, value: str) -> str:
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is None or dt.astimezone(UTC).isoformat() != value:
+            raise ValueError("Invalid receipt time")
+        return value

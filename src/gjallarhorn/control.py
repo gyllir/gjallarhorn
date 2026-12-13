@@ -49,6 +49,20 @@ def parser():
         "inventory", help="List principals and policy digests for disaster recovery"
     )
     inventory.add_argument("--org", required=True)
+    export = sub.add_parser(
+        "export-events", help="Export one team's received audit metadata as private NDJSON"
+    )
+    for option in ("org", "team", "before"):
+        export.add_argument("--" + option, required=True)
+    export.add_argument("--since", help="First UTC day to include (default all earlier days)")
+    export.add_argument("--output", required=True, type=Path)
+    compare = sub.add_parser(
+        "reconcile-events", help="Check a local device sample against a team export offline"
+    )
+    for option in ("org", "team", "device", "sha256"):
+        compare.add_argument("--" + option, required=True)
+    for option in ("sample", "export"):
+        compare.add_argument("--" + option, required=True, type=Path)
     retire = sub.add_parser(
         "retire-events", help="Preview retirement of a team's older audit payloads"
     )
@@ -205,6 +219,11 @@ def operator(args):
         store.migrate(dsn)
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
+    elif args.cmd == "export-events":
+        from .server.export import export_events
+
+        result = export_events(dsn, args.org, args.team, args.before, args.output, since=args.since)
+        print(json.dumps(result, indent=2))
     elif args.cmd == "retire-events":
         from .server.retention import retire
 
@@ -345,6 +364,14 @@ def main(argv):
     try:
         from .client import Rejected
 
+        if args.cmd == "reconcile-events":
+            from .reconcile import reconcile
+
+            result = reconcile(
+                args.org, args.team, args.device, args.sample, args.export, args.sha256
+            )
+            print(json.dumps(result, indent=2))
+            return 0 if result["ok"] else 1
         if args.cmd == "status":
             from .client import status
 
