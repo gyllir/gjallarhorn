@@ -1,32 +1,55 @@
 # Gjallarhorn
 
-Gjallarhorn helps teams decide which actions a coding agent may request,
-test a policy change before rollout and investigate decisions afterwards.
-It runs checks locally and lets the organization host its own policy and
-audit service.
+**Give AI agents more autonomy without giving up control.**
+
+Gjallarhorn checks proposed coding-agent actions locally, before a tool
+runs. Teams decide which routine requests can proceed without another
+prompt, which need a human decision and which the organization forbids.
 
 ## Why Gjallarhorn?
 
-A developer asks why their coding agent was stopped. The team needs to
-identify the rule that applied at the time. Security needs to know whether
-other teams see the same problem and what a change would let through.
-Answering those questions gets harder when each workstation has its own
-settings and nobody can tell which version it used.
+You ask an agent to fix a failing build. It reads a troubleshooting note
+in the repository that tells it to delete a shared workspace and start
+over. The advice might be outdated. It might be a deliberate prompt
+injection. Either way, the agent has your permissions, and you only
+asked it to fix the build.
 
-With Gjallarhorn, teams can keep separate rules under a shared set of
-denials. An operator can preview the impact of a change, require a second
-review and stage a team revision on selected devices. Administrators can
-see which devices reported the change and roll back using a fresh revision.
-The [two-team example](docs/architecture.md#example-from-the-two-team-trial)
-walks through this lifecycle.
+A prompt can tell the agent to leave shared resources alone. The agent
+still has to follow that instruction when it encounters conflicting
+directions. A list of forbidden command strings has a different weakness.
+Several tools can delete the same files, and a single shell command can
+combine a harmless check with a destructive second step.
 
-When an action falls into a grey area, two different questions follow.
-**Incident responders** may need to investigate a specific attempt.
-**Policy maintainers** need to know which gaps recur across the organization.
-The hook records each denial and unmatched request separately, including
-in observation mode. The [incident and policy guide](docs/audit-learning.md)
-shows how to follow a single request or review recurring action classes
-without giving the policy team individual records.
+Asking a developer to approve every step has a cost, too. After twenty
+routine prompts, the one that deserves close attention is easy to miss.
+
+### Put the decision outside the agent
+
+A registered hook checks the proposed action against local policy.
+Exact rules can let familiar work proceed. For supported shell syntax,
+Gjallarhorn also checks individual steps and recognizes action classes
+across different spellings. An optional local model can advise on grey
+areas. It cannot grant permission.
+
+In [guard mode](docs/guardrails.md), an unfamiliar action pauses for one
+confirmation. A team denial takes two deliberate steps. An organization
+veto stands. The reviewer sees the proposed action, what could go wrong,
+whether recovery is possible and a safer alternative. Without a reviewer,
+the hook blocks requests that need confirmation.
+
+### Learn from the interruptions
+
+Suppose a team permits `git status --short` but agents often request
+`git status -s`. Both spellings ask Git for the same short output.
+An exact rule for one leaves the other uncovered. Repeated interruptions
+give the team a concrete rule to reconsider.
+
+**Incident responders** can investigate a specific attempt and the policy
+that applied. **Policy maintainers** can review recurring gaps and signed
+decisions across devices without receiving individual case records.
+The [audit guide](docs/audit-learning.md) explains how those paths stay
+separate. A proposal still needs review. Teams can test it against examples,
+[stage it on selected devices](docs/canary.md) and roll it back if needed.
 
 **Experimental.** Rules cannot determine what a program, repository, environment or shell will do.
 Keep the host's permissions and OS isolation in place.
