@@ -121,9 +121,13 @@ def local_model(action, marker=""):
             server.shutdown()
 
 
-def run_cli(url, base, work, config, mode, native="allow", fault=None):
+def run_cli(url, base, work, config, mode, native="allow", fault=None, peer=None):
     binary = Path(sys.executable).with_name("gjallarhorn")
     settings = hook_settings(binary, config, Mode(mode))
+    if peer:
+        other_config, other_mode = peer
+        second = hook_settings(binary, other_config, Mode(other_mode))
+        settings["hooks"]["PreToolUse"].extend(second["hooks"]["PreToolUse"])
     if fault:
         hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]
         hook["timeout"] = 1
@@ -187,25 +191,44 @@ def managed_status(work, config, mode):
         (work / marker).unlink(missing_ok=True)
 
 
-def probe(url, mode, effect, native="allow", fault=None):
+def setup_hook(base, mode, effect, name):
+    policy = base / f"{name}.toml"
+    policy.write_text(
+        f'revision="test"\n[[rules]]\nid="pilot"\neffect="{effect}"\ncommand="{COMMAND}"\n'
+    )
+    config = base / f"{name}-config.toml"
+    log = base / f"{name}.jsonl"
+    config.write_text(f'mode="{mode}"\npolicy="{policy.name}"\naudit="{log.name}"\n')
+    return config, log
+
+
+def probe(url, mode, effect, native="allow", fault=None, peer: tuple[str, str] | None = None):
     with tempfile.TemporaryDirectory(prefix="gjallarhorn-") as tmp:
         base = Path(tmp)
         work = base / "work"
         work.mkdir()
-        (base / "policy.toml").write_text(
-            f'revision="test"\n[[rules]]\nid="pilot"\neffect="{effect}"\ncommand="{COMMAND}"\n'
-        )
-        config = base / "config.toml"
-        config.write_text(f'mode="{mode}"\npolicy="policy.toml"\naudit="log.jsonl"\n')
-        run_cli(url, base, work, config, mode, native, fault)
-        log = base / "log.jsonl"
-        events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        config, log = setup_hook(base, mode, effect, "primary")
+        logs = [log]
+        extra = None
+        if peer:
+            second_config, second_log = setup_hook(base, *peer, "secondary")
+            logs.append(second_log)
+            extra = (second_config, peer[0])
+        run_cli(url, base, work, config, mode, native, fault, extra)
+        # Compare responses in registration order. Completion order may vary.
+        events = [
+            json.loads(line)
+            for path in logs
+            if path.exists()
+            for line in path.read_text().splitlines()
+        ]
         ran = (work / "ran.txt").exists()
         print(
             mode,
             effect,
             native,
             fault,
+            peer,
             "ran",
             ran,
             [i["response"] for i in events],
@@ -237,7 +260,18 @@ def main():
             actual = probe(url, mode, effect, native, fault)
             if not server.got_result or actual != (expected_ran, expected_response):
                 raise SystemExit(f"Host mismatch, expected {(expected_ran, expected_response)}")
-        print(f"{len(CASES)} host cases passed with {server.requests} local model requests")
+        conflicts = [
+            (("enforce", "deny"), ("delegate", "allow"), ["block", "approve"]),
+            (("delegate", "allow"), ("enforce", "deny"), ["approve", "block"]),
+        ]
+        for first, second, responses in conflicts:
+            server.got_result = False
+            actual = probe(url, *first, native=None, peer=second)
+            if not server.got_result or actual != (False, responses):
+                raise SystemExit("Competing hook mismatch")
+        print(
+            f"{len(CASES) + len(conflicts)} host cases passed with {server.requests} local model requests"
+        )
 
 
 if __name__ == "__main__":

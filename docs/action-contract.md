@@ -140,6 +140,10 @@ workspace. The reference run on Claude Code 2.1.346 showed the following.
   delegate mode. Such cases leave **no Gjallarhorn event**.
 - A missing or timed-out enforcement hook prevented execution. A missing
   observation hook left the host's permission intact.
+- Two independently configured Gjallarhorn handlers produced a block
+  and an explicit approval for the same action. In both registration
+  orders the marker remained absent. The probe checks the two audit logs
+  separately. It makes no assumption about completion order.
 
-The probe uses a simulated model. It does not cover interactive prompts,
+The 12 cases use a simulated model. They do not cover interactive prompts,
 hooks that rewrite the input, other permission modes or other host versions.
