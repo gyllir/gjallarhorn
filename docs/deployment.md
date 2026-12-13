@@ -1,7 +1,7 @@
 # Private pilot deployment artifacts
 
 The [Dockerfile](../Dockerfile) builds the API and command-line client from
-the locked server dependencies. The [Helm chart](../deploy/helm/gjallarhorn)
+the locked server dependencies. The [Helm chart](../deploy/helm/gjallarhorn/Chart.yaml)
 describes one API replica, a ClusterIP service and an ingress NetworkPolicy.
 PostgreSQL and credentials are external. There is no public ingress,
 registry publication, cluster installation or automatic migration step.
