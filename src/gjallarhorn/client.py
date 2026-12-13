@@ -68,6 +68,8 @@ class Client:
         # A failed report never rolls the local client back.
         report = {
             "baseline_generation": snapshot.baseline_generation,
+            "signer": snapshot.signer,
+            "expires": snapshot.expires,
             "generation": snapshot.generation,
             "revision": snapshot.policy.revision,
         }
@@ -89,7 +91,7 @@ def activate(config: Config, envelope: dict):
             pass
         else:
             old = trust.verify(json.loads(previous), allow_expired=True)
-            if not new.supersedes(old):
+            if not new.supersedes(old, trust.next_public_key):
                 raise ValueError("Stale or conflicting snapshot")
         atomic_write(target, encoded(envelope))
         return new

@@ -1,5 +1,6 @@
 """Small team-scoped pilot API. Every role and scope comes from the credential."""
 
+import time
 from typing import Annotated
 
 import psycopg
@@ -11,7 +12,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..bundle import issue
+from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
 from ..policy import Policy
 from .store import digest
@@ -27,10 +28,13 @@ class Installed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     generation: int = Field(ge=1, le=2**63 - 1)
     revision: Identifier
+    signer: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    expires: int | None = Field(default=None, ge=1, le=253402300799)
     baseline_generation: int = Field(default=0, ge=0, le=2**63 - 1)
 
 
 def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
+    public_key = signing_key.public_key().public_bytes_raw().hex()
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None)
 
     @app.exception_handler(RequestValidationError)
@@ -125,6 +129,12 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
     @app.post("/v1/installed")
     def installed(report: Installed, principal=authenticated, db=connection):
         scope = check(principal, "device", principal["team"])
+        if (report.signer is None) != (report.expires is None):
+            raise HTTPException(422, "Incomplete signature metadata")
+        if report.signer and report.signer != public_key:
+            raise HTTPException(409, "Retired signing key")
+        if report.expires and report.expires > int(time.time()) + LIFETIME + 30:
+            raise HTTPException(422, "Invalid expiry")
         if (
             report.baseline_generation
             and not db.execute(
@@ -134,18 +144,22 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
         ):
             raise HTTPException(409, "Unknown baseline")
         row = db.execute(
-            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation)
-               SELECT organization,team,%s,generation,%s FROM revisions
+            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation,signer,expires_at)
+               SELECT organization,team,%s,generation,%s,%s,to_timestamp(%s) FROM revisions
                WHERE organization=%s AND team=%s AND generation=%s AND revision=%s
                ON CONFLICT (organization,team,device) DO UPDATE
                SET generation=EXCLUDED.generation,last_report=now(),
-                   baseline_generation=EXCLUDED.baseline_generation
+                   baseline_generation=EXCLUDED.baseline_generation,
+                   signer=EXCLUDED.signer,expires_at=EXCLUDED.expires_at
                WHERE device_reports.generation<=EXCLUDED.generation
+                 AND (device_reports.expires_at IS NULL OR device_reports.expires_at<=EXCLUDED.expires_at)
                  AND coalesce(device_reports.baseline_generation,0)<=coalesce(EXCLUDED.baseline_generation,0)
                RETURNING generation""",
             (
                 principal["id"],
                 report.baseline_generation or None,
+                report.signer,
+                report.expires,
                 *scope,
                 report.generation,
                 report.revision,
@@ -167,9 +181,13 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
                    WHERE organization=%s
                )
                SELECT p.id,p.active,r.generation,r.last_report,v.revision,latest.target,
+                      r.signer,r.expires_at,
                       coalesce(r.baseline_generation,0) AS baseline_generation,org.baseline_target,
                       CASE WHEN NOT p.active THEN 'revoked'
                            WHEN r.generation IS NULL THEN 'unreported'
+                           WHEN r.expires_at<=now() THEN 'expired'
+                           WHEN r.signer IS NULL THEN 'unverified'
+                           WHEN r.signer<>%s THEN 'old_key'
                            WHEN r.generation<latest.target
                              OR coalesce(r.baseline_generation,0)<org.baseline_target THEN 'behind'
                            ELSE 'current' END AS status
@@ -178,7 +196,7 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
                LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)
                WHERE p.organization=%s AND p.team=%s AND p.kind='device'
                ORDER BY p.id""",
-            (*scope, scope[0], *scope),
+            (*scope, scope[0], public_key, *scope),
         ).fetchall()
 
     @app.get("/v1/assignment")

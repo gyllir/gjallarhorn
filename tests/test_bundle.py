@@ -203,3 +203,10 @@ def test_bad_baseline_rejected_even_with_signature(signed, layer):
     with pytest.raises(ValueError):
         activate(config, bundle.issue(key, dict(data, baseline=layer)))
     assert not config.policy.exists()
+
+
+def test_duplicate_or_invalid_secondary_pin_rejected(signed):
+    _, config, _ = signed
+    for bad in (config.trust.public_key, "", "abc", False):
+        with pytest.raises(ValueError):
+            replace(config.trust, next_public_key=bad)

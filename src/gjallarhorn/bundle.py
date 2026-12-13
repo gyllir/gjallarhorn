@@ -31,10 +31,11 @@ class Snapshot:
     expires: int
     policy: Policy
     text: str
+    signer: str
     baseline_generation: int = 0
     baseline_text: str | None = None
 
-    def supersedes(self, old: "Snapshot") -> bool:
+    def supersedes(self, old: "Snapshot", next_key: str | None) -> bool:
         return (
             (
                 self.generation > old.generation
@@ -48,6 +49,7 @@ class Snapshot:
                 )
             )
             and self.expires >= old.expires
+            and (self.signer == old.signer or self.signer == next_key)
         )
 
 
@@ -68,11 +70,32 @@ class Trust:
     team: str
     device: str
     public_key: str
+    next_public_key: str | None = None
 
     def __post_init__(self):
         for value in (self.organization, self.team, self.device):
             label(value)
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key))
+        keys = [self.public_key]
+        if self.next_public_key is not None:
+            keys.append(self.next_public_key)
+        for pin in keys:
+            if not isinstance(pin, str) or len(pin) != 64 or bytes.fromhex(pin).hex() != pin:
+                raise ValueError("Expected lowercase Ed25519 public key")
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin))
+        if self.public_key == self.next_public_key:
+            raise ValueError("Duplicate signing key")
+
+    def _signer(self, signature: bytes, message: bytes) -> str:
+        for pin in (self.public_key, self.next_public_key):
+            if pin is None:
+                continue
+            key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin))
+            try:
+                key.verify(signature, message)
+                return pin
+            except InvalidSignature:
+                continue
+        raise ValueError("Invalid signature")
 
     def verify(self, envelope: dict, *, allow_expired: bool = False) -> Snapshot:
         if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}:
@@ -90,11 +113,7 @@ class Trust:
         }
         if not isinstance(p, dict) or set(p) not in (required, required | {"baseline"}):
             raise ValueError("Invalid payload")
-        key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key))
-        try:
-            key.verify(bytes.fromhex(envelope["signature"]), CONTEXT + encoded(p))
-        except InvalidSignature:
-            raise ValueError("Invalid signature") from None
+        signer = self._signer(bytes.fromhex(envelope["signature"]), CONTEXT + encoded(p))
         if (p["organization"], p["team"], p["device"]) != (
             self.organization,
             self.team,
@@ -110,7 +129,7 @@ class Trust:
             raise ValueError("Expired policy")
         team = _parse_layer(p)
         if "baseline" not in p:
-            return Snapshot(p["generation"], p["expires"], team, p["policy"])
+            return Snapshot(p["generation"], p["expires"], team, p["policy"], signer)
         layer = p["baseline"]
         if not isinstance(layer, dict) or set(layer) != {"generation", "revision", "policy"}:
             raise ValueError("Invalid organization baseline")
@@ -120,6 +139,7 @@ class Trust:
             p["expires"],
             Policy(team.revision, team.rules, baseline),
             p["policy"],
+            signer,
             layer["generation"],
             layer["policy"],
         )

@@ -146,10 +146,42 @@ generation to the current target. A download alone leaves a device
 unreported until it acknowledges the installed snapshot. If the report
 fails after installation, the local file stays in place. Retry sync.
 
-A status of `current` means the last reported team and organization
-generations both match their targets. Check `last_report` as well. A client may have gone offline since
-reporting, and a device report cannot prove which rules were enforced.
-Other statuses are `unreported`, `behind` and `revoked`.
+A device reports its public signing key and expiry alongside the installed
+generations. Check `last_report` as well. A client can go offline after
+reporting. The report is a client claim and cannot prove enforcement.
+
+| Status | Meaning |
+| --- | --- |
+| `revoked` | Operator disabled this credential |
+| `unreported` | No installation report received |
+| `expired` | Last reported snapshot reached its expiry |
+| `unverified` | Legacy report missing signature metadata |
+| `old_key` | Last reported key differs from the active server key |
+| `behind` | Team or organization generation is behind target |
+| `current` | Both generations and signing key match, expiry is in the future |
+
+## Rotate the signing key
+
+This procedure assumes the existing key is still trusted. Upgrade the
+server schema with `control migrate` before using the updated software.
+
+1. Generate a fresh key in a private location with `control keygen --key
+   "$state/next.key"`. Keep the old key active during preparation.
+2. Distribute the printed lowercase public key via the same trusted channel
+   as the original pin. Add it as `next_public_key` under `[managed]` on
+   each client. Keep `public_key` in place. Validate the existing cache.
+3. Restart the API with `control serve --key "$state/next.key"`. A client
+   without the new pin keeps its old cache until it expires. Run `sync` on
+   updated clients and check `devices` for the expected signer.
+4. After a successful refresh, move the new value to `public_key` and remove
+   `next_public_key` from that device. Retire the previous private key after
+   checking the rollout.
+
+During the overlap sync rejects a switch back from the new key to the old
+one even at a higher policy generation. This check depends on the intact
+local cache. Both pins remain valid for offline verification until the
+configuration is updated. A compromised key requires trusted reprovisioning
+outside this planned rollover procedure.
 
 ## Refresh without a long-running client
 
@@ -175,8 +207,8 @@ truncations but cannot recover a deleted log.
 
 - The operator controls the signing key, database and enrollment. Each
   principal has one organization, one team and one role. Reusing an ID in
-  a different organization does not grant access. OIDC and key rotation
-  are still open work.
+  a different organization does not grant access. Human identity federation is still
+  open work.
 - The agent must trust its local clock, mode, verification key, executable
   and storage. A local administrator can disable the hook. A user who can
   replace the cache can replay older signed files until expiry. The sync

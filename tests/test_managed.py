@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,12 @@ def database():
 
 @pytest.fixture(scope="module")
 def server(database):
+    with running_server(database) as instance:
+        yield instance
+
+
+@contextmanager
+def running_server(database):
     key = Ed25519PrivateKey.generate()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -433,3 +440,56 @@ def test_organization_denials(database, server, tmp_path):
     # The earlier event must remain valid after the baseline changed.
     assert upload(a.device, a.config) == 2
     assert upload(a.device, a.config) == 2
+
+
+def test_planned_signer_rotation(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "rotate", "A")
+    publish(a.admin, "A", A)
+    old = a.sync()
+    assert old.signer == server[1]
+    with running_server(database) as (url, public_key):
+        admin = Client(url, a.admin.token)
+        device = Client(url, a.device.token)
+
+        def status():
+            return admin.request("GET", "/v1/teams/A/devices")[0]["status"]
+
+        assert status() == "old_key"
+        with pytest.raises(ValueError, match="signature"):
+            device.sync(a.config)
+        a.path.write_text(a.path.read_text() + f'next_public_key="{public_key}"\n')
+        assert a.config.load_policy().revision == "A1"
+        assert device.sync(a.config).signer == public_key
+        assert status() == "current"
+        with pytest.raises(ValueError, match="conflicting"):
+            a.sync()
+        report = {"generation": 1, "revision": "A1", "signer": old.signer, "expires": old.expires}
+        reject(409, device.request, "POST", "/v1/installed", report)
+        a.path.write_text(
+            a.path.read_text().split("next_public_key=")[0].replace(old.signer, public_key)
+        )
+        assert device.sync(a.config).signer == public_key
+        with pytest.raises(ValueError, match="signature"):
+            a.sync()
+
+
+def test_expired_installation_is_visible(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "old", "A")
+    publish(a.admin, "A", A)
+    report = {"generation": 1, "revision": "A1"}
+
+    def status():
+        return a.admin.request("GET", "/v1/teams/A/devices")[0]["status"]
+
+    a.device.request("POST", "/v1/installed", report)
+    assert status() == "unverified"
+    report["signer"] = server[1]
+    reject(422, a.device.request, "POST", "/v1/installed", report)
+    report["expires"] = int(time.time()) + 86400
+    reject(422, a.device.request, "POST", "/v1/installed", report)
+    report["expires"] = int(time.time()) - 1
+    a.device.request("POST", "/v1/installed", report)
+    assert status() == "expired"
+    a.sync()
+    assert status() == "current"
+    reject(409, a.device.request, "POST", "/v1/installed", report)

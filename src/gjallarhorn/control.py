@@ -115,6 +115,7 @@ def remote(args):
             "generation": snapshot.generation,
             "baseline_generation": snapshot.baseline_generation,
             "expires": snapshot.expires,
+            "signer": snapshot.signer,
         }
         if args.cmd == "refresh":
             result["acknowledged"] = (
