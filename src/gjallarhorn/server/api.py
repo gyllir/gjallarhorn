@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
 from ..policy import Policy
+from .federation import MAX_TOKEN, Federation
 from .store import digest
 
 
@@ -33,7 +34,9 @@ class Installed(BaseModel):
     baseline_generation: int = Field(default=0, ge=0, le=2**63 - 1)
 
 
-def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
+def create_app(
+    dsn: str, signing_key: Ed25519PrivateKey, federation: Federation | None = None
+) -> FastAPI:
     public_key = signing_key.public_key().public_bytes_raw().hex()
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None)
 
@@ -49,16 +52,39 @@ def create_app(dsn: str, signing_key: Ed25519PrivateKey) -> FastAPI:
     # End the transaction before sending a successful response.
     connection = Depends(database, scope="function")
 
-    def identity(authorization: Annotated[str | None, Header()] = None, db=connection):
+    def identity(
+        request: Request, authorization: Annotated[str | None, Header()] = None, db=connection
+    ):
         scheme, _, key = (authorization or "").partition(" ")
-        if scheme.lower() == "bearer" and key:
+        unauthorized = HTTPException(
+            401, "Invalid credentials", headers={"WWW-Authenticate": "Bearer"}
+        )
+        if (
+            len(request.headers.getlist("authorization")) != 1
+            or scheme.lower() != "bearer"
+            or not key
+            or len(key) > MAX_TOKEN
+        ):
+            raise unauthorized
+        if "." in key:
+            binding = federation.authenticate(key) if federation else None
+            if not binding:
+                raise unauthorized
             row = db.execute(
-                "SELECT organization,team,id,kind FROM principals WHERE active AND token_digest=%s",
-                (digest(key),),
+                """SELECT organization,team,id,kind FROM principals
+                   WHERE active AND kind='admin' AND organization=%s AND team=%s AND external_subject=%s""",
+                (federation.organization, request.path_params.get("team"), binding),
             ).fetchone()
-            if row:
-                return row
-        raise HTTPException(401, "Invalid credentials", headers={"WWW-Authenticate": "Bearer"})
+            if not row:
+                raise HTTPException(403, "Forbidden")
+            return row
+        row = db.execute(
+            "SELECT organization,team,id,kind FROM principals WHERE active AND token_digest=%s",
+            (digest(key),),
+        ).fetchone()
+        if not row:
+            raise unauthorized
+        return row
 
     authenticated = Depends(identity, scope="function")
 

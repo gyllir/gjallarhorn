@@ -16,7 +16,7 @@ def migrate(dsn: str) -> None:
         installed = conn.execute(
             "SELECT version FROM gjallarhorn_migrations ORDER BY version"
         ).fetchall()
-        migrations = ("001.sql", "002.sql", "003.sql", "004.sql")
+        migrations = ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql")
         if installed != [(i + 1,) for i in range(len(installed))] or len(installed) > len(
             migrations
         ):
@@ -44,6 +44,16 @@ def enroll(dsn: str, org: str, team: str, name: str, kind: str) -> str:
             (*scope, label(name), kind, digest(token)),
         )
     return token
+
+
+def bind(dsn: str, org: str, team: str, name: str, binding: bytes) -> None:
+    """Grant an existing team's admin role without issuing an opaque token."""
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            """INSERT INTO principals (organization,team,id,kind,external_subject)
+               VALUES (%s,%s,%s,'admin',%s)""",
+            (label(org), label(team), label(name), binding),
+        )
 
 
 def revoke(dsn: str, org: str, team: str, name: str) -> None:
@@ -89,7 +99,7 @@ def inventory(dsn: str, org: str) -> dict:
         if not conn.execute("SELECT id FROM organizations WHERE id=%s", (org,)).fetchone():
             raise ValueError("Unknown organization")
         principals = conn.execute(
-            """SELECT team,id,kind,active FROM principals WHERE organization=%s ORDER BY team,id""",
+            """SELECT team,id,kind,active,encode(external_subject,'hex') AS binding FROM principals WHERE organization=%s ORDER BY team,id""",
             (org,),
         ).fetchall()
         revisions = conn.execute(

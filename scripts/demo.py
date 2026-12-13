@@ -78,13 +78,15 @@ def database():
 
 
 @contextmanager
-def running_server(database, key=None):
+def running_server(database, key=None, federation=None):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
         server = uvicorn.Server(
-            uvicorn.Config(create_app(database, key), log_level="error", access_log=False)
+            uvicorn.Config(
+                create_app(database, key, federation), log_level="error", access_log=False
+            )
         )
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()

@@ -250,9 +250,9 @@ replacement. Reserve space and monitor errors separately.
 ## Trust boundaries and limitations
 
 - The operator controls the signing key, database and enrollment. Each
-  principal has one organization, one team and one role. Reusing an ID in
-  a different organization does not grant access. Human identity federation is still
-  open work.
+  local grant has one organization, one team and one role. Reusing an ID in
+  a different organization does not grant access. Optional [federated admins](federation.md)
+  can have a separate grant in each team.
 - The agent must trust its local clock, mode, verification key, executable
   and storage. A local administrator can disable the hook. A user who can
   replace the cache can replay older signed files until expiry. The sync

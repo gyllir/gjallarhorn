@@ -567,3 +567,58 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         publish(admin, "A", A.replace("A1", "A2"), 1)
         assert device.sync(a.config).generation == 2
         assert inventory(restored, "recover") == inventory(source, "recover")
+
+
+def test_explicit_federated_memberships(database, server, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, inventory, revoke
+
+    config, issue, path = issuer
+    org = config.organization
+    a = Team(database, server, tmp_path, org, "A")
+    Team(database, server, tmp_path, org, "B")
+    other = Team(database, server, tmp_path, "unrelated", "A")
+    token = issue(organization="unrelated", team="B", kind="device", padding="x" * 1000)
+    reject(401, Client(server[0], token).request, "GET", "/v1/teams/A/policy")
+    with running_server(database, federation=config) as (origin, _):
+        client = Client(origin, token)
+        reject(403, publish, client, "A", A)
+        reject(401, Client(origin, issue(aud="other")).request, "GET", "/v1/teams/A/policy")
+        cli = Path(sys.executable).with_name("gjallarhorn")
+        subprocess.run(
+            [
+                cli,
+                "control",
+                "bind",
+                "--federation",
+                path,
+                "--name",
+                "operator",
+                "--subject",
+                "subject-01",
+                "--team",
+                "A",
+            ],
+            env={**os.environ, "GJALLARHORN_DATABASE_URL": database},
+            check=True,
+        )
+        binding = config.binding("subject-01")
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            bind(database, org, "A", "alias", binding)
+        publish(client, "A", A)
+        assert a.admin.request("GET", "/v1/teams/A/history")[0]["author"] == "operator"
+        assert other.admin.request("GET", "/v1/teams/A/policy") == {"generation": 0}
+        reject(403, publish, client, "B", B)
+        reject(403, client.request, "GET", "/v1/assignment")
+        reject(403, Client(origin, issue(sub="unknown")).request, "GET", "/v1/teams/A/policy")
+        bind(database, org, "B", "second-role", binding)
+        publish(client, "B", B)
+        revoke(database, org, "A", "operator")
+        reject(403, client.request, "GET", "/v1/teams/A/policy")
+        token_file = tmp_path / "access.token"
+        token_file.write_text(token)
+        token_file.chmod(0o600)
+        result = subprocess.check_output(
+            [cli, "control", "history", "--team", "B", "--url", origin, "--token-file", token_file]
+        )
+        assert json.loads(result)[0]["author"] == "second-role"
+        assert "subject-01" not in json.dumps(inventory(database, org))

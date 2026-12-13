@@ -12,10 +12,13 @@ from .policy import label
 
 def _credential(path: Path) -> str:
     with private_file(path, os.O_RDONLY) as fd:
-        data = os.read(fd, 1025)
-    if not data or len(data) > 1024:
+        data = os.read(fd, 16387)
+    if not data or len(data) > 16386:
         raise ValueError("Bad credential")
-    return data.decode("ascii").strip()
+    token = data.decode("ascii").strip()
+    if not token or len(token) > 16384 or any(not 33 <= ord(c) <= 126 for c in token):
+        raise ValueError("Invalid credential")
+    return token
 
 
 def _write(path: Path, value: str):
@@ -42,6 +45,11 @@ def parser():
     gen.add_argument("--key", required=True, type=Path)
     serve = sub.add_parser("serve", help="Serve the API on IPv4 loopback")
     serve.add_argument("--key", required=True, type=Path)
+    serve.add_argument("--federation", type=Path)
+    bind = sub.add_parser("bind", help="Grant a federated subject the team admin role")
+    for option in ("team", "name", "subject"):
+        bind.add_argument("--" + option, required=True)
+    bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
     for cmd in ("enroll", "revoke"):
         op = sub.add_parser(cmd)
@@ -91,7 +99,16 @@ def operator(args):
     dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
     if not dsn:
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
-    if args.cmd == "migrate":
+    federation = None
+    if getattr(args, "federation", None):
+        from .server.federation import Federation
+
+        federation = Federation.load(args.federation)
+    if args.cmd == "bind":
+        store.bind(
+            dsn, federation.organization, args.team, args.name, federation.binding(args.subject)
+        )
+    elif args.cmd == "migrate":
         store.migrate(dsn)
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
@@ -106,7 +123,9 @@ def operator(args):
         from .server.api import create_app
 
         key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
-        uvicorn.run(create_app(dsn, key), host="127.0.0.1", port=args.port, access_log=False)
+        uvicorn.run(
+            create_app(dsn, key, federation), host="127.0.0.1", port=args.port, access_log=False
+        )
     elif args.cmd == "revoke":
         store.revoke(dsn, args.org, args.team, args.name)
     elif args.cmd == "enroll":

@@ -91,4 +91,6 @@ for the reference version and limitations.
 
 - [Action contract and operating modes](docs/action-contract.md)
 - [Two-team acceptance scenario](docs/two-team-pilot.md)
+- [Federated admin access](docs/federation.md)
+- [Recovery drill](docs/recovery.md)
 - [Hook latency benchmark](docs/performance.md)
