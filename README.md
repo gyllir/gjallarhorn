@@ -1,15 +1,32 @@
 # Gjallarhorn
 
-Gjallarhorn evaluates actions proposed by AI coding agents. This pilot adds
-local checks to Claude Code's `PreToolUse` hook for Bash and optional
-[Read, Write and MCP calls](docs/action-contract.md#file-and-mcp-tools). A policy can deny
-an action, leave the host's checks in place or explicitly approve a matching
-command when delegation is enabled.
+Gjallarhorn helps teams decide which actions a coding agent may request,
+test a policy change before rollout and investigate decisions afterwards.
+It runs checks locally and lets the organization host its own policy and
+audit service.
 
-[Policy v2](docs/policy-v2.md) adds literal argument lists, explicit command
-chains and directory constraints. The `check` CLI also accepts file, HTTP
-and MCP actions. The optional local judge can annotate a review. Only the
-policy decides whether an action qualifies for approval.
+## Why Gjallarhorn?
+
+A developer asks why their coding agent was stopped. The team needs to
+identify the rule that applied at the time. Security needs to know whether
+other teams see the same problem and what a change would let through.
+Answering those questions gets harder when each workstation has its own
+settings and nobody can tell which version it used.
+
+With Gjallarhorn, teams can keep separate rules under a shared set of
+denials. An operator can preview the impact of a change, require a second
+review and stage a team revision on selected devices. Administrators can
+see which devices reported the change and roll back using a fresh revision.
+The [two-team example](docs/architecture.md#example-from-the-two-team-trial)
+walks through this lifecycle.
+
+When an action falls into a grey area, two different questions follow.
+**Incident responders** may need to investigate a specific attempt.
+**Policy maintainers** need to know which gaps recur across the organization.
+The hook records each denial and unmatched request separately, including
+in observation mode. The [incident and policy guide](docs/audit-learning.md)
+shows how to follow a single request or review recurring action classes
+without giving the policy team individual records.
 
 **Experimental.** Rules cannot determine what a program, repository, environment or shell will do.
 Keep the host's permissions and OS isolation in place.
@@ -56,10 +73,80 @@ Run [the checks](#development) before submitting. Changes to `main` go
 through a pull request and the Python 3.13 and 3.14 checks. The project
 has no license yet.
 
+## Questions for an enterprise pilot
+
+### 1. Why add this to our agent's existing controls?
+
+Keep native permissions and sandboxing. If one agent's managed settings
+already cover your approval, rollout and reporting needs, they may be
+sufficient. Consider Gjallarhorn when different teams need to own rules
+under organization-wide restrictions, review the impact of each change
+and keep decision records on infrastructure you operate. Budget for an API,
+PostgreSQL, signing keys and an endpoint rollout process.
+
+### 2. How much work does policy maintenance take?
+
+We have no measured weekly cost yet. Start in `observe` with a small
+workflow. Review recurring grey areas, add independently labeled examples,
+[compare the candidate](#preview-a-policy-change) and trial it on selected
+devices. Record review time and rule changes per week. Frequency alone
+never promotes a rule.
+
+### 3. How often will it block legitimate work?
+
+The real-world rate is unknown. A rule for `git status --short` can leave
+`git status -s` unmatched. An unmatched action gets `review` with reason
+`no_match`. In `observe` the host decides. In `enforce` and `delegate` the
+hook blocks the attempt even if the optional local model recommends allowing it.
+Only [delegation](docs/action-contract.md) can explicitly approve a matched allow.
+Measure would-be blocks among independently judged legitimate attempts,
+and count unsafe approvals and processing errors separately.
+
+### 4. Can different agents use the same policy?
+
+The [typed action contract](docs/action-contract.md) supports a common
+policy. [Policy v2](docs/policy-v2.md) covers literal argument lists,
+explicit command chains and directory constraints. Claude Code on Linux is the live integration tested so far.
+Its `PreToolUse` hook covers foreground Bash by default, with optional
+Read, Write and MCP handlers. The `check` CLI also accepts HTTP actions.
+Kiro has synthetic replay coverage. Verify each adapter's input coverage,
+failure behavior and actual host response before relying on equivalent enforcement.
+
+### 5. How do we detect devices where protection has stopped?
+
+Compare your device inventory with [installation reports](docs/managed-pilot.md)
+and monitor local `control status`, refresh failures and pending audit data.
+A current installation report shows that a client reported a snapshot.
+It cannot establish that the hook still runs. Verify registration and
+exercise a harmless test action independently on the endpoint.
+
+### 6. What evidence can an auditor or responder obtain?
+
+Trace a request ID to the enrolled device, time, policy revisions, rule or
+reason, verdict and requested host response. Operators can export receipts
+and reconcile them with a local sample. With incident capture configured,
+two key holders can recover additional details for one attempt. Correlate
+the reported OS account with a separate identity register. Confirm actual
+execution with independent host evidence. A blocked request alone shows
+neither execution nor who personally initiated it. A disabled hook, invalid
+configuration or failed audit write can leave a gap.
+
+### 7. What happens if the service goes down across 2,000 devices?
+
+Each hook checks its local signed snapshot. The API is outside the decision
+path. Existing snapshots expire **one hour after issue**. Until then,
+disconnected devices can miss revocations and emergency changes. After
+expiry, enforcement blocks covered actions. Observation leaves the host
+in control with a valid local configuration. Audit uploads resume on a
+successful retry. A full or unwritable queue blocks enforcement.
+The [local fleet exercise](docs/performance.md#stage-a-revision-on-a-synthetic-fleet)
+used 1,000 simulated devices. Capacity and recovery for 2,000 real endpoints
+require a separate [outage drill](docs/recovery.md).
+
 ## Try it locally
 
 Use Linux, Python 3.13 or 3.14 and uv. The hook itself uses the standard
-library. The following replay does not execute the command in the event or
+library in standalone mode. The following replay does not execute the command in the event or
 install a hook.
 
 ```sh

@@ -44,7 +44,9 @@ and operating system isolation remain necessary.
 
 Command text lives in the host event and explicit policy rules. A managed
 rule is stored in PostgreSQL and distributed to devices in its scope.
-Audit events and dashboard exports omit the command field. A rule ID can
+Default audit events and dashboard exports omit the command field.
+[Optional incident capture](audit-learning.md) puts encrypted details in
+the queue, database and operator exports. A class or rule ID can
 still reveal an action to anyone who knows its definition. Use neutral IDs
 and restrict access to exported reports and backups. The optional local
 model recorder sends the supplied synthetic commands and brief to the

@@ -186,6 +186,10 @@ The simulation mode does not configure endpoints.
 `$state/signer.pub` and the API CA in `$state/ca.pem`. Choose a new opaque
 ID per workstation. Create a fresh private handoff directory for each.
 Never copy the same token or a cached snapshot across devices.
+For incident attribution, register each account separately and keep the
+identity mapping outside the service. Decide whether to enable
+[sealed details](audit-learning.md#enable-incident-evidence-on-managed-devices)
+before distributing the configuration.
 
 ```sh
 device=workstation

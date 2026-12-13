@@ -45,6 +45,24 @@ def parser():
     root = argparse.ArgumentParser(prog="gjallarhorn control")
     sub = root.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="Apply migrations to GJALLARHORN_DATABASE_URL")
+    learning = sub.add_parser(
+        "policy-learning", help="Aggregate action classes across an organization"
+    )
+    learning.add_argument("--org", required=True)
+    incident_key = sub.add_parser("incident-keygen", help="Generate one incident custodian key")
+    incident_key.add_argument("--key", required=True, type=Path)
+    release = sub.add_parser(
+        "incident-release", help="Release one sealed attempt to a second custodian"
+    )
+    for option in ("org", "team", "device"):
+        release.add_argument("--" + option, required=True)
+    release.add_argument("--request-id", type=UUID, required=True)
+    opening = sub.add_parser("incident-open", help="Open a released attempt offline")
+    opening.add_argument("--input", type=Path, required=True)
+    for step in (release, opening):
+        step.add_argument("--case", required=True)
+        for option in ("key", "access-log", "output"):
+            step.add_argument("--" + option, type=Path, required=True)
     inventory = sub.add_parser(
         "inventory", help="List principals and policy digests for disaster recovery"
     )
@@ -219,6 +237,37 @@ def tls_options(listen: ipaddress.IPv4Address, cert: Path | None, key: Path | No
 def operator(args):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+    if args.cmd.startswith("incident-"):
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+        from . import incident
+
+        if args.cmd == "incident-keygen":
+            private = X25519PrivateKey.generate()
+            _write(args.key, private.private_bytes_raw().hex())
+            print(private.public_key().public_bytes_raw().hex())
+            return
+        paths = [args.key, args.access_log, args.output]
+        if args.cmd == "incident-open":
+            paths.append(args.input)
+        if len({path.resolve() for path in paths}) != len(paths) or os.path.lexists(args.output):
+            raise ValueError("Use distinct private files and a new output path")
+        private = X25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+        if args.cmd == "incident-release":
+            document = incident.release(
+                os.environ["GJALLARHORN_DATABASE_URL"],
+                args.org,
+                args.team,
+                args.device,
+                args.request_id,
+                private,
+                args.case,
+                args.access_log,
+            )
+        else:
+            document = incident.open_case(args.input, private, args.case, args.access_log)
+        _write(args.output, json.dumps(document, indent=2))
+        return
     if args.cmd == "keygen":
         key = Ed25519PrivateKey.generate()
         _write(args.key, key.private_bytes_raw().hex())
@@ -258,6 +307,10 @@ def operator(args):
         store.migrate(dsn)
     elif args.cmd == "inventory":
         print(json.dumps(store.inventory(dsn, args.org), indent=2))
+    elif args.cmd == "policy-learning":
+        from .server.learning import report as learning_report
+
+        print(json.dumps(learning_report(dsn, args.org), indent=2))
     elif args.cmd == "export-events":
         from .server.export import export_events
 

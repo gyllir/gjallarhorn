@@ -96,7 +96,9 @@ rule text and the signing key. A compromised service or a local principal
 able to disable the hook is outside the trust boundary. The control plane
 does not receive the agent conversation or the original command through
 the standard audit path. Rule IDs, team membership and timestamps can
-still reveal activity.
+still reveal activity. A [fixed class and optional encrypted case](audit-learning.md)
+accompany reviews, denials and errors. The operator can generate an
+organization-wide report without giving maintainers access to the records.
 
 Use the [evidence map](pilot-readiness.md) to check each claim against
 the corresponding tests and remaining rollout decisions.

@@ -18,6 +18,7 @@ from .policy import Mode, Policy, label
 
 if TYPE_CHECKING:
     from .bundle import Trust
+    from .incident import Recipients
 
 
 def read_limited(path: Path, limit: int = 1024 * 1024) -> bytes:
@@ -72,6 +73,7 @@ class Config:
     trust: "Trust | None" = None
     audit_queue_bytes: int | None = None
     judge: JudgeConfig | None = None
+    incident: "Recipients | None" = None
 
     @property
     def budget(self):
@@ -116,6 +118,13 @@ class Config:
             except ImportError:
                 raise ValueError("Install the managed extra") from None
             trust = Trust(**data.pop("managed"))
+        incident = None
+        if "incident" in data:
+            if not trust:
+                raise ValueError("Incident capture requires a managed device")
+            from .incident import Recipients
+
+            incident = Recipients(**data.pop("incident"))
         limit = data.pop("audit_queue_bytes", None)
         if limit is not None and (
             not trust or type(limit) is not int or not 65536 <= limit <= 16 * 1024 * 1024
@@ -128,7 +137,7 @@ class Config:
                 raise ValueError("Invalid path")
         policy = path.parent / data["policy"]
         audit = path.parent / data["audit"]
-        config = cls(Mode(data["mode"]), policy, audit, trust, limit, judge)
+        config = cls(Mode(data["mode"]), policy, audit, trust, limit, judge, incident)
         paths = [path, policy, audit]
         if judge:
             paths.extend([config.budget, config.budget_guard])

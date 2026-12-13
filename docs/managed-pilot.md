@@ -578,7 +578,10 @@ import into a log platform. This command uses the `server` extra and
 `GJALLARHORN_DATABASE_URL`. A separate login with SELECT on `teams`
 and `audit_events` and schema access is sufficient. That login can read
 across teams. Keep it with the operator and give consumers only their
-team's approved export.
+team's approved export. An operator export includes action classes and
+any sealed incident evidence. For central policy work share the
+[aggregate report](audit-learning.md#give-the-central-policy-team-a-report)
+instead. Team event APIs and dashboards omit these two fields.
 
 Choose a new file in a private directory on a local filesystem that
 supports hard links. Save the JSON summary alongside it. For example,
