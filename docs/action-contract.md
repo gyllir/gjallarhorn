@@ -21,7 +21,10 @@ to the local engine. The following is a conceptual view of the request. The Pyth
 ```
 
 The adapter expects `hook_event_name=PreToolUse`, `tool_name=Bash` and a
-nonblank string at `tool_input.command`. Keep the command intact. The pilot
+nonblank string at `tool_input.command`. Only foreground calls are supported.
+Optional fields are a description string, a positive integer timeout and
+`run_in_background = false`. Unknown tool options produce an input error.
+Keep the command intact. The pilot
 matches the entire string and never executes it inside the adapter. A command
 with extra shell syntax cannot inherit the rule for a shorter command.
 
@@ -80,7 +83,8 @@ for PreToolUse decisions and hook failure handling.
 Use an absolute config path in the hook command. Relative policy and audit
 paths resolve from that file. Keep the executable, configuration, policy and
 audit directory outside the agent's writable workspace. Use an existing
-private directory on a local filesystem. The log writer creates a file with
+private directory on a local filesystem. Config, policy, audit and sync state need distinct paths.
+The log writer creates a file with
 mode 0600 and rejects symlinks, multiple links, other owners and access by
 group or others. The log is append-only by convention. A user who controls
 the file or the hook can change or remove it.

@@ -181,3 +181,59 @@ def test_parallel_requests(tmp_path):
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert list(pool.map(lambda _: cli.run_hook(cfg, EVENT), range(50))) == [""] * 50
     assert len({r["request_id"] for r in audit(tmp_path)}) == 50
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"run_in_background": True},
+        {"run_in_background": "false"},
+        {"timeout": True},
+        {"timeout": -1},
+        {"description": {}},
+        {"unsupported_option": True},
+    ],
+)
+def test_unmodeled_execution_options_are_not_delegated(tmp_path, option):
+    data = json.loads(EVENT)
+    data["tool_input"].update(option)
+    assert (
+        outcome(cli.run_hook(setup_config(tmp_path, "delegate"), json.dumps(data).encode()))
+        == "deny"
+    )
+
+
+def test_documented_foreground_metadata(tmp_path):
+    data = json.loads(EVENT)
+    data["tool_input"].update(description="private info", timeout=120000, run_in_background=False)
+    assert (
+        outcome(cli.run_hook(setup_config(tmp_path, "delegate"), json.dumps(data).encode()))
+        == "allow"
+    )
+    assert "private info" not in str(audit(tmp_path))
+
+
+@pytest.mark.parametrize("audit_name", ["local.toml", "rules.toml", "./rules.toml"])
+def test_audit_cannot_clobber_its_inputs(tmp_path, audit_name):
+    path = setup_config(tmp_path)
+    path.write_text(path.read_text().replace("events.jsonl", audit_name))
+    before = path.read_bytes()
+    assert outcome(cli.run_hook(path, EVENT)) == "deny"
+    assert path.read_bytes() == before
+    assert (tmp_path / "rules.toml").read_bytes() == ALLOW
+
+
+def test_reject_fifo_instead_of_waiting_for_a_writer(tmp_path):
+    import os
+
+    path = setup_config(tmp_path)
+    path.write_text(path.read_text().replace("rules.toml", "pipe"))
+    os.mkfifo(tmp_path / "pipe")
+    result = subprocess.run(
+        [Path(sys.executable).with_name("gjallarhorn"), "hook", "--config", path],
+        input=EVENT,
+        timeout=5,
+        capture_output=True,
+        check=True,
+    )
+    assert outcome(result.stdout) == "deny"

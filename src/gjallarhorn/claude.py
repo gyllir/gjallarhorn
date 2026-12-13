@@ -29,6 +29,16 @@ def decode(raw: bytes) -> Bash:
     tool = event.get("tool_input")
     if event.get("tool_name") != "Bash" or not isinstance(tool, dict):
         raise ValueError("Expected Bash")
+    # This pilot understands foreground Bash calls only. A new execution
+    # option must not inherit delegated approval from the command alone.
+    if set(tool) - {"command", "description", "timeout", "run_in_background"}:
+        raise ValueError("Unknown Bash option")
+    if tool.get("run_in_background", False) is not False:
+        raise ValueError("Unsupported background option")
+    if "timeout" in tool and (type(tool["timeout"]) is not int or tool["timeout"] <= 0):
+        raise ValueError("Invalid timeout")
+    if not isinstance(tool.get("description", ""), str):
+        raise TypeError("Invalid description")
     return Bash(tool.get("command"))
 
 

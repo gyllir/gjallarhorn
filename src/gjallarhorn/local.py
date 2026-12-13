@@ -16,7 +16,10 @@ if TYPE_CHECKING:
 
 
 def read_limited(path: Path, limit: int = 1024 * 1024) -> bytes:
-    with path.open("rb") as stream:
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Expected a regular file")
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise ValueError("File too large")
@@ -47,9 +50,19 @@ class Config:
         for field in ("policy", "audit"):
             if not isinstance(data[field], str) or not data[field].strip() or "\0" in data[field]:
                 raise ValueError("Invalid path")
-        return cls(
-            Mode(data["mode"]), path.parent / data["policy"], path.parent / data["audit"], trust
-        )
+        policy = path.parent / data["policy"]
+        audit = path.parent / data["audit"]
+        paths = [path, policy, audit]
+        if trust:
+            paths.extend(
+                [policy.with_name(policy.name + ".lock"), audit.with_name(audit.name + ".cursor")]
+            )
+        # The audit writer rejects symlinks with O_NOFOLLOW. Let that remain an
+        # audit failure so a valid observe mode still leaves the host in charge.
+        resolved = [p.resolve() if p != audit else p.parent.resolve() / p.name for p in paths]
+        if len(set(resolved)) != len(paths):
+            raise ValueError("Configuration, policy and state files must be distinct")
+        return cls(Mode(data["mode"]), policy, audit, trust)
 
     def load_policy(self) -> Policy:
         if self.trust:
