@@ -44,7 +44,7 @@ class Decision:
 
     def response(self, mode: Mode) -> Response:
         if mode in (Mode.OBSERVE, Mode.EXPLAIN) or (
-            mode is Mode.ADVISE and self.verdict is Verdict.REVIEW
+            mode is Mode.ADVISE and self.verdict is Verdict.REVIEW and self.reason != "judge_review"
         ):
             return Response.CONTINUE
         if self.verdict is Verdict.ALLOW:
@@ -55,13 +55,23 @@ class Decision:
         return Response.BLOCK
 
 
+def judge_decision(high: bool) -> Decision:
+    """An opted-in unknown action always needs at least one human decision."""
+    if high:
+        return Decision(Verdict.DENY, "judge_escalation")
+    return Decision(Verdict.REVIEW, "judge_review")
+
+
 @dataclass(frozen=True)
 class JudgeRequest:
     profile: str
     share: str
+    escalate: bool = False
 
     def __post_init__(self):
         label(self.profile)
+        if type(self.escalate) is not bool or (self.escalate and self.share != "analysis"):
+            raise ValueError("Escalation requires redacted analysis")
         if self.share not in ("shape", "command", "analysis"):
             raise ValueError("Invalid disclosure")
 
@@ -156,7 +166,9 @@ class Policy:
         judge = None
         if version >= 2 and not deny_only and "judge" in data:
             options = data.pop("judge")
-            if not isinstance(options, dict) or set(options) != {"profile", "share"}:
+            required = {"profile", "share"}
+            allowed = required | {"escalate"} if version == 3 else required
+            if not isinstance(options, dict) or not required <= options.keys() <= allowed:
                 raise ValueError("Invalid judge request")
             judge = JudgeRequest(**options)
         if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
@@ -213,6 +225,11 @@ class Policy:
 
     def guidance_for(self, rule_id):
         return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
+
+    def route(self, decision: Decision, *, high: bool = False) -> Decision:
+        if decision.reason == "no_match" and self.judge and self.judge.escalate:
+            return judge_decision(high)
+        return decision
 
     def check_mode(self, mode: Mode):
         minimum = self.baseline.minimum if self.baseline else None

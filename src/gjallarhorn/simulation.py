@@ -1,12 +1,12 @@
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
 import tomllib
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .actions import Action, parse_action
 from .local import read_limited
-from .policy import Bash, Decision, Mode, Policy, Verdict, label
+from .policy import Bash, Decision, JudgeRequest, Mode, Policy, Verdict, label
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,15 @@ def effective(policy: Policy) -> dict[Action, Decision]:
     return {action: policy.evaluate(action) for action in subjects(policy)}
 
 
+def _judge(request: JudgeRequest | None) -> dict | None:
+    if request is None:
+        return None
+    result: dict = {"profile": request.profile, "share": request.share}
+    if request.escalate:
+        result["escalate"] = True
+    return result
+
+
 def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
     candidate.check_mode(mode)
     if candidate.revision == current.revision and current != candidate:
@@ -99,8 +108,8 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     results = []
     for case in cases:
-        before = current.evaluate(case.action)
-        after = candidate.evaluate(case.action)
+        before = current.route(current.evaluate(case.action))
+        after = candidate.route(candidate.evaluate(case.action))
         results.append(
             {
                 "case": case.id,
@@ -124,8 +133,8 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
         ),
         "current": current.revision,
         "judge": {
-            "before": asdict(current.judge) if current.judge else None,
-            "after": asdict(candidate.judge) if candidate.judge else None,
+            "before": _judge(current.judge),
+            "after": _judge(candidate.judge),
         },
         "baseline": candidate.baseline.revision if candidate.baseline else None,
         "candidate": candidate.revision,

@@ -457,3 +457,27 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
         return ""
 
     assert respond(raw, Ed25519PrivateKey.generate(), refuse)["outcome"] == "declined"
+
+
+@pytest.mark.parametrize(
+    "verdict,risk,confidence,expected",
+    [
+        ("deny", "high", 70, "judge_escalation"),
+        ("deny", "high", 69, "judge_review"),
+        ("deny", "low", 99, "judge_review"),
+        ("review", "medium", 95, "judge_review"),
+        ("allow", "low", 99, "judge_review"),
+    ],
+)
+def test_opt_in_routing(tmp_path, stub, verdict, risk, confidence, expected):
+    policy = POLICY.replace("version=2", "version=3").replace(
+        'share="shape"', 'share="analysis"\nescalate=true'
+    )
+    path = configure(tmp_path, stub, policy=policy)
+    path.write_text(path.read_text().replace("delegate", "advise"))
+    stub.answer = json.dumps(
+        {"verdict": verdict, "risk": risk, "confidence": confidence, "category": "shell.exec"}
+    )
+    result = assess(path, RAW, source="action_json")
+    assert result["reason"] == expected
+    assert result["response"] == "block"

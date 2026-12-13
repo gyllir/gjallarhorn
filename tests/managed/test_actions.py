@@ -98,3 +98,45 @@ effect="allow"
         allowed = cwd == team.work
         team.invoke(revision, "allow" if allowed else "review", allowed)
     assert upload(team.device, team.config) == 2
+
+
+def test_signed_judge_routing(database, server, tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    team = Team(database, server, tmp_path, "routing", "A")
+    policy = tmp_path / "policy.toml"
+    policy.write_text(
+        (EXAMPLES / "actions.toml").read_text().replace("version = 2", "version = 3")
+        + '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\n'
+    )
+    args = team.admin, "A", policy, EXAMPLES / "action-cases.toml", Mode.ENFORCE
+    preview = plan(*args, None)
+    assert preview["judge"]["after"]["escalate"]
+    assert plan(*args, preview["plan"])["applied"]
+    team.path.write_text(
+        team.path.read_text()
+        + """
+[judge]
+profile="demo"
+model="fake"
+port=1
+provider="ollama_chat"
+timeout_ms=1000
+max_calls_per_day=1
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    team.sync()
+    raw = b'{"kind":"shell.exec","command":"git status -s"}'
+    for advice, reason in [
+        ({"status": "error"}, "judge_review"),
+        ({"status": "ok", "verdict": "deny", "risk": "high"}, "judge_escalation"),
+    ]:
+        monkeypatch.setattr("gjallarhorn.judge.advise", lambda *a, value=advice, **kw: value.copy())
+        assert assess(team.path, raw, source="action_json")["reason"] == reason
+    assert upload(team.device, team.config) == 2
+    rows = team.admin.request("GET", "/v1/teams/A/events")
+    assert {row["event"]["reason"] for row in rows} == {"judge_review", "judge_escalation"}
+    forged = dict(rows[0]["event"], request_id=str(uuid4()), reason="no_match", verdict="review")
+    reject(422, team.device.request, "POST", "/v1/events", forged)

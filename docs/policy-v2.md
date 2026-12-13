@@ -108,7 +108,8 @@ arbitrary filesystem, HTTP or tool activity on the machine.
 ## Optional advisory judge
 
 By default only a deterministic `review` requests advice. A recommendation,
-including `allow`, leaves the original verdict and host response intact.
+including `allow`, leaves the original verdict and host response intact by default.
+Version 3 teams can opt into [escalation](guardrails.md#escalate-unknown-actions).
 Without a [reviewer](guardrails.md), enforcement and delegation block a review. Observation continues.
 The Kiro replay, policy comparison and rollout preview never call a judge.
 

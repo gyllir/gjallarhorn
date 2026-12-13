@@ -381,3 +381,87 @@ def test_terminal_reviewer_roundtrip(tmp_path):
             os.close(master)
             os.close(slave)
         assert not path.exists()
+
+
+ESCALATE = (
+    POLICY
+    + """
+[judge]
+profile="local"
+share="analysis"
+escalate=true
+"""
+)
+
+
+@pytest.mark.parametrize("answers", [[True, True], [True, False], [False]])
+def test_escalation_signed_receipt(tmp_path, monkeypatch, answers):
+    from gjallarhorn.confirmation import Reviewer
+    from gjallarhorn.event import Event
+
+    ask = Reviewer.ask
+
+    def managed(self, event, *args):
+        event.update(organization="org", team="test", device="one")
+        return ask(self, event, *args)
+
+    monkeypatch.setattr(Reviewer, "ask", managed)
+    monkeypatch.setattr(
+        "gjallarhorn.judge.advise",
+        lambda *a, **kw: {"status": "ok", "verdict": "deny", "risk": "high"},
+    )
+    with interactive(tmp_path, "git status -s", answers) as (cfg, steps):
+        (tmp_path / "policy.toml").write_text(ESCALATE)
+        cfg.write_text(
+            cfg.read_text()
+            + """
+[judge]
+profile="local"
+provider="openai_chat"
+model="fake"
+port=8888
+timeout_ms=1500
+max_calls_per_day=5
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+        )
+        result = attempt(cfg, "git status -s")
+        assert result["reason"] == "judge_escalation"
+        assert result["response"] == ("continue" if all(answers) else "block")
+        assert len(steps) == len(answers)
+    record = json.loads((tmp_path / "events").read_text())
+    Event.model_validate(record)
+    for change in (
+        {"rule_id": "grey"},
+        {"reason": "no_match", "verdict": "review"},
+        {"advice": {"status": "error"}},
+        {"advice": {"status": "cached", "risk": "high", "verdict": "deny"}},
+    ):
+        with pytest.raises(ValueError):
+            Event.model_validate(record | change)
+
+
+@pytest.mark.parametrize("mode", ["advise", "guard", "enforce", "observe", "explain"])
+def test_missing_judge_never_removes_review(tmp_path, mode):
+    cfg = config(tmp_path, mode)
+    (tmp_path / "policy.toml").write_text(ESCALATE)
+    result = attempt(cfg, "git status -s")
+    assert result["reason"] == "judge_review"
+    assert result["advice"] == {"status": "disabled"}
+    assert result["response"] == ("continue" if mode in ("observe", "explain") else "block")
+    assert attempt(cfg, "git status")["reason"] == "review_rule"
+    assert attempt(cfg, "pwd")["verdict"] == "allow"
+    assert attempt(cfg, "git clean -fd")["verdict"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "change", ['share="command"', 'share="shape"', "escalate=1", 'escalate="false"']
+)
+def test_escalation_contract(change):
+    with pytest.raises(ValueError):
+        Policy.parse(
+            ESCALATE.replace(
+                'share="analysis"' if change.startswith("share") else "escalate=true", change
+            ).encode()
+        )

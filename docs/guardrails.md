@@ -261,3 +261,36 @@ The signed assignment includes the text. A reviewer sees the guidance
 alongside the action. The decision trace and team snapshot look up the
 historical revision. Changing the wording requires a new revision and
 does not change past explanations. Class rules retain the built-in text.
+
+## Escalate unknown actions
+
+Upgrade the control plane and clients before enabling this option.
+Older parsers reject the new field and older collectors reject the new
+event reasons. Add this table to a version 3 team policy with a new
+revision and configure the [device profile](policy-v2.md#optional-advisory-judge).
+
+```toml
+[judge]
+profile = "local-review"
+share = "analysis"
+escalate = true
+```
+
+This opt-in changes only unmatched actions on live hooks and local checks.
+In guard, enforce and **advise**, even a low-risk recommendation requires
+one signed confirmation. A validated high-risk recommendation requires two
+steps by the same reviewer. Without a reviewer the action stays blocked.
+Delegate blocks both outcomes. Observe and explain continue. Kiro replay
+keeps the original deterministic classification.
+
+| Analysis result | Event reason | Verdict |
+| --- | --- | --- |
+| Valid deny/high, including a cached result | `judge_escalation` | deny |
+| Allow, review, unavailable, disabled, malformed or uncertain | `judge_review` | review |
+
+Explicit rules retain their existing behavior. The model cannot release
+an action or override an organization veto. Rollout simulation uses the
+one-step fallback without contacting a model. Test with your selected
+model before rollout. The collector checks routing against the historical
+policy and validates signed answers. It cannot independently establish
+what the device sent to the model or whether the model was correct.

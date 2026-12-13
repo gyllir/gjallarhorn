@@ -133,6 +133,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 model_text = {**words, "recommendation": advice["verdict"]}
             if denied:
                 advice = None
+        if source != "kiro_replay":
+            routed = policy.route(decision, high=bool(advice and advice.get("verdict") == "deny"))
+            if routed != decision:
+                advice = advice or {"status": "disabled"}
+                decision = routed
     except MinimumError:
         config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, "minimum_mode")
@@ -205,7 +210,16 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         and source != "kiro_replay"
         and config.mode in (Mode.GUARD, Mode.ADVISE, Mode.ENFORCE)
         and response is Response.BLOCK
-        and decision.reason in ("matched", "class_rule", "review_rule", "no_match", "personal_deny")
+        and decision.reason
+        in (
+            "matched",
+            "class_rule",
+            "review_rule",
+            "no_match",
+            "personal_deny",
+            "judge_review",
+            "judge_escalation",
+        )
         and decision.verdict in (Verdict.REVIEW, Verdict.DENY)
     ):
         try:

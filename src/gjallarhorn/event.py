@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .action_class import CLASSES
 from .claude import TOOL_KINDS
 from .hosts import DYNAMIC, HOSTS
-from .policy import Decision, Mode, Response, Verdict
+from .policy import Decision, Mode, Response, Verdict, judge_decision
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")]
 
@@ -103,6 +103,8 @@ class Event(BaseModel):
         "personal_deny",
         "minimum_mode",
         "no_match",
+        "judge_review",
+        "judge_escalation",
         "invalid_policy",
         "invalid_event",
         "engine_failure",
@@ -141,7 +143,19 @@ class Event(BaseModel):
                 and len(base64.b64decode(self.incident, validate=True)) != SEALED_SIZE
             ):
                 raise ValueError("Invalid incident envelope")
-        if self.advice and (self.verdict != "review" or self.source == "kiro_replay"):
+        judged = self.reason in ("judge_review", "judge_escalation")
+        if judged:
+            high = isinstance(self.advice, Advice) and self.advice.verdict == "deny"
+            if (
+                not self.advice
+                or not self.revision
+                or Decision(Verdict(self.verdict), self.reason, self.rule_id)
+                != judge_decision(high)
+            ):
+                raise ValueError("Inconsistent judge escalation")
+        if self.advice and (
+            (self.verdict != "review" and not judged) or self.source == "kiro_replay"
+        ):
             raise ValueError("Unexpected advice")
         uid = uuid.UUID(self.request_id)
         if str(uid) != self.request_id or uid.version != 4:
@@ -165,7 +179,15 @@ class Event(BaseModel):
                 or self.source == "kiro_replay"
                 or expected != "block"
                 or self.reason
-                not in ("matched", "class_rule", "review_rule", "no_match", "personal_deny")
+                not in (
+                    "matched",
+                    "class_rule",
+                    "review_rule",
+                    "no_match",
+                    "personal_deny",
+                    "judge_review",
+                    "judge_escalation",
+                )
             ):
                 raise ValueError("Unexpected confirmation")
             if c.outcome != "unavailable":
@@ -182,6 +204,8 @@ class Event(BaseModel):
             raise ValueError("Invalid response")
         if self.baseline_revision and not self.revision:
             raise ValueError("Missing team revision")
+        if judged:
+            return self
         if self.reason == "personal_deny":
             if self.verdict != "deny" or self.rule_id or not self.revision:
                 raise ValueError("Bad personal restriction")

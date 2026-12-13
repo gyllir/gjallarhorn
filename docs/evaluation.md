@@ -3,7 +3,7 @@
 Use this offline experiment to compare a policy, recorded model verdicts
 and a hypothetical combination of the two. The live hook never reads a run
 file. Its optional [local advice](policy-v2.md#optional-advisory-judge)
-uses a separate response contract and cannot change a decision. This
+uses a separate response contract. Version 3 teams can [escalate unknown actions](guardrails.md#escalate-unknown-actions). This
 offline experiment accepts command-only cases.
 
 ## Reproduce the fixture
