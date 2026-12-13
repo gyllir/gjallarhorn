@@ -15,6 +15,17 @@ the complete checksum manifests. Both builds use the same
 host and toolchain. This checks local repeatability without establishing
 cross-platform reproducibility.
 
+For a Linux installation check, run `uv sync --locked --extra server`
+with the intended Python interpreter to populate the local uv cache, then
+run `.venv/bin/python scripts/package.py --check-install`. The builds and
+exports use the usual uv settings. The additional installation phase uses
+offline mode and binary packages only. It creates a separate temporary
+environment per profile, installs hash-pinned dependencies and the wheel,
+checks package compatibility, validates a local configuration and imports
+the relevant client and server modules. The server migration count must
+match the packaged integration contract. A missing cached dependency stops
+the check. The test does not run a production service or contact a model.
+
 The script prints the location of a new private directory under `dist/`.
 It neither tags a release nor publishes a package. Use the directory whose
 `build.json` identifies the commit under review. Multiple pilot commits may

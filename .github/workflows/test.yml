@@ -41,6 +41,6 @@ jobs:
           npm --prefix scripts ci --ignore-scripts --no-audit --no-fund
           scripts/check-browser.sh
       - name: Build and verify the private package and profile SBOMs
-        run: .venv/bin/python scripts/package.py
+        run: .venv/bin/python scripts/package.py --check-install
         env:
           UV_PYTHON: ${{ matrix.python }}
