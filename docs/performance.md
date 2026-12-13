@@ -34,3 +34,39 @@ every invocation. These figures describe a single client without competing
 writers or queue compaction. They do not measure model latency, end-to-end
 agent experience or server throughput. Recheck the relevant profiles on
 the target machine before setting a latency budget.
+
+## Local managed rollout
+
+From the checkout run `.venv/bin/python -m scripts.fleet_benchmark` with
+the server extra and the local [Compose prerequisites](managed-pilot.md#run-the-acceptance-test).
+This experiment provisions 16 synthetic devices in two teams in a disposable
+database. Eight worker threads each process one device at a time. Every
+cycle synchronizes an assignment, runs five decisions in the same Python
+process and delivers the five receipts individually. The hook writes to a
+bounded queue. There is no model, external service, TLS or host CLI.
+
+Reference run on Linux x86-64, Python 3.14.10 and PostgreSQL 16. All
+16 devices reported the target generations at the end of each wave.
+The block counts in this table are per wave.
+
+| Published state | A blocks / 40 | B blocks / 40 | Wave duration |
+| --- | ---: | ---: | ---: |
+| A1 allows, B1 denies | 0 | 40 | 1.17 s |
+| B2 allows | 0 | 0 | 1.26 s |
+| Shared denial | 40 | 40 | 1.26 s |
+
+The server counted 120 events per team, 240 in total. The measurements
+cover 48 device cycles. They exclude queueing for a worker, setup, publication
+and final metrics queries. Wave durations include worker queueing.
+
+| Cycle stage | Median | p95 |
+| --- | ---: | ---: |
+| Fetch, activate and report | 134.63 ms | 170.97 ms |
+| Five in-process decisions and appends | 74.32 ms | 93.37 ms |
+| Five uploads and cursor writes | 376.55 ms | 440.60 ms |
+| Entire cycle | 600.20 ms | 652.64 ms |
+
+Individual delivery took the most time in this run. The decision timings
+exclude interpreter startup, unlike the hook benchmark above. This small
+local experiment checks consistency under concurrency. It cannot establish
+a production capacity limit or predict workstation or WAN latency.

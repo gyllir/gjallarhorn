@@ -118,6 +118,7 @@ directories and checks the result independently of hook output. No API key
 or live model is needed. See [host checks](docs/action-contract.md#host-checks)
 for the reference version and limitations.
 
+- [Architecture and data flow](docs/architecture.md)
 - [Action contract and operating modes](docs/action-contract.md)
 - [Two-team acceptance scenario](docs/two-team-pilot.md)
 - [Federated team access](docs/federation.md)
