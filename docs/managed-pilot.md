@@ -223,6 +223,30 @@ An unattended client must monitor failures and log space. Drain the backlog
 before rotating a log. The cursor detects common file replacements and
 truncations but cannot recover a deleted log.
 
+## Limit the local queue
+
+By default the JSONL file retains all entries. To use it as a bounded
+queue, set `audit_queue_bytes = 8388608` at the top level of the managed
+configuration, before `[managed]`. The accepted range is 65,536 through
+16,777,216 bytes. Start with a fresh file or preserve the previous log
+separately after draining it. Stop writers during the change. Every process
+using the file must share the same configuration. Use a private local
+filesystem with space for a second copy of the queue during compaction.
+
+This setting opts into local deletion of delivered events. Each append is
+serialized and flushed. During `refresh`, once receipts cover half the
+configured capacity or available space drops to 4 KiB, the uploader
+atomically replaces the file with its unacknowledged tail. It holds a
+separate `.guard` lock only for local operations. The next upload begins
+at the start of the replaced file. A full `upload` never prunes the file.
+The server must retain acknowledged events for as long as you need them.
+
+If the queue fills, the hook reports `audit_unavailable` on stderr.
+Enforcement and delegation block. Observation leaves the host in charge,
+so an event can be missed. Restore connectivity and repeat `refresh` to
+drain the backlog. A full filesystem can prevent cursor writes or file
+replacement. Reserve space and monitor errors separately.
+
 ## Trust boundaries and limitations
 
 - The operator controls the signing key, database and enrollment. Each
@@ -242,7 +266,7 @@ truncations but cannot recover a deleted log.
   Event claims come from the client. The server checks internal consistency
   but cannot prove execution. It stores policy rules including their exact
   commands. Use synthetic rules and opaque identifiers.
-- Protect secrets and the audit directory. There is no automatic rotation,
-  disk quota, high availability or production ingress configuration. Keep
+- Protect secrets and the audit directory. The server has no automatic
+  retention policy, high availability or production ingress configuration. Keep
   untrusted traffic away from this pilot. See the [local contract](action-contract.md)
   for host failure modes and the limits of exact string matching.

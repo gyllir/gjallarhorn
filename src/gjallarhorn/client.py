@@ -162,6 +162,27 @@ def _resume(stream, path: Path, origin: str):
     stream.seek(0)
 
 
+def _compact(config: Config, stream) -> None:
+    """Drop only the acknowledged prefix of an explicitly bounded queue."""
+    limit = config.audit_queue_bytes
+    offset = stream.tell()
+    if not limit or not offset:
+        return
+    with config.guard_queue():
+        fd = stream.fileno()
+        info = os.fstat(fd)
+        if not os.path.samestat(info, config.audit.lstat()) or not offset <= info.st_size <= limit:
+            raise ValueError("Queue changed or larger than configured limit")
+        if offset < limit // 2 and info.st_size < limit - 4096:
+            return
+        # Include writes made during upload. After atomic replacement the old
+        # cursor has a different inode and the next refresh starts at zero.
+        tail = os.pread(fd, info.st_size - offset, offset)
+        if len(tail) != info.st_size - offset:
+            raise OSError("Short audit read")
+        atomic_write(config.audit, tail)
+
+
 def upload(client: Client, config: Config, *, incremental: bool = False) -> int:
     """Full replay or one bounded refresh. The API accepts identical retries."""
     if not config.trust:
@@ -184,4 +205,6 @@ def upload(client: Client, config: Config, *, incremental: bool = False) -> int:
                 atomic_write(cursor, encoded(_cursor(stream, client.origin)))
                 if count == 100:
                     break
+        if incremental:
+            _compact(config, stream)
     return count

@@ -58,7 +58,7 @@ def run_hook(config_path: Path, raw: bytes) -> str:
             device=config.trust.device,
         )
     try:
-        append_event(config.audit, event)
+        append_event(config, event)
     except (OSError, ValueError, TypeError, RecursionError):
         print("Gjallarhorn: audit_unavailable", file=sys.stderr)
         if config.mode is not Mode.OBSERVE:

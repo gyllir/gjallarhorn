@@ -1,8 +1,10 @@
 """Trusted local configuration and per-attempt audit storage."""
 
+import fcntl
 import json
 import os
 import stat
+import time
 import tomllib
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -32,6 +34,29 @@ class Config:
     policy: Path
     audit: Path
     trust: "Trust | None" = None
+    audit_queue_bytes: int | None = None
+
+    @property
+    def guard(self):
+        return self.audit.with_name(self.audit.name + ".guard")
+
+    @contextmanager
+    def guard_queue(self):
+        """Serialize short local writes and compaction, never network I/O."""
+        if self.audit_queue_bytes is None:
+            yield
+            return
+        with private_file(self.guard, os.O_CREAT | os.O_RDWR) as lock:
+            deadline = time.monotonic() + 0.25
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.002)
+            yield
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -45,6 +70,11 @@ class Config:
             except ImportError:
                 raise ValueError("Install the managed extra") from None
             trust = Trust(**data.pop("managed"))
+        limit = data.pop("audit_queue_bytes", None)
+        if limit is not None and (
+            not trust or type(limit) is not int or not 65536 <= limit <= 16 * 1024 * 1024
+        ):
+            raise ValueError("Invalid managed audit queue limit")
         if set(data) != {"mode", "policy", "audit"}:
             raise ValueError("Expected mode, policy and audit")
         for field in ("policy", "audit"):
@@ -52,7 +82,10 @@ class Config:
                 raise ValueError("Invalid path")
         policy = path.parent / data["policy"]
         audit = path.parent / data["audit"]
+        config = cls(Mode(data["mode"]), policy, audit, trust, limit)
         paths = [path, policy, audit]
+        if limit is not None:
+            paths.append(config.guard)
         if trust:
             paths.extend(
                 [policy.with_name(policy.name + ".lock"), audit.with_name(audit.name + ".cursor")]
@@ -62,7 +95,7 @@ class Config:
         resolved = [p.resolve() if p != audit else p.parent.resolve() / p.name for p in paths]
         if len(set(resolved)) != len(paths):
             raise ValueError("Configuration, policy and state files must be distinct")
-        return cls(Mode(data["mode"]), policy, audit, trust)
+        return config
 
     def load_policy(self) -> Policy:
         if self.trust:
@@ -73,13 +106,18 @@ class Config:
         return Policy.parse(read_limited(self.policy))
 
 
-def append_event(path: Path, event: dict) -> None:
+def append_event(config: Config, event: dict) -> None:
     """Append one compact line in a single syscall on a local filesystem."""
     line = (json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n").encode()
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    with private_file(path, flags) as fd:
+    with config.guard_queue(), private_file(config.audit, flags) as fd:
+        limit = config.audit_queue_bytes
+        if limit is not None and os.fstat(fd).st_size + len(line) > limit:
+            raise OSError("Audit queue full")
         if os.write(fd, line) != len(line):
             raise OSError("Short audit write")
+        if limit is not None:
+            os.fdatasync(fd)
 
 
 @contextmanager

@@ -16,3 +16,5 @@ build/
 snapshot.json
 snapshot.json.lock
 *.jsonl.cursor
+
+*.jsonl.guard
