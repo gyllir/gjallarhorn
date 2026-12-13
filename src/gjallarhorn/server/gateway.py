@@ -580,7 +580,7 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
         db.execute(
             """UPDATE judge_usage SET successes=successes+%s,elapsed_ms=elapsed_ms+%s
             WHERE organization=%s AND team=%s AND generation=%s AND profile=%s AND day=%s AND purpose=%s""",
-            (int(ok), ms, *key),
+            (int(ok and answer["status"] == "ok"), ms, *key),
         )
         db.commit()
         if ok:

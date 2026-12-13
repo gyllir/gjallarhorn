@@ -354,7 +354,12 @@ shadow=true
 
 @pytest.mark.parametrize(
     ("problem", "status"),
-    [(TimeoutError, "timeout"), (OSError, "error"), (None, "invalid_assessment")],
+    [
+        (TimeoutError, "timeout"),
+        (OSError, "error"),
+        (None, "invalid_assessment"),
+        (None, "uncertain"),
+    ],
 )
 def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch, problem, status):
     org = "ai-lab-" + status
@@ -365,6 +370,8 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
         def fail(*args):
             if problem:
                 raise problem("sensitive provider details")
+            if status == "uncertain":
+                return dict(ANSWER, confidence=69)
             return {"verdict": "sensitive provider details"}
 
         monkeypatch.setattr("gjallarhorn.server.providers.infer", fail)

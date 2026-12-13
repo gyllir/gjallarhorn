@@ -104,7 +104,7 @@ def hints(words: list[str]) -> dict:
         result["operation"] = "list_directory_entries"
     if tool == "git" and args:
         if args[0] == "restore":
-            targets = set()
+            targets: set[str] = set()
             for word in args[1:]:
                 if word == "--":
                     break
