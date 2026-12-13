@@ -12,3 +12,11 @@
 !src/gjallarhorn/server/*.sql
 !src/gjallarhorn/*.css
 !src/gjallarhorn/*.js
+!scripts/
+!scripts/__init__.py
+!scripts/demo.py
+!scripts/console_demo.py
+!scripts/compose_demo.py
+!examples/
+!examples/team-b.toml
+!examples/status.json

@@ -2,7 +2,24 @@ const { chromium } = require("playwright");
 const { strict: assert } = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
-const { sessions, output, sync } = JSON.parse(fs.readFileSync(0, "utf8"));
+const { execFileSync } = require("node:child_process");
+function composeSessions() {
+  const logs = execFileSync("docker", ["compose", "logs", "--no-log-prefix", "--no-color", "demo"], {
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  const sessions = ["Author", "Reviewer", "Reader"].map((role, i) => {
+    const origin = "http://127.0.0.1:" + (8765 + i);
+    const prefix = role + "  " + origin + "/  session code  ";
+    const line = logs.split("\n").findLast((text) => text.startsWith(prefix));
+    assert.ok(line, "Missing " + role + " session");
+    return { origin, code: line.slice(prefix.length) };
+  });
+  return { sessions, sync: ["docker", "compose", "exec", "-T", "demo", "python", "-m", "scripts.compose_demo", "sync"] };
+}
+const { sessions, output, sync } = process.argv[2] === "--compose"
+  ? composeSessions()
+  : JSON.parse(fs.readFileSync(0, "utf8"));
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const click = (page, name) => button(page, name).first().click();
 const errors = [];
@@ -106,7 +123,7 @@ async function check(browser) {
     assert.equal(await button(reader, "Abort canary").count(), 0);
     assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (!stop) {
-      const installed = require("node:child_process").execFileSync(sync[0], sync.slice(1), {timeout: 10000});
+      const installed = execFileSync(sync[0], sync.slice(1), {timeout: 10000});
       assert.equal(JSON.parse(installed).revision, next);
       await click(author, "↻ Refresh");
       await author.getByText(/different administrator/).waitFor();

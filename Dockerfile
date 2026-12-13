@@ -11,9 +11,18 @@ RUN uv sync --frozen --extra server --no-dev --no-install-project
 COPY src/ ./src/
 RUN uv sync --frozen --extra server --no-dev --no-editable
 
-FROM base AS runtime
+FROM base AS installed
 COPY --from=build /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 USER 65532:65532
 ENTRYPOINT ["/app/.venv/bin/gjallarhorn"]
 CMD ["control", "--help"]
+
+FROM installed AS demo
+COPY scripts/ ./scripts/
+COPY examples/ ./examples/
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "scripts.compose_demo"]
+CMD []
+
+# The default image contains no demo fixtures or listeners.
+FROM installed AS runtime

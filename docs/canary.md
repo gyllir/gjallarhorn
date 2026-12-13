@@ -21,13 +21,14 @@ Use B1 as the stable revision and B2 as the candidate.
 2. Run the simulation, check the device list and submit. In **Reviews**,
    the second admin checks the fallback and runs a separate simulation
    before choosing **Approve canary**. Approval starts the trial.
-3. Refresh the overview. Check the missing confirmation. Type `sync` in
-   the demo terminal and press Enter. Refresh again to see the report.
+3. Refresh the overview. Check the missing confirmation. In a second terminal run
+   `docker compose exec demo python -m scripts.compose_demo sync` (or
+   type `sync` at the uv demo prompt). Refresh again to see the report.
 4. After checking the device's behavior, the reviewer can select
    **Promote to team**. To practice recovery instead, select **Abort canary**
-   and type `sync` again. The workstation should install B3.
-5. Check history from the reader tab. End the sessions and press Enter
-   on an empty line in the terminal to clean up.
+   and repeat the sync. The workstation should install B3.
+5. Check history from the reader tab. End the sessions and follow the
+   [cleanup steps](team-console.md#try-the-whole-flow).
 
 The [browser check](../scripts/test-console.cjs) exercises both outcomes
 using separate trials. The demo uses synthetic installation reports and

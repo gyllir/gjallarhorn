@@ -1,0 +1,45 @@
+# Disposable evaluation only. Never mount an existing database or user state.
+services:
+  database:
+    image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses="]
+    environment:
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - socket:/var/run/postgresql
+    healthcheck:
+      # Ignore the temporary server used by initdb.
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -U postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+
+  demo:
+    build:
+      context: .
+      target: demo
+    depends_on:
+      database:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8765:8765"
+      - "127.0.0.1:8766:8766"
+      - "127.0.0.1:8767:8767"
+    volumes:
+      - socket:/var/run/postgresql:ro
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; [urlopen(f'http://127.0.0.1:{port}/', timeout=1).close() for port in range(8765, 8768)]"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+volumes:
+  socket:

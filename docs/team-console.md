@@ -12,12 +12,16 @@ in advance and test the candidate on selected devices.
 
 ## Try the whole flow
 
-From a checkout with Docker Compose on a local Unix socket and a cached
-`postgres:16-alpine` image, run the disposable demo.
+Run `docker compose up --build` at the root of a private checkout with
+local Docker and free TCP ports 8765 through 8767. Use the exact
+`127.0.0.1` addresses. The three roles have distinct codes in the
+terminal and container logs. Anyone with a code and access to that port
+can act as that role for up to 15 minutes. Keep this on a trusted machine.
 
-```sh
-uv run --locked --extra server python -m scripts.console_demo
-```
+The demo target adds the exercise scripts to the normal image. Only the
+three browser ports are published, all on host loopback. The API listens
+inside the demo container. PostgreSQL uses a shared Unix socket with
+local trust and keeps its data in memory. Use synthetic inputs only.
 
 1. Open the author, reviewer and reader addresses printed by the command.
    Each tab needs its own temporary code. The demo uses a disposable
@@ -37,7 +41,19 @@ uv run --locked --extra server python -m scripts.console_demo
    and reviewer. The workstation still reports B1 until the device syncs.
    Select **Audit**, filter by response and open a trace. Receipt counts
    show requested actions and responses. A device can omit receipts.
-6. End each session and press Enter in the terminal to remove the demo.
+6. In another terminal, run `docker compose exec demo python -m scripts.compose_demo sync`.
+   Refresh **Devices** to see workstation on B2. The second laptop stays
+   pending to illustrate an outstanding installation.
+7. End the sessions, press Ctrl+C in the first terminal and run
+   `docker compose down -v`. Repeat from the start to get fresh codes
+   and a new database after expiry.
+
+## Developer alternatives
+
+With uv, Docker Compose on a local Unix socket and a cached
+`postgres:16-alpine` image, run `uv run --locked --extra server python -m scripts.console_demo`.
+This variant runs Python on the host. Type `sync` at the prompt for step 6
+and press Enter on an empty line to shut down.
 
 For a reproducible browser check, make Playwright available to Node and
 point `CHROMIUM` to an installed browser executable. The check uses three
@@ -48,6 +64,11 @@ captures only synthetic views when `--screenshots` names a new directory.
 CHROMIUM="$(command -v chromium)" .venv/bin/python -m scripts.console_demo \
   --browser-test --screenshots .local/console-check
 ```
+
+To test the Docker variant instead, start a fresh Compose demo and run
+`CHROMIUM="$(command -v chromium)" node scripts/test-console.cjs --compose`
+from a second terminal. The test reads the temporary codes from Compose
+logs, changes policies and ends all sessions. Clean up as in step 7.
 
 ## Use an existing API
 

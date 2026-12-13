@@ -15,6 +15,26 @@ policy decides whether an action qualifies for approval.
 Keep the host's permissions and OS isolation in place.
 See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
 
+## Try the team console with Docker
+
+From the repository root, use a local Docker Engine with Linux containers
+and Compose v2 or newer. The first build downloads images and dependencies.
+
+```sh
+docker compose up --build
+```
+
+Open the three addresses printed by **demo** and enter each tab's own
+15-minute code. Start with [Author](http://127.0.0.1:8765/), approve a
+change as [Reviewer](http://127.0.0.1:8766/) and inspect its history as
+[Reader](http://127.0.0.1:8767/). Follow the [guided exercise](docs/team-console.md#try-the-whole-flow).
+
+The stack runs PostgreSQL, the API and a simulated workstation with
+synthetic history. No host Python, model credentials or hook installation
+are needed. Keep the logs private. Press Ctrl+C, then run
+`docker compose down -v` to remove the containers and socket volume.
+For a real organization use the [deployment guide](docs/deployment.md).
+
 ## Start here
 
 | Your role | Guide |
