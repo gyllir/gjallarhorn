@@ -1,5 +1,6 @@
 """Forward a verified operator export to a local SIEM agent or a Splunk HEC input."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -40,6 +41,7 @@ def records(stream, org: str, team: str):
         safe.update(organization=org, team=team, received_at=receipt.received_at)
         if event.confirmation:
             safe["confirmation"] = event.confirmation.outcome
+        safe["product"] = "gjallarhorn"
         yield safe
 
 
@@ -58,7 +60,31 @@ def deliver(path: Path, expected: str, org: str, team: str, send) -> int:
         return count
 
 
+def wazuh(path, args):
+    if not path.is_absolute() or args.token_file or args.ca_file or args.hec or args.syslog:
+        raise ValueError("Expected only an absolute Wazuh path")
+    with private_file(path, os.O_APPEND | os.O_RDWR | os.O_CREAT) as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(fd)
+        if os.path.samestat(info, args.export.stat()):
+            raise ValueError("Export and destination must differ")
+        if info.st_size and os.pread(fd, 1, info.st_size - 1) != b"\n":
+            raise ValueError("Incomplete Wazuh line")
+
+        def append(record):
+            line = json.dumps(record, separators=(",", ":"), allow_nan=False).encode() + b"\n"
+            if os.write(fd, line) != len(line):
+                raise OSError("Incomplete Wazuh line")
+
+        count = deliver(args.export, args.sha256, args.org, args.team, append)
+        os.fsync(fd)
+        return {"sent": count}
+
+
 def forward(args):
+    if path := getattr(args, "wazuh", None):
+        return wazuh(path, args)
+
     def send(record):
         body = json.dumps(
             {"sourcetype": "gjallarhorn:audit", "event": record}, separators=(",", ":")
@@ -91,6 +117,7 @@ def forward(args):
         if not (
             url.scheme == "https"
             and url.hostname
+            and url.port != 0
             and url.username is None
             and url.path in ("", "/")
             and not url.query

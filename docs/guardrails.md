@@ -256,6 +256,8 @@ gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" 
 gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
 ```
 
+See [Wazuh and Splunk delivery](siem.md) for per-destination setup and retries.
+
 The sender omits device identifiers, signatures, evidence, raw actions,
 classes and rule names. Request IDs and timing can still permit correlation.
 A send can partially succeed. Deduplicate by scope and request ID on

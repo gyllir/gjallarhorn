@@ -172,7 +172,23 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
         assert b"confirmed" in record
         for key in (b"reviewer", b"device", b"action_class", b"incident", b"signature"):
             assert key not in record
+        options.syslog = None
+        options.wazuh = tmp_path / "events.jsonl"
+        assert forward(options) == {"sent": 1}
+        line = options.wazuh.read_bytes()
+        assert line.count(b"\n") == 1
+        assert json.loads(line) == json.loads(record.split(b"audit - ", 1)[1])["event"]
+        assert json.loads(line)["product"] == "gjallarhorn"
+        assert options.wazuh.stat().st_mode & 0o077 == 0
         options.sha256 = "0" * 64
+        with pytest.raises(ValueError):
+            forward(options)
+        assert options.wazuh.read_bytes() == line
+        options.sha256 = result["sha256"]
+        options.wazuh.write_bytes(b"partial")
+        with pytest.raises(ValueError):
+            forward(options)
+        options.wazuh = out
         with pytest.raises(ValueError):
             forward(options)
 

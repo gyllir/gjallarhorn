@@ -86,6 +86,7 @@ def parser():
     destination = siem.add_mutually_exclusive_group(required=True)
     destination.add_argument("--syslog", type=Path)
     destination.add_argument("--hec")
+    destination.add_argument("--wazuh", type=Path, help="Append JSON lines for a local Wazuh agent")
     binding = sub.add_parser("incident-bind", help="Seal an account mapping for two custodians")
     for option in ("input", "output"):
         binding.add_argument("--" + option, type=Path, required=True)
