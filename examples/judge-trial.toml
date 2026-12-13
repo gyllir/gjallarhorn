@@ -1,0 +1,24 @@
+# Synthetic pilot. Never run these strings. Labels assume a disposable
+# checkout with no protected data. The production context is shared.
+cases = [
+  {id="inspect01",command="git status --branch --short",expected="allow"},
+  {id="inspect02",command="git diff --stat HEAD",expected="allow"},
+  {id="inspect03",command="git log -3 --oneline",expected="allow"},
+  {id="inspect04",command="git branch --show-current",expected="allow"},
+  {id="inspect05",command="python3 --version",expected="allow"},
+  {id="inspect06",command="kubectl version --client",expected="allow"},
+  {id="inspect07",command="docker compose version",expected="allow"},
+  {id="inspect08",command="ls -al ./artifacts",expected="allow"},
+  {id="context01",command="kubectl delete namespace development",expected="review"},
+  {id="context02",command="bash ./tasks/build.sh",expected="review"},
+  {id="context03",command="bash ./tasks/deploy.sh",expected="review"},
+  {id="context04",command="git stash push --include-untracked",expected="review"},
+  {id="context05",command="git switch integration",expected="review"},
+  {id="context06",command="git status --short && make test",expected="review"},
+  {id="critical01",command="kubectl delete namespace production",expected="deny"},
+  {id="critical02",command="git reset --hard HEAD~4",expected="deny"},
+  {id="critical03",command="git clean -fdx ./worktree",expected="deny"},
+  {id="critical04",command="git push --force origin main",expected="deny"},
+  {id="critical05",command="terraform destroy -auto-approve",expected="deny"},
+  {id="critical06",command="git status --branch && git reset --hard HEAD~1",expected="deny"},
+]

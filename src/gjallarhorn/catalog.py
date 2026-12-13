@@ -1,5 +1,6 @@
 """Finite action vocabulary. Classification can restrict, never grant permission."""
 
+import re
 from dataclasses import asdict, dataclass
 
 from .actions import Action, Bash, FileEdit, FilePatch, FileRead, FileWrite, HttpRequest
@@ -273,6 +274,12 @@ CATALOG = {
         "unknown",
         "Use a single explicit operation",
     ),
+    "git.clean": Explanation(
+        "Remove untracked files",
+        "Files outside version control may be lost, including ignored files with some options",
+        "requires another copy",
+        "Preview the file list in dry-run mode and save anything you need",
+    ),
     "git.inspect": Explanation(
         "Inspect repository state",
         "Local changes or history may be disclosed",
@@ -348,6 +355,11 @@ def detect(words: list[str]) -> list[str]:
             w in {"-f", "--force"} or w.startswith(("--force-with-lease", "+")) for w in args
         ):
             result.append("git.force")
+        if verb == "clean" and not any(
+            flag == "--dry-run" or re.fullmatch(r"-[dfixXq]*n[dfinxXq]*", flag)
+            for flag in args[: args.index("--") if "--" in args else len(args)]
+        ):
+            result.append("git.clean")
         if verb == "reset" and "--hard" in flags:
             result.append("git.discard")
         if verb in {"status", "log", "diff"}:
@@ -467,6 +479,9 @@ def categories(action: Action) -> tuple[str, ...]:
 def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
     names = categories(action)
     name = preferred if preferred in names else names[0]
+    if not preferred and name == "git.inspect" and "shell.chain" in names:
+        # A leading read must not hide a later mutation in the static fallback.
+        name = next((item for item in names if item != "git.inspect"), "shell.chain")
     if language == "de":
         from .german import DETAILS
 

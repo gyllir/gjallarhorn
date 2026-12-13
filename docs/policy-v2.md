@@ -250,3 +250,30 @@ Invalid, missing or low-confidence replies leave the catalog and any
 rule guidance in place. The budget and circuit breaker still apply.
 Explanation mode bypasses the verdict cache. Prose is shown locally
 and omitted from receipts. Only review advice contributes audit status.
+
+### Local response and context options
+
+These optional **device** settings belong under the existing `[judge]`
+table. Both default to false.
+
+```toml
+structured_output = true
+semantic_hints = true
+```
+
+With `structured_output`, the worker requests a JSON schema via
+`response_format.json_schema` for OpenAI-compatible servers or `format`
+for Ollama-compatible servers. An incompatible endpoint can reject this
+request. The client always validates the returned object and the
+verdict/risk pair. A valid schema cannot guarantee a correct explanation.
+
+With `semantic_hints` and team disclosure `analysis`, the local model can
+also see selected Git operations, compact output, one versus multiple
+history steps, known option names, environment markers and script-name
+categories. In explanation mode it receives a fixed catalog description
+in the requested language. This reveals more about the action. Review the
+[finite vocabulary](../src/gjallarhorn/hints.py) before enabling it.
+A production marker is a naming hint. Gjallarhorn does not read a script,
+inspect a cluster or verify the actual target. No names, arbitrary
+argument values, source text or paths are added to the payload by these
+hints. They are excluded from audit events.

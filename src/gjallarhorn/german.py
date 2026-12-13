@@ -259,6 +259,12 @@ DETAILS = {
         "unklar",
         "Einfache Einzelbefehle verwenden",
     ),
+    "git.clean": (
+        "Dateien löschen, die Git nicht verwaltet",
+        "Je nach Optionen gehen auch Dateien verloren, die Git normalerweise ignoriert",
+        "nur mit einer anderen Kopie",
+        "Zuerst die Liste der betroffenen Dateien anzeigen und wichtige Dateien sichern",
+    ),
     "git.inspect": (
         "Git-Zustand prüfen",
         "Ausgabe kann vertrauliche Inhalte enthalten",

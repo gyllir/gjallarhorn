@@ -49,13 +49,13 @@ def _reserve(device: Config, config: JudgeConfig) -> bool:
         return allowed
 
 
-def _payload(action: Action, request: JudgeRequest) -> dict:
+def _payload(action: Action, request: JudgeRequest, *, semantic_hints: bool = False) -> dict:
     data: dict = {"kind": action.kind}
     if isinstance(action, Bash):
         if request.share == "analysis":
             from .analysis import analyze
 
-            data.update(analyze(action.command).redacted())
+            data.update(analyze(action.command, semantic_hints=semantic_hints).redacted())
         elif request.share == "command":
             if len(action.command.encode()) > 4096:
                 raise ValueError("Input too long")
@@ -87,8 +87,12 @@ def advise(
             "port": local.port,
             "model": local.model,
             "provider": local.provider,
-            "action": _payload(action, request),
+            "action": _payload(action, request, semantic_hints=local.semantic_hints),
         }
+        if local.semantic_hints and request.share == "analysis":
+            job["semantic_hints"] = True
+        if local.structured_output:
+            job["structured_output"] = True
         explain = local.explain and request.share in ("analysis", "command")
         if explain:
             from .catalog import categories
@@ -97,6 +101,11 @@ def advise(
                 from .analysis import analyze
 
                 job["action"].update(analyze(action.command).redacted())
+            if local.semantic_hints and request.share == "analysis":
+                from .catalog import describe
+
+                # Category names alone can obscure the operation (e.g. namespace deletion).
+                job["action"]["reference"] = describe(action, language=config.language)
             job["language"] = config.language
             job["timeout"] = local.timeout_ms / 1000
             job["action"]["categories"] = list(categories(action))

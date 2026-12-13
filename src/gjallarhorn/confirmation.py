@@ -159,14 +159,10 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
 
     details = challenge["details"]
     de = details.get("language") == "de"
-    print(
-        json.dumps(
-            {"action": challenge["action"], "event": challenge["event"]},
-            ensure_ascii=True,
-            indent=2,
-        ),
-        file=sys.stderr,
-    )
+    event = challenge["event"]
+    print("\nGjallarhorn · " + ("Freigabe prüfen" if de else "Review request"), file=sys.stderr)
+    print(json.dumps(challenge["action"], ensure_ascii=True, indent=2), file=sys.stderr)
+    print(json.dumps(event, ensure_ascii=True, separators=(", ", ": ")), file=sys.stderr)
     text = explain_text(details)
     if not text.replace("\n", " ").isprintable():
         raise ValueError("Invalid terminal text")
@@ -174,17 +170,45 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt) -> dict:
     verdict = challenge["event"]["verdict"]
     if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
         raise ValueError("Invalid confirmation count")
-    print(
-        ("Regelurteil" if de else "Policy verdict") + f" · {verdict}", file=sys.stderr, flush=True
-    )
+    if event.get("reason") == "judge_escalation":
+        summary = (
+            "Keine passende Regel. Die KI schätzt das Risiko als hoch ein. Zwei Bestätigungen erforderlich."
+            if de
+            else "No matching rule. The model rated this high risk. Confirm twice to proceed."
+        )
+    elif event.get("reason") == "judge_review":
+        available = event.get("advice", {}).get("status") in ("ok", "cached")
+        if available:
+            summary = (
+                "Keine passende Regel. Bitte selbst prüfen."
+                if de
+                else "No matching rule. Review the action yourself."
+            )
+        else:
+            summary = (
+                "Keine passende Regel und keine verwertbare KI-Einschätzung. Bitte selbst prüfen."
+                if de
+                else "No matching rule or usable model assessment. Review the action yourself."
+            )
+    elif count == 2:
+        summary = (
+            "Die Richtlinie sperrt diese Aktion. Eine einmalige Ausnahme erfordert zwei Bestätigungen."
+            if de
+            else "Policy denies this action. A one-time exception requires two confirmations."
+        )
+    else:
+        summary = (
+            "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
+        )
+    print(summary, file=sys.stderr, flush=True)
     outcome = "confirmed"
     for index in range(count):
         code = secrets.token_hex(3)
         if (
             prompt(
-                f"Schritt {index + 1}/{count}. Zum Fortfahren {code} eingeben, sonst ablehnen. "
+                f"Schritt {index + 1}/{count}. Trotzdem ausführen? Zum Fortfahren {code} eingeben. Eingabetaste bricht ab. "
                 if de
-                else f"Step {index + 1}/{count}. Type {code} to continue, anything else declines. "
+                else f"Step {index + 1}/{count}. Proceed anyway? Type {code} to continue. Press Enter to decline. "
             )
             != code
         ):

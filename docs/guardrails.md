@@ -37,6 +37,8 @@ your own before rolling it out.
 
 Set `language = "de"` at the top level of the device configuration for German explanations. English is the default.
 
+For unmatched actions teams may opt into [escalation](#escalate-unknown-actions), which also changes advise mode.
+
 Steps require an explicitly configured reviewer. Missing reviewer, timeout,
 invalid signature, a changed policy or an incomplete second step means
 block. A successful confirmation returns control to the host. Native

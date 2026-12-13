@@ -465,3 +465,28 @@ def test_escalation_contract(change):
                 'share="analysis"' if change.startswith("share") else "escalate=true", change
             ).encode()
         )
+
+
+def test_static_guidance_covers_later_danger(tmp_path):
+    cfg = config(tmp_path, extra='language="de"\n')
+    assert attempt(cfg, "git status && git clean -fdx")["explanation"]["category"] == "git.clean"
+    assert (
+        attempt(cfg, "git status && git reset --hard HEAD~1")["explanation"]["category"]
+        == "git.discard"
+    )
+    assert attempt(cfg, "git status && echo ok")["explanation"]["category"] == "shell.chain"
+    assert "git.clean" in categories(Bash("git clean -fd -- -n"))
+    assert "git.clean" not in categories(Bash("git clean -ndx"))
+
+
+def test_advise_preview_counts_judge_fallback():
+    from gjallarhorn.policy import Mode, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    before = Policy.parse(POLICY.encode())
+    after = Policy.parse(ESCALATE.replace("guard1", "guard2").encode())
+    preview = simulate(
+        before, after, [Case("unknown", Bash("git status -s"), Verdict.REVIEW)], Mode.ADVISE
+    )
+    assert preview["summary"]["response_changes"] == 1
+    assert preview["judge"]["after"]["escalate"]

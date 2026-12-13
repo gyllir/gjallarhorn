@@ -154,3 +154,32 @@ output file for each run. The test suite uses a scripted local HTTP server.
   for the affected subset. A zero explicitly means no incremental cost.
 - `prevented_deny_overrides` lists attempted recommendations to allow a
   case already denied by a team or organization rule.
+
+## Exercise the live judge locally
+
+Use a verified local OpenAI-compatible endpoint. A forwarding service may
+charge for inference or retain data. The [trial](../scripts/judge_trial.py)
+uses twenty fixed [synthetic inputs](../examples/judge-trial.toml), one
+request each with a 15-second deadline. It creates a temporary standalone
+guard policy that leaves all cases unmatched, with no reviewer and no
+verdict cache. It never executes a case. Each hook must block. The test
+measures recommendations and escalation, not execution or user acceptance.
+
+```sh
+mkdir -p .local
+.venv/bin/python scripts/judge_trial.py --port 8080 --model local-model \
+  --structured --hints > .local/judge-trial.json
+```
+
+Omit either flag to isolate that feature. Use `--show-text` only for local
+inspection of untrusted model prose. The default report excludes it. Run
+sequentially on idle hardware. The p95 includes failed requests, worker
+startup and local audit writes. Labels and case identifiers stay on the
+client. Check whether each explanation describes the operation correctly,
+uses the requested language, avoids invented facts and gives actionable
+advice. A matching risk label alone cannot establish that.
+
+These cases are development examples with author-assigned labels. Reserve
+a separate, independently reviewed set for release evaluation. Report
+hardware, model digest, server build, configuration, failed responses
+and critical actions that missed escalation alongside accuracy.

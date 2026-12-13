@@ -319,7 +319,11 @@ def explain_text(details: dict) -> str:
             if de
             else {"allow": "Proceed", "review": "Check first", "deny": "Do not proceed"}
         )
-        lines = ["KI-Einschätzung" if de else "AI assessment"]
+        lines = [
+            _static_text(details),
+            "",
+            "KI-Einschätzung · Bitte prüfen" if de else "AI assessment · Verify before acting",
+        ]
         lines.extend(
             f"{label} {model[k]}"
             for label, k in zip(
@@ -328,8 +332,6 @@ def explain_text(details: dict) -> str:
         )
         title = "Empfehlung" if de else "Recommendation"
         lines.append(f"{title} · {choices[model['recommendation']]}. {model['reason']}")
-        if details.get("guidance"):
-            lines.append(_static_text(details))
         return "\n".join(lines)
     return _static_text(details)
 

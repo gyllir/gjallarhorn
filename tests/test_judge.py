@@ -390,7 +390,7 @@ def test_plain_language_local_only(tmp_path, stub, provider):
         assert "Prüfe zuerst den Inhalt" in text and "Was passiert?" in text
         assert result["response"] == "block"
     assert len(stub.requests) == 2 and "private" not in str(stub.requests)
-    assert "German" in str(stub.requests)
+    assert "einfachem Deutsch" in str(stub.requests)
     assert "Testwert" not in (tmp_path / "events.jsonl").read_text()
 
 
@@ -452,8 +452,10 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
 
     def refuse(prompt):
         text = capsys.readouterr().err
-        assert "Prüfe zuerst den Inhalt" in text and "Regelurteil · review" in text
-        assert "Schritt 1/1" in prompt
+        assert (
+            "Prüfe zuerst den Inhalt" in text and "Diese Aktion erfordert deine Freigabe." in text
+        )
+        assert "Schritt 1/1" in prompt and "Trotzdem ausführen?" in prompt
         return ""
 
     assert respond(raw, Ed25519PrivateKey.generate(), refuse)["outcome"] == "declined"
@@ -481,3 +483,132 @@ def test_opt_in_routing(tmp_path, stub, verdict, risk, confidence, expected):
     result = assess(path, RAW, source="action_json")
     assert result["reason"] == expected
     assert result["response"] == "block"
+
+
+@pytest.mark.parametrize(
+    "command,field,expected",
+    [
+        ("kubectl delete ns private-prod-01", "environment_names", ["production"]),
+        (
+            "kubectl --context=private-staging get pods -n dev",
+            "environment_names",
+            ["development", "staging"],
+        ),
+        ("bash ./private/build.sh", "script_name_hint", "build"),
+        ("bash ./private/deploy.sh", "script_name_hint", "deployment"),
+        ("git reset --hard HEAD~1", "history_distance", "one"),
+        ("git reset --hard HEAD~42", "history_distance", "multiple"),
+        ("git status --short", "format", "compact"),
+        ("git status -s", "format", "compact"),
+    ],
+)
+def test_local_semantic_hints(command, field, expected):
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.judge import _payload
+    from gjallarhorn.policy import JudgeRequest
+
+    request = JudgeRequest("local", "analysis")
+    original = _payload(Bash(command), request)
+    assert "hints" not in original["tree"]
+    enriched = _payload(Bash(command), request, semantic_hints=True)
+    assert enriched["tree"].pop("hints")[field] == expected
+    assert enriched == original
+
+
+def test_device_gates_hints_and_keeps_raw_values_private(tmp_path, stub):
+    path = configure(
+        tmp_path, stub, policy=POLICY.replace("shape", "analysis"), semantic_hints=True
+    )
+    stub.answer = '{"verdict":"review","risk":"medium","category":"shell.exec","confidence":80}'
+    raw = RAW.replace(
+        b"echo private", b"kubectl --context=private-prod-01 get pods --token=hidden-value"
+    )
+    assert assess(path, raw, source="action_json")["advice"]["status"] == "ok"
+    sent = stub.requests[0][1]["messages"][1]["content"]
+    assert "production" in sent and "private" not in sent and "hidden-value" not in sent
+    assert "production" not in (tmp_path / "events.jsonl").read_text()
+    with pytest.raises((ValueError, TypeError)):
+        Config.load(configure(tmp_path, stub, semantic_hints="true"))
+
+
+def test_unsupported_dynamic_does_not_invent_context():
+    from gjallarhorn.analysis import analyze
+
+    assert "hints" not in json.dumps(
+        analyze("bash $(echo deploy.sh)", semantic_hints=True).redacted()
+    )
+
+
+@pytest.mark.parametrize("provider", ["openai_chat", "ollama_chat"])
+def test_constrained_output_still_validated(tmp_path, stub, provider):
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", "analysis"),
+        structured_output=True,
+        explain=True,
+        provider=provider,
+    )
+    # The provider ignores the schema. Client validation remains mandatory.
+    result = assess(path, RAW, source="action_json")
+    assert result["advice"] == {"status": "error"}
+    job = stub.requests[0][1]
+    schema = (
+        job["format"]
+        if provider == "ollama_chat"
+        else job["response_format"]["json_schema"]["schema"]
+    )
+    assert schema["additionalProperties"] is False
+    assert (
+        set(schema["required"])
+        == set(schema["properties"])
+        == {
+            "category",
+            "verdict",
+            "risk",
+            "confidence",
+            "effect",
+            "danger",
+            "reason",
+            "recovery",
+            "alternative",
+        }
+    )
+    assert (
+        schema["properties"]["category"]["enum"]
+        == json.loads(job["messages"][1]["content"])["categories"]
+    )
+    assert "private" not in json.dumps(job)
+
+
+def test_reference_is_catalog_only(tmp_path, stub):
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", "analysis"),
+        semantic_hints=True,
+        explain=True,
+    )
+    path.write_text('language="de"\n' + path.read_text())
+    raw = RAW.replace(b"echo private", b"kubectl delete namespace customer-private-prod")
+    assess(path, raw, source="action_json")
+    action = json.loads(stub.requests[0][1]["messages"][1]["content"])
+    assert action["reference"]["action"] == "Namespace löschen"
+    assert "private" not in json.dumps(action)
+
+
+def test_synthetic_trial_is_bounded_and_excludes_text(stub):
+    import runpy
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    trial = runpy.run_path(str(root / "scripts/judge_trial.py"))["trial"]
+    stub.answer = explanation(verdict="allow", risk="low")
+    report = trial(stub.server_port, "demo", True, True, False)
+    assert report["status"] == {"ok": 20}
+    assert len(stub.requests) == report["cases"] == 20
+    assert len(report["critical_without_escalation"]) == 6
+    assert len(report["unexpected_allow_recommendations"]) == 12
+    assert report["matching_recommendations"] == 8
+    assert "Testwert" not in json.dumps(report)
+    assert all("expected" not in body["messages"][1]["content"] for _, body in stub.requests)

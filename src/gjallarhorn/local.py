@@ -46,6 +46,8 @@ class JudgeConfig:
     allow_command: bool = False
     cache_seconds: int = 0
     breaker_seconds: int = 0
+    semantic_hints: bool = False
+    structured_output: bool = False
     explain: bool = False
     explain_denials: bool = False
 
@@ -58,7 +60,9 @@ class JudgeConfig:
         ):
             raise ValueError("Invalid model")
         if (
-            type(self.explain) is not bool
+            type(self.structured_output) is not bool
+            or type(self.semantic_hints) is not bool
+            or type(self.explain) is not bool
             or type(self.explain_denials) is not bool
             or (self.explain_denials and not self.explain)
         ):

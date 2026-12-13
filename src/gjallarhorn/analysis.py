@@ -18,7 +18,7 @@ class Analysis:
         return {"categories": list(self.categories), "tree": self.tree, "supported": self.supported}
 
 
-def analyze(command: str) -> Analysis:
+def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
     unknown = Analysis(("shell.unsupported", "shell.exec"), {"type": "unknown"}, False)
     if len(command) > 4096:
         return unknown
@@ -63,7 +63,7 @@ def analyze(command: str) -> Analysis:
         else:
             steps.append(words)
     classes: list[str] = []
-    nodes = []
+    nodes: list[dict] = []
     for i, parts in enumerate(steps):
         flags = detect(parts)
         if (
@@ -94,6 +94,11 @@ def analyze(command: str) -> Analysis:
                 ],
             }
         )
+        if semantic_hints and not dynamic:
+            from .hints import hints
+
+            if info := hints(parts):
+                nodes[-1]["hints"] = info
     if dynamic:
         classes.append("shell.dynamic")
     if not chain:

@@ -131,10 +131,12 @@ never promotes a rule.
 ### 3. How often will it block legitimate work?
 
 The real-world rate is unknown. A rule for `git status --short` can leave
-`git status -s` unmatched. An unmatched action gets `review` with reason
+`git status -s` unmatched. By default an unmatched action gets `review` with reason
 `no_match`. In `observe` the host decides. By default `enforce` and `delegate`
 block it. A configured human reviewer can confirm one attempt in
-`enforce`. A model recommendation cannot change the response.
+`enforce`. Teams can opt into [escalation](docs/guardrails.md#escalate-unknown-actions)
+for unmatched actions. High risk adds a second confirmation. A model
+recommendation can never approve a request.
 Only [delegation](docs/action-contract.md) can explicitly approve a matched allow.
 Measure would-be blocks among independently judged legitimate attempts,
 and count unsafe approvals and processing errors separately.
