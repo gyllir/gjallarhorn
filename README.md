@@ -72,13 +72,30 @@ just as much as an override. The record should help establish either.
 
 [Try both roles in separate browser sessions](docs/accountability.md#try-both-roles-in-a-browser) with a disposable incident and two signed steps.
 
-Treat these as separate jobs. Existing team admins have broad access.
-Read the [access boundaries](docs/accountability.md) before assigning roles.
+Imagine the cleanup keeps coming back. The platform team finds that a
+shared build template always starts by clearing the working directory.
+It changes the template to build in a disposable checkout. Every team
+using it now has one fewer risky decision to make.
+
+Meanwhile, a colleague reports missing files. The CSIRT finds a signed
+exception for that checkout. If the host recorded that execution failed
+before cleanup started, the investigation needs another lead. If no host
+record exists, execution remains unknown. **A fair audit trail has to
+preserve evidence that can clear someone, too.**
+
+Use [specialist-only mode](docs/accountability.md#restrict-the-entire-api-to-specialist-duties)
+to separate these duties. The default configuration still permits broad
+team administrator access.
 
 ### Why this matters for governance
 
-An organization needs a way to challenge automated recommendations,
-investigate exceptions and limit who can see personal information.
+An access log can tell you which account had permission to change files.
+A reviewer may need to answer a harder question months later. **What
+warning did the person receive when they made the decision?** An optional
+[sealed decision record](docs/accountability.md) preserves the warning
+and signed steps for a case review. Routine [Wazuh and Splunk exports](docs/siem.md)
+leave the transcript out.
+
 The same audit trail that helps reconstruct an incident can expose employee
 activity. [The governance guide](docs/governance.md) connects these tensions
 to human oversight, GDPR, NIS2 and workplace participation. It lists the
