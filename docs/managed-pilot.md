@@ -32,17 +32,17 @@ It does not use a configured database URL.
 
 ```sh
 uv sync --locked --extra server
-GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_managed.py
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/managed
 ```
 
-[The test](../tests/test_managed.py) starts a real HTTP server, creates
+[The test](../tests/managed/test_pilot.py) starts a real HTTP server, creates
 two teams, drives the installed hook in separate temporary Git repositories
 and checks every step in the [pilot scenario](two-team-pilot.md). Its harness
 plays the host and runs a fixed Git command after Continue. To run those same steps through the installed Claude Code CLI, enable
 the optional host integration as well.
 
 ```sh
-GJALLARHORN_HOST_TEST=1 GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_managed.py
+GJALLARHORN_HOST_TEST=1 GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/managed
 ```
 
 This uses the [host probe](action-contract.md#host-checks) with a loopback

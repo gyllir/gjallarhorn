@@ -1,0 +1,61 @@
+"""Keep one disposable instance per managed test run."""
+
+import os
+import secrets
+import time
+
+import pytest
+
+
+@pytest.fixture(scope="package")
+def postgres():
+    if os.getenv("GJALLARHORN_POSTGRES_TEST") != "1":
+        pytest.skip("Requires disposable Docker PostgreSQL")
+    import psycopg
+
+    from gjallarhorn.server.store import migrate
+
+    from .support import docker
+
+    password = secrets.token_urlsafe(32)
+    container = docker(
+        "run",
+        "--detach",
+        "--rm",
+        "--pull=never",
+        "-p",
+        "127.0.0.1::5432",
+        "-e",
+        "POSTGRES_PASSWORD",
+        "postgres:16-alpine",
+        env={**os.environ, "POSTGRES_PASSWORD": password},
+    )
+    try:
+        port = int(docker("port", container, "5432/tcp").rsplit(":", 1)[1])
+        dsn = f"postgresql://postgres:{password}@127.0.0.1:{port}/postgres"
+        for _ in range(100):
+            try:
+                with psycopg.connect(dsn, connect_timeout=2):
+                    break
+            except psycopg.OperationalError:
+                time.sleep(0.1)
+        else:
+            pytest.fail("PostgreSQL never became ready")
+        migrate(dsn)
+        migrate(dsn)
+        yield dsn, container
+    finally:
+        docker("rm", "-f", container)
+
+
+@pytest.fixture(scope="package")
+def database(postgres):
+    return postgres[0]
+
+
+@pytest.fixture(scope="package")
+def server(database):
+    from scripts.demo import running_server
+
+    with running_server(database) as instance:
+        yield instance

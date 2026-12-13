@@ -10,7 +10,7 @@ reconciled. A backup can contain active credentials that were revoked later.
 Use the [managed test prerequisites](managed-pilot.md#run-the-acceptance-test).
 
 ```sh
-GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_managed.py::test_restore_to_fresh_database
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/managed/test_database.py::test_restore_to_fresh_database
 ```
 
 The test creates two empty databases in one disposable PostgreSQL 16
@@ -37,7 +37,7 @@ and device endpoints use the same schema check. A successful readiness
 probe cannot verify the actual table definitions, grants or issuer setup.
 Check a real client sync and an authenticated history read before rollout.
 
-The [upgrade test](../tests/test_managed.py) starts at schema 2 with
+The [upgrade test](../tests/managed/test_database.py) starts at schema 2 with
 a policy, two principals and an installation report. It checks refusal
 before migration, two simultaneous migrators, data preservation, a new
 publication and refusal of a newer schema. Legacy reports without key

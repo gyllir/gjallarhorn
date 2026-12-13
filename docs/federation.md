@@ -78,5 +78,5 @@ gjallarhorn control history --team A --token-file "$state/access.token"
 ## Tests
 
 ```sh
-GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_federation.py tests/test_managed.py::test_explicit_federated_memberships
+GJALLARHORN_POSTGRES_TEST=1 .venv/bin/pytest -q tests/test_federation.py tests/managed/test_access.py::test_explicit_federated_memberships
 ```

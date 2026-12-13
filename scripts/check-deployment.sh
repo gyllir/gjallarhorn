@@ -21,4 +21,4 @@ fi
 docker build --builder default --tag gjallarhorn:pilot-local .
 uv sync --locked --extra server
 GJALLARHORN_POSTGRES_TEST=1 GJALLARHORN_IMAGE_TEST=1 \
-    "${UV_PROJECT_ENVIRONMENT:-.venv}/bin/pytest" -q tests/test_managed.py::test_read_only_server_image
+    "${UV_PROJECT_ENVIRONMENT:-.venv}/bin/pytest" -q tests/managed/test_image.py::test_read_only_server_image

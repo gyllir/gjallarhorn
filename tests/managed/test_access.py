@@ -1,0 +1,144 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("psycopg")
+import psycopg
+
+from gjallarhorn.client import Client, activate, upload
+from gjallarhorn.server.store import enroll
+from scripts.demo import running_server
+
+from .support import A, B, Team, publish, reject
+
+
+def test_explicit_federated_memberships(database, server, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, inventory, revoke
+
+    config, issue, path = issuer
+    org = config.organization
+    a = Team(database, server, tmp_path, org, "A")
+    Team(database, server, tmp_path, org, "B")
+    other = Team(database, server, tmp_path, "unrelated", "A")
+    token = issue(organization="unrelated", team="B", kind="device", padding="x" * 1000)
+    reject(401, Client(server[0], token).request, "GET", "/v1/teams/A/policy")
+    with running_server(database, federation=config) as (origin, _):
+        client = Client(origin, token)
+        reject(403, publish, client, "A", A)
+        reject(401, Client(origin, issue(aud="other")).request, "GET", "/v1/teams/A/policy")
+        cli = Path(sys.executable).with_name("gjallarhorn")
+        subprocess.run(
+            [
+                cli,
+                "control",
+                "bind",
+                "--kind",
+                "admin",
+                "--federation",
+                path,
+                "--name",
+                "operator",
+                "--subject",
+                "subject-01",
+                "--team",
+                "A",
+            ],
+            env={**os.environ, "GJALLARHORN_DATABASE_URL": database},
+            check=True,
+        )
+        binding = config.binding("subject-01")
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            bind(database, org, "A", "alias", binding)
+        publish(client, "A", A)
+        assert a.admin.request("GET", "/v1/teams/A/history")[0]["author"] == "operator"
+        assert other.admin.request("GET", "/v1/teams/A/policy") == {"generation": 0}
+        reject(403, publish, client, "B", B)
+        reject(403, client.request, "GET", "/v1/assignment")
+        reject(403, Client(origin, issue(sub="unknown")).request, "GET", "/v1/teams/A/policy")
+        bind(database, org, "B", "second-role", binding)
+        publish(client, "B", B)
+        revoke(database, org, "A", "operator")
+        reject(403, client.request, "GET", "/v1/teams/A/policy")
+        token_file = tmp_path / "access.token"
+        token_file.write_text(token)
+        token_file.chmod(0o600)
+        result = subprocess.check_output(
+            [cli, "control", "history", "--team", "B", "--url", origin, "--token-file", token_file]
+        )
+        assert json.loads(result)[0]["author"] == "second-role"
+        assert "subject-01" not in json.dumps(inventory(database, org))
+
+
+def test_reader_grants_are_team_scoped_and_only_return_metadata(database, server, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, revoke
+
+    config, issue, _ = issuer
+    org = config.organization
+    a = Team(database, server, tmp_path, org, "Readers")
+    publish(a.admin, "Readers", A)
+    bind(database, org, "Readers", "viewer", config.binding("view-only"), "reader")
+    bind(database, org, "Readers", "lead-sso", config.binding("full"), "admin")
+    opaque = enroll(database, org, "Readers", "auditor", "reader")
+    with running_server(database, federation=config) as (origin, _):
+
+        def read_only(client):
+            for metadata in ("devices", "history", "events", "metrics"):
+                result = client.request("GET", f"/v1/teams/Readers/{metadata}")
+                assert "git status" not in json.dumps(result)
+                reject(403, client.request, "GET", f"/v1/teams/Other/{metadata}")
+            reject(403, publish, client, "Readers", B, 1)
+            reject(403, client.request, "GET", "/v1/teams/Readers/policy")
+            reject(403, client.request, "GET", "/v1/assignment")
+
+        read_only(Client(origin, opaque))
+        read_only(Client(origin, issue(sub="view-only")))
+        read_only(Client(origin, issue(sub="view-only", scope="gjallarhorn:read")))
+        read_only(Client(origin, issue(sub="full", scope="gjallarhorn:read")))
+        publish(Client(origin, issue(sub="full")), "Readers", B, 1)
+        revoke(database, org, "Readers", "auditor")
+        reject(401, Client(origin, opaque).request, "GET", "/v1/teams/Readers/devices")
+
+
+def test_credential_write_failure_rolls_back(database, server, tmp_path):
+    from gjallarhorn.server.store import inventory, rotate
+
+    def failure(_token):
+        raise OSError("Disk full")
+
+    a = Team(database, server, tmp_path, "disk", "A")
+    publish(a.admin, "A", A)
+    before = inventory(database, "disk")
+    with pytest.raises(OSError):
+        enroll(database, "disk", "A", "extra", "reader", persist=failure)
+    with pytest.raises(OSError):
+        rotate(database, "disk", "A", "client", 1, failure)
+    assert a.sync().generation == 1
+    assert inventory(database, "disk") == before
+
+
+def test_device_transfer_uses_fresh_scope_and_preserves_history(database, server, tmp_path):
+    from gjallarhorn.server.store import revoke
+
+    a = Team(database, server, tmp_path, "transfer", "A")
+    b = Team(database, server, tmp_path, "transfer", "B")
+    publish(a.admin, "A", A)
+    publish(b.admin, "B", B)
+    a.sync()
+    a.invoke("A1", "allow", True)
+    assert upload(a.device, a.config) == 1
+    revoke(database, "transfer", "A", "client")
+    reject(401, a.sync)
+    with pytest.raises(ValueError, match="scope"):
+        b.device.sync(a.config)
+    assert a.config.load_policy().revision == "A1"
+    assert b.sync().generation == 1
+    with pytest.raises(ValueError, match="scope"):
+        activate(b.config, json.loads(a.config.policy.read_text()))
+    b.invoke("B1", "deny", False)
+    assert upload(b.device, b.config) == 1
+    assert a.admin.request("GET", "/v1/teams/A/events")[0]["event"]["revision"] == "A1"
+    assert b.admin.request("GET", "/v1/teams/B/events")[0]["event"]["revision"] == "B1"

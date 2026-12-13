@@ -1,0 +1,195 @@
+import json
+import time
+
+import pytest
+
+pytest.importorskip("psycopg")
+import psycopg
+
+from gjallarhorn.client import Client, upload
+from scripts.demo import running_server
+
+from .support import EXAMPLES, A, B, Team, publish, reject
+
+
+def test_device_rollout(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "rollout", "A")
+    b = Team(database, server, tmp_path, "rollout", "B")
+
+    def report():
+        (device,) = a.admin.request("GET", "/v1/teams/A/devices")
+        return device
+
+    publish(a.admin, "A", A)
+    assert report()["status"] == "unreported"
+    a.device.request("GET", "/v1/assignment")
+    assert report()["status"] == "unreported"
+    a.sync()
+    assert report()["status"] == "current"
+    assert report()["revision"] == "A1"
+    assert report()["last_report"]
+    publish(a.admin, "A", A.replace("A1", "A2"), 1)
+    assert report()["status"] == "behind"
+    assert report()["target"] == 2
+    a.sync()
+    assert report()["generation"] == 2
+    reject(409, a.device.request, "POST", "/v1/installed", {"generation": 1, "revision": "A1"})
+    reject(409, a.device.request, "POST", "/v1/installed", {"generation": 2, "revision": "unknown"})
+    assert report()["status"] == "current"
+    history = a.admin.request("GET", "/v1/teams/A/history")
+    assert [r["revision"] for r in history] == ["A2", "A1"]
+    assert all(r["author"] == "lead" and "policy" not in r for r in history)
+    for endpoint in ("history", "devices"):
+        reject(403, b.admin.request, "GET", f"/v1/teams/A/{endpoint}")
+        reject(403, a.device.request, "GET", f"/v1/teams/A/{endpoint}")
+
+
+def test_organization_denials(database, server, tmp_path):
+    from gjallarhorn.server.store import publish_baseline
+
+    a = Team(database, server, tmp_path, "shared", "A")
+    b = Team(database, server, tmp_path, "shared", "B")
+    other = Team(database, server, tmp_path, "independent", "A")
+    for team in (a, b, other):
+        publish(team.admin, team.name, A)
+        team.sync()
+
+    def status():
+        return a.admin.request("GET", "/v1/teams/A/devices")[0]
+
+    text = (EXAMPLES / "organization.toml").read_bytes()
+    with pytest.raises(ValueError, match="only deny"):
+        publish_baseline(database, "shared", A.encode(), 0)
+    publish_baseline(database, "shared", text, 0)
+    with pytest.raises(ValueError, match="Stale"):
+        publish_baseline(database, "shared", text, 0)
+    assert status()["status"] == "behind"
+    assert status()["baseline_target"] == 1
+    assert a.admin.request("GET", "/v1/teams/A/policy")["baseline"]["revision"] == "org1"
+    assert other.sync().baseline_generation == 0
+    assert b.sync().baseline_generation == 1
+    b.invoke("A1", "deny", False)
+    publish(a.admin, "A", A.replace("A1", "A2"), 1)
+    assert a.sync().generation == 2
+    assert status()["status"] == "current"
+    assert status()["baseline_generation"] == 1
+    ev = a.invoke("A2", "deny", False)
+    assert ev["reason"] == "organization_deny"
+    assert ev["baseline_revision"] == "org1"
+    for change in (
+        {"baseline_revision": None},
+        {"baseline_revision": "unknown"},
+        {"rule_id": "status"},
+        {"reason": "matched"},
+        {"reason": "matched", "rule_id": "status", "verdict": "allow", "response": "continue"},
+    ):
+        reject(422, a.device.request, "POST", "/v1/events", dict(ev, **change))
+    for generation in (0, 99):
+        reject(
+            409,
+            a.device.request,
+            "POST",
+            "/v1/installed",
+            {"generation": 2, "revision": "A2", "baseline_generation": generation},
+        )
+    publish_baseline(database, "shared", b'revision="org2"\nrules=[]', 1)
+    assert a.sync().baseline_generation == 2
+    a.invoke("A2", "allow", True)
+    # The earlier event must remain valid after the baseline changed.
+    assert upload(a.device, a.config) == 2
+    assert upload(a.device, a.config) == 2
+
+
+def test_planned_signer_rotation(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "rotate", "A")
+    publish(a.admin, "A", A)
+    old = a.sync()
+    assert old.signer == server[1]
+    with running_server(database) as (url, public_key):
+        admin = Client(url, a.admin.token)
+        device = Client(url, a.device.token)
+
+        def status():
+            return admin.request("GET", "/v1/teams/A/devices")[0]["status"]
+
+        assert status() == "old_key"
+        with pytest.raises(ValueError, match="signature"):
+            device.sync(a.config)
+        a.path.write_text(a.path.read_text() + f'next_public_key="{public_key}"\n')
+        assert a.config.load_policy().revision == "A1"
+        assert device.sync(a.config).signer == public_key
+        assert status() == "current"
+        with pytest.raises(ValueError, match="conflicting"):
+            a.sync()
+        report = {"generation": 1, "revision": "A1", "signer": old.signer, "expires": old.expires}
+        reject(409, device.request, "POST", "/v1/installed", report)
+        a.path.write_text(
+            a.path.read_text().split("next_public_key=")[0].replace(old.signer, public_key)
+        )
+        assert device.sync(a.config).signer == public_key
+        with pytest.raises(ValueError, match="signature"):
+            a.sync()
+
+
+def test_expired_installation_is_visible(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "old", "A")
+    publish(a.admin, "A", A)
+    report = {"generation": 1, "revision": "A1"}
+
+    def status():
+        return a.admin.request("GET", "/v1/teams/A/devices")[0]["status"]
+
+    a.device.request("POST", "/v1/installed", report)
+    assert status() == "unverified"
+    report["signer"] = server[1]
+    reject(422, a.device.request, "POST", "/v1/installed", report)
+    report["expires"] = int(time.time()) + 86400
+    reject(422, a.device.request, "POST", "/v1/installed", report)
+    report["expires"] = int(time.time()) - 1
+    a.device.request("POST", "/v1/installed", report)
+    assert status() == "expired"
+    a.sync()
+    assert status() == "current"
+    reject(409, a.device.request, "POST", "/v1/installed", report)
+
+
+def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
+    a = Team(database, server, tmp_path, "metrics", "A")
+    b = Team(database, server, tmp_path, "metrics", "B")
+
+    def counts(team):
+        return team.admin.request("GET", f"/v1/teams/{team.name}/metrics")
+
+    assert counts(a)["devices"]["unreported"] == 1
+    assert counts(a)["last_24h"]["events"] == 0
+    reject(403, a.device.request, "GET", "/v1/teams/A/metrics")
+    reject(403, a.admin.request, "GET", "/v1/teams/B/metrics")
+    publish(a.admin, "A", B)
+    a.sync()
+    a.invoke("B1", "deny", False)
+    a.path.write_text(a.path.read_text().replace("enforce", "observe"))
+    a.invoke("B1", "deny", True)
+    assert upload(a.device, a.config) == 2
+    assert upload(a.device, a.config) == 2
+    report = counts(a)
+    assert report["last_24h"]["events"] == 2
+    assert report["last_24h"]["observed_denials"] == 1
+    assert report["last_24h"]["responses"] == {"block": 1, "continue": 1, "approve": 0}
+    assert report["devices"]["current"] == 1
+    assert "client" not in json.dumps(report)
+    with psycopg.connect(database) as db:
+        # Seed additional receipts to cross the timeline's page boundary.
+        db.execute("""INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
+              SELECT 'metrics','A','client',i.id,jsonb_set(src.event,'{request_id}',to_jsonb(i.id)),
+                     now() - CASE WHEN i.seq=1 THEN interval '25 hours' ELSE interval '1 minute' END
+              FROM (SELECT gen_random_uuid() AS id,seq FROM generate_series(1,101) AS seq) i
+              CROSS JOIN (SELECT event FROM audit_events WHERE organization='metrics'
+                          AND team='A' AND event->>'response'='block' LIMIT 1) src""")
+    publish(a.admin, "A", A, 1)
+    report = counts(a)
+    assert report["devices"]["behind"] == 1
+    assert report["last_24h"]["events"] == 102
+    assert report["last_24h"]["verdicts"]["deny"] == 102
+    assert report["last_24h"]["responses"]["block"] == 101
+    assert counts(b)["last_24h"]["events"] == 0
+    assert len(a.admin.request("GET", "/v1/teams/A/events")) == 100
