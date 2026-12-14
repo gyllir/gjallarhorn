@@ -779,3 +779,43 @@ def test_partial_analysis_is_not_a_reviewable_miss(tmp_path, mode):
     assert result["reason"] == "unclassified"
     assert result["response"] == "block"
     assert attempt(path, "whoami")["reason"] == "no_match"
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n"])
+def test_patch_collects_all_paths(separator):
+    from gjallarhorn.hosts import decode
+
+    patch = separator.join(
+        [
+            "*** Begin Patch",
+            "*** Add File: a",
+            "+text",
+            "*** Delete File: b",
+            "*** Update File: c",
+            "*** Move to: d",
+            "@@",
+            "-old",
+            "+new",
+            "*** End Patch",
+        ]
+    )
+    action = decode("codex", host_event("apply_patch", {"command": patch}))
+    assert action.paths == ("/work/a", "/work/b", "/work/c", "/work/d")
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "  *** Delete File: b",
+        "\t*** Delete File: b",
+        "*** Move to: b",
+        "*** Delete File: b\u2028*** Delete File: c",
+        "*** Delete File: b\r*** Delete File: c",
+    ],
+)
+def test_ambiguous_patch_is_rejected_before_review(tmp_path, header):
+    patch = f"*** Begin Patch\n*** Update File: a\n@@\n-old\n+new\n{header}\n*** End Patch"
+    raw = host_event("apply_patch", {"command": patch})
+    result = assess(config(tmp_path, "advise"), raw, source="codex")
+    assert result["reason"] == "invalid_event"
+    assert result["response"] == "block"

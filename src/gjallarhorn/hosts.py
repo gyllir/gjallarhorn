@@ -24,15 +24,32 @@ def _patch(data: dict) -> Action:
     text = tool["command"]
     if not isinstance(text, str) or "\0" in text:
         raise ValueError("Invalid patch")
-    lines = text.splitlines()
+    # Accept only line boundaries shared with the host's line iterator.
+    normalized = text.replace("\r\n", "\n")
+    if any(c in normalized for c in "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"):
+        raise ValueError("Ambiguous patch line boundary")
+    lines = normalized.removesuffix("\n").split("\n")
     if not lines or lines[0] != "*** Begin Patch" or lines[-1] != "*** End Patch":
         raise ValueError("Unsupported patch boundary")
     paths = []
     cwd = data.get("cwd")
+    operation = ""
+    can_move = False
     for line in lines[1:-1]:
+        if line.lstrip().startswith("***") and not line.startswith("***"):
+            raise ValueError("Ambiguous patch header")
         if not line.startswith("***"):
-            continue
-        if line == "*** End of File":
+            can_move = False
+            if operation == "*** Add File" and line.startswith("+"):
+                continue
+            if operation == "*** Update File" and (
+                line.startswith((" ", "+", "-", "@@ ")) or line in ("", "@@")
+            ):
+                continue
+            raise ValueError("Unsupported patch body")
+        if line == "*** End of File" and operation == "*** Update File":
+            operation = ""
+            can_move = False
             continue
         marker, sep, name = line.partition(": ")
         if (
@@ -42,8 +59,14 @@ def _patch(data: dict) -> Action:
             or name.strip() != name
         ):
             raise ValueError("Unsupported patch header")
+        if marker == "*** Move to":
+            if not can_move:
+                raise ValueError("Unexpected patch move")
+        else:
+            operation = marker
+        can_move = marker == "*** Update File"
         if not name.startswith("/"):
-            if not isinstance(cwd, str):
+            if not isinstance(cwd, str) or not cwd.startswith("/"):
                 raise ValueError("Missing working directory")
             name = cwd.rstrip("/") + "/" + name
         paths.append(name)
