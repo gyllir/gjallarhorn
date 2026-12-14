@@ -407,7 +407,16 @@ failure count. Valid uncertain assessments remain subject to human review.
 Retries apply to evaluations only. With no fallback or both providers down,
 the hook uses its configured failure behavior. Each attempt still requires
 budget and disclosure authorization. With a fallback the first attempt can
-use at most half the remaining 12-second gateway window.
+use at most half the remaining gateway window. Managed clients send their
+configured time limit. The gateway reserves 15% for client and network
+overhead and caps provider processing at 12 seconds. The hook enforces
+its own deadline independently. A slow network or database can still
+prevent an answer from arriving in time. Upgrade the gateway first.
+
+With a live fallback configured the service logs each reserved selection
+as `primary`, `retry` or `window` under `gjallarhorn.routing`. Records
+contain team, catalog generation and profile identifiers. Commands, user
+IDs, tokens and provider responses stay out of these records.
 
 Schema 21 shares counters across replicas by organization, team, catalog
 generation and primary profile. Reapply the runtime grants after migration.

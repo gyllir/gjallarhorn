@@ -662,6 +662,7 @@ def operator(args):
         )
         logging.basicConfig(level=logging.WARNING)
         logging.getLogger("gjallarhorn.access").setLevel(logging.INFO)
+        logging.getLogger("gjallarhorn.routing").setLevel(logging.INFO)
         uvicorn.run(
             create_app(
                 dsn,

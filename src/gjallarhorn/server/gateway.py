@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import logging
 import threading
 import time
 from typing import Literal
@@ -123,6 +124,7 @@ class Update(RegistryBound):
 
 
 class Query(Strict):
+    timeout_ms: int = Field(default=15000, ge=1, le=15000)
     profile: Identifier
     route: Identifier
     share: Literal["analysis", "command"]
@@ -565,6 +567,8 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
 
 
 def _run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
+    window = min(12.0, query.timeout_ms / 1000 * 0.85) if isinstance(query, Query) else 12.0
+    deadline = time.monotonic() + window
     org, team = principal["organization"], principal["team"]
     row = _head(db, org)
     if not row:
@@ -598,7 +602,6 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             attempts = [fallback]
         else:
             attempts.append(fallback)
-    deadline = time.monotonic() + 12
     charged = elapsed = 0
     failure = "error"
     for target in attempts:
@@ -618,6 +621,16 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
                 failure = "budget"
                 break
             raise
+        if fallback:
+            reason = "primary" if target == name else ("window" if len(attempts) == 1 else "retry")
+            logging.getLogger("gjallarhorn.routing").info(
+                "judge selection=%s generation=%d team=%s primary=%s target=%s",
+                reason,
+                gen,
+                team,
+                name,
+                target,
+            )
         charged += profile.cost_micros
         started = time.monotonic()
         ok = False

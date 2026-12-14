@@ -159,7 +159,8 @@ def test_parallel_reservations(database, tmp_path, monkeypatch):
         assert send(1) == 409
 
 
-def test_tls_from_worker_to_gateway(database, tmp_path, tls_files, monkeypatch):
+def test_tls_from_worker_to_gateway(database, tmp_path, tls_files, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="gjallarhorn.routing")
     org = "ai-hook"
     with running_server(database, models=registry(org), tls=tls_files) as (url, pub):
         admin = Client(url, enroll(database, org, "A", "lead", "admin"), ca_file=tls_files[0])
@@ -224,9 +225,11 @@ max_cost_per_day_micros=0
 
         device.sync(Config.load(path))
         calls = []
+        timeouts = []
 
         def infer(source, model, job, timeout):
             calls.append(model.model)
+            timeouts.append(timeout)
             assert job["action"]["command"] == "echo private"
             if model.model == "small":
                 raise OSError("no upstream")
@@ -237,6 +240,8 @@ max_cost_per_day_micros=0
         result = assess(path, raw, source="action_json")
         assert result["reason"] == "judge_escalation", result
         assert result["response"] == "block" and calls == ["small", "other"]
+        assert 0 < timeouts[0] <= 2.125 and 0 < timeouts[1] <= 4.25
+        assert "selection=retry" in caplog.text and "echo private" not in caplog.text
         assert "private" not in (tmp_path / "log").read_text()
         assert sum(r["micros"] for r in admin.request("GET", ROOT)["usage"]) == 20
         admin.request("PUT", ROOT, {"expected_generation": 1, "config": dict(cfg, teams={})})
