@@ -745,3 +745,25 @@ def test_archive_unavailable_blocks_confirmation(tmp_path):
         result = attempt(cfg, "git status")
         assert result["response"] == "block"
         assert result["confirmation"]["outcome"] == "unavailable"
+
+
+@pytest.mark.parametrize("status", ["timeout", "error", "budget", "uncertain"])
+@pytest.mark.parametrize("accept", [False, True])
+def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, status, accept):
+    from scripts.judge_stability import configure
+
+    monkeypatch.setattr("gjallarhorn.judge._call", lambda *args: {"status": status})
+    with interactive(tmp_path, "git status -s", [accept]) as (reviewer, steps):
+        cfg = configure(tmp_path, 8080, "fake")
+        cfg.write_text(
+            cfg.read_text().replace('language="de"', 'language="en"')
+            + "\n[reviewer]"
+            + reviewer.read_text().split("[reviewer]")[1]
+        )
+        result = attempt(cfg, "git status -s")
+        assert result["reason"] == "judge_review"
+        assert result["response"] == ("continue" if accept else "block")
+        assert len(steps) == 1
+    event = json.loads((tmp_path / "events").read_text())
+    assert event["advice"]["status"] == status
+    assert event["verdict"] == "review"
