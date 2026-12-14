@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 22. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 23. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    deployment-controlled location. Set one organization per registry and

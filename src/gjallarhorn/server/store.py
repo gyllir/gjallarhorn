@@ -38,6 +38,7 @@ MIGRATIONS = (
     "020.sql",
     "021.sql",
     "022.sql",
+    "023.sql",
 )
 
 
