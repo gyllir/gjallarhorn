@@ -175,3 +175,15 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    upload`. Matching request IDs are idempotent. Local queues may already
    have removed acknowledged events newer than the backup. Record any
    gap. This logical backup exercise cannot establish zero data loss.
+
+## Interrupted device activation
+
+Refresh each managed client before enabling upgraded hooks. Beside the
+snapshot the client stores a second signed copy with the suffix `.floor`.
+Hooks block if the two files differ after a crash or a partial restore.
+A refresh checks both copies, including expired assignments, before
+replacing them. Reconnect to the trusted service and sync again. Keep
+both copies and the lock file together during backup and retirement.
+This detects a single-file rollback. Someone able to replace all local
+state can restore both files. The central installation report and host
+protection remain necessary for independent rollback detection.

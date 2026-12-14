@@ -299,6 +299,7 @@ class Config:
         if limit is not None or chain:
             paths.append(config.guard)
         if trust:
+            paths.append(config.policy_floor)
             paths.extend(
                 [policy.with_name(policy.name + ".lock"), audit.with_name(audit.name + ".cursor")]
             )
@@ -309,12 +310,30 @@ class Config:
             raise ValueError("Configuration, policy and state files must be distinct")
         return config
 
+    @property
+    def policy_floor(self) -> Path:
+        return self.policy.with_name(self.policy.name + ".floor")
+
+    def snapshot(self, *, allow_expired=False):
+        from .bundle import MAX_BUNDLE
+
+        if not self.trust:
+            raise ValueError("Managed assignment required")
+        active = read_limited(self.policy, MAX_BUNDLE, trusted=True)
+        snapshot = self.trust.verify(decode_json(active), allow_expired=allow_expired)
+        try:
+            floor = read_limited(self.policy_floor, MAX_BUNDLE, trusted=True)
+        except FileNotFoundError:
+            if self.endpoint or self.policy.with_name(self.policy.name + ".lock").exists():
+                raise ValueError("Missing assignment floor. Sync before use.") from None
+        else:
+            if active != floor:
+                raise ValueError("Assignment changed outside sync. Refresh required.")
+        return snapshot
+
     def load_policy(self) -> Policy:
         if self.trust:
-            from .bundle import MAX_BUNDLE
-
-            envelope = decode_json(read_limited(self.policy, MAX_BUNDLE, trusted=True))
-            policy = self.trust.verify(envelope).policy
+            policy = self.snapshot().policy
         else:
             policy = Policy.parse(read_limited(self.policy, trusted=True))
         policy.check_mode(self.mode)

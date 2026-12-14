@@ -150,16 +150,21 @@ def activate(config: Config, envelope: dict):
     with private_file(target.with_name(target.name + ".lock"), os.O_CREAT | os.O_RDWR) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         new = trust.verify(envelope)
-        try:
-            previous = read_limited(target, MAX_BUNDLE, trusted=True)
-            old = trust.verify(decode_json(previous), allow_expired=True)
-        except FileNotFoundError:
-            old = None
-        except (ValueError, TypeError, OSError, RecursionError, OverflowError) as exc:
-            raise CachedSnapshotError(target) from exc
-        if old is not None and not new.supersedes(old, trust.next_public_key):
-            raise ValueError("Stale or conflicting snapshot")
-        atomic_write(target, encoded(envelope))
+        for cached in (target, config.policy_floor):
+            try:
+                previous = read_limited(cached, MAX_BUNDLE, trusted=True)
+                old = trust.verify(decode_json(previous), allow_expired=True)
+            except FileNotFoundError:
+                continue
+            except (ValueError, TypeError, OSError, RecursionError, OverflowError) as exc:
+                raise CachedSnapshotError(cached) from exc
+            if not new.supersedes(old, trust.next_public_key):
+                raise ValueError("Stale or conflicting snapshot")
+        # A crash between replacements leaves mismatching files. Hooks refuse
+        # them and the next sync must meet both independently verified floors.
+        payload = encoded(envelope)
+        atomic_write(config.policy_floor, payload)
+        atomic_write(target, payload)
         return new
 
 
@@ -331,8 +336,7 @@ def status(config: Config, url: str | None) -> dict:
         url = config.endpoint.verify_url(url)
     origin = endpoint_origin(url if url is not None else "http://127.0.0.1:8765")
     try:
-        envelope = decode_json(read_limited(config.policy, MAX_BUNDLE, trusted=True))
-        snapshot = trust.verify(envelope, allow_expired=True)
+        snapshot = config.snapshot(allow_expired=True)
         remaining = max(0, snapshot.expires - int(time.time()))
         policy = {
             "status": "valid" if remaining else "expired",

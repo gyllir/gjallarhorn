@@ -82,7 +82,7 @@ def test_interrupted_activation_preserves_last_good_snapshot(signed, monkeypatch
     with pytest.raises(OSError):
         activate(config, bundle.issue(key, dict(data, generation=2)))
     assert config.policy.read_bytes() == before
-    assert len(list(config.policy.parent.iterdir())) == 2
+    assert len(list(config.policy.parent.iterdir())) == 3
 
 
 def test_same_generation_cannot_change_policy(signed):
@@ -327,3 +327,22 @@ def test_managed_observation_needs_a_verified_floor(signed, monkeypatch, event):
     assert attempt() == "continue"
     config.policy.write_bytes(b"{}")
     assert attempt() == "block"
+
+
+def test_restore_of_older_cache_does_not_restore_authority(signed):
+    key, config, data = signed
+    original = bundle.issue(key, data)
+    activate(config, original)
+    newer = bundle.issue(key, dict(data, generation=2))
+    activate(config, newer)
+    config.policy.write_bytes(bundle.encoded(original))
+    with pytest.raises(ValueError, match="outside sync"):
+        config.load_policy()
+    config.policy.unlink()
+    with pytest.raises(ValueError, match="Stale"):
+        activate(config, original)
+    activate(config, newer)
+    assert config.snapshot().generation == 2
+    config.policy_floor.unlink()
+    with pytest.raises(ValueError, match="Missing assignment floor"):
+        config.load_policy()
