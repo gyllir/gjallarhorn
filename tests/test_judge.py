@@ -459,8 +459,9 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
     details = assess(path, RAW, source="action_json")["explanation"]
     raw = encoded(
         {
-            "event": {"verdict": "review"},
-            "action": {"command": "echo private"},
+            "event": json.loads((tmp_path / "events.jsonl").read_text()),
+            "action": {"command": "echo private", "cwd": "/private/path"},
+            "nonce": "ab" * 32,
             "count": 1,
             "details": details,
             "expires": int(time.time()) + 15,
@@ -475,7 +476,16 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
         assert "Schritt 1/1" in prompt and "Trotzdem ausführen?" in prompt
         return ""
 
-    assert respond(raw, Ed25519PrivateKey.generate(), refuse)["outcome"] == "declined"
+    key = Ed25519PrivateKey.generate()
+    for change in (
+        {"action": {"path": "/tmp/test"}},
+        {"details": []},
+        {"details": {**details, "category": "git.inspect"}},
+        {"nonce": ""},
+    ):
+        with pytest.raises((ValueError, TypeError)):
+            respond(encoded({**json.loads(raw), **change}), key, lambda _: pytest.fail("prompted"))
+    assert respond(raw, key, refuse)["outcome"] == "declined"
 
 
 @pytest.mark.parametrize(

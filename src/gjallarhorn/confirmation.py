@@ -163,8 +163,70 @@ def verify_receipt(event: dict):
         raise ValueError("Invalid confirmation") from None
 
 
-def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = None) -> dict:
+def _validate_request(raw: bytes) -> dict:
+    from .action_class import classify
+    from .actions import McpCall, parse_action
+    from .catalog import describe
+    from .event import Event
+
     challenge = decode_json(raw)
+    required = {"event", "action", "details", "count", "nonce", "expires"}
+    if (
+        not isinstance(challenge, dict)
+        or set(challenge) not in (required, required | {"record"})
+        or encoded(challenge) != raw
+        or not isinstance(challenge["nonce"], str)
+        or len(challenge["nonce"]) != 64
+        or bytes.fromhex(challenge["nonce"]).hex() != challenge["nonce"]
+        or not isinstance(challenge["details"], dict)
+        or not isinstance(challenge["action"], dict)
+        or not isinstance(challenge["event"], dict)
+    ):
+        raise ValueError("Invalid challenge")
+    if "record" in challenge and challenge["record"] != {"version": 1, "uid": os.getuid()}:
+        raise ValueError("Invalid archive context")
+    event = challenge["event"]
+    scope = {"organization", "team", "device"}
+    local = dict.fromkeys(scope, "local") if scope.isdisjoint(event) else {}
+    parsed = Event.model_validate({**local, **event})
+    if (
+        parsed.reason
+        not in {
+            "matched",
+            "review_rule",
+            "class_rule",
+            "personal_deny",
+            "judge_review",
+            "judge_escalation",
+            "no_match",
+        }
+        or parsed.mode not in {"guard", "advise", "enforce"}
+        or parsed.response != "block"
+        or parsed.source == "kiro_replay"
+        or not {"confirmation", "incident", "chain"}.isdisjoint(event)
+    ):
+        raise ValueError("Ineligible decision")
+    fields = challenge["action"].copy()
+    if parsed.kind == "shell.exec" and fields.get("cwd") is None:
+        fields.pop("cwd", None)
+    if parsed.kind == McpCall.kind:
+        fields["arguments"] = decode_json(fields.pop("arguments_json").encode())
+    action = parse_action({**fields, "kind": parsed.kind})
+    if (
+        encoded(asdict(action)) != encoded(challenge["action"])
+        or classify(action) != parsed.action_class
+    ):
+        raise ValueError("Action mismatch")
+    details = challenge["details"]
+    preferred = parsed.rule_id if parsed.reason == "class_rule" else None
+    expected = describe(action, preferred, details.get("language", "en"))
+    if any(details.get(k) != v for k, v in expected.items()):
+        raise ValueError("Explanation mismatch")
+    return challenge
+
+
+def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = None) -> dict:
+    challenge = _validate_request(raw)
     count = challenge["count"]
     expires = challenge["expires"]
     if (
@@ -305,7 +367,16 @@ def serve(path: Path, key_file: Path, *, browser_view: bool = False):
                         raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
                         reply = respond(raw, key, None, view=path.parent if browser_view else None)
                         connection.sendall(encoded(reply))
-                    except (TimeoutError, KeyError, ValueError, OSError, TypeError, RecursionError):
+                    except (
+                        KeyError,
+                        ValueError,
+                        OSError,
+                        TypeError,
+                        RecursionError,
+                        AttributeError,
+                        IndexError,
+                        OverflowError,
+                    ):
                         print("Expired or invalid request", file=sys.stderr)
         finally:
             path.unlink(missing_ok=True)
