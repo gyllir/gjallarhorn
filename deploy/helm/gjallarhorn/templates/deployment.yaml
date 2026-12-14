@@ -129,6 +129,13 @@ spec:
             - --federation
             - /federation/federation.toml
             {{- end }}
+            {{- if or .Values.databaseCredentialsSecret .Values.requireDatabaseTLS }}
+            - --require-database-tls
+            {{- end }}
+            {{- if .Values.databaseCredentialsSecret }}
+            - --database-credentials
+            - /database-credentials/credentials.json
+            {{- end }}
           env:
             - name: GJALLARHORN_DATABASE_URL
               valueFrom:
@@ -168,6 +175,11 @@ spec:
             - name: keys
               mountPath: /keys
               readOnly: true
+            {{- if .Values.databaseCredentialsSecret }}
+            - name: database-credentials
+              mountPath: /database-credentials
+              readOnly: true
+            {{- end }}
             {{- if .Values.databaseCaConfigMap }}
             - name: database-ca
               mountPath: /database-ca
@@ -205,6 +217,14 @@ spec:
               - {key: probe.crt, path: probe.crt}
               - {key: probe.key, path: probe.key}
               {{- end }}
+        {{- if .Values.databaseCredentialsSecret }}
+        - name: database-credentials
+          secret:
+            secretName: {{ .Values.databaseCredentialsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: credentials.json, path: credentials.json}
+        {{- end }}
         {{- if .Values.databaseCaConfigMap }}
         - name: database-ca
           configMap:

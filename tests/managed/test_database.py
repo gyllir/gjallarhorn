@@ -382,3 +382,61 @@ def test_upgrade_preserves_direct_baseline(postgres):
     with pytest.raises(psycopg.errors.NotNullViolation), psycopg.connect(old) as db:
         db.execute(legacy, (2, "org2", release.decode()))
     assert publish_baseline(old, "old", release, 1)["generation"] == 2
+
+
+def test_rotate_database_credentials_without_service_restart(database, tmp_path):
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    params = conninfo_to_dict(database)
+    del params["password"]
+    del params["user"]
+    path = tmp_path / "credentials"
+    token = enroll(database, "rotation", "A", "operator", "admin")
+
+    def rotate(user, password):
+        candidate = tmp_path / "next"
+        candidate.write_text(json.dumps({"user": user, "password": password}))
+        candidate.chmod(0o600)
+        candidate.replace(path)
+
+    passwords = {name: secrets.token_urlsafe(32) for name in ("runtime_a", "runtime_b")}
+    with psycopg.connect(database) as db:
+        db.execute("CREATE ROLE rotation_reader NOLOGIN")
+        db.execute("GRANT SELECT ON principals,gjallarhorn_migrations TO rotation_reader")
+        for user, password in passwords.items():
+            db.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE rotation_reader").format(
+                    sql.Identifier(user), sql.Literal(password)
+                )
+            )
+    rotate("runtime_a", passwords["runtime_a"])
+    with running_server(make_conninfo(**params), database_credentials=path) as (url, _):
+        client = Client(url, token)
+        assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+        rotate("runtime_b", passwords["runtime_b"])
+        with psycopg.connect(database) as db:
+            db.execute("ALTER ROLE runtime_a NOLOGIN")
+        assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+        path.write_text("{}")
+        reject(503, client.request, "GET", "/v1/memberships")
+        rotate("runtime_b", passwords["runtime_b"])
+        assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+
+
+def test_explicit_database_tls(tmp_path):
+    from gjallarhorn.server.database import configure
+
+    for dsn in [
+        "host=db",
+        "sslmode=verify-full",
+        "host=/run/postgresql sslmode=verify-full",
+        "host=db sslmode=require",
+    ]:
+        with pytest.raises(ValueError):
+            configure(dsn, None, True)
+    with pytest.raises(ValueError):
+        configure("host=db password=secret", tmp_path / "account", False)
+    assert "gssencmode=disable" in configure(
+        "host=db sslmode=verify-full", tmp_path / "account", True
+    )

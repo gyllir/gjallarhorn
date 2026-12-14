@@ -684,7 +684,7 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
         return
     try:
         with psycopg.connect(
-            dsn,
+            dsn() if callable(dsn) else dsn,
             row_factory=dict_row,
             connect_timeout=2,
             options="-c statement_timeout=2000 -c lock_timeout=500",
@@ -737,7 +737,7 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
                 DO UPDATE SET attempts=judge_comparisons.attempts+1""",
                 (org, generation, team, key[4], primary, name, verdict, outcome),
             )
-    except (HTTPException, psycopg.Error, ValueError):
+    except (HTTPException, psycopg.Error, ValueError, OSError, TypeError, RecursionError):
         # Stale permissions, unavailable storage or exhausted quota. The hook already has its answer.
         return
     finally:

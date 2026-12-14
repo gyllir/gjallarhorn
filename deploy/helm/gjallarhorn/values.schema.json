@@ -26,6 +26,8 @@
     "existingSecret": { "type": "string", "minLength": 1 },
     "federationConfigMap": { "type": "string" },
     "databaseCaConfigMap": { "type": "string" },
+    "databaseCredentialsSecret": { "type": "string" },
+    "requireDatabaseTLS": { "type": "boolean" },
     "resources": {
       "type": "object",
       "additionalProperties": false,

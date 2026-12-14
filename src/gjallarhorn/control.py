@@ -228,6 +228,8 @@ def parser():
     gen.add_argument("--key", required=True, type=Path)
     serve = sub.add_parser("serve", help="Serve the API, using IPv4 loopback by default")
     serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
+    serve.add_argument("--database-credentials", type=Path)
+    serve.add_argument("--require-database-tls", action="store_true")
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
     serve.add_argument("--specialists-only", action="store_true")
@@ -616,6 +618,8 @@ def operator(args):
                 dsn,
                 key,
                 federation,
+                database_credentials=args.database_credentials,
+                require_database_tls=args.require_database_tls,
                 events_per_minute=args.events_per_minute,
                 decision_vault=args.decision_vault,
                 specialists_only=args.specialists_only,

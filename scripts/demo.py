@@ -93,6 +93,7 @@ def running_server(
     security_readers=(),
     decision_vault=False,
     specialists_only=False,
+    database_credentials=None,
 ):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
@@ -106,6 +107,7 @@ def running_server(
                     federation,
                     decision_vault=decision_vault,
                     specialists_only=specialists_only,
+                    database_credentials=database_credentials,
                     models=models,
                     security_readers=security_readers,
                 ),

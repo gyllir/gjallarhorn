@@ -20,10 +20,12 @@ for variant in default federated replicated; do
         options=(--set federationConfigMap=pilot-federation --set databaseCaConfigMap=pilot-database-ca --set 'imagePullSecrets[0].name=registry')
     fi
     if [[ "$variant" == replicated ]]; then
-        options+=(--set mutualTLS=true --set restrictEgress=true --set-json 'egress=[{"cidr":"192.0.2.1/32","protocol":"TCP","port":5432}]' --set decisionVault=true --set specialistsOnly=true --set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
+        options+=(--set databaseCredentialsSecret=rotating-login --set mutualTLS=true --set restrictEgress=true --set-json 'egress=[{"cidr":"192.0.2.1/32","protocol":"TCP","port":5432}]' --set decisionVault=true --set specialistsOnly=true --set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
     fi
     rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
     if [[ "$variant" == replicated ]]; then
+        grep -q -- '--require-database-tls' <<< "$rendered"
+        grep -q -- '/database-credentials/credentials.json' <<< "$rendered"
         grep -q -- '--client-ca-file' <<< "$rendered"
         grep -q -- 'probe-ca.pem' <<< "$rendered"
         grep -q -- '192.0.2.1/32' <<< "$rendered"

@@ -76,7 +76,7 @@ namespace before any pilot use.
 
 The init container copies only the three key and certificate files into
 an in-memory volume using mode 0600. The API mounts that volume read-only.
-Replace the pod after changing any secret or federation setting. The
+Replace the pod after changing these startup secrets or federation settings. The
 single-replica Recreate strategy implies downtime. Plan upgrades within the
 client cache lifetime and follow the [recovery drill](recovery.md).
 
@@ -177,7 +177,7 @@ With `mutualTLS: true`, add the trusted client issuer bundle as
 and key in addition to its normal credential. The in-container readiness
 probe uses a dedicated client pair (`probe.crt`, `probe.key`) and server
 CA bundle (`probe-ca.pem`). Include the IP SAN `127.0.0.1` on the server
-certificate for this loopback check. Restart pods after Secret rotation.
+certificate for this loopback check. Restart pods after probe credential rotation.
 
 Set `restrictEgress: true` to isolate outbound traffic. An empty list denies
 all egress under this policy. Replace the illustrative addresses below with
@@ -203,3 +203,35 @@ omits addresses, raw paths, query strings, credentials and payloads.
 Configure retention and log rotation at the service boundary. Check proxy
 and ingress logging separately. A response status is operational telemetry
 and does not establish that a host executed an action.
+
+### Rotate database logins while serving requests
+
+For enterprise deployments set `requireDatabaseTLS: true` or pass
+`control serve --require-database-tls`. Use a fixed, password-free runtime
+DSN such as `host=db.example.org dbname=pilot sslmode=verify-full sslrootcert=/database-ca/ca.pem`.
+The API rejects socket connections and weaker verification in this mode.
+Configure migration, backup and maintenance clients separately.
+
+Use a protected directory and set `--database-credentials` to an absolute
+file path. In Helm set `databaseCredentialsSecret` to the name of a separate
+Secret containing `credentials.json`. This also requires verified database TLS.
+The file contains exactly two JSON strings named `user` and `password`.
+Use mode 0600 or a dedicated service group with mode 0440. The file must
+belong to root or the service account. Protect all parent paths and any
+volume links. Keep the signer and the deployment DSN outside this file.
+
+1. Provision grants on a NOLOGIN role. Give the existing and replacement
+   logins membership in that same role. Verify the replacement against the
+   configured database using a private readiness check.
+2. Atomically replace the complete file or update the projected Secret.
+   Every new API connection reads one credential pair. In-flight connections
+   can finish. Missing or invalid credentials yield 503.
+3. Allow time for every replica to receive the new projection. Exercise
+   readiness on each replica and confirm the new login in PostgreSQL.
+   If necessary restore the previous file while both logins still work.
+4. Disable login on the old account after all replicas switch. Check for
+   outstanding sessions before retiring its credentials. Record the change
+   time and result in your secrets manager without copying passwords.
+
+The service needs no restart for this file. Changes to the target database,
+CA mount configuration or other startup secrets still require a rollout.

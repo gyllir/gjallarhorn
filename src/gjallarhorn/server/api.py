@@ -4,6 +4,7 @@
 
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
 from . import DEFAULT_EVENTS_PER_MINUTE, canary, findings, gateway, integrity, learning, reporting
 from .audit import validate_event
+from .database import configure, connect_string
 from .federation import MAX_TOKEN, Federation
 from .providers import Registry
 from .publication import (
@@ -58,12 +60,15 @@ def create_app(
     signing_key: Ed25519PrivateKey,
     federation: Federation | None = None,
     *,
+    database_credentials: Path | None = None,
+    require_database_tls: bool = False,
     decision_vault: bool = False,
     specialists_only: bool = False,
     events_per_minute: int = DEFAULT_EVENTS_PER_MINUTE,
     models: Registry | None = None,
     security_readers: tuple[tuple[str, str, str], ...] = (),
 ) -> FastAPI:
+    dsn = configure(dsn, database_credentials, require_database_tls)
     if type(events_per_minute) is not int or not 0 <= events_per_minute <= 1000000:
         raise ValueError("Invalid receipt rate")
     if type(specialists_only) is not bool or type(decision_vault) is not bool:
@@ -92,8 +97,12 @@ def create_app(
     def database(request: Request):
         unavailable = HTTPException(503, "Service unavailable")
         try:
+            current_dsn = connect_string(dsn, database_credentials)
+        except (ValueError, OSError, TypeError, RecursionError, psycopg.Error):
+            raise unavailable from None
+        try:
             with psycopg.connect(
-                dsn,
+                current_dsn,
                 row_factory=dict_row,
                 connect_timeout=3,
                 options="-c statement_timeout=3000 -c lock_timeout=1500",
@@ -322,7 +331,14 @@ def create_app(
         check(principal, principal["team"], "device")
         if not models or models.organization != principal["organization"]:
             raise HTTPException(403, "Judge not enabled")
-        return gateway.run(db, models, principal, body, background=background, dsn=dsn)
+        return gateway.run(
+            db,
+            models,
+            principal,
+            body,
+            background=background,
+            dsn=lambda: connect_string(dsn, database_credentials),
+        )
 
     finish_body = Depends(json_body(canary.Finish, 4096))
 
