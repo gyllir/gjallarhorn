@@ -377,10 +377,11 @@ and apply the reviewed digest.
 
 ## Try the managed pilot
 
-With Docker Compose and a local `postgres:16-alpine` image, run the demo
+With Docker Compose, cache the pinned PostgreSQL image and run the demo
 from a checkout.
 
 ```sh
+docker pull postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 uv run --locked --extra server python scripts/demo.py
 ```
 

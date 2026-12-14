@@ -251,5 +251,5 @@ if __name__ == "__main__":
     except Exception as exc:  # noqa: BLE001 - redact sensitive exceptions
         # Keep database connection strings and hook details out of diagnostics.
         sys.exit(
-            f"Demo failed ({type(exc).__name__}). Check Docker, Compose and the local postgres:16-alpine image."
+            f"Demo failed ({type(exc).__name__}). Check Docker, Compose and the pinned PostgreSQL image in examples/compose.yaml."
         )

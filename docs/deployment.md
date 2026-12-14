@@ -12,7 +12,7 @@ Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its n
 
 ## Verify locally
 
-Use a local Docker daemon with Buildx, the `postgres:16-alpine` test image,
+Use a local Docker daemon with Buildx, the [pinned PostgreSQL](../README.md#try-the-managed-pilot) test image,
 uv, Kubernetes Helm and kubeconform. The first run downloads public build
 images, Python packages and Kubernetes schemas. Run from the checkout.
 

@@ -51,7 +51,7 @@ local trust and keeps its data in memory. Use synthetic inputs only.
 ## Developer alternatives
 
 With uv, Docker Compose on a local Unix socket and a cached
-`postgres:16-alpine` image, run `uv run --locked --extra server python -m scripts.console_demo`.
+[pinned PostgreSQL](../README.md#try-the-managed-pilot) image, run `uv run --locked --extra server python -m scripts.console_demo`.
 This variant runs Python on the host. Type `sync` at the prompt for step 6
 and press Enter on an empty line to shut down.
 

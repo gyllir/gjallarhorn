@@ -78,7 +78,7 @@ PostgreSQL test image, run the disposable exercise below.
 
 ```sh
 uv sync --locked --extra server
-docker pull postgres:16-alpine
+docker pull postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 .venv/bin/python -m scripts.accountability_demo
 ```
 

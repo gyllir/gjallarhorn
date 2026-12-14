@@ -31,7 +31,7 @@ sequenceDiagram
 
 ## Run the acceptance test
 
-Use a local Docker daemon and a locally available `postgres:16-alpine`
+Use a local Docker daemon and a locally available [pinned PostgreSQL](../README.md#try-the-managed-pilot)
 image. Pull the image first if needed. The test starts its own disposable
 database on an ephemeral loopback port and removes the container afterward.
 It does not use a configured database URL.

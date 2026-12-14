@@ -1,7 +1,7 @@
 # Ephemeral dependency for scripts/demo.py. The app and hook run on the host.
 services:
   database:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Demo requires an ephemeral password}
       POSTGRES_DB: pilot

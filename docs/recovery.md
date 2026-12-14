@@ -22,7 +22,7 @@ missing changes and checks that the original client can sync again.
 
 ## Exercise database loss and TLS rotation
 
-Use the local Docker fixture with a cached `postgres:16-alpine` image
+Use the local Docker fixture with a cached [pinned PostgreSQL](../README.md#try-the-managed-pilot) image
 and the server extra. The [fault tests](../tests/managed/test_recovery_faults.py)
 create a separate database in a disposable container and bind HTTPS to
 loopback. They do not use the operator's database URL.
