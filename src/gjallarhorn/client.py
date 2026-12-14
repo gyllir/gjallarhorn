@@ -151,7 +151,7 @@ def activate(config: Config, envelope: dict):
         fcntl.flock(lock, fcntl.LOCK_EX)
         new = trust.verify(envelope)
         try:
-            previous = read_limited(target, MAX_BUNDLE)
+            previous = read_limited(target, MAX_BUNDLE, trusted=True)
             old = trust.verify(decode_json(previous), allow_expired=True)
         except FileNotFoundError:
             old = None
@@ -331,7 +331,7 @@ def status(config: Config, url: str | None) -> dict:
         url = config.endpoint.verify_url(url)
     origin = endpoint_origin(url if url is not None else "http://127.0.0.1:8765")
     try:
-        envelope = decode_json(read_limited(config.policy, MAX_BUNDLE))
+        envelope = decode_json(read_limited(config.policy, MAX_BUNDLE, trusted=True))
         snapshot = trust.verify(envelope, allow_expired=True)
         remaining = max(0, snapshot.expires - int(time.time()))
         policy = {

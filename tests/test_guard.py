@@ -825,3 +825,20 @@ def test_ambiguous_patch_is_rejected_before_review(tmp_path, header):
     result = assess(config(tmp_path, "advise"), raw, source="codex")
     assert result["reason"] == "invalid_event"
     assert result["response"] == "block"
+
+
+@pytest.mark.parametrize("filename", ["device.toml", "policy.toml"])
+@pytest.mark.parametrize("unsafe", ["writable", "hardlink", "symlink", "directory"])
+def test_policy_inputs_require_controlled_files(tmp_path, filename, unsafe):
+    path = config(tmp_path)
+    target = tmp_path / filename
+    assert attempt(path, "pwd")["response"] == "continue"
+    if unsafe == "writable":
+        target.chmod(0o666)
+    elif unsafe == "hardlink":
+        (tmp_path / "alias").hardlink_to(target)
+    elif unsafe == "symlink":
+        target.symlink_to(target.rename(tmp_path / "actual"))
+    else:
+        tmp_path.chmod(0o777)
+    assert attempt(path, "pwd")["response"] == "block"

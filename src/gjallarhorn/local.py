@@ -23,10 +23,25 @@ if TYPE_CHECKING:
     from .incident import Recipients
 
 
-def read_limited(path: Path, limit: int = 1024 * 1024) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+def read_limited(path: Path, limit: int = 1024 * 1024, *, trusted: bool = False) -> bytes:
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    if trusted:
+        flags |= os.O_NOFOLLOW
+        directory = path.parent.lstat()
+        if (
+            not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid not in (0, os.getuid())
+            or directory.st_mode & 0o022
+        ):
+            raise PermissionError("Untrusted configuration directory")
+    fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if trusted and (
+            info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022 or info.st_nlink != 1
+        ):
+            raise PermissionError("Untrusted configuration file")
+        if not stat.S_ISREG(info.st_mode):
             raise ValueError("Expected a regular file")
         raw = stream.read(limit + 1)
     if len(raw) > limit:
@@ -191,7 +206,7 @@ class Config:
     def load(cls, path: Path) -> "Config":
         if not path.is_absolute():
             raise ValueError("Use an absolute config path")
-        data = tomllib.loads(read_limited(path, 16384).decode("utf-8"))
+        data = tomllib.loads(read_limited(path, 16384, trusted=True).decode("utf-8"))
         language = data.pop("language", "en")
         if language not in ("de", "en"):
             raise ValueError("Invalid explanation language")
@@ -298,13 +313,13 @@ class Config:
         if self.trust:
             from .bundle import MAX_BUNDLE
 
-            envelope = decode_json(read_limited(self.policy, MAX_BUNDLE))
+            envelope = decode_json(read_limited(self.policy, MAX_BUNDLE, trusted=True))
             policy = self.trust.verify(envelope).policy
         else:
-            policy = Policy.parse(read_limited(self.policy))
+            policy = Policy.parse(read_limited(self.policy, trusted=True))
         policy.check_mode(self.mode)
         if self.personal:
-            layer = Policy.parse(read_limited(self.personal), deny_only=True)
+            layer = Policy.parse(read_limited(self.personal, trusted=True), deny_only=True)
             if (
                 layer.minimum is not None
                 or layer.reviewer_keys is not None

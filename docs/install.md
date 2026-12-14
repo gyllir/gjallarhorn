@@ -210,3 +210,13 @@ are opt-in. The Bash example has no coverage for other tools.
 - **Enforcement** needs [separate acceptance](pilot-readiness.md). In
   `enforce`, unknown actions routed to review are blocked. Only a
   validated observation configuration leaves denials to the host.
+
+## Local trust files
+
+Keep device configuration, policy, managed snapshots and personal restrictions
+in dedicated directories. Each file and its immediate parent must belong to
+the current user or root and deny group and other writes. Use regular files
+with one link and a real parent directory. Protect the entire path through
+host management. For local use, modes 0700 on the directory and 0600 on the
+files are sufficient. In a managed deployment keep provisioning inputs under
+administrator control and give the device a separate writable state directory.
