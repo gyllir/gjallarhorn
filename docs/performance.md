@@ -229,3 +229,19 @@ The reader sees only its own organization and team, including the correct
 policy revision for a team name reused in other organizations. The other
 devices use synthetic enrollment. This exercise measures neither concurrent
 SSO throughput nor transaction-bound MFA.
+
+### Resource sample after the optional telemetry change
+
+With length bands off, a repeat at 2,000 people and 3,000 devices took
+167.28 seconds for 15,000 events (89.67 events/s). Total JSON size was
+5,496,450 bytes. PostgreSQL reported 11,419,648 bytes including indexes
+(761 bytes/event). Allocation varies between runs.
+
+The Linux parent sampled the disposable database container's cgroup v2
+`memory.current` and `cpu.stat` every three seconds, including startup.
+Across 63 samples the highest observed memory was 141,053,952 bytes and
+the last CPU reading was 268.68 CPU seconds. Child process accounting
+(`getrusage(RUSAGE_CHILDREN)`, including monitoring clients) reported
+103,568 KiB maximum RSS for the largest child and 233.21 CPU seconds in
+total. Concurrent jobs shared this host. Sampling can miss peaks and
+maximum child RSS cannot describe aggregate memory.
