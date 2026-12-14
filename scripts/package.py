@@ -109,7 +109,7 @@ def check_install(source: Path, package: Path, base: Path) -> None:
         not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "UV_PYTHON"}
     }
     env["UV_OFFLINE"] = "1"
-    (wheel,) = package.glob("*.whl")
+    build = json.loads((package / "build.json").read_bytes())
     schema = json.loads((package / "integration.json").read_text())["api"]["database_schema"]
     for profile in ("standalone", "managed", "server"):
         root = base / profile
@@ -121,11 +121,20 @@ def check_install(source: Path, package: Path, base: Path) -> None:
         run("uv", "venv", "--python", sys.executable, "venv")
         bin_dir = root / "venv" / "bin"
         python = bin_dir / "python"
-        install = ("uv", "pip", "install", "--python", python, "--only-binary=:all:")
-        if profile != "standalone":
-            run(*install, "--require-hashes", "-r", package / f"{profile}.requirements.txt")
-        run(*install, "--no-deps", wheel)
-        run("uv", "pip", "check", "--python", python)
+        run(
+            sys.executable,
+            ROOT / "scripts/verify_package.py",
+            "--package",
+            package,
+            "--manifest-sha256",
+            sha256(package / "SHA256SUMS"),
+            "--commit",
+            build["commit"],
+            "--install-python",
+            python,
+            "--profile",
+            profile,
+        )
         run(bin_dir / "gjallarhorn", "validate", "--config", source / "examples/local.toml")
         if profile != "standalone":
             run(python, "-I", "-c", "from gjallarhorn import console, model_assess")

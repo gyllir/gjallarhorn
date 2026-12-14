@@ -1,0 +1,50 @@
+name: Attest release manifest
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'gyllir/gjallarhorn'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.10'
+      - name: Build and verify all profiles
+        run: |
+          set -euo pipefail
+          uv sync --locked --extra server
+          scripts/prepare-package-cache.sh
+          package=$(.venv/bin/python scripts/package.py --check-install)
+          mkdir release
+          mv "$package" release/package
+      - id: sign
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: release/package/SHA256SUMS
+      - name: Save detached attestation
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: cp "$BUNDLE" release/manifest.sigstore.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gjallarhorn-${{ github.sha }}
+          path: release/
+          if-no-files-found: error

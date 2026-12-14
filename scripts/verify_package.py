@@ -6,7 +6,10 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 PROFILES = ("standalone", "managed", "server")
@@ -157,9 +160,46 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
     return {
         "ok": True,
         "commit": info["commit"],
+        "wheel": wheel,
         "wheel_sha256": sums[wheel],
         "components": info["components"],
     }
+
+
+def install(directory: Path, checksum: str, commit: str, python: Path, profile: str) -> dict:
+    """Only install from a private snapshot checked against trusted inputs."""
+    if profile not in PROFILES or not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("Invalid installation target")
+    verify(directory, checksum, commit)
+    with tempfile.TemporaryDirectory() as work:
+        staged = Path(work) / "verified"
+        shutil.copytree(directory, staged, symlinks=True)
+        result = verify(staged, checksum, commit)
+        wheel = staged / result["wheel"]
+        pip = [
+            "uv",
+            "--no-config",
+            "pip",
+            "install",
+            "--python",
+            str(python.absolute()),
+            "--only-binary=:all:",
+        ]
+        if profile != "standalone":
+            subprocess.run(
+                [*pip, "--require-hashes", "-r", str(staged / f"{profile}.requirements.txt")],
+                cwd=work,
+                check=True,
+                stdout=sys.stderr,
+            )
+        subprocess.run([*pip, "--no-deps", str(wheel)], cwd=work, check=True, stdout=sys.stderr)
+        subprocess.run(
+            ["uv", "--no-config", "pip", "check", "--python", str(python.absolute())],
+            cwd=work,
+            check=True,
+            stdout=sys.stderr,
+        )
+        return result
 
 
 def main() -> int:
@@ -167,10 +207,27 @@ def main() -> int:
     parser.add_argument("--package", required=True, type=Path)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--commit", help="Expected full Git commit ID")
+    parser.add_argument("--install-python", type=Path)
+    parser.add_argument("--profile", choices=PROFILES)
     args = parser.parse_args()
+    if bool(args.install_python) != bool(args.profile) or (args.install_python and not args.commit):
+        parser.error("Installation requires --install-python, --profile and --commit")
     try:
-        report = verify(args.package, args.manifest_sha256, args.commit)
-    except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        if args.install_python:
+            report = install(
+                args.package, args.manifest_sha256, args.commit, args.install_python, args.profile
+            )
+        else:
+            report = verify(args.package, args.manifest_sha256, args.commit)
+    except (
+        subprocess.CalledProcessError,
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        RecursionError,
+    ):
         print(json.dumps({"ok": False}))
         return 1
     print(json.dumps(report))

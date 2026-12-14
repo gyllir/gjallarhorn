@@ -16,19 +16,18 @@ organization supplies the package.
 
 Use a fresh directory outside any agent workspace. In a Bash shell, point
 `package` at the directory containing `build.json`, `SHA256SUMS` and one
-wheel. Check the commit and manifest digest against an independently
-trusted copy before installing. The pilot has no public release. The
-version number alone does not identify a build.
+wheel. Obtain the verifier separately from your trusted operator or a
+reviewed checkout. Use the approved commit and manifest digest from your
+operator or [verify release provenance](packages.md#verify-and-install).
+Running an installer supplied inside an untrusted package is unsafe.
 
 ```sh
 package="$HOME/Downloads/gjallarhorn-pilot"
-cat "$package/build.json"
-sha256sum "$package/SHA256SUMS"
-(cd "$package" && sha256sum --check SHA256SUMS)
+verifier="$HOME/provisioning/verify_package.py"
+: "${approved_commit:?Set the trusted full commit ID}"
+: "${approved_manifest_sha256:?Set the trusted manifest digest}"
 ```
 
-Stop on any mismatch. For automated intake, use the
-[offline verifier](integration.md#accept-a-package) before installation.
 Choose **one** profile below. Set `profile=managed`
 for a team device. Use `3.13` in place of `3.14` if needed. Run the
 following block once on a fresh machine. Stop on any error.
@@ -43,11 +42,8 @@ mkdir "$app" "$state"
 uv venv --python 3.14 "$app/venv"
 py="$app/venv/bin/python"
 gj="$app/venv/bin/gjallarhorn"
-if [ "$profile" != standalone ]; then
-  uv pip install --python "$py" --require-hashes -r "$package/$profile.requirements.txt"
-fi
-uv pip install --python "$py" --no-deps "$package"/*.whl
-uv pip check --python "$py"
+python3 -I "$verifier" --package "$package" --commit "$approved_commit" \
+  --manifest-sha256 "$approved_manifest_sha256" --profile "$profile" --install-python "$py"
 "$gj" --help
 ```
 

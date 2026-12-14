@@ -28,9 +28,8 @@ workstation's mode. Local administrators and the API operator remain trusted.
 | Team author and reviewer | Managed CLI, API origin, CA and distinct admin grants | Each person's own credential |
 | Device owner | Managed CLI, API origin, CA, signing public key and team configuration | One device token and its local state |
 
-Use Linux, Git, Python 3.13 or 3.14 and uv. Operators with private
-repository access can start with
-`git clone --branch pilot/shell-policy --single-branch https://github.com/gyllir/gjallarhorn.git`.
+Use Linux, Git, Python 3.13 or 3.14 and uv. Operators can start with
+`git clone https://github.com/gyllir/gjallarhorn.git`.
 Change into `gjallarhorn`, check out the reviewed commit and compare
 `git rev-parse HEAD` with that full commit ID before building.
 The optional [disposable demo](team-console.md#try-the-whole-flow)
@@ -40,7 +39,10 @@ uses Docker Compose and needs no organization credentials.
 git rev-parse HEAD
 uv sync --locked --extra server
 package=$(.venv/bin/python scripts/package.py)
-(cd "$package" && sha256sum --check SHA256SUMS && sha256sum SHA256SUMS)
+approved_commit=$(git rev-parse HEAD)
+approved_manifest_sha256=$(sha256sum "$package/SHA256SUMS" | cut -d" " -f1)
+python3 -I scripts/verify_package.py --package "$package" --commit "$approved_commit" \
+  --manifest-sha256 "$approved_manifest_sha256"
 ```
 
 Distribute the intact [package](packages.md) through an approved internal
