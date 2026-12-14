@@ -60,7 +60,14 @@ def verify(document, reviewer, expected):
         or digest(challenge) != expected
     ):
         raise ValueError("Untrusted decision")
-    if set(result) != {"outcome", "signature", "display", "steps"}:
+    fields_expected = {"outcome", "signature", "display", "steps"}
+    pin = challenge["details"].get("security_key")
+    if pin and result["outcome"] == "confirmed":
+        from .confirmation import verify_factor
+
+        verify_factor(challenge["event"], {**result, "challenge": expected}, pin)
+        fields_expected.add("factor")
+    if set(result) != fields_expected:
         raise ValueError("Invalid decision fields")
     public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(reviewer))
     steps = result["steps"]

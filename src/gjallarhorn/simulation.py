@@ -153,6 +153,16 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
             if current.class_rules or candidate.class_rules
             else {}
         ),
+        **(
+            {
+                "confirmation": {
+                    "before": dict(current.confirmation),
+                    "after": dict(candidate.confirmation),
+                }
+            }
+            if current.confirmation or candidate.confirmation
+            else {}
+        ),
         "current": current.revision,
         "interventions": _interventions(results),
         "judge": {

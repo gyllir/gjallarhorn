@@ -86,6 +86,11 @@ class Reviewer:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
             bytes.fromhex(result["signature"]), statement(digest, event, outcome, count)
         )
+        factor = result.get("factor")
+        if outcome == "confirmed" and details.get("security_key"):
+            verify_factor(event, {**result, "challenge": digest.hex()}, details["security_key"])
+        elif "factor" in result:
+            raise ValueError("Unexpected second factor")
         if self.archive:
             self.archive.store(decode_json(raw), result, self.public_key)
             if time.monotonic() >= deadline:
@@ -94,6 +99,7 @@ class Reviewer:
             "outcome": outcome,
             "count": count if outcome == "confirmed" else 0,
             "reviewer": self.public_key,
+            **({"factor": factor} if factor else {}),
             "challenge": digest.hex(),
             "signature": result["signature"],
         }
@@ -144,10 +150,26 @@ def statement(digest: bytes, event: dict, outcome: str, count: int) -> bytes:
     return DOMAIN + digest + encoded({"event": fields, "outcome": outcome, "steps": count})
 
 
+def verify_factor(event: dict, proof: dict, pin: str):
+    from .factor import verify
+
+    if proof.get("outcome") != "confirmed" or not isinstance(proof.get("factor"), str):
+        raise ValueError("Missing security key proof")
+    message = statement(
+        bytes.fromhex(proof["challenge"]),
+        event,
+        "confirmed",
+        2 if event["verdict"] == "deny" else 1,
+    )
+    verify(proof["factor"], message + bytes.fromhex(proof["signature"]), pin)
+
+
 def verify_receipt(event: dict):
     from cryptography.exceptions import InvalidSignature
 
     proof = event["confirmation"]
+    if "factor" in proof:
+        verify_factor(event, proof, proof["factor"][:66])
     public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(proof["reviewer"]))
     try:
         public.verify(
@@ -227,7 +249,14 @@ def _validate_request(raw: bytes) -> dict:
     return challenge
 
 
-def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = None) -> dict:
+def respond(
+    raw: bytes,
+    key: Ed25519PrivateKey,
+    prompt,
+    *,
+    view: Path | None = None,
+    credential: Path | None = None,
+) -> dict:
     challenge = _validate_request(raw)
     count = challenge["count"]
     expires = challenge["expires"]
@@ -284,6 +313,11 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
         summary = (
             "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
         )
+    pin = details.get("security_key")
+    if pin:
+        if not isinstance(pin, str) or len(pin) != 66 or not credential:
+            raise ValueError("Security key unavailable")
+        summary += " FIDO2 erforderlich." if de else " FIDO2 required."
     print(summary, file=sys.stderr, flush=True)
     steps: list[dict] = []
     display = {"explanation": text, "summary": summary, "browser_preview": view is not None}
@@ -308,6 +342,14 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
         statement(hashlib.sha256(raw).digest(), challenge["event"], outcome, count)
     )
     reply = {"outcome": outcome, "signature": signature.hex()}
+    if outcome == "confirmed" and pin and credential:
+        from .factor import sign
+
+        try:
+            message = statement(hashlib.sha256(raw).digest(), event, outcome, count)
+            reply["factor"] = sign(credential, message + signature, pin, expires)
+        except Exception:  # noqa: BLE001 - device errors cannot authorize a request
+            raise ValueError("Security key verification unavailable") from None
     if record:
         return {**reply, "display": display, "steps": steps}
     return reply
@@ -351,7 +393,9 @@ def private_directory(path: Path):
         raise ValueError("Use a private runtime directory")
 
 
-def serve(path: Path, key_file: Path, *, browser_view: bool = False):
+def serve(
+    path: Path, key_file: Path, *, browser_view: bool = False, credential: Path | None = None
+):
     if not sys.stdin.isatty() or not sys.stderr.isatty() or not sys.stdout.isatty():
         raise ValueError("A trusted interactive terminal is required")
     private_directory(path)
@@ -367,7 +411,13 @@ def serve(path: Path, key_file: Path, *, browser_view: bool = False):
                     try:
                         authenticate(connection, key)
                         raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
-                        reply = respond(raw, key, None, view=path.parent if browser_view else None)
+                        reply = respond(
+                            raw,
+                            key,
+                            None,
+                            credential=credential,
+                            view=path.parent if browser_view else None,
+                        )
                         connection.sendall(encoded(reply))
                     except (
                         KeyError,

@@ -50,6 +50,7 @@ def main() -> int:
     )
     registration.add_argument("--output", type=Path, required=True)
     reviewer = sub.add_parser("reviewer", help="Listen for one-shot action confirmations")
+    reviewer.add_argument("--factor", type=Path)
     reviewer.add_argument("--socket", type=Path, required=True)
     reviewer.add_argument("--key", type=Path, required=True)
     reviewer.add_argument(
@@ -159,7 +160,7 @@ def main() -> int:
         try:
             from .confirmation import serve
 
-            serve(args.socket, args.key, browser_view=args.browser_view)
+            serve(args.socket, args.key, browser_view=args.browser_view, credential=args.factor)
         except KeyboardInterrupt:
             return 0
         except (ImportError, ValueError, OSError, EOFError):

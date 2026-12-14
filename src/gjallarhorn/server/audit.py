@@ -54,10 +54,21 @@ def validate_event(db, scope, event: Event) -> None:
             "SELECT policy FROM baselines WHERE organization=%s ORDER BY generation DESC LIMIT 1",
             (scope[0],),
         ).fetchone()
-        if not current or reviewer not in (
-            Policy.parse(current["policy"].encode(), deny_only=True).reviewer_keys or ()
-        ):
+        latest = Policy.parse(current["policy"].encode(), deny_only=True) if current else None
+        if not latest or reviewer not in (latest.reviewer_keys or ()):
             raise HTTPException(422, "Unauthorized reviewer")
+        if event.confirmation.outcome == "confirmed":
+            team = Policy.parse(row["policy"].encode())
+            factor = getattr(event.confirmation, "factor", None)
+            try:
+                for layer in (baseline, latest):
+                    pin = replace(team, baseline=layer).verification(event.verdict, reviewer)
+                    if pin and (not factor or factor[:66] != pin):
+                        raise ValueError("Verification required")
+                    if factor and dict(layer.factors).get(reviewer) != factor[:66]:
+                        raise ValueError("Untrusted verification key")
+            except ValueError:
+                raise HTTPException(422, "Unapproved exception") from None
     if event.rule_id or event.advice or event.denial_explanation or event.reason == "no_match":
         team = Policy.parse(row["policy"].encode())
         if event.reason in ("judge_review", "judge_escalation", "no_match"):

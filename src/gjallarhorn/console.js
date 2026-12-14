@@ -761,6 +761,7 @@ function editor(state, row = null) {
     const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") + (x.required ? " / required on unmatched actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
     results.append(
       title("Simulation · " + result.candidate),
+      ...(result.confirmation ? [txt("Team confirmations · " + JSON.stringify(result.confirmation.before) + " → " + JSON.stringify(result.confirmation.after))] : []),
       txt(
         [
           "Cases · " + summary.cases,

@@ -492,3 +492,49 @@ Docker and Helm options. An allow still needs the actual submitted words
 and any required working directory. Unknown wrapper options and incomplete
 option operands produce an unclassified denial. This bounded vocabulary
 does not resolve executable contents, shell aliases or environment state.
+
+### Require a verified security key for exceptions
+
+Managed and server installations include the FIDO2 library. Run
+`gjallarhorn register-factor --output "$runtime/credential"` in a trusted
+terminal with one CTAP2 authenticator supporting ES256 and user verification.
+Keep the credential handle in a durable private location. Bind the printed
+compressed public key to the reviewer's Ed25519 key through a trusted
+enrollment process. Use a fresh registration per reviewer. The example
+below extends a version 3 organization baseline. Replace both placeholders.
+
+```toml
+version = 3
+revision = "verified1"
+rules = []
+reviewer_keys = ["REVIEWER_PUBLIC_KEY"]
+
+[confirmation]
+review = "standard"
+deny = "fido2"
+
+[factors]
+"REVIEWER_PUBLIC_KEY" = "SECURITY_KEY_PUBLIC_POINT"
+```
+
+Start the reviewer with the additional flag `--factor "$runtime/credential"`.
+Allow enough time for both prompts and verification in the reviewer timeout
+(up to 60 seconds). Regenerate host settings when changing that timeout.
+The local native ceremony uses the reserved relying party
+`gjallarhorn.invalid` without a network request. The key must assert both
+presence and user verification for the challenge and signed answer.
+The client and intake verify the assertion. Drain pending receipts before
+changing authorized factors. A missing key or expired challenge blocks.
+
+Teams can also set `[confirmation]`. The strictest level wins for each
+verdict. `standard` keeps one review step or two steps for denials.
+`fido2` adds verification after those steps. `block` disallows an exception.
+Stronger levels require guard or enforce mode. Organization vetoes remain
+binding. Only the organization can assign the public keys.
+
+A local Ed25519 signature alone cannot establish human presence. The extra
+assertion proves use of the registered credential with verification flags.
+It cannot attest to comprehension, the integrity of the displayed text,
+hardware provenance or host execution. Validate enrollment independently
+and test the actual authenticator, HID access and PIN path before rollout.
+Automated tests use signed fixtures without a physical token.

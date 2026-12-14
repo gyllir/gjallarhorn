@@ -45,6 +45,10 @@ class Confirmation(BaseModel):
     signature: str = Field(pattern="^[0-9a-f]{128}$")
 
 
+class VerifiedConfirmation(Confirmation):
+    factor: str = Field(pattern="^[0-9a-f]{156,288}$")
+
+
 class NoAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     outcome: Literal["unavailable"]
@@ -104,7 +108,7 @@ class Event(BaseModel):
     action_class: str | None = None
     incident: str | None = None
     chain: Link | None = None
-    confirmation: Confirmation | NoAnswer | None = None
+    confirmation: VerifiedConfirmation | Confirmation | NoAnswer | None = None
     mode: Literal["observe", "enforce", "delegate", "guard", "advise"]
     revision: Identifier | None
     baseline_revision: Identifier | None = None

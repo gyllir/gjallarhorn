@@ -164,6 +164,24 @@ class Policy:
     agent: Agent | None = None
     minimum_client_version: str | None = None
     max_command_chars: int | None = None
+    confirmation: tuple[tuple[str, str], ...] = ()
+    factors: tuple[tuple[str, str], ...] = ()
+
+    def verification(self, verdict: str, reviewer: str) -> str:
+        """Return a required public key, or an empty string for ordinary review."""
+        levels = [
+            dict(layer.confirmation).get(verdict, "standard")
+            for layer in (self, self.baseline)
+            if layer
+        ]
+        if "block" in levels:
+            raise ValueError("No exception permitted")
+        if "fido2" not in levels:
+            return ""
+        key = dict(self.baseline.factors).get(reviewer) if self.baseline else None
+        if not key:
+            raise ValueError("Security key not enrolled")
+        return key
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
@@ -177,7 +195,16 @@ class Policy:
         max_command_chars = None
         minimum_client_version = None
         command_judge = None
+        confirmation = {}
+        factors = {}
         if version == 3:
+            confirmation = data.pop("confirmation", {})
+            if (
+                not isinstance(confirmation, dict)
+                or not set(confirmation) <= {"review", "deny"}
+                or any(v not in ("standard", "fido2", "block") for v in confirmation.values())
+            ):
+                raise ValueError("Invalid confirmation settings")
             if "max_command_chars" in data:
                 max_command_chars = data.pop("max_command_chars")
                 if type(max_command_chars) is not int or not 1 <= max_command_chars <= 4096:
@@ -215,6 +242,24 @@ class Policy:
                 ):
                     raise ValueError("Invalid reviewer keys")
                 reviewer_keys = tuple(keys)
+            if deny_only and "factors" in data:
+                from cryptography.hazmat.primitives.asymmetric import ec
+
+                factors = data.pop("factors")
+                if not isinstance(factors, dict) or not set(factors) <= set(reviewer_keys or ()):
+                    raise ValueError("Unknown reviewer")
+                for point in factors.values():
+                    if (
+                        not isinstance(point, str)
+                        or len(point) != 66
+                        or bytes.fromhex(point).hex() != point
+                    ):
+                        raise ValueError("Invalid verification key")
+                    ec.EllipticCurvePublicKey.from_encoded_point(
+                        ec.SECP256R1(), bytes.fromhex(point)
+                    )
+                if len(set(factors.values())) != len(factors):
+                    raise ValueError("Shared verification key")
             if deny_only and "minimum_client_version" in data:
                 from .client_version import order
 
@@ -263,6 +308,8 @@ class Policy:
             minimum=minimum,
             minimum_client_version=minimum_client_version,
             max_command_chars=max_command_chars,
+            confirmation=tuple(sorted(confirmation.items())),
+            factors=tuple(sorted(factors.items())),
             reviewer_keys=reviewer_keys,
             command_judge=command_judge,
         )
@@ -296,6 +343,13 @@ class Policy:
         return decision
 
     def check_mode(self, mode: Mode):
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and any(
+            level != "standard"
+            for layer in (self, self.baseline)
+            if layer
+            for _, level in layer.confirmation
+        ):
+            raise MinimumError("Confirmation requirements need enforcement")
         if self.agent and mode not in (Mode.ENFORCE, Mode.GUARD):
             raise MinimumError("Registered agents require enforcement")
         minimum = self.baseline.minimum if self.baseline else None

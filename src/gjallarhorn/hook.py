@@ -301,10 +301,17 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 keys or ()
             ):
                 raise ValueError("Untrusted reviewer")
+            pin = policy.verification(decision.verdict, config.reviewer.public_key)
+            if pin:
+                description = {**description, "security_key": pin}
             result = config.reviewer.ask(
                 event, action, description, 2 if decision.verdict is Verdict.DENY else 1
             )
             if result["outcome"] == "confirmed":
+                if pin:
+                    from .confirmation import verify_factor
+
+                    verify_factor(event, result, pin)
                 # Never apply the answer to a changed policy or an expired snapshot.
                 if (
                     Config.load(config_path) != config

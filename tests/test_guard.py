@@ -901,3 +901,21 @@ def test_ambiguous_options_never_enter_ordinary_review():
     ]:
         assert policy.evaluate(Bash(command)).reason == "unclassified"
     assert policy.evaluate(Bash("git -C /work clean -fd")).verdict == "deny"
+
+
+def test_confirmation_limits_cannot_be_relaxed():
+    from gjallarhorn.policy import MinimumError, Mode
+
+    team = Policy.parse((POLICY + '\n[confirmation]\ndeny="standard"').encode())
+    org = Policy.parse(
+        b'version=3\nrevision="strict"\nrules=[]\n[confirmation]\ndeny="block"\nreview="fido2"',
+        deny_only=True,
+    )
+    policy = replace(team, baseline=org)
+    with pytest.raises(MinimumError):
+        policy.check_mode(Mode.ADVISE)
+    for verdict in ("deny", "review"):
+        with pytest.raises(ValueError):
+            policy.verification(verdict, "unregistered")
+    with pytest.raises(ValueError):
+        Policy.parse((POLICY + '\n[confirmation]\ndeny="allow"').encode())

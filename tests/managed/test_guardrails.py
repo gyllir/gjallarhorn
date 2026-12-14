@@ -709,3 +709,76 @@ def test_silent_fleet_is_unknown_in_wazuh(database, server, tmp_path):
     args.team = "B"
     with pytest.raises(ValueError):
         forward(args)
+
+
+def test_required_security_key_review_and_intake(database, server, tmp_path, monkeypatch):
+    import hashlib
+    import tempfile
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from fido2.webauthn import CollectedClientData
+
+    from gjallarhorn import factor
+    from gjallarhorn.confirmation import authenticate, receive, respond
+
+    org = "factorcheck"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+    security_key = ec.generate_private_key(ec.SECP256R1())
+    pin = security_key.public_key().public_bytes(Encoding.X962, PublicFormat.CompressedPoint).hex()
+    baseline = f'version=3\nrevision="key1"\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
+    publish_baseline(database, org, baseline.encode(), 0)
+
+    def signed(path, message, expected, expires):
+        assert expected == pin
+        data = CollectedClientData.create(
+            type="webauthn.get", challenge=factor.challenge(message), origin=factor.ORIGIN
+        )
+        auth = hashlib.sha256(factor.RP.encode()).digest() + bytes([5]) + bytes(4)
+        return (
+            pin + auth.hex() + security_key.sign(auth + data.hash, ec.ECDSA(hashes.SHA256())).hex()
+        )
+
+    monkeypatch.setattr(factor, "sign", signed)
+    with tempfile.TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as listener:
+        path = Path(root) / "socket"
+        team.path.write_text(
+            team.path.read_text()
+            + f'\n[reviewer]\nsocket_path="{path}"\npublic_key="{pub}"\ntimeout=3\n'
+        )
+        team.sync()
+        assert evaluate(team, "git status")["response"] == "block"
+        assert evaluate(team, "whoami")["response"] == "block"
+        listener.bind(str(path))
+        listener.listen()
+        listener.settimeout(4)
+
+        def answer():
+            conn, _ = listener.accept()
+            with conn:
+                authenticate(conn, key)
+                raw = receive(conn, 1024 * 1024, time.monotonic() + 3)
+                reply = respond(
+                    raw, key, lambda text: text.split("Type ")[1][:6], credential=tmp_path / "mock"
+                )
+                conn.sendall(json.dumps(reply).encode())
+
+        with ThreadPoolExecutor() as pool:
+            worker = pool.submit(answer)
+            result = evaluate(team, "whoami")
+            worker.result()
+        assert result["response"] == "continue"
+    row = json.loads(team.config.audit.read_text().splitlines()[-1])
+    proof = row["confirmation"].pop("factor")
+    reject(422, team.device.request, "POST", "/v1/events", row)
+    row["confirmation"]["factor"] = proof[:-2] + "abcd"
+    reject(422, team.device.request, "POST", "/v1/events", row)
+    assert upload(team.device, team.config) == 3
