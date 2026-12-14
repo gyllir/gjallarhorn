@@ -94,6 +94,7 @@ def running_server(
     decision_vault=False,
     specialists_only=False,
     database_credentials=None,
+    service="combined",
 ):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
@@ -103,8 +104,12 @@ def running_server(
             uvicorn.Config(
                 create_app(
                     database,
-                    key,
-                    federation,
+                    key if service != "reports" else None,
+                    service=service,
+                    verification_key=key.public_key().public_bytes_raw().hex()
+                    if service == "reports"
+                    else None,
+                    federation=federation,
                     decision_vault=decision_vault,
                     specialists_only=specialists_only,
                     database_credentials=database_credentials,

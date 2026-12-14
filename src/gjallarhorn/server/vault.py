@@ -33,11 +33,10 @@ def accept(db, principal, request_id, body):
     # statement sees any retirement that completed while this request waited.
     db.execute("SELECT pg_advisory_xact_lock_shared(hashtext(%s),hashtext(%s))", scope[:2])
     proof = db.execute(
-        f"""SELECT event->'confirmation'->>'challenge' AS challenge
-        FROM audit_events WHERE {MATCH}""",
-        scope,
+        "SELECT public.challenge_matches(%s,%s,%s,%s,%s) AS matches",
+        (*scope, body.challenge),
     ).fetchone()
-    if not proof or proof["challenge"] != body.challenge:
+    if not proof or not proof["matches"]:
         raise HTTPException(409, "No matching receipt")
     db.execute(
         """INSERT INTO decision_archives(organization,team,device,request_id,challenge,sealed)

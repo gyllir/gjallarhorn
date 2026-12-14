@@ -3,6 +3,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
 GRANT USAGE ON SCHEMA public TO :"runtime_role";
+GRANT EXECUTE ON FUNCTION public.receipt_matches(text,text,text,uuid,jsonb), public.challenge_matches(text,text,text,uuid,text) TO :"runtime_role";
 GRANT SELECT ON
     public.gjallarhorn_migrations,
     public.principals,

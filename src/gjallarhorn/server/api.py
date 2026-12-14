@@ -59,9 +59,11 @@ class Installed(BaseModel):
 
 def create_app(
     dsn: str,
-    signing_key: Ed25519PrivateKey,
+    signing_key: Ed25519PrivateKey | None,
     federation: Federation | None = None,
     *,
+    service: str = "combined",
+    verification_key: str | None = None,
     database_credentials: Path | None = None,
     require_database_tls: bool = False,
     decision_vault: bool = False,
@@ -87,7 +89,21 @@ def create_app(
             and (row["organization"], row["team"], row["id"]) in central
         )
 
-    public_key = signing_key.public_key().public_bytes_raw().hex()
+    if service == "reports":
+        if (
+            signing_key
+            or decision_vault
+            or models
+            or not verification_key
+            or len(verification_key) != 64
+            or bytes.fromhex(verification_key).hex() != verification_key
+        ):
+            raise ValueError("Reports require only the public verification key")
+        public_key = verification_key
+    elif service in ("combined", "operations") and signing_key and verification_key is None:
+        public_key = signing_key.public_key().public_bytes_raw().hex()
+    else:
+        raise ValueError("Invalid service or signing key")
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(AccessLog)
 
@@ -115,6 +131,21 @@ def create_app(
                     db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 if not schema_current(db):
                     raise unavailable
+                if service != "combined":
+                    rights = db.execute("""SELECT has_any_column_privilege('public.audit_events','SELECT') AS reading,
+                        has_any_column_privilege('public.audit_events','INSERT') AS writing,
+                        has_any_column_privilege('public.audit_events','UPDATE,REFERENCES') AS editing,
+                        has_table_privilege('public.audit_events','DELETE,TRUNCATE') AS deleting,
+                        has_any_column_privilege('public.revisions','INSERT,UPDATE') AS publishing""").fetchone()
+                    if (
+                        not rights
+                        or rights["editing"]
+                        or rights["deleting"]
+                        or rights["reading"] != (service == "reports")
+                        or rights["writing"] != (service == "operations")
+                        or (service == "reports" and rights["publishing"])
+                    ):
+                        raise unavailable
                 yield db
         except psycopg.Error:
             # Connection strings and SQL parameters must stay out of HTTP errors.
@@ -577,6 +608,8 @@ def create_app(
             row = dict(row, peers=peers)
         if agent := registration(db, scope, principal["id"]):
             row = dict(row, agent=agent)
+        if not signing_key:
+            raise HTTPException(503, "Missing signer")
         return issue(
             signing_key,
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
@@ -634,9 +667,8 @@ def create_app(
             integrity.advance(db, key[:3], payload)
         else:
             previous = db.execute(
-                """SELECT event=%s AS identical
-                   FROM audit_events WHERE organization=%s AND team=%s AND device=%s AND request_id=%s""",
-                (Jsonb(payload), *key),
+                "SELECT public.receipt_matches(%s,%s,%s,%s,%s) AS identical",
+                (*key, Jsonb(payload)),
             ).fetchone()
             if not previous or not previous["identical"]:
                 raise HTTPException(409, "Request ID already used")
@@ -662,6 +694,8 @@ def create_app(
             body.model_dump(mode="json", exclude_unset=True),
             result,
         )
+        if not signing_key:
+            raise HTTPException(503, "Missing signer")
         return {"receipt": result, "signature": signing_key.sign(message).hex()}
 
     if decision_vault:
@@ -769,4 +803,25 @@ def create_app(
         reporting.attach_guidance(db, scope, [found])
         return found
 
+    if service != "combined":
+        reports = {
+            "organization_intelligence",
+            "intelligence",
+            "cases",
+            "case_history",
+            "change_case",
+            "metrics",
+            "team_report",
+            "events",
+            "audit_page",
+            "incident_lookup",
+            "trace",
+        }
+        common = {"ready", "list_teams"}
+        app.router.routes[:] = [
+            r
+            for r in app.router.routes
+            if getattr(r, "name", "") in common
+            or (getattr(r, "name", "") in reports) == (service == "reports")
+        ]
     return app

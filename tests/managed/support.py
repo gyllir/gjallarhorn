@@ -94,7 +94,7 @@ public_key="{key}"
 
 
 @contextmanager
-def replica(dsn, signer, tls, *, port=None):
+def replica(dsn, signer, tls, *, port=None, service="combined"):
     root, cert, key = tls
     if port is None:
         with socket.socket() as sock:
@@ -106,7 +106,9 @@ def replica(dsn, signer, tls, *, port=None):
             Path(sys.executable).with_name("gjallarhorn"),
             "control",
             "serve",
-            "--key",
+            "--service",
+            service,
+            "--verification-key" if service == "reports" else "--key",
             signer,
             "--tls-cert",
             cert,

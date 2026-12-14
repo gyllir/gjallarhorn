@@ -468,3 +468,80 @@ def test_offboard_all_devices_and_block_delayed_grants(database, server, tmp_pat
     with pytest.raises(ValueError, match="Revoked"):
         bind(database, org, "B", "delayed", binding, "reader")
     enroll(database, org, "B", "delayed", "device", subject=secrets.token_bytes(32))
+
+
+def test_split_access(postgres, tmp_path, signing_key, tls_files):
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    from .support import replica
+
+    url, container = postgres
+    owner = url.rsplit("/", 1)[0] + "/split"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "split")
+    migrate(owner)
+    dsns = []
+    for role in ("opslimited", "reportslimited"):
+        pwd = secrets.token_urlsafe(32)
+        with psycopg.connect(owner) as db:
+            db.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(role), sql.Literal(pwd)
+                )
+            )
+        dsns.append(make_conninfo(owner, user=role, password=pwd))
+    docker(
+        "exec",
+        "-i",
+        container,
+        "psql",
+        "-X",
+        "-U",
+        "postgres",
+        "-d",
+        "split",
+        "-v",
+        "runtime_role=opslimited",
+        "-v",
+        "reports_role=reportslimited",
+        input=(EXAMPLES / "runtime-grants.sql").read_text()
+        + (EXAMPLES / "split-grants.sql").read_text(),
+    )
+    for dsn, query in [
+        (dsns[0], "SELECT event FROM audit_events"),
+        (dsns[1], "DELETE FROM audit_events"),
+        (dsns[1], "DELETE FROM revisions"),
+    ]:
+        with psycopg.connect(dsn) as db, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            db.execute(query)
+    key = Ed25519PrivateKey.generate()
+    with (
+        running_server(dsns[0], key=key, service="operations") as ops,
+        running_server(dsns[1], key=key, service="reports") as reports,
+    ):
+        team = Team(owner, ops, tmp_path, "split", "A")
+        publish(team.admin, "A", A)
+        team.sync()
+        team.invoke("A1", "allow", True)
+        for _ in range(2):
+            assert upload(team.device, team.config) == 1
+        reject(404, team.admin.request, "GET", "/v1/teams/A/events")
+        reader = Client(reports[0], enroll(owner, "split", "A", "viewer", "reader"))
+        assert len(reader.request("GET", "/v1/teams/A/events")) == 1
+        assert reader.request("GET", "/v1/teams/A/report")["events"]
+        reject(404, reader.request, "GET", "/v1/assignment")
+        reject(404, publish, reader, "A", B, 1)
+    with running_server(owner, key=key, service="operations") as bad:
+        reject(503, Client(bad[0], "test").request, "GET", "/health/ready")
+    signer, public = signing_key
+    with (
+        replica(dsns[0], signer, tls_files, service="operations") as writer,
+        replica(dsns[1], public, tls_files, service="reports") as reporter,
+    ):
+        token = enroll(owner, "split", "A", "viewer-two", "reader")
+        for (url, _proc), status in ((writer, 404), (reporter, 200)):
+            client = Client(url, token, ca_file=tls_files[0])
+            if status == 200:
+                assert len(client.request("GET", "/v1/teams/A/events")) == 1
+            else:
+                reject(status, client.request, "GET", "/v1/teams/A/events")

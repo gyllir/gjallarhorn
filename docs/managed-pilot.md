@@ -769,3 +769,49 @@ Unsigned responses from older servers leave the local queue pending.
 Legacy callers without the header receive the previous response format.
 A receipt attests to API acceptance. It cannot prove host execution or
 guarantee that the database retains the record indefinitely.
+
+## Split audit access across services
+
+For a small installation use the same schema with two dedicated logins.
+The original combined service remains available for an existing pilot.
+For a split installation the service manager runs two isolated processes.
+Keep their database credentials, secret mounts and service identities
+separate. Only the operations instance receives the private signing key.
+
+Provision two **fresh**, unprivileged PostgreSQL logins. As owner in the
+dedicated database, after migration, run the following while the services
+are stopped. Repeat both grant files in order after upgrades. Apply the
+optional archive ingest grants only to the operations login.
+
+```sh
+psql -X -v runtime_role=gj_ops -v reports_role=gj_reports \
+  -f examples/runtime-grants.sql -f examples/split-grants.sql
+```
+
+| Instance | Additional serve arguments | Access |
+| --- | --- | --- |
+| Operations | `--service operations --key /private/signer.key` | Policy and device operations, model routing, signed event ingestion. The login can append events and compare individual retries and vault challenges. It cannot select audit rows. |
+| Reports | `--service reports --verification-key "$public_hex" --port 8766` | Read audit history and reports. Append incident updates under the existing responder checks. No policy publication, audit inserts, provider credentials or private signer. |
+
+Set the corresponding database URL separately in each service. Keep the
+same identity provider and access settings. For enterprise deployments
+use `--require-database-tls` on both and distinct rotating credentials.
+Each checks core audit privileges on every connection and refuses overbroad
+owner access. Still review inherited grants and database object ownership.
+
+Route the following team resources and their descendants to reports under
+`/v1/teams/{team}/` using exact path segment matches. Send all other paths
+to operations. Readiness and memberships exist on both instances.
+
+```text
+organization-intelligence   intelligence   findings   metrics   report
+events                      audit          incident
+```
+
+The reports login is trusted across teams unless further restricted.
+Each API still authenticates requests and checks team membership.
+The operations login can ask whether a supplied payload matches a known ID.
+Protect it from untrusted direct SQL clients. Keep the function owner and
+migration credentials out of both runtimes. After a restore verify that
+the operation login cannot select event rows and the reports login cannot
+publish or insert events.

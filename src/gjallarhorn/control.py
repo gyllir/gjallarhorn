@@ -236,7 +236,12 @@ def parser():
     serve.add_argument("--decision-vault", action="store_true")
     serve.add_argument("--events-per-minute", type=int, default=DEFAULT_EVENTS_PER_MINUTE)
     serve.add_argument("--client-ca-file", type=Path)
-    serve.add_argument("--key", required=True, type=Path)
+    serve.add_argument(
+        "--service", choices=("combined", "operations", "reports"), default="combined"
+    )
+    keys = serve.add_mutually_exclusive_group(required=True)
+    keys.add_argument("--key", type=Path)
+    keys.add_argument("--verification-key")
     serve.add_argument("--federation", type=Path)
     serve.add_argument(
         "--security-reader",
@@ -639,14 +644,20 @@ def operator(args):
             if not options:
                 raise ValueError("Client authentication requires TLS")
             options.update(ssl_ca_certs=str(args.client_ca_file), ssl_cert_reqs=ssl.CERT_REQUIRED)
-        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+        service_key = (
+            Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+            if args.key
+            else None
+        )
         logging.basicConfig(level=logging.WARNING)
         logging.getLogger("gjallarhorn.access").setLevel(logging.INFO)
         uvicorn.run(
             create_app(
                 dsn,
-                key,
+                service_key,
                 federation,
+                service=args.service,
+                verification_key=args.verification_key,
                 database_credentials=args.database_credentials,
                 require_database_tls=args.require_database_tls,
                 events_per_minute=args.events_per_minute,
