@@ -530,3 +530,33 @@ def test_model_review_separates_people_across_teams(database, tmp_path):
             with db.transaction():
                 gateway.decide(db, models, peer, pending["id"], "rejected")
             assert gateway.view(db, models, peer)["generation"] == 0
+
+
+def test_shared_failover_window(database, tmp_path):
+    import psycopg
+
+    from gjallarhorn.server.gateway import _consume_fallback, _primary_result
+
+    org = "sharedfallback"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": CONFIG})
+    route = (org, 1, "A", "primary")
+    with psycopg.connect(database, autocommit=True) as db:
+        _primary_result(db, route, False, 5)
+        assert not _consume_fallback(db, route)
+        _primary_result(db, route, True, 5)
+        _primary_result(db, route, False, 5)
+        assert not _consume_fallback(db, route)
+        _primary_result(db, route, False, 5)
+        assert not _consume_fallback(db, (*route[:-1], "another"))
+        with db.transaction(force_rollback=True):
+            assert _consume_fallback(db, route)
+
+    def use(_):
+        with psycopg.connect(database) as db:
+            return _consume_fallback(db, route)
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(use, range(8))) == 5
+    assert not use(None)

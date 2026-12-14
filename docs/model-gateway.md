@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 20. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 21. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    deployment-controlled location. Set one organization per registry and
@@ -396,3 +396,19 @@ short-lived Python subprocess. Its timeout includes worker startup and
 response reads. Install the server package in the serving interpreter
 and allow child processes in the runtime. Allow for worker memory in the
 container limits. Provider workers run under the API service account.
+
+## Live failover
+
+A failed live exchange immediately switches to the approved fallback, if
+configured. The next request tries the primary again. After two consecutive
+primary failures the next `fallback_requests` live requests use the fallback
+directly (default 5, range 0–1000). A successful primary exchange resets the
+failure count. Valid uncertain assessments remain subject to human review.
+Retries apply to evaluations only. With no fallback or both providers down,
+the hook uses its configured failure behavior. Each attempt still requires
+budget and disclosure authorization. With a fallback the first attempt can
+use at most half the remaining 12-second gateway window.
+
+Schema 21 shares counters across replicas by organization, team, catalog
+generation and primary profile. Reapply the runtime grants after migration.
+Requests already in flight may finish while another replica changes routes.

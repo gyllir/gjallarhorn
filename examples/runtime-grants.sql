@@ -12,6 +12,7 @@ GRANT SELECT ON
     public.judge_catalogs,
     public.model_proposals, public.model_decisions,
     public.judge_usage,
+    public.judge_failover,
     public.judge_comparisons,
     public.review_settings,
     public.policy_proposals,
@@ -34,6 +35,7 @@ GRANT UPDATE (generation, baseline_generation, signer, expires_at, last_report)
 ON public.device_reports TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE ON public.audit_heads, public.audit_rates TO :"runtime_role";
 GRANT INSERT ON public.judge_catalogs, public.judge_usage, public.judge_comparisons TO :"runtime_role";
+GRANT INSERT, UPDATE (failed_once, remaining) ON public.judge_failover TO :"runtime_role";
 GRANT UPDATE (calls, units, successes, elapsed_ms) ON public.judge_usage TO :"runtime_role";
 GRANT UPDATE (attempts) ON public.judge_comparisons TO :"runtime_role";
 GRANT SELECT, INSERT ON public.finding_updates TO :"runtime_role";

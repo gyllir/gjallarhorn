@@ -509,6 +509,34 @@ def _sample(command, lang, disclosure):
     return _job(action, lang)
 
 
+def _consume_fallback(db, route):
+    # The decrement commits with the budget reservation. A rejected
+    # reservation rolls back both changes.
+    return (
+        db.execute(
+            """UPDATE judge_failover SET remaining=remaining-1
+           WHERE organization=%s AND generation=%s AND team=%s AND profile=%s
+             AND remaining>0 RETURNING remaining""",
+            route,
+        ).fetchone()
+        is not None
+    )
+
+
+def _primary_result(db, route, success, window):
+    # Concurrent requests already in flight cannot shorten an open window.
+    db.execute(
+        """INSERT INTO judge_failover(organization,generation,team,profile,failed_once)
+           VALUES (%s,%s,%s,%s,%s)
+           ON CONFLICT (organization,generation,team,profile) DO UPDATE SET
+             remaining=CASE WHEN excluded.failed_once AND judge_failover.failed_once
+                            THEN %s ELSE 0 END,
+             failed_once=excluded.failed_once AND NOT judge_failover.failed_once
+           WHERE judge_failover.remaining=0""",
+        (*route, not success, window),
+    )
+
+
 _live_slots = threading.BoundedSemaphore(4)
 
 
@@ -547,9 +575,14 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
         name, cap, job, compare = _live(db, principal, query, catalog)
         purpose = "live"
     first = catalog.profiles[name]
-    attempts = [name] * (1 + first.retries)
-    if first.fallback and purpose == "live":
-        attempts.append(first.fallback)
+    attempts = [name] * (1 + first.retries) if purpose == "evaluation" else [name]
+    route = (org, gen, team, name)
+    fallback = first.fallback if purpose == "live" else None
+    if fallback:
+        if _consume_fallback(db, route):
+            attempts = [fallback]
+        else:
+            attempts.append(fallback)
     deadline = time.monotonic() + 12
     charged = elapsed = 0
     failure = "error"
@@ -575,11 +608,16 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
         ok = False
         failure = "error"
         try:
+            available = deadline - started
+            if fallback and target == name:
+                available /= 2
+            if available <= 0:
+                raise TimeoutError
             raw = providers.infer(
                 registry.sources[profile.source],
                 profile,
                 job,
-                max(0.01, min(profile.timeout_ms / 1000, deadline - started)),
+                min(profile.timeout_ms / 1000, available),
             )
             failure = "invalid_assessment"
             answer = _assessment(job, raw)
@@ -596,6 +634,8 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             WHERE organization=%s AND team=%s AND generation=%s AND profile=%s AND day=%s AND purpose=%s""",
             (int(ok and answer["status"] == "ok"), ms, *key),
         )
+        if fallback and target == name:
+            _primary_result(db, route, ok, first.fallback_requests)
         db.commit()
         if ok:
             if purpose == "evaluation":

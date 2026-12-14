@@ -102,6 +102,7 @@ class Profile(Strict):
     timeout_ms: int = Field(default=5000, ge=250, le=12000)
     retries: int = Field(default=0, ge=0, le=1)
     fallback: Identifier | None = None
+    fallback_requests: int = Field(default=5, ge=0, le=1000)
     language: Literal["de", "en", "device"] = "device"
     template: Literal["standard", "compact-v1"] = "standard"
     prompt: str = Field(default="", max_length=2000)
