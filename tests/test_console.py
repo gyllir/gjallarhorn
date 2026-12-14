@@ -25,7 +25,7 @@ class Local(Client):
 
 
 @pytest.fixture
-def console():
+def unclaimed():
     with Console(Local()) as server:
         thread = Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
@@ -34,6 +34,12 @@ def console():
         finally:
             server.shutdown()
             thread.join(2)
+
+
+@pytest.fixture
+def console(unclaimed):
+    assert request(unclaimed, b'{"op":"login"}', path="/session")[0] == 200
+    return unclaimed
 
 
 def request(server, body=None, path="/rpc", headers=None):
@@ -45,7 +51,7 @@ def request(server, body=None, path="/rpc", headers=None):
             fields = {
                 "Content-Type": "application/json",
                 "Origin": server.origin,
-                "X-Console-Session": server.key,
+                "X-Console-Session": server.key if path == "/session" else server.session,
             }
             fields.update(headers or {})
             connection.request("POST", path, body=body, headers=fields)
@@ -146,3 +152,23 @@ def test_action_preview_shares_no_data_with_upstream(console, disclosure):
     action = json.loads(raw)
     assert action["tree"]["hints"]["restore_targets"] == ["staging_area"]
     assert action.get("command") == (cmd if disclosure == "command" else None)
+
+
+def test_terminal_code_claimed_once(unclaimed):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def exchange(_):
+        return request(unclaimed, b'{"op":"login"}', path="/session")
+
+    body = b'{"op":"teams"}'
+    assert request(unclaimed, body)[0] == 403
+    assert (
+        request(unclaimed, b'{"op":"login"}', path="/session", headers={"Origin": "null"})[0] == 403
+    )
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(exchange, range(4)))
+    assert sorted(status for status, _ in results) == [200, 403, 403, 403]
+    session = json.loads(next(raw for status, raw in results if status == 200))["session"]
+    assert session != unclaimed.key
+    assert request(unclaimed, body, headers={"X-Console-Session": unclaimed.key})[0] == 403
+    assert request(unclaimed, body, headers={"X-Console-Session": session})[0] == 200

@@ -128,12 +128,12 @@ function lock(message) {
   $("#code").focus();
 }
 async function rpc(op, params = {}) {
-  const response = await fetch("/rpc", {
+  const response = await fetch(op === "login" ? "/session" : "/rpc", {
     method: "POST",
     cache: "no-store",
     credentials: "omit",
     headers: { "X-Console-Session": session, "Content-Type": "application/json" },
-    body: JSON.stringify({ op, team: member?.team, ...params }),
+    body: JSON.stringify(op === "login" ? { op } : { op, team: member?.team, ...params }),
   });
   if (!response.ok) {
     const messages = {
@@ -270,6 +270,7 @@ $("#login").onsubmit = (e) => {
   task(async () => {
     session = $("#code").value.trim();
     $("#code").value = "";
+    session = (await rpc("login")).session;
     teams = await rpc("teams");
     $("#team").replaceChildren(...teams.map((t) => new Option(t.team, t.team)));
     gate.hidden = true;

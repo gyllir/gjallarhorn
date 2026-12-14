@@ -8,6 +8,7 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from threading import Lock
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -156,6 +157,9 @@ class Console(ThreadingHTTPServer):
         self.client = client
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.key = secrets.token_urlsafe(24)
+        self.session = secrets.token_urlsafe(32)
+        self.exchange = Lock()
+        self.claimed = False
         self.deadline = time.monotonic() + 900
         self.timeout = 0.5
 
@@ -206,13 +210,17 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, files(__package__).joinpath(name).read_bytes(), media)
 
     def do_POST(self):
+        login = self.path == "/session"
         keys = self.headers.get_all("X-Console-Session", [])
         if (
             not self._host()
-            or self.path != "/rpc"
+            or self.path not in ("/rpc", "/session")
+            or self.server.claimed == login
             or self.headers.get_all("Origin") != [self.server.origin]
             or len(keys) != 1
-            or not secrets.compare_digest(keys[0].encode(), self.server.key.encode())
+            or not secrets.compare_digest(
+                keys[0].encode(), (self.server.key if login else self.server.session).encode()
+            )
             or time.monotonic() >= self.server.deadline
         ):
             return self._send(403)
@@ -228,13 +236,23 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self._send(400)
         size = int(lengths[0])
-        if size > 5 * 1024 * 1024:
+        if size > (64 if login else 5 * 1024 * 1024):
             return self._send(413)
         try:
             raw = self.rfile.read(size)
             if len(raw) != size or time.monotonic() >= self.server.deadline:
                 return self._send(400)
             data = decode_json(raw)
+            if login:
+                with self.server.exchange:
+                    if (
+                        data != {"op": "login"}
+                        or self.server.claimed
+                        or time.monotonic() >= self.server.deadline
+                    ):
+                        return self._send(403)
+                    self.server.claimed = True
+                return self._send(200, {"session": self.server.session})
             if data["op"] == "close":
                 self.server.deadline = 0
                 return self._send(200, {"closed": True})
@@ -256,7 +274,9 @@ def serve(client: Client, port: int, *, expires: int | None = None):
             if server.deadline <= time.monotonic():
                 raise ValueError("Token expired")
         print(f"Open {server.origin}/", file=sys.stderr, flush=True)
-        print(f"Session code (up to 15 minutes): {server.key}", file=sys.stderr, flush=True)
+        print(
+            f"One-time session code (up to 15 minutes): {server.key}", file=sys.stderr, flush=True
+        )
         try:
             while time.monotonic() < server.deadline:
                 server.handle_request()

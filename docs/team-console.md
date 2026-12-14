@@ -124,8 +124,10 @@ stops. Save drafts elsewhere before expiry. Restart to renew. A new
 issuer access token also requires a fresh process.
 
 - The CLI keeps the API token out of the
-  browser. The browser sends the temporary code with each local request.
-  Anyone with the code and access to that listener can exercise your
+  browser. The first tab to redeem the one-time terminal code receives a
+  separate bearer secret held in page memory. Reloading the page loses
+  that secret. Restart the CLI to sign in again. Anyone with an unused
+  code or the active secret and access to the listener can exercise your
   permissions. Keep the terminal and browser private. Avoid sharing logs,
   developer tools, clipboard history or a session with other users.
 - The listener binds to IPv4 loopback on a random port by default. Keep
