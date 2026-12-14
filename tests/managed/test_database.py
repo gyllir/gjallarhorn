@@ -545,3 +545,40 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
                 assert len(client.request("GET", "/v1/teams/A/events")) == 1
             else:
                 reject(status, client.request, "GET", "/v1/teams/A/events")
+    with running_server(dsns[0], key=key, service="operations") as ops:
+        other = Team(owner, ops, tmp_path, "split", "B")
+        publish(other.admin, "B", A)
+        other.sync()
+        other.invoke("A1", "allow", True)
+        upload(other.device, other.config)
+    for _ in range(2):
+        docker(
+            "exec",
+            "-i",
+            container,
+            "psql",
+            "-X",
+            "-U",
+            "postgres",
+            "-d",
+            "split",
+            "-v",
+            "runtime_role=opslimited",
+            "-v",
+            "reports_role=reportslimited",
+            "-v",
+            "organization=split",
+            "-v",
+            "team=A",
+            input=(EXAMPLES / "team-reports.sql").read_text(),
+        )
+    with psycopg.connect(dsns[1]) as db:
+        for table in ("principals", "revisions", "audit_events", "device_reports"):
+            assert db.execute(
+                sql.SQL("SELECT DISTINCT team FROM {}").format(sql.Identifier(table))
+            ).fetchall() == [("A",)]
+    with running_server(dsns[1], key=key, service="reports") as reports:
+        reader = Client(reports[0], token)
+        assert len(reader.request("GET", "/v1/teams/A/report")["events"]) == 1
+        denied = Client(reports[0], enroll(owner, "split", "B", "excluded", "reader"))
+        reject(401, denied.request, "GET", "/v1/teams/B/events")

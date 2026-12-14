@@ -815,3 +815,32 @@ Protect it from untrusted direct SQL clients. Keep the function owner and
 migration credentials out of both runtimes. After a restore verify that
 the operation login cannot select event rows and the reports login cannot
 publish or insert events.
+
+### Restrict a reporting process to one team
+
+In a dedicated split database, PostgreSQL 16 row policies can restrict
+direct SQL access by reporting login. Enroll the teams first. Give each
+reporting service a fresh dedicated login with no role memberships,
+ownership, superuser or row-security bypass rights. Apply split grants
+then the scope script as database owner during maintenance.
+
+```sh
+psql -X -v runtime_role=gj_ops -v reports_role=gj_reports_a \
+  -v organization=pilot -v team=A \
+  -f examples/split-grants.sql -f examples/team-reports.sql
+```
+
+Repeat for each reporting login and each rotation replacement. Use a
+dedicated database without other row policies. The script grants the
+named operations login cross-team access within its existing SQL grants.
+Its assignments must contain every applicable team's rules. Reports see
+one team's rows and the corresponding organization defaults. Other
+non-owner readers without policies can lose access, including existing
+export jobs. Review and test their grants before rollout. Keep backup and
+migration credentials separate. The application never sets a SQL team
+variable. Configure trusted routing to the correct reporting process.
+Avoid an organization-wide dashboard on a scoped reporting instance.
+Membership discovery on operations remains subject to API authorization.
+Test as the actual login after every migration, including an unfiltered
+query on audit events. Owners and privileged database administrators
+remain trusted. Row policies cannot assure confidentiality against them.
