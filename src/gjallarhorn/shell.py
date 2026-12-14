@@ -71,6 +71,16 @@ def parse(command: str) -> Chain | None:
     return Chain(tuple(steps), tuple(parts[1::2]))
 
 
+def literal_prefix(command: str) -> Chain | None:
+    """Recover complete initial steps for vetoes only, never for approval."""
+    end = 0
+    for i, match in enumerate(_OPERATOR.finditer(command)):
+        if i >= 8 or match.start() > 4096 or parse(command[: match.start()]) is None:
+            break
+        end = match.start()
+    return parse(command[:end]) if end else None
+
+
 def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     cwd = None
     if set(fields) == {"argv"} or (allow and set(fields) == {"argv", "cwd"}):

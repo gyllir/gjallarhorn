@@ -288,7 +288,11 @@ class Policy:
         if self.agent and action.kind not in self.agent.kinds:
             return Decision(Verdict.DENY, "agent_scope")
         result = self._evaluate(action)
-        if self.personal and result.reason not in ("organization_deny", "organization_class"):
+        if self.personal and result.reason not in (
+            "organization_deny",
+            "organization_class",
+            "unclassified",
+        ):
             restriction = self.personal._evaluate(action)
             if restriction.verdict is Verdict.DENY:
                 return Decision(Verdict.DENY, "personal_deny", restriction.rule_id)
@@ -302,15 +306,24 @@ class Policy:
             key = Bash(action.command)
             if structured:
                 chain = shell.parse(action.command)
+        partial = isinstance(action, Bash) and structured and not chain
+        prefix = (
+            shell.literal_prefix(action.command) if isinstance(action, Bash) and partial else None
+        )
         classes = (
             categories(action)
             if self.class_rules or (self.baseline and self.baseline.class_rules)
             else ()
         )
+        if prefix and self.baseline and self.baseline.class_rules:
+            classes += categories(Bash(prefix.render()))
         review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
                 continue
+            if partial and layer is self:
+                # A team exception cannot authorize an unchecked remainder.
+                return Decision(Verdict.DENY, "unclassified")
             for name, effect in layer.class_rules:
                 if name in classes:
                     if effect is Verdict.DENY:
@@ -321,16 +334,16 @@ class Policy:
                         )
                     if review is None:
                         review = Decision(effect, "class_rule", name)
-            if chain:
+            if candidates := chain or prefix:
                 # Structured rules already store canonical words and operators.
                 index = layer._index if layer.version >= 2 else layer._legacy_denials
-                for fragment in chain.fragments():
+                for fragment in candidates.fragments():
                     veto = index.get(fragment)
                     if veto and veto.effect is Verdict.REVIEW:
                         review = Decision(Verdict.REVIEW, "review_rule", veto.id)
                     if veto and veto.effect is Verdict.DENY:
                         return Decision(Verdict.DENY, reason, veto.id)
-            else:
+            if not chain:
                 veto = layer._index.get(key)
                 if veto and veto.effect is Verdict.DENY:
                     return Decision(Verdict.DENY, reason, veto.id)
@@ -338,8 +351,7 @@ class Policy:
         if review:
             return review
         if isinstance(action, Bash) and structured:
-            if not chain:
-                return Decision(Verdict.REVIEW, "no_match")
+            assert chain is not None
             if self.version >= 2:
                 key = Bash(chain.render())
                 if action.cwd is not None:

@@ -770,3 +770,12 @@ def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, s
     event = json.loads((tmp_path / "events").read_text())
     assert event["advice"]["status"] == status
     assert event["verdict"] == "review"
+
+
+@pytest.mark.parametrize("mode", ["advise", "guard", "enforce"])
+def test_partial_analysis_is_not_a_reviewable_miss(tmp_path, mode):
+    path = config(tmp_path, mode)
+    result = attempt(path, 'pwd && echo "$HOME"')
+    assert result["reason"] == "unclassified"
+    assert result["response"] == "block"
+    assert attempt(path, "whoami")["reason"] == "no_match"

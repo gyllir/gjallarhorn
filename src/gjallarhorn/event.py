@@ -117,6 +117,7 @@ class Event(BaseModel):
         "organization_class",
         "review_rule",
         "agent_scope",
+        "unclassified",
         "personal_deny",
         "minimum_mode",
         "no_match",
@@ -245,7 +246,15 @@ class Event(BaseModel):
             raise ValueError("Missing team revision")
         if judged:
             return self
-        if self.reason == "agent_scope":
+        if self.reason == "unclassified":
+            if (
+                self.kind != "shell.exec"
+                or self.verdict != "deny"
+                or self.rule_id
+                or not self.revision
+            ):
+                raise ValueError("Invalid unclassified action")
+        elif self.reason == "agent_scope":
             if (
                 self.verdict != "deny"
                 or self.rule_id

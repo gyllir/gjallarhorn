@@ -139,7 +139,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             else policy.evaluate(action)
         )
         if (
-            decision.reason != "agent_scope"
+            decision.reason not in ("agent_scope", "unclassified")
             and source != "kiro_replay"
             and policy.judge
             and config.judge

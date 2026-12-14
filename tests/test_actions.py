@@ -44,25 +44,36 @@ def test_typed_simulation_matches_engine_and_requires_new_allows():
     [
         "git status",
         "git status --short --branch",
-        "git 'status' --short",
-        "git status --short # note",
-        "git status --short\n",
-        "git status --short >file",
         "pwd || git status",
         "pwd && git status && pwd",
         "pwd; git status",
         "pwd | git status",
-        "git $sub --short",
-        "pwd &&",
-        "pwd && git status &",
-        "git status --short *",
         "pwd",
-        "pwd && git status\npwd",
-        "pwd && git status" + " " * 4096,
     ],
 )
 def test_no_implicit_compound_or_partial_approval(command):
     assert TEAM.evaluate(Bash(command, "/workspace")).verdict == Verdict.REVIEW
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git 'status' --short",
+        "git status --short # note",
+        "git status --short\n",
+        "git status --short >file",
+        "git $sub --short",
+        "pwd &&",
+        "pwd && git status &",
+        "git status --short *",
+        "pwd && git status\npwd",
+        "pwd && git status" + " " * 4096,
+    ],
+)
+def test_incomplete_analysis_is_denied(command):
+    result = TEAM.evaluate(Bash(command, "/workspace"))
+    assert result.verdict is Verdict.DENY
+    assert result.reason == "unclassified"
 
 
 def test_spacing_cwd_and_legacy_behavior():
@@ -276,3 +287,16 @@ operators=["&&"]
         .reason
         == "class_rule"
     )
+
+
+def test_literal_prefix_keeps_organization_veto_on_partial_parse():
+    baseline = Policy.parse(
+        b'version=2\nrevision="org"\nrules=[{id="stop",argv=["pwd"],effect="deny"}]',
+        deny_only=True,
+    )
+    policy = replace(TEAM, baseline=baseline)
+    for command in ('pwd && echo "$HOME"', 'pwd; echo "'):
+        result = policy.evaluate(Bash(command))
+        assert result.reason == "organization_deny"
+        assert result.rule_id == "stop"
+    assert policy.evaluate(Bash('git status --short; echo "')).reason == "unclassified"
