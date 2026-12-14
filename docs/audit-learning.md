@@ -269,6 +269,21 @@ They cannot establish explanation quality or whether an action executed.
 
 ## Policy intelligence
 
+The policy role and services running with `--specialists-only` use the
+last completed non-overlapping 30-day interval, anchored at 2026-01-01
+00:00 UTC. Only action signals meeting the distinct-person threshold
+are shown, alphabetically. The response omits counts, rankings,
+unanimity flags, drafts and overlapping team, rule and model breakdowns.
+Organization signals pool all teams. The API provides no arbitrary date
+filters for this view. A new review in the current period cannot change
+the previous period's signals.
+
+This reduces opportunities to subtract live totals. It is not a formal
+anonymity guarantee. External knowledge, receipt retirement and threshold
+changes can affect interpretation. Restrict operator exports and broad
+pilot administrator credentials separately. The following richer views
+are for trusted operators and pilot administrators.
+
 In the console, select a team as an administrator and open **Intelligence**.
 The read-only API is `GET /v1/teams/{team}/intelligence`. For an organization
 snapshot run one of these commands with database access.

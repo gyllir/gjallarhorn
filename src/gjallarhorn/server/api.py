@@ -252,11 +252,16 @@ def create_app(
         org, _ = check(principal, team, "reader", "admin", "policy")
         if not security_reader(principal):
             raise HTTPException(403, "Organization reporting grant required")
+        if specialists_only or principal["kind"] == "policy":
+            return learning.closed_signals(db, org)
         return learning.intelligence(db, org)
 
     @app.get("/v1/teams/{team}/intelligence")
     def intelligence(team: str, principal=authenticated, db=connection):
-        return learning.intelligence(db, *check(principal, team, "admin", "policy"))
+        scope = check(principal, team, "admin", "policy")
+        if specialists_only or principal["kind"] == "policy":
+            return learning.closed_signals(db, *scope)
+        return learning.intelligence(db, *scope)
 
     @app.get("/v1/teams/{team}/findings")
     def cases(

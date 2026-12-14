@@ -74,3 +74,32 @@ def test_organization_reporting_grant(database, tmp_path):
             reject(403, analyst.request, "GET", path)
         revoke(database, "demo", "Security", "analyst")
         reject(401, analyst.request, "GET", route)
+
+
+def test_closed_reports_have_no_differencing_totals(database, server, tmp_path):
+    from datetime import datetime, timedelta
+
+    team = Team("Closed", database, server, tmp_path)
+    seed_reviews(team, database)
+    client = Client(server[0], enroll(database, "demo", "Closed", "editor", "policy"))
+    route = team.base + "/intelligence"
+    before = client.request("GET", route)
+    assert before["closed"] and not before["actions"]
+    boundary = datetime.fromisoformat(before["as_of"])
+    with psycopg.connect(database) as db:
+        db.execute(
+            """UPDATE audit_events SET received_at=%s WHERE organization='demo' AND team='Closed'""",
+            (boundary - timedelta(hours=1),),
+        )
+    released = client.request("GET", route)
+    assert released["actions"]
+    assert all(set(r) == {"name", "detail", "basis", "outcome"} for r in released["actions"])
+    assert not any(released[k] for k in ("teams", "rules", "judge", "drafts"))
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
+        SELECT organization,team,device,gen_random_uuid(),event,%s
+        FROM audit_events WHERE team='Closed' LIMIT 1""",
+            (boundary,),
+        )
+    assert client.request("GET", route) == released

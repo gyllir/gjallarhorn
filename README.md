@@ -90,7 +90,9 @@ often people will make a safer decision in your environment.
 **The platform team asks “Which rule should change?”** Recurring requests
 can expose an unclear policy or an unsafe default in a build script.
 [Aggregate reports](docs/audit-learning.md#policy-intelligence) let maintainers
-study patterns without a list of employees. A team can test a proposed
+study patterns without a list of employees. Policy maintainers see signals
+from a completed 30-day period. Each signal requires at least five distinct
+people. The view omits counts and rankings. A team can test a proposed
 rule and [stage it on selected devices](docs/canary.md).
 
 **The incident response team asks “What happened this time?”** Responders

@@ -1967,6 +1967,29 @@ async function intelligence(organization = false) {
     if (r.basis === "review_rule" || r.basis === "class_rule") return "Check rule scope";
     return "Collect scoped examples";
   };
+  if (data.closed) {
+    root.append(
+      panel(
+        organization ? "Organization · " + member.organization : "Policy intelligence",
+        small("30-day window ending " + ts(data.as_of)),
+        txt(
+          "Each signal covers at least " + data.minimum +
+            " distinct people. Counts and overlapping breakdowns are withheld." +
+            (data.truncated.length ? " First 100 signals in alphabetical order." : ""),
+        ),
+      ),
+      panel(
+        "Review signals",
+        small("Completed period"),
+        table(
+          ["Action class", "Verdict", "Reason", "Human response", "Next check"],
+          data.actions.map((r) => [r.name, r.detail, r.basis, r.outcome, signal(r)]),
+          empty,
+        ),
+      ),
+    );
+    return;
+  }
   function draft(r) {
     const cwd = el("input");
     cwd.placeholder = "/workspace/project";
