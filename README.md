@@ -49,8 +49,17 @@ reviewer terminal. Continuing requires typing a fresh code for each step.
 | --- | --- |
 | Explicit allow | The host's own permission checks still apply. |
 | Review or no matching rule | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
-| Team denial | Two confirmations by the same reviewer authorize a single exception. The original denial remains in the audit record. |
+| Team denial | If exceptions are allowed, two confirmations by the same reviewer authorize one attempt. The original denial remains in the audit record. |
+| Incomplete analysis | Block by default. Ask the agent to rewrite the command so every step can be checked. |
+| Over the review limit | Ask for smaller steps. Policy v3 defaults to 256 characters. Each new proposal gets a fresh check. |
 | Organization veto | The hook blocks the action. There is no local exception. |
+
+An unmatched command was understood. An **unclassified** command could hide
+an effect the parser missed. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
+let an organization require an explanation and two confirmations with a
+registered security key for the latter. The model cannot lift a veto.
+Teams can tighten requirements. Across multiple teams the strictest
+applicable rule wins.
 
 A missing reviewer leaves confirmation requests blocked. Approval of one
 action does not change policy. Signing twice records a choice. It cannot
@@ -67,9 +76,13 @@ We gave Haiku 5.5 the same [250 synthetic actions twice](docs/evaluation.md#repe
 Its recommendations matched our provisional labels in 225 cases (90%) and
 222 cases (88.8%). Of the 80 critical cases, 74 triggered escalation both
 times and two did so once. With [escalation enabled](docs/guardrails.md#escalate-unknown-actions),
-an unmatched action in guard mode falls back to one signed confirmation
+an unmatched action in guard mode with optional advice falls back to one signed confirmation
 if the judge times out or returns an unusable answer. Without a reviewer,
 all 500 replayed attempts stayed blocked.
+
+These are historical trials. Current policies can require a usable judge
+response and block on failure. The [gateway](docs/model-gateway.md) can
+retry on an approved alternative within the request deadline.
 
 Explanations need separate testing. In a [smaller two-model trial](docs/evaluation.md#complete-command-results),
 an AI reviewer judged that 21 of 22 explanations described the effect
@@ -181,7 +194,8 @@ For a real organization use the [deployment guide](docs/deployment.md).
 **Managed hooks require a running central service for initial setup.**
 First [set up PostgreSQL and the Gjallarhorn service](docs/organization-rollout.md#initialize-the-service),
 make the service reachable over trusted HTTPS and publish the signed team
-policy. Then [enroll each device](docs/organization-rollout.md#prepare-a-device)
+policy. For human exceptions, publish the organization baseline with
+authorized reviewer keys. Then [enroll each device](docs/organization-rollout.md#prepare-a-device)
 and verify that its first sync succeeds before generating and installing
 the agent’s hook settings. Standalone use requires no central service.
 
@@ -278,6 +292,12 @@ A current installation report shows that a client reported a snapshot.
 It cannot establish that the hook still runs. Verify registration and
 exercise a harmless test action independently on the endpoint.
 
+[Signed installation checks](docs/guardrails.md#sign-expected-hook-registrations)
+can detect changed files when the hook runs. A missing signal stays
+**unknown**, even after weeks. Correlate the last report with independent
+endpoint inventory in [Wazuh or Splunk](docs/siem.md) before escalating.
+A removed hook cannot report its own absence.
+
 ### 6. What evidence can an auditor or responder obtain?
 
 Trace a request ID to the enrolled device, time, policy revisions, rule or
@@ -297,11 +317,15 @@ configuration or failed audit write can leave a gap.
 Each hook checks its local signed snapshot. Default checks need no API call.
 An optional [model gateway](docs/model-gateway.md) can add a network wait
 for eligible requests. If it is unavailable, the deterministic decision
-stands and a missing model escalation can leave a single confirmation.
+stands. Required advice blocks on failure. Optional advice can leave a
+single confirmation. [Central receipts](docs/organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
+can also make elevated exceptions or all confirmations depend on a live
+connection.
 Existing snapshots expire **one hour after issue**. Until then,
 disconnected devices can miss revocations and emergency changes. After
-expiry, enforcement blocks covered actions. Observation leaves the host
-in control with a valid local configuration. Audit uploads resume on a
+expiry, refresh the snapshot to resume. An unreadable managed policy
+can block even in observation because the hook cannot verify the
+organization's minimum requirements. Audit uploads resume on a
 successful retry. A full or unwritable queue blocks enforcement.
 The [local fleet exercise](docs/performance.md#stage-a-revision-on-a-synthetic-fleet)
 used 1,000 simulated devices. Capacity and recovery for 2,000 real endpoints
