@@ -10,7 +10,12 @@ can override.
 
 [Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Evaluate a pilot](docs/pilot-readiness.md)
 
-**Development build 0.3.0a1** uses database schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
+![Team dashboard showing decisions over 24 hours and one of two devices on the current policy](docs/screenshots/team.png)
+
+*Two devices. One got the memo.* The team console shows which devices
+still need a policy update. All screenshots use synthetic data.
+
+**Pilot alpha 0.3.0a1** uses database schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
 
 [First pilot day](docs/pilot-day.md) · [Supervised setup skill](docs/install.md#supervised-setup-skill) · [Voluntary trial worksheet](docs/field-trial.md)
 
@@ -27,17 +32,17 @@ It cannot know what those files are worth to you. A confirmation dialog
 that repeats a shell command leaves you to translate its consequences
 while you are thinking about something else.
 
-A useful interruption should help you make a decision. For example, an
-explanation of the proposed cleanup might read like this.
+**“Just clean up the repo.”** In this demo, the agent proposes
+`git clean -fd`. The Payments team's rule denies it. The reviewer
+sees what could be lost and how to preview the files first.
 
-> **What will change?** Untracked files and directories in this checkout
-> may be removed.
->
-> **Can I undo it?** Git cannot restore files it never tracked. I don't
-> know whether you have another copy.
->
-> **What should I do?** Preview the affected paths and save anything you
-> need before deciding whether to proceed.
+| Before the decision | During an investigation |
+| --- | --- |
+| [![Read-only warning about deleting untracked files](docs/screenshots/preview.png)](docs/screenshots/preview.png) | [![Incident trace showing the cleanup denial, two confirmations and the continue response](docs/screenshots/lookup.png)](docs/screenshots/lookup.png) |
+| The browser explains the risk. The reviewer confirms in the protected terminal. | The original `deny` stays on record. Two confirmations explain why the hook returned `continue`. |
+
+Did the files disappear? The demo never ran the command. In a real
+case, the responder needs independent host evidence to answer that.
 
 Gjallarhorn starts with built-in explanations. A team can add the reason
 behind a rule. An optional [AI judge](docs/policy-v2.md#plain-language-explanations)
