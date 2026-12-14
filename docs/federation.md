@@ -9,6 +9,21 @@ The CLI can [sign in with a browser](#browser-sign-in) or read a private
 access token from an external login tool. Both paths use the same local
 team grants on the API.
 
+## MFA for individual approvals
+
+Federation currently grants team API access. Signing in through Keycloak
+or using an enterprise account does not satisfy a hook's second-factor
+requirement. Today, [register the security key locally](guardrails.md#require-a-verified-security-key-for-exceptions)
+even if the same physical key is already registered with the identity
+provider.
+
+**Planned option.** Organizations would manage factors through their
+identity provider and specify the required authentication strength.
+Gjallarhorn would require fresh verification for the expected reviewer
+and bind the result to one pending, short-lived approval. An existing
+SSO session or an unrelated Authenticator prompt would be insufficient.
+See [accepting responsibility](accountability.md#accepting-responsibility-for-an-exception).
+
 ## Token profile
 
 The default `rfc9068` profile uses a narrow subset of [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-4)

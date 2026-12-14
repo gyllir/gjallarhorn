@@ -54,7 +54,7 @@ reviewer terminal. Continuing requires typing a fresh code for each step.
 | Over the review limit | Ask for smaller steps. Policy v3 defaults to 256 characters. Each new proposal gets a fresh check. |
 | Organization veto | The hook blocks the action. There is no local exception. |
 
-An unmatched command was understood. An **unclassified** command could hide
+An unmatched command passed parsing but matched no rule. An **unclassified** command could hide
 an effect the parser missed. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
 let an organization require an explanation and two confirmations with a
 registered security key for the latter. The model cannot lift a veto.
@@ -62,8 +62,11 @@ Teams can tighten requirements. Across multiple teams the strictest
 applicable rule wins.
 
 A missing reviewer leaves confirmation requests blocked. Approval of one
-action does not change policy. Signing twice records a choice. It cannot
-establish comprehension, intent or what the host eventually executed.
+action does not change policy. When policy requires a second factor, successful
+verification bound to that specific approval counts as the reviewer's
+[acceptance of responsibility](docs/accountability.md#accepting-responsibility-for-an-exception).
+Gjallarhorn does not test comprehension. Confirm execution separately
+from host records.
 
 ### How often did the judge get it wrong?
 
