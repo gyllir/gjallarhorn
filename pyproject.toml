@@ -40,7 +40,7 @@ dev = [
 
 [tool.uv]
 # Keep the resolution cutoff in sync with uv.lock on clean checkouts.
-exclude-newer = "2026-12-07T11:51:55Z"
+exclude-newer = "2026-12-10T18:00:07Z"
 
 [tool.ruff]
 line-length = 100
