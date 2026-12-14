@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -51,7 +52,20 @@ def test_read_only_server_image(postgres, tmp_path, tls_files, mutual):
         item.chmod(0o444)
     # Share only the disposable PostgreSQL container's network namespace.
     # No host-facing port is added for the API.
-    template = (EXAMPLES.parent / "deploy/helm/gjallarhorn/templates/deployment.yaml").read_text()
+    template = subprocess.check_output(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            "pilot",
+            EXAMPLES.parent / "deploy/helm/gjallarhorn",
+            "--show-only",
+            "templates/deployment.yaml",
+            "--set",
+            f"mutualTLS={str(mutual).lower()}",
+        ],
+        text=True,
+        timeout=20,
+    )
     stage = dedent(template.split("            - |\n", 1)[1].split("          volumeMounts:", 1)[0])
     bootstrap = (
         stage
@@ -111,7 +125,9 @@ for _ in range(50):
         assert json.loads(result) == {"ready": True}
         if mutual:
             probe = dedent(
-                template.split("                - |\n", 1)[1].split("            {{- else }}", 1)[0]
+                template.split("                - |\n", 1)[1].split(
+                    "            periodSeconds:", 1
+                )[0]
             )
             docker("exec", container, "python", "-I", "-c", probe)
         report = docker(

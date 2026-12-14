@@ -48,6 +48,24 @@ for variant in default federated replicated; do
     fi
     kubeconform -strict -summary -kubernetes-version 1.35.0 <<< "$rendered"
 done
+public_hex=$(printf 'a%.0s' {1..64})
+for mode in operations reports; do
+    options=(--set enterprise=true --set "serviceMode=$mode")
+    if [[ "$mode" == reports ]]; then options+=(--set-string "verificationKey=$public_hex"); fi
+    rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
+    grep -q -- '--require-database-tls' <<< "$rendered"
+    grep -q -- '--specialists-only' <<< "$rendered"
+    if [[ "$mode" == reports ]]; then
+        grep -q -- '--verification-key' <<< "$rendered"
+        if grep -q 'signer.key' <<< "$rendered"; then exit 1; fi
+    else
+        grep -q '/keys/signer.key' <<< "$rendered"
+    fi
+    kubeconform -strict -summary -kubernetes-version 1.35.0 <<< "$rendered"
+done
+for invalid in enterprise=true serviceMode=reports "serviceMode=reports,verificationKey=$public_hex,decisionVault=true"; do
+    if "$helm_bin" template pilot "$chart" --set "$invalid" >/dev/null 2>&1; then exit 1; fi
+done
 for count in 0 1.5 3; do
     if "$helm_bin" template pilot "$chart" --set-json "replicaCount=$count" >/dev/null 2>&1; then
         echo "Unexpected replica count accepted: $count" >&2
@@ -75,5 +93,5 @@ if [[ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" != unix:
 fi
 docker build --builder default --tag gjallarhorn:pilot-local .
 uv sync --locked --extra server
-GJALLARHORN_POSTGRES_TEST=1 GJALLARHORN_IMAGE_TEST=1 \
+HELM_BIN="$helm_bin" GJALLARHORN_POSTGRES_TEST=1 GJALLARHORN_IMAGE_TEST=1 \
     "${UV_PROJECT_ENVIRONMENT:-.venv}/bin/pytest" -q tests/managed/test_image.py::test_read_only_server_image

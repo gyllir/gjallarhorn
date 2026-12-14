@@ -1,3 +1,9 @@
+# Deploy separate Helm releases and database logins for operations and reports.
+serviceMode: combined
+# Only reports accepts the public verification key (64 lowercase hex characters).
+verificationKey: ""
+# Enterprise requires split services and enables DB TLS and specialist duties.
+enterprise: false
 # Two replicas require compatible API builds, a common signer and two eligible nodes.
 replicaCount: 1
 # Newly accepted receipts per device per minute. Zero disables the limit.

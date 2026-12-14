@@ -235,3 +235,42 @@ volume links. Keep the signer and the deployment DSN outside this file.
 
 The service needs no restart for this file. Changes to the target database,
 CA mount configuration or other startup secrets still require a rollout.
+
+## Split deployments in Kubernetes
+
+Use separate release names, Secrets, login credentials and service
+identities for [operations and reports](managed-pilot.md#split-audit-access-across-services).
+Set the following values in addition to the deployment-specific image,
+network, trust and federation settings. The public verification key is
+the 64-character lowercase hex output of `control keygen`.
+
+```yaml
+# Operations release
+enterprise: true
+serviceMode: operations
+existingSecret: gjallarhorn-operations
+databaseCredentialsSecret: gjallarhorn-operations-db
+```
+
+```yaml
+# Reports release
+enterprise: true
+serviceMode: reports
+verificationKey: "<replace with public verification key>"
+existingSecret: gjallarhorn-reports
+databaseCredentialsSecret: gjallarhorn-reports-db
+```
+
+The reports Secret supplies only its own database URL and TLS material,
+including optional client authentication and probe files. Keep signer and
+provider secrets out of the reports release. The chart rejects model and
+vault intake settings there. The enterprise option requires split services
+and sets database TLS verification and specialist-only access on both.
+Configure the client-facing route split separately. Check both endpoints
+and use the same issuer and public verification key across the pair.
+Use the separate organization baseline settings for personal confirmations,
+receipt requirements and signed registration checks.
+
+For scoped reports use fresh role grants for every replacement login as
+described in the [row policy procedure](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+Do not use the inherited rotation role pattern for those logins.

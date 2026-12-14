@@ -10,6 +10,9 @@
     }
   },
   "properties": {
+    "enterprise": { "type": "boolean" },
+    "serviceMode": { "enum": ["combined", "operations", "reports"] },
+    "verificationKey": { "type": "string", "pattern": "^([a-f0-9]{64})?$" },
     "replicaCount": { "type": "integer", "enum": [1, 2] },
     "eventsPerMinute": { "type": "integer", "minimum": 0, "maximum": 1000000 },
     "image": { "type": "string", "minLength": 1 },
