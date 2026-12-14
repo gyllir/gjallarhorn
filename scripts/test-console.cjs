@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 Ronny Fauth
+ * SPDX-License-Identifier: MPL-2.0 */
 const { chromium } = require("playwright");
 const { strict: assert } = require("node:assert");
 const fs = require("node:fs");

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Contract tests on synthetic input. No Kiro process is involved."""
 
 import json

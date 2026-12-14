@@ -93,4 +93,4 @@ a production inference service or establish the safety of a command.
    missing expected evidence or a failure to roll back. Investigate before
    expanding the scope.
 
-Licensing and third-party notices still require review. The pilot has no compliance or production certification.
+Third-party licenses and notices still require review. The pilot has no compliance or production certification.

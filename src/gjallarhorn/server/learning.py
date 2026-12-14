@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Release only population-level review candidates to policy maintainers."""
 
 import psycopg

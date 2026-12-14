@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Operator-declared identity and upper bound on the tools of a managed agent."""
 
 from dataclasses import dataclass

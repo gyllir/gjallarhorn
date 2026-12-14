@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Optional verification of short-lived JWT access tokens for a single issuer."""
 
 import hashlib

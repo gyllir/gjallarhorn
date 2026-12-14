@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Management CLI. Operator commands use an explicit database, clients use HTTP."""
 
 import argparse

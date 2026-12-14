@@ -104,7 +104,7 @@ decisions the deploying organization still has to make.
 **Pilot status.** Only events delivered to a registered hook are covered.
 Rules cannot predict everything a program or environment will do. Keep
 native permissions and OS isolation. Review [tested claims and limits](docs/pilot-readiness.md)
-before enabling enforcement. The repository has no license yet.
+before enabling enforcement.
 
 ## Try the guardrails pilot
 
@@ -166,8 +166,18 @@ problem, the expected behavior and how you tested the change. Use synthetic
 examples and keep credentials, real commands and audit records out of reports.
 
 Run [the checks](#development) before submitting. Changes to `main` go
-through a pull request and the Python 3.13 and 3.14 checks. The project
-has no license yet.
+through a pull request and the Python 3.13 and 3.14 checks. Submit contributions under MPL-2.0.
+
+## License and credit
+
+[Ronny Fauth](AUTHORS) created Gjallarhorn as part of Gyllir. The
+[Mozilla Public License 2.0](LICENSE) permits personal and commercial use.
+You can run and adapt Gjallarhorn internally without publishing changes.
+When distributing binaries outside your organization, tell recipients
+how to obtain the covered source, including changes to MPL-covered files.
+
+We appreciate [visible credit](ATTRIBUTION.md) in products that include
+Gjallarhorn. This is voluntary. See also [project names and logos](TRADEMARKS.md).
 
 ## Questions for an enterprise pilot
 

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Finite action vocabulary. Classification can restrict, never grant permission."""
 
 import re

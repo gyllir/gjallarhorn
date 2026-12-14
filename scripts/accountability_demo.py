@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Small synthetic policy/CSIRT exercise. No proposed command runs."""
 
 import argparse

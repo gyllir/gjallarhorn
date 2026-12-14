@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Opt-in browser and real issuer exercise. All identities and keys are disposable."""
 
 import base64

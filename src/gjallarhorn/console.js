@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 Ronny Fauth
+ * SPDX-License-Identifier: MPL-2.0 */
 "use strict";
 const $ = (q) => document.querySelector(q);
 const app = $("#app"),

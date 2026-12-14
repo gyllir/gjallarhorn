@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Forward a verified operator export to a local SIEM agent or a Splunk HEC input."""
 
 import fcntl

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Prepare blind review sheets and reconcile two independent sets of labels."""
 
 import argparse

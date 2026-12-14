@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Finite-vocabulary hints for a local model. Never resolve a path or expand an argument."""
 
 import re

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Generate one self-contained, read-only snapshot of a team's rollout."""
 
 from datetime import UTC, datetime

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Process boundary for the local hook."""
 
 import argparse
@@ -22,7 +24,10 @@ def main() -> int:
         from .control import main as control_main
 
         return control_main(sys.argv[2:])
-    parser = argparse.ArgumentParser(prog="gjallarhorn")
+    parser = argparse.ArgumentParser(
+        prog="gjallarhorn",
+        epilog="Gjallarhorn · Ronny Fauth · MPL-2.0 · https://github.com/gyllir/gjallarhorn",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("control", help="Manage the optional pilot server and sync clients")
     manifest = sub.add_parser(

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Explicit, out-of-band policy synchronization for the managed pilot."""
 
 import fcntl

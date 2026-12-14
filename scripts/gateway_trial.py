@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Measure analysis-only profiles through a disposable API and an existing loopback llama.cpp server."""
 
 import argparse

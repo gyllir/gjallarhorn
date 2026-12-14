@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 # Locked sync can fetch wheels by URL without caching the registry index.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Append-only analyst decisions. A disposition never changes a hook verdict."""
 
 from typing import Literal

@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 Ronny Fauth
+ * SPDX-License-Identifier: MPL-2.0 */
 *{box-sizing:border-box}
 :root{font:15px/1.5 system-ui,sans-serif;color:#14263b;background:#f2f5f8;font-variant-numeric:tabular-nums}
 body,h1,h2,p{margin:0}

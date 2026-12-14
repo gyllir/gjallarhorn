@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Offline case verification. The supplied public keys are independent trust anchors."""
 
 import hashlib

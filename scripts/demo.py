@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Ephemeral two-team demo. No live model, user hooks or existing database."""
 
 import argparse

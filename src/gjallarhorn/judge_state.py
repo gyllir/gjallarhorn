@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Small, optional cross-process cache for advice only. Never cache decisions."""
 
 import fcntl

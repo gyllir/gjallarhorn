@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Offline developer regression grid. Data only, no shell execution or model calls."""
 
 import argparse

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 # Local validation only. No cluster credentials or registry push.
 set -euo pipefail
 cd "$(dirname "$0")/.."

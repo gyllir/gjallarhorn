@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Deployment-owned inference destinations. Catalog editors cannot supply URLs or secrets."""
 
 import http.client

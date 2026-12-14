@@ -3,6 +3,10 @@
 !pyproject.toml
 !uv.lock
 !README.md
+!LICENSE
+!AUTHORS
+!ATTRIBUTION.md
+!TRADEMARKS.md
 !src/
 !src/gjallarhorn/
 !src/gjallarhorn/*.py

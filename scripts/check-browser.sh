@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 # Synthetic sessions only. These demos dispose of their own PostgreSQL projects.
 set -euo pipefail
 cd "$(dirname "$0")/.."

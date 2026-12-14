@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """One serialized publication path for direct and independently reviewed changes."""
 
 from typing import Literal

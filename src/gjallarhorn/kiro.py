@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Experimental Linux shell fixture format. No installed Kiro host verified."""
 
 from .json_input import MAX_EVENT, decode_json

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Shared rollout status and bounded-cardinality team metrics."""
 
 ROLLOUT = """
