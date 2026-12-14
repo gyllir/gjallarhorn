@@ -4,7 +4,7 @@
 
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from enum import StrEnum
 from functools import cached_property
@@ -169,6 +169,8 @@ class Policy:
 
     exceptions: tuple[tuple[str, str], ...] = ()
 
+    memberships: tuple[tuple[str, int], ...] = ()
+    layers: tuple["Policy", ...] = ()
     installation: dict | None = None
     receipt_mode: str | None = None
 
@@ -443,7 +445,28 @@ class Policy:
     def evaluate(self, action: Action) -> Decision:
         if self.agent and action.kind not in self.agent.kinds:
             return Decision(Verdict.DENY, "agent_scope")
-        result = self._evaluate(action)
+        if self.layers:
+            # Evaluate every rule set separately. Even an implicit review
+            # in one team prevents a grant from another team.
+            def severity(choice):
+                if choice.reason in ("organization_deny", "organization_class"):
+                    return 6
+                if choice.reason == "unclassified":
+                    return 5
+                if choice.reason == "split_required":
+                    return 4
+                if choice.verdict is Verdict.DENY:
+                    return 3
+                if choice.reason == "no_match" and self.judge and self.judge.escalate:
+                    return 2
+                return int(choice.verdict is Verdict.REVIEW)
+
+            result = max(
+                (replace(layer, baseline=self.baseline)._evaluate(action) for layer in self.layers),
+                key=severity,
+            )
+        else:
+            result = self._evaluate(action)
         if self.personal and result.reason not in (
             "organization_deny",
             "organization_class",
