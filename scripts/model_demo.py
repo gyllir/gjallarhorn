@@ -35,7 +35,7 @@ def simulated(source, profile, job, timeout):
     }
 
 
-def seed_reviews(team, dsn):
+def seed_reviews(team, dsn, *, additional_keys=()):
     """Drive real hooks and receipt verification with ephemeral simulated reviewers."""
     import psycopg
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -61,7 +61,7 @@ def seed_reviews(team, dsn):
     ):
         raise ValueError("Expected disposable demo baseline")
     pins = list(existing.reviewer_keys or ()) if existing else []
-    pins.extend(k.public_key().public_bytes_raw().hex() for k in keys)
+    pins.extend(k.public_key().public_bytes_raw().hex() for k in (*keys, *additional_keys))
     publish_baseline(
         dsn,
         "demo",
