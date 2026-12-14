@@ -333,3 +333,24 @@ determines the organization. The separate grant allows suppressed team
 evidence and organization counts only. It adds no access to individual
 traces, findings, model settings or policy changes. The model demo
 includes this view for the Security lead.
+
+## Estimate the effect of a command limit
+
+After reviewing employee information and retention, operators may add
+`length_bands = true` at the top of a managed device configuration.
+Update servers, readers and clients first. Re-sign installation settings
+after the change. The default omits this field entirely. Each eligible
+shell event gains one size category measured before normalization, up to
+256 characters, 257–512, 513–1,024 or above 1,024. Authorized event
+readers can see the category alongside other metadata. Neither the
+exact length nor command text is added by this feature.
+
+On the specialist organization intelligence view, the console shows
+rounded percentages above each proposed limit for the last completed
+30-day period. Only visible records from participating devices with
+subject mappings count. Synthetic Kiro replays are excluded. Suppress
+the whole distribution when any populated band has fewer than the
+minimum distinct people. There is no team breakdown. These observations
+cannot predict which other rules would apply, or whether the agent
+successfully split the original command. Requests have independent IDs.
+Do not infer success by pairing events by device or time.

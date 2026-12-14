@@ -314,7 +314,9 @@ def closed_signals(db, org: str, team: str | None = None) -> dict:
         (org, team, team, stamp, stamp, minimum),
     ).fetchall()
     known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
+    sizes = length_estimates(db, org, stamp, minimum) if team is None else []
     return {
+        "length_estimates": sizes,
         "as_of": stamp.isoformat(),
         "days": 30,
         "minimum": minimum,
@@ -326,3 +328,26 @@ def closed_signals(db, org: str, team: str | None = None) -> dict:
         "drafts": [],
         "truncated": ["actions"] if len(rows) > 100 else [],
     }
+
+
+def length_estimates(db, org, end, minimum):
+    """One closed org window. Suppress every estimate if any populated cell is small."""
+    rows = db.execute(
+        """SELECT event->>'length_band' AS band, count(*) AS attempts,
+          count(DISTINCT subject) AS people
+        FROM audit_events JOIN report_subjects USING(organization,team,device)
+        WHERE organization=%s AND event->>'kind'='shell.exec'
+          AND event->>'source'<>'kiro_replay' AND event->>'length_band' IS NOT NULL
+          AND received_at >= %s::timestamptz - interval '720 hours' AND received_at < %s
+        GROUP BY 1""",
+        (org, end, end),
+    ).fetchall()
+    if not rows or any(row["people"] < minimum for row in rows):
+        return []
+    bins = {r["band"]: r["attempts"] for r in rows}
+    total = sum(bins.values())
+    result = []
+    for limit, band in ((256, "short"), (512, "medium"), (1024, "long")):
+        bins.pop(band, None)
+        result.append({"limit": limit, "above_percent": round(100 * sum(bins.values()) / total)})
+    return result

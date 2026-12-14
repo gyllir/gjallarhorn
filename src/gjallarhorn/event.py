@@ -91,6 +91,7 @@ class Event(BaseModel):
         "unknown",
     ]
     peer_generations: list[int] | None = Field(default=None, min_length=1, max_length=8)
+    length_band: Literal["short", "medium", "long", "over"] | None = None
     receipt_required: bool | None = None
     advice: Advice | Unavailable | None = None
     denial_explanation: (
@@ -141,6 +142,8 @@ class Event(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.length_band is not None and self.kind != "shell.exec":
+            raise ValueError("Unexpected length band")
         if (
             self.source != "action_json"
             and self.source not in DYNAMIC

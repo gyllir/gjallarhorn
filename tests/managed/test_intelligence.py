@@ -103,3 +103,39 @@ def test_closed_reports_have_no_differencing_totals(database, server, tmp_path):
             (boundary,),
         )
     assert client.request("GET", route) == released
+
+
+def test_length_report_suppresses_the_entire_distribution(database, server, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.client import upload
+    from gjallarhorn.server.learning import length_estimates
+
+    from .support import Team as Workspace
+    from .support import publish
+    from .test_guardrails import POLICY, evaluate
+
+    end = datetime.now(UTC) + timedelta(days=1)
+
+    def estimates():
+        with psycopg.connect(database, row_factory=dict_row) as db:
+            return length_estimates(db, "sizes", end, 5)
+
+    for i in range(5):
+        org = Workspace(database, server, tmp_path, "sizes", f"T{i}", subject=bytes([i + 1]) * 32)
+        publish(org.admin, org.name, POLICY)
+        org.sync()
+        evaluate(org, "pwd")
+        assert "length_band" not in json.loads(org.config.audit.read_bytes())
+        org.path.write_text("length_bands=true\n" + org.path.read_text())
+        for size in (256, 257, 512, 513, 1024):
+            evaluate(org, "pwd".ljust(size))
+        assert upload(org.device, org.config) == 6
+        if i < 4:
+            assert not estimates()
+    assert [r["above_percent"] for r in estimates()] == [80, 40, 0]
+    evaluate(org, "pwd".ljust(1025))
+    upload(org.device, org.config)
+    assert not estimates()

@@ -1987,6 +1987,13 @@ async function intelligence(organization = false) {
             (data.truncated.length ? " First 100 signals in alphabetical order." : ""),
         ),
       ),
+      ...(organization && data.length_estimates?.length ? [panel(
+        "Command length simulation",
+        small("Visible organization data · completed period"),
+        table(["Limit in characters", "Share above limit"], data.length_estimates.map((r) =>
+          [String(r.limit), r.above_percent + "%"]), "No estimates available"),
+        txt("Rounded shares of participating shell requests. Other rules still apply. A new request cannot establish that an earlier split succeeded."),
+      )] : []),
       panel(
         "Review signals",
         small("Completed period"),

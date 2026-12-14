@@ -284,6 +284,15 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         "reason": decision.reason,
         "response": response,
     }
+    if config.length_bands and isinstance(action, Bash):
+        event["length_band"] = next(
+            (
+                band
+                for size, band in ((256, "short"), (512, "medium"), (1024, "long"))
+                if len(action.command) <= size
+            ),
+            "over",
+        )
     if denial_explanation and decision.verdict is Verdict.DENY:
         event["denial_explanation"] = denial_explanation
     if advice:

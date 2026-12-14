@@ -166,6 +166,7 @@ class Config:
     endpoint: Endpoint | None = None
     integrity_signer: str | None = None
     audit_key_file: Path | None = None
+    length_bands: bool = False
 
     @property
     def anchor(self):
@@ -253,6 +254,9 @@ class Config:
                 if options["archive"].queue_for_vault and not trust:
                     raise ValueError("Managed device required for vault deposits")
             reviewer = Reviewer(**options)
+        bands = data.pop("length_bands", False)
+        if type(bands) is not bool or (bands and not trust):
+            raise ValueError("Length bands require managed enrollment")
         chain = data.pop("audit_chain", False)
         key_file = None
         if "audit_key_file" in data:
@@ -300,6 +304,7 @@ class Config:
             endpoint,
             signer,
             key_file,
+            bands,
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")
