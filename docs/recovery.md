@@ -273,3 +273,20 @@ to candidate publication. The rollback must match the stored revision and
 policy bytes and share a transaction and actor with the abort. PostgreSQL
 does not parse policy TOML. The application validates equivalence to the
 stable rules when the trial starts.
+
+## Rehearse the public alpha upgrade
+
+With the published v0.2.0a1 commit available in local Git history, run
+the following in a trusted checkout using the server test environment.
+
+```sh
+GJALLARHORN_ALPHA_TEST=1 GJALLARHORN_POSTGRES_TEST=1 \
+  .venv/bin/pytest -q tests/managed/test_alpha_upgrade.py
+```
+
+The drill runs the pinned alpha source with the current test dependencies
+in a child process. It creates a schema 20 database, publishes an initial
+revision and revokes a device. The current service migrates twice and
+checks read-only access, denial for the revoked credential and a new
+publication. Also rehearse your own packages, PostgreSQL roles, existing
+queues and restore plan before a real cutover.
