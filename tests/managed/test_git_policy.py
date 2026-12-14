@@ -104,3 +104,38 @@ def test_commit_bound_change_and_drift(tmp_path, database, server):
     cases.symlink_to(policy)
     with pytest.raises(ValueError, match="regular"):
         read(repo, commit(), "gitpilot", "A")
+
+
+@pytest.mark.parametrize("algorithm", ["sha1", "sha256"])
+def test_policy_reader_isolates_checkout_configuration(tmp_path, algorithm):
+    repo = tmp_path / "source"
+    subprocess.run(["git", "init", "-q", "--object-format=" + algorithm, str(repo)], check=True)
+    directory = repo / "policies" / "org" / "A"
+    directory.mkdir(parents=True)
+    for name in ("cases.toml", "policy.toml"):
+        (directory / name).write_bytes(b"fixture")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=" + os.devnull,
+            "commit",
+            "-qm",
+            "test",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    oid = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo).decode().strip()
+    (repo / ".git/config").write_text("[malformed")
+    assert read(repo, oid, "org", "A").policy == b"fixture"
+    (repo / ".git/objects/info/alternates").write_text("/unused")
+    with pytest.raises(ValueError, match="self-contained"):
+        read(repo, oid, "org", "A")

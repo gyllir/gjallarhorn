@@ -3,7 +3,11 @@
 Keep policies in a separate, access-controlled repository. Use a protected
 default branch, required checks and independent pull request approval.
 Use a trusted Gjallarhorn installation with the managed extra and Git on
-the runner. Store deployment credentials outside the policy checkout.
+the runner. Git must support `--no-lazy-fetch` (for example Git 2.48).
+Use a self-contained clone or bare repository. Linked worktrees and shared
+object stores with alternates are unsupported. The reader opens committed
+objects through a temporary bare repository with its own configuration.
+Store deployment credentials outside the policy checkout.
 
 ## Files
 

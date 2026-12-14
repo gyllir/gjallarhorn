@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -31,21 +32,62 @@ def read(repo: Path, oid: str, org: str, team: str) -> Revision:
     if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid):
         raise ValueError("Expected a complete commit ID")
 
-    def git(*args):
-        return subprocess.check_output(
-            ["git", "--no-replace-objects", "-c", "protocol.allow=never", *args],
-            cwd=repo,
-            env={
-                "PATH": os.environ["PATH"],
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_NO_LAZY_FETCH": "1",
-                "GIT_TERMINAL_PROMPT": "0",
-            },
-            timeout=10,
-            stderr=subprocess.DEVNULL,
-        )
+    # Consult only the object store. Even read-only commands in a checkout
+    # would otherwise honor repository-local configuration and includes.
+    directory = repo.resolve()
+    git_dir = directory / ".git"
+    if not git_dir.exists() and (directory / "HEAD").is_file():
+        git_dir = directory
+    objects = git_dir / "objects"
+    if (
+        git_dir.is_symlink()
+        or objects.is_symlink()
+        or not objects.is_dir()
+        or (objects / "info" / "alternates").exists()
+    ):
+        raise ValueError("Expected a self-contained policy clone")
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        env = {
+            "PATH": os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p)),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CEILING_DIRECTORIES": str(root.parent),
+        }
 
+        def git(*args):
+            return subprocess.check_output(
+                [
+                    "git",
+                    "--no-replace-objects",
+                    "--no-lazy-fetch",
+                    "-c",
+                    "protocol.allow=never",
+                    *args,
+                ],
+                cwd=root,
+                env=env,
+                timeout=10,
+                stderr=subprocess.DEVNULL,
+            )
+
+        try:
+            git(
+                "init",
+                "--quiet",
+                "--bare",
+                "--template=",
+                "--object-format=" + ("sha256" if len(oid) == 64 else "sha1"),
+            )
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("Git with --no-lazy-fetch support required") from exc
+        env.update(GIT_DIR=work, GIT_OBJECT_DIRECTORY=str(objects))
+        return _read_objects(git, oid, org, team)
+
+
+def _read_objects(git, oid, org, team) -> Revision:
     if (
         git("cat-file", "-t", oid) != b"commit\n"
         or git("rev-parse", "--verify", oid).decode().strip() != oid
