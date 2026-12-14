@@ -88,7 +88,11 @@ class Reviewer:
         )
         factor = result.get("factor")
         if outcome == "confirmed" and details.get("security_key"):
-            verify_factor(event, {**result, "challenge": digest.hex()}, details["security_key"])
+            verify_factor(
+                event,
+                {**result, "reviewer": self.public_key, "challenge": digest.hex()},
+                details["security_key"],
+            )
         elif "factor" in result:
             raise ValueError("Unexpected second factor")
         if self.archive:
@@ -161,7 +165,14 @@ def verify_factor(event: dict, proof: dict, pin: str):
         "confirmed",
         2 if event["verdict"] == "deny" else 1,
     )
-    verify(proof["factor"], message + bytes.fromhex(proof["signature"]), pin)
+    if pin.startswith("ff"):
+        from . import stepup
+
+        stepup.verify(
+            pin, proof["factor"], proof["reviewer"], message + bytes.fromhex(proof["signature"])
+        )
+    else:
+        verify(proof["factor"], message + bytes.fromhex(proof["signature"]), pin)
 
 
 def verify_receipt(event: dict):
@@ -353,7 +364,10 @@ def respond(
     if pin:
         if not isinstance(pin, str) or len(pin) != 66 or not credential:
             raise ValueError("Security key unavailable")
-        summary += " FIDO2 erforderlich." if de else " FIDO2 required."
+        if pin.startswith("ff"):
+            summary += " Erneute MFA erforderlich." if de else " Fresh MFA required."
+        else:
+            summary += " FIDO2 erforderlich." if de else " FIDO2 required."
     print(summary, file=sys.stderr, flush=True)
     steps: list[dict] = []
     display = {"explanation": text, "summary": summary, "browser_preview": view is not None}
@@ -383,7 +397,18 @@ def respond(
 
         try:
             message = statement(hashlib.sha256(raw).digest(), event, outcome, count)
-            reply["factor"] = sign(credential, message + signature, pin, expires)
+            if pin.startswith("ff"):
+                from . import stepup
+
+                reply["factor"] = stepup.approve(
+                    credential,
+                    key.public_key().public_bytes_raw().hex(),
+                    message + signature,
+                    pin,
+                    expires,
+                )
+            else:
+                reply["factor"] = sign(credential, message + signature, pin, expires)
         except Exception:  # noqa: BLE001 - device errors cannot authorize a request
             raise ValueError("Security key verification unavailable") from None
     if record:

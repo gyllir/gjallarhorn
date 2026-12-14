@@ -65,7 +65,9 @@ def verify(document, reviewer, expected):
     if pin and result["outcome"] == "confirmed":
         from .confirmation import verify_factor
 
-        verify_factor(challenge["event"], {**result, "challenge": expected}, pin)
+        verify_factor(
+            challenge["event"], {**result, "reviewer": reviewer, "challenge": expected}, pin
+        )
         fields_expected.add("factor")
     if set(result) != fields_expected:
         raise ValueError("Invalid decision fields")

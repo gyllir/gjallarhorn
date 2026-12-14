@@ -130,6 +130,10 @@ collector queues, indexes, alerts and case exports.
 
 ```mermaid
 flowchart LR
+  R[Reviewer] -->|Optional opaque action nonce| I
+  I -->|Fresh factor claims| R
+  R -->|ID token and reviewer key| V[Isolated verifier]
+  V -->|Signed proof| R
   U[Employee] -->|Browser sign in| I[Identity provider]
   I -->|Access token| C[Console or CLI]
   C -->|Scoped API request| S[Service]
@@ -139,6 +143,9 @@ flowchart LR
   O -->|Private handoff| D[Device]
 ```
 
+For [federated approval](step-up.md) restrict the verifier's subject
+mapping and prevent logging of ID tokens, commitments and callbacks.
+Review the issuer's factor logs and the proof stored with confirmation.
 The identity system has its own sign-in logs and retention. Keep device
 tokens separate from human sessions. See [federation](federation.md)
 for the distinction between sign-in and approval.

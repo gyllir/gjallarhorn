@@ -247,10 +247,10 @@ class Policy:
             levels.append("fido2")
         if "block" in levels:
             raise ValueError("No exception permitted")
-        if "fido2" not in levels:
+        if "fido2" not in levels and "mfa" not in levels:
             return ""
         key = dict(self.baseline.factors).get(reviewer) if self.baseline else None
-        if not key:
+        if not key or ("fido2" in levels and key.startswith("ff")):
             raise ValueError("Security key not enrolled")
         return key
 
@@ -288,7 +288,9 @@ class Policy:
             if (
                 not isinstance(confirmation, dict)
                 or not set(confirmation) <= {"review", "deny"}
-                or any(v not in ("standard", "fido2", "block") for v in confirmation.values())
+                or any(
+                    v not in ("standard", "mfa", "fido2", "block") for v in confirmation.values()
+                )
             ):
                 raise ValueError("Invalid confirmation settings")
             if "max_command_chars" in data:
@@ -345,10 +347,15 @@ class Policy:
                         or bytes.fromhex(point).hex() != point
                     ):
                         raise ValueError("Invalid verification key")
+                    if point.startswith("ff"):
+                        if not personal_review:
+                            raise ValueError("Federated approvals require personal review")
+                        continue
                     ec.EllipticCurvePublicKey.from_encoded_point(
                         ec.SECP256R1(), bytes.fromhex(point)
                     )
-                if len(set(factors.values())) != len(factors):
+                native = [v for v in factors.values() if not v.startswith("ff")]
+                if len(set(native)) != len(native):
                     raise ValueError("Shared verification key")
             if deny_only and "installation" in data:
                 installation = data.pop("installation")
@@ -413,7 +420,7 @@ class Policy:
                 and "confirmation" in item
             ):
                 requirement = item.pop("confirmation")
-                if requirement not in ("fido2", "block"):
+                if requirement not in ("mfa", "fido2", "block"):
                     raise ValueError("Invalid rule confirmation")
             rules.append(Rule(key, _action(version, item, effect), effect, info, requirement))
         if not rules and not class_rules and not deny_only:

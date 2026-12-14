@@ -54,7 +54,9 @@ def intersect(primary: Policy, peers: list[tuple[str, int, Policy]]) -> Policy:
         rules=tuple(r for p in layers for r in p.rules),
         class_rules=tuple(r for p in layers for r in p.class_rules),
         max_command_chars=min(limits, default=None),
-        confirmation=strongest("confirmation", ("deny", "review"), ["standard", "fido2", "block"]),
+        confirmation=strongest(
+            "confirmation", ("deny", "review"), ["standard", "mfa", "fido2", "block"]
+        ),
         exceptions=strongest(
             "exceptions", ("split_required", "unclassified"), ["outage", "explained", "block"]
         ),
