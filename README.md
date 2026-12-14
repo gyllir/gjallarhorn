@@ -189,6 +189,8 @@ For a real organization use the [deployment guide](docs/deployment.md).
 
 ## Contributing
 
+For suspected vulnerabilities, follow the [private reporting instructions](SECURITY.md).
+
 Fork [gyllir/gjallarhorn](https://github.com/gyllir/gjallarhorn), create a
 branch in your fork and open a pull request against `main`. Describe the
 problem, the expected behavior and how you tested the change. Use synthetic
@@ -196,6 +198,13 @@ examples and keep credentials, real commands and audit records out of reports.
 
 Run [the checks](#development) before submitting. Changes to `main` go
 through a pull request and the Python 3.13 and 3.14 checks. Submit contributions under MPL-2.0.
+
+## Project history
+
+Gjallarhorn grew out of Heimdallr, a private prototype documented in
+April 2026. Work on this public reimplementation began in December 2026.
+The Git history here starts with the new implementation. It does not
+include the original design work or prototype history.
 
 ## License and credit
 

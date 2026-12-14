@@ -30,6 +30,12 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.13.10'
+      - name: Test the default installation before adding server dependencies
+        run: |
+          uv sync --locked
+          .venv/bin/python -m pytest -q
+        env:
+          UV_PYTHON: ${{ matrix.python }}
       - run: docker pull postgres:16-alpine
       - run: scripts/check.sh
         env:

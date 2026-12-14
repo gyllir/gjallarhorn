@@ -6,6 +6,8 @@ from threading import Thread
 
 import pytest
 
+pytest.importorskip("cryptography")
+pytest.importorskip("pydantic")
 from gjallarhorn.client import Client
 from gjallarhorn.console import Console
 
