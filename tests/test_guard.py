@@ -870,3 +870,34 @@ def test_action_summary_lists_risky_step_first_and_omits_arguments(tmp_path):
     assert steps[0]["number"] == 3
     assert {s["number"] for s in steps} == {1, 2, 3}
     assert "-fd" not in json.dumps(steps)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "sudo -u deploy -- ",
+        "env -u TEMP ",
+        "nice -n 10 ",
+        "command -p ",
+        "/usr/bin/",
+        "sudo -n env -i ",
+    ],
+)
+def test_wrapped_steps_only_extend_restrictions(prefix):
+    policy = Policy.parse(POLICY.encode())
+    assert policy.evaluate(Bash(prefix + "git clean -fd")).verdict == "deny"
+    assert policy.evaluate(Bash(prefix + "git status")).reason == "review_rule"
+    assert policy.evaluate(Bash(prefix + "pwd")).verdict != "allow"
+    assert policy.evaluate(Bash("pwd && " + prefix + "kubectl delete ns demo")).verdict == "deny"
+
+
+def test_ambiguous_options_never_enter_ordinary_review():
+    policy = Policy.parse(POLICY.encode())
+    for command in [
+        "sudo --unknown option pwd",
+        "env -S something",
+        "git --unknown value status",
+        "nice -n",
+    ]:
+        assert policy.evaluate(Bash(command)).reason == "unclassified"
+    assert policy.evaluate(Bash("git -C /work clean -fd")).verdict == "deny"

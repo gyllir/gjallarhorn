@@ -482,3 +482,13 @@ entry for each path using the site's XML encoder, such as
 Use a separately trusted copy for that inventory. Never automatically sign
 pins supplied by an endpoint. This check covers changes to approved files.
 It cannot attest that a host invoked a missing hook or ran the verifier.
+
+### Literal tool prefixes
+
+Structured policies also check restrictive matches after removing known
+literal prefixes such as `sudo -u deploy --`, `env -u TEMP` and
+`nice -n 10`, absolute executable directories and selected global Git,
+Docker and Helm options. An allow still needs the actual submitted words
+and any required working directory. Unknown wrapper options and incomplete
+option operands produce an unclassified denial. This bounded vocabulary
+does not resolve executable contents, shell aliases or environment state.

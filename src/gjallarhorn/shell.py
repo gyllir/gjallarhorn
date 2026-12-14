@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from .actions import Bash
+from .literal_tools import restrictive
 
 _WORD = re.compile(r"[A-Za-z0-9_./:@+,=-]+")
 _OPERATOR = re.compile(r"(&&|\|\||\||;)")
@@ -42,6 +43,14 @@ class Chain:
         return " ".join(words)
 
     def fragments(self):
+        yield from self._literal_fragments()
+        normalized = tuple(
+            " ".join(restrictive(step.split()) or step.split()) for step in self.steps
+        )
+        if normalized != self.steps:
+            yield from Chain(normalized, self.operators)._literal_fragments()
+
+    def _literal_fragments(self):
         for size in range(len(self.steps), 0, -1):
             for start in range(len(self.steps) - size + 1):
                 yield Bash(self.render(start, start + size))

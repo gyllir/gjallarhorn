@@ -350,35 +350,13 @@ def sensitive(path: str) -> set[str]:
     return result
 
 
-_GLOBAL_VALUES = {
-    "git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace"},
-    "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig"},
-    "docker": {"--context", "-c", "--config", "--host", "-H"},
-}
-
-
-def _operation(tool: str, args: list[str]) -> list[str]:
-    """Locate a subcommand after common global options, for restrictive hints only."""
-    index = 0
-    values = _GLOBAL_VALUES[tool]
-    while index < len(args) and args[index].startswith("-"):
-        index += 2 if args[index] in values else 1
-    return args[index:]
-
-
 def detect(words: list[str]) -> list[str]:
-    while len(words) > 1 and words[0].rsplit("/", 1)[-1] in {
-        "sudo",
-        "env",
-        "command",
-        "time",
-        "nice",
-    }:
-        words = words[1:]
-        while words and (words[0].startswith("-") or "=" in words[0]):
-            words = words[1:]
-    if not words:
+    from .literal_tools import restrictive
+
+    normalized = restrictive(words)
+    if not normalized:
         return []
+    words = normalized
     tool = words[0].rsplit("/", 1)[-1]
     args = words[1:]
     flags = set(args)
@@ -403,10 +381,6 @@ def detect(words: list[str]) -> list[str]:
         }.items():
             if any(w.split("/")[0] in aliases for w in args):
                 result.append(cls)
-    if tool in _GLOBAL_VALUES:
-        args = _operation(tool, args)
-        verb = args[0] if args else ""
-        flags = set(args)
     if tool == "helm" and verb in {"uninstall", "delete"}:
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):

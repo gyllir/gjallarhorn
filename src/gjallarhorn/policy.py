@@ -329,6 +329,7 @@ class Policy:
         prefix = (
             shell.literal_prefix(action.command) if isinstance(action, Bash) and partial else None
         )
+        ambiguous = chain and any(shell.restrictive(step.split()) is None for step in chain.steps)
         classes = (
             categories(action)
             if self.class_rules or (self.baseline and self.baseline.class_rules)
@@ -348,7 +349,7 @@ class Policy:
                 maximum = (self.baseline.max_command_chars if self.baseline else None) or 256
                 if len(action.command) > min(maximum, self.max_command_chars or maximum):
                     return Decision(Verdict.DENY, "split_required")
-            if partial and layer is self:
+            if (partial or ambiguous) and layer is self:
                 # A team exception cannot authorize an unchecked remainder.
                 return Decision(Verdict.DENY, "unclassified")
             for name, effect in layer.class_rules:
