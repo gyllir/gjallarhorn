@@ -87,3 +87,20 @@ alerts. Missing and stale reports both map to `unknown`, even after three weeks.
 Silence alone never constitutes an incident. Only the organization's security
 infrastructure can compare these timestamps with independent evidence of
 device availability and apply its own grace period and escalation rules.
+
+## Verify local Wazuh ingestion
+
+Use a disposable local Docker host and the server test environment.
+Pull the pinned image once, then run the test from the checkout.
+
+```sh
+docker pull wazuh/wazuh-manager@sha256:c5b9d21e82c26494ec48505fdc033cdd79eb76cf5b230de736c7dcbe42f1b01a
+scripts/check-wazuh.sh
+```
+
+The test starts Wazuh 4.14.2 logcollector and analysisd without network
+access and feeds one synthetic denied action through the export projection
+and JSON file collector. It checks the decoded manager archive and the
+absence of the synthetic device name. The container is removed at exit.
+Full JSON archival is enabled only in that isolated fixture. Validate
+remote agents, index retention and alert routing separately.
