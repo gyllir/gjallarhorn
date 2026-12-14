@@ -358,6 +358,7 @@ class Config:
                 layer.minimum is not None
                 or layer.minimum_client_version is not None
                 or layer.reviewer_keys is not None
+                or layer.exceptions
                 or layer.confirmation
                 or layer.factors
                 or layer.command_judge is not None

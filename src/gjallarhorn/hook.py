@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from . import claude, hosts, kiro
 from .action_class import classify
-from .actions import Action, parse_action
+from .actions import Action, Bash, parse_action
 from .catalog import describe
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
@@ -102,6 +102,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     advice = None
     judge_delay = None
     denial_explanation = None
+    special = False
+    exceptional_review = False
     model_text = None
     revision = None
     baseline_revision = None
@@ -139,8 +141,22 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             if policy.agent and not policy.agent.permits(source, kind)
             else policy.evaluate(action)
         )
+        special = decision.reason in ("unclassified", "split_required")
         if (
-            decision.reason not in ("agent_scope", "unclassified", "split_required")
+            special
+            and isinstance(action, Bash)
+            and policy.exception_mode(decision.reason) != "block"
+            and config.judge
+            and config.judge.explain
+            and config.trust
+        ):
+            maximum = (policy.baseline.max_command_chars if policy.baseline else None) or 256
+            exceptional_review = decision.reason == "split_required" or len(action.command) <= min(
+                maximum, policy.max_command_chars or maximum
+            )
+        if (
+            decision.reason != "agent_scope"
+            and (not special or exceptional_review)
             and source != "kiro_replay"
             and policy.judge
             and config.judge
@@ -148,7 +164,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 decision.verdict is Verdict.REVIEW
                 or (
                     decision.verdict is Verdict.DENY
-                    and config.judge.explain_denials
+                    and (config.judge.explain_denials or exceptional_review)
                     and policy.judge.share in ("analysis", "command")
                     and config.mode is not Mode.OBSERVE
                 )
@@ -283,8 +299,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         and source != "kiro_replay"
         and config.mode in (Mode.GUARD, Mode.ADVISE, Mode.ENFORCE)
         and response is Response.BLOCK
+        and (not special or (exceptional_review and denial_explanation not in (None, "disabled")))
         and decision.reason
         in (
+            "split_required",
+            "unclassified",
             "matched",
             "class_rule",
             "review_rule",
@@ -301,7 +320,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 keys or ()
             ):
                 raise ValueError("Untrusted reviewer")
-            pin = policy.verification(decision.verdict, config.reviewer.public_key)
+            pin = policy.verification(
+                decision.verdict, config.reviewer.public_key, decision.reason, denial_explanation
+            )
             if pin:
                 description = {**description, "security_key": pin}
             result = config.reviewer.ask(
@@ -365,7 +386,7 @@ def process(config_path: Path, raw: bytes, *, source: HookSource) -> tuple[Respo
 
 def format_reason(result: dict) -> str:
     reason = result["reason"]
-    if reason in ("split_required", "unclassified"):
+    if reason in ("split_required", "unclassified") and result["response"] == Response.BLOCK:
         de = result.get("explanation", {}).get("language") == "de"
         if reason == "split_required":
             why = "Der Befehl ist zu lang." if de else "The command exceeds the review limit."

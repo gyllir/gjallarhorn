@@ -220,6 +220,8 @@ def _validate_request(raw: bytes) -> dict:
             "personal_deny",
             "judge_review",
             "judge_escalation",
+            "unclassified",
+            "split_required",
             "no_match",
         }
         or parsed.mode not in {"guard", "advise", "enforce"}
@@ -283,7 +285,41 @@ def respond(
     verdict = challenge["event"]["verdict"]
     if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
         raise ValueError("Invalid confirmation count")
-    if event.get("reason") == "judge_escalation":
+    if event.get("reason") in ("unclassified", "split_required"):
+        if not details.get("security_key") or bool(details.get("model")) != (
+            event.get("denial_explanation") == "available"
+        ):
+            raise ValueError("Incomplete exceptional review")
+        if event["reason"] == "unclassified":
+            summary = (
+                "Der Befehl konnte nicht vollständig geprüft werden."
+                if de
+                else "This command could not be fully analyzed."
+            )
+        else:
+            summary = (
+                "Der Befehl ist länger als erlaubt."
+                if de
+                else "This command exceeds the review limit."
+            )
+        if not details.get("model"):
+            summary += (
+                " Es liegt keine verwertbare KI-Bewertung vor. Die Folgen sind ungewiss. Du entscheidest ohne diese Unterstützung und auf eigene Verantwortung."
+                if de
+                else " No usable AI assessment is available. The consequences are uncertain. You are proceeding without that assistance and at your own risk."
+            )
+        else:
+            summary += (
+                " Die KI kann sich irren. Prüfe die Folgen selbst."
+                if de
+                else " The model may be wrong. Check the consequences yourself."
+            )
+        summary += (
+            " Trotzdem einmalig ausführen? Zweimal bestätigen."
+            if de
+            else " Proceed once anyway? Confirm twice."
+        )
+    elif event.get("reason") == "judge_escalation":
         summary = (
             "Keine passende Regel. Die KI schätzt das Risiko als hoch ein. Zwei Bestätigungen erforderlich."
             if de

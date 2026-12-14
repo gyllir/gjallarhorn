@@ -71,7 +71,7 @@ applies everywhere, so remove broad rules when introducing a restriction.
   between words are equivalent. Leading and trailing spaces and tabs are
   ignored. Quotes, expansion, escaping, redirection, comments, newlines
   and unsupported syntax produce an `unclassified` denial. In advise,
-  guard, enforce and delegate modes this blocks without an exception.
+  guard, enforce and delegate modes this blocks by default. See [exceptional review](guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands) for managed version 3 deployments.
   Ask the agent to submit complete literal steps for separate checks.
   Observation and explanation modes still report without blocking.
 - Use `&&`, `||`, `|` or `;` between steps. Every argument, position, step

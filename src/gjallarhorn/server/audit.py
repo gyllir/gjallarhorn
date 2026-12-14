@@ -62,7 +62,9 @@ def validate_event(db, scope, event: Event) -> None:
             factor = getattr(event.confirmation, "factor", None)
             try:
                 for layer in (baseline, latest):
-                    pin = replace(team, baseline=layer).verification(event.verdict, reviewer)
+                    pin = replace(team, baseline=layer).verification(
+                        event.verdict, reviewer, event.reason, event.denial_explanation
+                    )
                     if pin and (not factor or factor[:66] != pin):
                         raise ValueError("Verification required")
                     if factor and dict(layer.factors).get(reviewer) != factor[:66]:

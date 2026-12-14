@@ -443,9 +443,9 @@ registration and refresh before expiry. Standalone observation is unchanged.
 With a version 3 policy the default is 256 Unicode characters, counted
 before whitespace normalization. A version 3 organization baseline can
 set `max_command_chars = 512` at the top level (1–4096). Teams may lower
-the limit. A longer command receives `split_required` unless an organization
+the limit. A longer fully parsed command receives `split_required` unless an organization
 veto already applies. The agent must propose separate actions. Each one
-receives a fresh decision. No exception or automatic split is performed.
+receives a fresh decision. By default there is no exception. Splitting is never automatic.
 
 For recognized chains the review includes numbered local risk descriptions
 and keeps the original command. Priority is a presentation aid based on
@@ -538,3 +538,34 @@ It cannot attest to comprehension, the integrity of the displayed text,
 hardware provenance or host execution. Validate enrollment independently
 and test the actual authenticator, HID access and PIN path before rollout.
 Automated tests use signed fixtures without a physical token.
+
+### Exceptional review of incomplete and over-limit commands
+
+The default for both conditions is to block and request separate literal
+steps. A version 3 organization baseline can explicitly open either path.
+A team can narrow the setting. The following example permits an
+exception for an incomplete analysis only with a usable explanation.
+Over-limit commands still have to be split.
+
+```toml
+[exceptions]
+unclassified = "explained"
+split_required = "block"
+```
+
+Set `outage` for a specific condition only if the organization authorizes
+review without usable advice during a failure. The terminal warns that
+the effects are uncertain and proceeding is at the user's own risk. A
+disabled route provides no exception. The original command must be
+eligible for full disclosure to an approved endpoint. This requires
+a matching organization command judge, a signed team request with
+`share = "command"`, local disclosure consent and explanations enabled.
+The exception request itself opts into explaining this denial.
+
+Both paths require guard or enforce mode, two confirmations and the
+registered FIDO2 credential. An ordinary denial configured as `block`
+also prevents this exception. A recognized organization veto wins.
+A command that is both incomplete and over the limit must be rewritten.
+The audit event records the original denial, advice availability and
+confirmation outcome. Only the optional encrypted record captures the
+displayed explanation. Model text cannot establish the actual effect.

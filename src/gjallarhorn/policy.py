@@ -167,13 +167,48 @@ class Policy:
     confirmation: tuple[tuple[str, str], ...] = ()
     factors: tuple[tuple[str, str], ...] = ()
 
-    def verification(self, verdict: str, reviewer: str) -> str:
+    exceptions: tuple[tuple[str, str], ...] = ()
+
+    def exception_mode(self, reason: str) -> str:
+        if (
+            not self.baseline
+            or not self.judge
+            or self.judge.share != "command"
+            or not self.baseline.command_judge
+            or self.baseline.command_judge.profile != self.judge.profile
+        ):
+            return "block"
+        options = ("block", "explained", "outage")
+        return min(
+            dict(self.baseline.exceptions).get(reason, "block"),
+            dict(self.exceptions).get(reason, "outage"),
+            key=options.index,
+        )
+
+    def verification(
+        self, verdict: str, reviewer: str, reason: str = "", explanation: str | None = None
+    ) -> str:
         """Return a required public key, or an empty string for ordinary review."""
         levels = [
             dict(layer.confirmation).get(verdict, "standard")
             for layer in (self, self.baseline)
             if layer
         ]
+        if reason in ("split_required", "unclassified"):
+            mode = self.exception_mode(reason)
+            outage = explanation in (
+                "timeout",
+                "error",
+                "budget",
+                "circuit_open",
+                "no_text",
+                "uncertain",
+            )
+            if mode == "block" or (
+                explanation != "available" and not (mode == "outage" and outage)
+            ):
+                raise ValueError("No authorized exceptional review")
+            levels.append("fido2")
         if "block" in levels:
             raise ValueError("No exception permitted")
         if "fido2" not in levels:
@@ -195,9 +230,17 @@ class Policy:
         max_command_chars = None
         minimum_client_version = None
         command_judge = None
+        exceptions = {}
         confirmation = {}
         factors = {}
         if version == 3:
+            exceptions = data.pop("exceptions", {})
+            if (
+                not isinstance(exceptions, dict)
+                or not set(exceptions) <= {"unclassified", "split_required"}
+                or any(v not in ("block", "explained", "outage") for v in exceptions.values())
+            ):
+                raise ValueError("Invalid exceptional review")
             confirmation = data.pop("confirmation", {})
             if (
                 not isinstance(confirmation, dict)
@@ -308,6 +351,7 @@ class Policy:
             minimum=minimum,
             minimum_client_version=minimum_client_version,
             max_command_chars=max_command_chars,
+            exceptions=tuple(sorted(exceptions.items())),
             confirmation=tuple(sorted(confirmation.items())),
             factors=tuple(sorted(factors.items())),
             reviewer_keys=reviewer_keys,
@@ -343,6 +387,10 @@ class Policy:
         return decision
 
     def check_mode(self, mode: Mode):
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and (
+            self.exceptions or (self.baseline and self.baseline.exceptions)
+        ):
+            raise MinimumError("Exceptional reviews need enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and any(
             level != "standard"
             for layer in (self, self.baseline)
@@ -395,6 +443,8 @@ class Policy:
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
                 continue
+            if (partial or ambiguous) and layer is self:
+                return Decision(Verdict.DENY, "unclassified")
             if (
                 layer is self
                 and isinstance(action, Bash)
@@ -403,9 +453,6 @@ class Policy:
                 maximum = (self.baseline.max_command_chars if self.baseline else None) or 256
                 if len(action.command) > min(maximum, self.max_command_chars or maximum):
                     return Decision(Verdict.DENY, "split_required")
-            if (partial or ambiguous) and layer is self:
-                # A team exception cannot authorize an unchecked remainder.
-                return Decision(Verdict.DENY, "unclassified")
             for name, effect in layer.class_rules:
                 if name in classes:
                     if effect is Verdict.DENY:

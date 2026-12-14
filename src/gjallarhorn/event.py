@@ -182,6 +182,8 @@ class Event(BaseModel):
                 "class_rule",
                 "organization_class",
                 "personal_deny",
+                "split_required",
+                "unclassified",
             )
         ):
             raise ValueError("Unexpected denial explanation")
@@ -234,6 +236,8 @@ class Event(BaseModel):
                     "personal_deny",
                     "judge_review",
                     "judge_escalation",
+                    "split_required",
+                    "unclassified",
                 )
             ):
                 raise ValueError("Unexpected confirmation")
@@ -242,6 +246,11 @@ class Event(BaseModel):
 
                 verify_receipt(self.model_dump())
             if c.outcome == "confirmed":
+                if self.reason in ("split_required", "unclassified") and (
+                    not isinstance(c, VerifiedConfirmation)
+                    or self.denial_explanation in (None, "disabled")
+                ):
+                    raise ValueError("Missing elevated review")
                 if c.count != (2 if self.verdict == "deny" else 1):
                     raise ValueError("Missing confirmation")
                 expected = Response.CONTINUE

@@ -729,13 +729,30 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
 
     org = "factorcheck"
     team = Team(database, server, tmp_path, org, "A")
-    publish(team.admin, "A", POLICY)
+    publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\n')
     key = Ed25519PrivateKey.generate()
     pub = key.public_key().public_bytes_raw().hex()
     security_key = ec.generate_private_key(ec.SECP256R1())
     pin = security_key.public_key().public_bytes(Encoding.X962, PublicFormat.CompressedPoint).hex()
     baseline = f'version=3\nrevision="key1"\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
+    baseline += """
+[exceptions]
+unclassified="outage"
+split_required="explained"
+[command_judge]
+profile="demo"
+provider="ollama_chat"
+port=11434
+model="fake"
+"""
     publish_baseline(database, org, baseline.encode(), 0)
+    seen = []
+
+    def failed(config, request, action, revision, *, denied):
+        seen.append(action.command)
+        return {"status": "timeout"}
+
+    monkeypatch.setattr("gjallarhorn.judge.advise", failed)
 
     def signed(path, message, expected, expires):
         assert expected == pin
@@ -752,11 +769,26 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
         path = Path(root) / "socket"
         team.path.write_text(
             team.path.read_text()
+            + """
+[judge]
+profile="demo"
+provider="ollama_chat"
+port=11434
+model="fake"
+allow_command=true
+explain=true
+timeout_ms=1000
+max_calls_per_day=10
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
             + f'\n[reviewer]\nsocket_path="{path}"\npublic_key="{pub}"\ntimeout=3\n'
         )
         team.sync()
         assert evaluate(team, "git status")["response"] == "block"
         assert evaluate(team, "whoami")["response"] == "block"
+        assert evaluate(team, "pwd".ljust(257))["response"] == "block"
+        assert evaluate(team, 'echo "test"'.ljust(257))["response"] == "block"
         listener.bind(str(path))
         listener.listen()
         listener.settimeout(4)
@@ -776,9 +808,16 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
             result = evaluate(team, "whoami")
             worker.result()
         assert result["response"] == "continue"
+        with ThreadPoolExecutor() as pool:
+            worker = pool.submit(answer)
+            result = evaluate(team, 'echo "test"')
+            worker.result()
+        assert result["response"] == "continue"
+        assert seen[-1] == 'echo "test"'
+        assert result["reason"] == "unclassified"
     row = json.loads(team.config.audit.read_text().splitlines()[-1])
     proof = row["confirmation"].pop("factor")
     reject(422, team.device.request, "POST", "/v1/events", row)
     row["confirmation"]["factor"] = proof[:-2] + "abcd"
     reject(422, team.device.request, "POST", "/v1/events", row)
-    assert upload(team.device, team.config) == 3
+    assert upload(team.device, team.config) == 6
