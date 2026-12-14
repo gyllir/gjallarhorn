@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 """Flag new telemetry fields for privacy review."""
+
 from pathlib import Path
 
 import pytest
