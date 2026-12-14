@@ -104,6 +104,17 @@ public_key="{public_key}"
         )
         assert json.loads(control("sync", *device))["revision"] == "A1"
         cfg.write_text(cfg.read_text() + f'\n[managed.endpoint]\nurl="{url}"\nca_file="{root}"\n')
+        target = tmp_path / "session.json"
+        activation = ["activate-hooks", "--config", cfg, "--host", "claude", "--output", target]
+        control(*activation, expected=1)
+        assert not target.exists()
+        cfg.write_text(cfg.read_text() + 'token_file="device.token"\n')
+        assert json.loads(control(*activation))["created"]
+        assert not json.loads(control(*activation))["created"]
+        assert len(json.loads(target.read_text())["hooks"]["PreToolUse"]) == 1
+        target.write_text("{}")
+        control(*activation, expected=1)
+        assert target.read_text() == "{}"
         device = ["--token-file", "device.token", "--config", cfg]
         control("sync", *device, "--url", "http://127.0.0.1:8765", expected=1)
         control("sync", *device, "--ca-file", cert, expected=1)

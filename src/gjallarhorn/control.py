@@ -330,6 +330,17 @@ def parser():
         if cmd == "git-plan":
             op.add_argument("--apply", metavar="PLAN")
             op.add_argument("--proposal", type=UUID)
+    from .hosts import HOSTS
+
+    activate = sub.add_parser(
+        "activate-hooks", help="Sync and create one dedicated managed host settings file"
+    )
+    activate.add_argument("--config", type=Path, required=True)
+    activate.add_argument("--host", choices=("claude", *HOSTS), required=True)
+    activate.add_argument("--output", type=Path, required=True)
+    activate.add_argument(
+        "--tool", choices=("Bash", "Read", "Write", "Edit", "MCP"), action="append"
+    )
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url")
@@ -924,6 +935,11 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, Rejected
 
+        if args.cmd == "activate-hooks":
+            from .activation import activate
+
+            print(json.dumps(activate(args)))
+            return 0
         if args.cmd == "model-assess":
             from .model_assess import assess
 

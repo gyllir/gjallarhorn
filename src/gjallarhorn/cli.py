@@ -206,34 +206,16 @@ def main() -> int:
         try:
             config = Config.load(args.config)
             policy = config.load_policy()
-            timeout = 5 + (config.reviewer.timeout if config.reviewer else 0)
-            if config.endpoint and config.endpoint.token_file:
-                timeout += 6
-            if config.judge and config.judge.explain:
-                timeout += (config.judge.timeout_ms + 999) // 1000
-            if args.command == "host-settings":
-                print(
-                    json.dumps(
-                        hosts.settings(
-                            args.host,
-                            Path(sys.argv[0]).absolute(),
-                            args.config,
-                            config.mode,
-                            timeout,
-                        ),
-                        indent=2,
-                    )
-                )
-                return 0
-            if args.command == "claude-settings":
-                fragment = claude.hook_settings(
-                    Path(sys.argv[0]).absolute(),
+            if args.command != "validate":
+                from .activation import fragment
+
+                settings_doc = fragment(
+                    config,
                     args.config,
-                    config.mode,
-                    tools=tuple(args.tool or ["Bash"]),
-                    timeout=timeout,
+                    getattr(args, "host", "claude"),
+                    getattr(args, "tool", None),
                 )
-                print(json.dumps(fragment, indent=2))
+                print(json.dumps(settings_doc, indent=2))
                 return 0
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid config or policy", file=sys.stderr)

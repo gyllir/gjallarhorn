@@ -220,3 +220,29 @@ with one link and a real parent directory. Protect the entire path through
 host management. For local use, modes 0700 on the directory and 0600 on the
 files are sufficient. In a managed deployment keep provisioning inputs under
 administrator control and give the device a separate writable state directory.
+
+## Activate a dedicated managed registration
+
+After the provisioning operator delivers the endpoint settings, trust
+material, device token and configuration, the workstation login workflow
+can run the following command. Set `token_file` in `[managed.endpoint]`.
+Use a dedicated absolute path inside a trusted directory.
+
+```sh
+"$gj" control activate-hooks --config "$state/device.toml" --host claude \
+  --output "$state/session.json"
+```
+
+The client performs a fresh HTTPS sync and validates the signed assignment
+and mode before publishing the settings file. If installation pins are
+configured, prepare them on a staging system with matching absolute paths
+using the existing settings generator. Include the exact generated file
+bytes and path in the [approved manifest](guardrails.md#sign-expected-hook-registrations).
+Other pinned files must be present. Keep the executable path stable.
+
+Choose `claude`, `codex`, `copilot` or `kiro`. Claude defaults to Bash.
+Use repeated `--tool` flags to select adapters. This writes a standalone
+fragment. Configure the host or software distribution to load it and check
+a real invocation. An identical file returns `created: false`. A conflicting
+file fails without replacement. Failed refreshes leave previous files in
+place. Manage changes and removal through the endpoint platform.
