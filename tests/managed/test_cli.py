@@ -103,6 +103,11 @@ public_key="{public_key}"
             "publish", *admin, "--policy", EXAMPLES / "team-a.toml", "--expected-generation", "0"
         )
         assert json.loads(control("sync", *device))["revision"] == "A1"
+        cfg.write_text(cfg.read_text() + f'\n[managed.endpoint]\nurl="{url}"\nca_file="{root}"\n')
+        device = ["--token-file", "device.token", "--config", cfg]
+        control("sync", *device, "--url", "http://127.0.0.1:8765", expected=1)
+        control("sync", *device, "--ca-file", cert, expected=1)
+        assert json.loads(control("sync", *device))["revision"] == "A1"
         hook = subprocess.run(
             [cli_path, "hook", "--config", cfg],
             input=EVENT,

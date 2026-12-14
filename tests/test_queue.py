@@ -394,3 +394,26 @@ def test_short_write_never_truncates_a_concurrent_change(queue, monkeypatch):
         assert "audit_unavailable" in run_hook(path, EVENT)
     after = config.audit.read_bytes()
     assert after.startswith(original) and after.endswith(b"other writer\n")
+
+
+def test_enrolled_endpoint_persists_and_rejects_conflicting_destinations(queue):
+    path, _, other = queue
+    path.write_text(
+        path.read_text() + '\n[managed.endpoint]\nurl="https://EXAMPLE.org"\nca_file="ca.pem"\n'
+    )
+    config = Config.load(path)
+    endpoint = config.endpoint
+    assert Config.load(path).endpoint == endpoint
+    assert endpoint.verify_url(None) == endpoint.verify_url("https://example.org:443/")
+    assert endpoint.ca_file == path.parent / "ca.pem"
+    with pytest.raises(ValueError):
+        endpoint.verify_url("http://127.0.0.1")
+    with pytest.raises(ValueError):
+        endpoint.options({"client_cert": path})
+    with pytest.raises(ValueError, match="Untrusted"):
+        upload(other, config)
+    with pytest.raises(ValueError, match="Untrusted"):
+        other.sync(config)
+    path.write_text(path.read_text().replace("https://EXAMPLE.org", "http://127.0.0.1"))
+    with pytest.raises(ValueError, match="HTTPS"):
+        Config.load(path)

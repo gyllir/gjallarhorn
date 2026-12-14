@@ -95,15 +95,36 @@ Use the `managed` profile. Obtain the API origin, trusted API CA,
 organization, team, device ID, observation mode and public signing key
 with the operator. Keep secrets outside the workspace. This example
 assumes a private provisioning directory in `$handoff`. Set it first,
-for example `handoff="$HOME/provisioning/workstation"`. Replace the
-example origin with the one supplied by your operator.
+for example `handoff="$HOME/provisioning/workstation"`. Verify that
+`device.toml` contains the correct endpoint before using the token.
+
+```toml
+[managed.endpoint]
+url = "https://gjallarhorn.example.org:8765"
+ca_file = "ca.pem"
+# For mutual TLS, provision both files and enable both options.
+# client_cert = "device.pem"
+# client_key = "device.key"
+```
+
+Certificate paths are relative to the configuration directory unless
+absolute. Protect the configuration and trust files through endpoint
+management. Anyone who can replace them or read the bearer token can
+bypass CLI restrictions. Rotate certificates by deploying the replacement
+files at the configured paths before the next invocation. For CA rotation
+deploy a bundle trusting both issuers first, switch the server, verify a
+refresh, then retire the previous CA. Keep the client key private.
+
+Sync, refresh, status, audit and archive commands reuse the enrolled
+origin. Conflicting connection flags fail locally. Older configurations
+without this section still require the operator's explicit `--url` and
+`--ca-file` for remote connections.
 
 ```sh
-api=https://gjallarhorn.example.org:8765
 install -m 600 "$handoff/device.toml" "$state/device.toml"
 install -m 600 "$handoff/device.token" "$state/device.token"
 install -m 600 "$handoff/ca.pem" "$state/ca.pem"
-"$gj" control sync --url "$api" --ca-file "$state/ca.pem" \
+"$gj" control sync \
   --token-file "$state/device.token" --config "$state/device.toml"
 ```
 
@@ -136,9 +157,9 @@ Arrange [scheduled refresh](organization-rollout.md#keep-devices-current)
 before ongoing use.
 
 ```sh
-"$gj" control refresh --url "$api" --ca-file "$state/ca.pem" \
+"$gj" control refresh \
   --token-file "$state/device.token" --config "$state/device.toml"
-"$gj" control status --url "$api" --config "$state/device.toml"
+"$gj" control status --config "$state/device.toml"
 ```
 
 ## Try one Claude Code session

@@ -88,6 +88,51 @@ class JudgeConfig(JudgeEndpoint):
 
 
 @dataclass(frozen=True)
+class Endpoint:
+    url: str
+    ca_file: Path
+    client_cert: Path | None = None
+    client_key: Path | None = None
+
+    @classmethod
+    def parse(cls, root: Path, fields: dict):
+        from .client import endpoint_origin
+
+        if not isinstance(fields, dict) or set(fields) not in (
+            {"url", "ca_file"},
+            {"url", "ca_file", "client_cert", "client_key"},
+        ):
+            raise ValueError("Invalid managed endpoint")
+        url = fields["url"]
+        if not isinstance(url, str) or not url.startswith("https://") or not url.isprintable():
+            raise ValueError("Managed endpoint requires HTTPS")
+        paths = {}
+        for key, value in fields.items():
+            if key != "url":
+                if not isinstance(value, str) or not value.strip() or "\\0" in value:
+                    raise ValueError("Expected certificate path")
+                paths[key] = root / value
+        return cls(endpoint_origin(url), **paths)
+
+    def verify_url(self, url: str | None):
+        from .client import endpoint_origin
+
+        if url is not None and endpoint_origin(url) != self.url:
+            raise ValueError("URL differs from managed endpoint")
+        return self.url
+
+    def options(self, overrides):
+        options = {}
+        for key in ("ca_file", "client_cert", "client_key"):
+            supplied = overrides.get(key)
+            pinned = getattr(self, key)
+            if supplied is not None and supplied.absolute() != pinned:
+                raise ValueError("TLS settings differ from managed endpoint")
+            options[key] = pinned
+        return options
+
+
+@dataclass(frozen=True)
 class Config:
     mode: Mode
     policy: Path
@@ -102,6 +147,7 @@ class Config:
     chain: bool = False
     manifest: Path | None = None
     language: str = "en"
+    endpoint: Endpoint | None = None
 
     @property
     def anchor(self):
@@ -150,6 +196,7 @@ class Config:
         if language not in ("de", "en"):
             raise ValueError("Invalid explanation language")
         judge = JudgeConfig(**data.pop("judge")) if "judge" in data else None
+        endpoint = None
         trust = None
         if "managed" in data:
             try:
@@ -157,6 +204,8 @@ class Config:
             except ImportError:
                 raise ValueError("Install the managed extra") from None
             scope = data.pop("managed")
+            if "endpoint" in scope:
+                endpoint = Endpoint.parse(path.parent, scope.pop("endpoint"))
             if "agent" in scope:
                 from .agent import Agent
 
@@ -217,10 +266,13 @@ class Config:
             chain,
             manifest,
             language,
+            endpoint,
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")
         paths = [path, policy, audit]
+        if endpoint:
+            paths.extend(p for p in endpoint.options({}).values() if p is not None)
         if personal:
             paths.append(personal)
         if judge:

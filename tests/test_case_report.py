@@ -62,7 +62,7 @@ def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path):
     scope = {"organization": "sample", "team": "A", "device": "pilot"}
     archive = SimpleNamespace(directory=tmp_path, queue_for_vault=True)
     config = SimpleNamespace(
-        trust=SimpleNamespace(**scope), reviewer=SimpleNamespace(archive=archive)
+        endpoint=None, trust=SimpleNamespace(**scope), reviewer=SimpleNamespace(archive=archive)
     )
     digest = hashlib.sha256(b"example").hexdigest()
 

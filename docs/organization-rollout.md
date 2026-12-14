@@ -208,6 +208,9 @@ organization = "pilot"
 team = "B"
 device = "$device"
 public_key = "$(cat "$state/signer.pub")"
+[managed.endpoint]
+url = "${api:?Set the verified HTTPS origin first}"
+ca_file = "ca.pem"
 TOML
 ```
 
@@ -237,7 +240,7 @@ There is no background client by default. Schedule the tested
 `control refresh` command about every two minutes. It installs the signed
 policy first, then uploads up to 100 queued events. On a Linux workstation
 with a systemd user manager, use the example below from a fresh device
-account. Set `api` to the same trusted origin used for sync. Check existing
+account with the endpoint configured above. Check existing
 units before installation. For managed fleets deploy equivalent files
 through your endpoint management system.
 
@@ -252,7 +255,7 @@ Type=oneshot
 UMask=0077
 NoNewPrivileges=yes
 TimeoutStartSec=90
-ExecStart=%h/.local/share/gjallarhorn/venv/bin/gjallarhorn control refresh --url $api --ca-file %h/.config/gjallarhorn/ca.pem --config %h/.config/gjallarhorn/device.toml --token-file %h/.config/gjallarhorn/device.token
+ExecStart=%h/.local/share/gjallarhorn/venv/bin/gjallarhorn control refresh --config %h/.config/gjallarhorn/device.toml --token-file %h/.config/gjallarhorn/device.token
 UNIT
 cat > "$units/gjallarhorn-refresh.timer" <<'UNIT'
 [Unit]

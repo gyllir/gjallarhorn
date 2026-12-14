@@ -29,6 +29,31 @@ class Rejected(Exception):
         super().__init__(f"Server returned HTTP {status}")
 
 
+def endpoint_origin(url: str) -> str:
+    if not url.isascii() or not url.isprintable() or " " in url or "\\" in url:
+        raise ValueError("Invalid origin")
+    parsed = urlsplit(url)
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Expected server origin")
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname == "127.0.0.1"
+    ):
+        raise ValueError("Expected HTTPS or IPv4 loopback")
+    port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+    if not port:
+        raise ValueError("Invalid server port")
+    host = parsed.hostname
+    authority = f"[{host}]" if ":" in host else host
+    return f"{parsed.scheme}://{authority}:{port}"
+
+
 class Client:
     def __init__(
         self,
@@ -39,16 +64,11 @@ class Client:
         client_cert: Path | None = None,
         client_key: Path | None = None,
     ):
-        parsed = urlsplit(url)
-        if (
-            not parsed.hostname
-            or parsed.username is not None
-            or parsed.password
-            or parsed.path not in ("", "/")
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ValueError("Expected server origin")
+        self.origin = endpoint_origin(url)
+        parsed = urlsplit(self.origin)
+        assert parsed.hostname and parsed.port
+        self.host, self.port = parsed.hostname, parsed.port
+        self.tls_files = (ca_file, client_cert, client_key)
         self.context: ssl.SSLContext | None
         if parsed.scheme == "https":
             self.context = ssl.create_default_context(cafile=ca_file)
@@ -61,12 +81,6 @@ class Client:
                 raise ValueError("Client certificates require HTTPS and both files")
             with private_file(client_key, os.O_RDONLY) as fd:
                 self.context.load_cert_chain(client_cert, f"/proc/self/fd/{fd}", password=b"")
-        self.host = parsed.hostname
-        self.port = parsed.port if parsed.port is not None else (443 if self.context else 80)
-        if self.port == 0:
-            raise ValueError("Invalid server port")
-        authority = f"[{self.host}]" if ":" in self.host else self.host
-        self.origin = f"{parsed.scheme}://{authority}:{self.port}"
         self.token = token
 
     def request(self, method: str, path: str, body: dict | None = None):
@@ -91,7 +105,16 @@ class Client:
         finally:
             conn.close()
 
+    def check_endpoint(self, config: Config):
+        endpoint = config.endpoint
+        if endpoint and (
+            self.origin != endpoint.url
+            or self.tls_files != (endpoint.ca_file, endpoint.client_cert, endpoint.client_key)
+        ):
+            raise ValueError("Untrusted device endpoint")
+
     def sync(self, config: Config):
+        self.check_endpoint(config)
         if not config.trust:
             raise ValueError("Expected managed configuration")
         envelope = self.request("GET", "/v1/assignment")
@@ -218,6 +241,8 @@ def upload(
     """Full replay or one bounded refresh. The API accepts identical retries."""
     if not config.trust:
         raise ValueError("Expected managed configuration")
+    if config.endpoint:
+        client.check_endpoint(config)
     if type(batch_size) is not int or not 1 <= batch_size <= 10:
         raise ValueError("Invalid upload batch size")
     if config.chain:
@@ -287,12 +312,14 @@ def _queue_status(config: Config, origin: str) -> dict:
         return dict(info, status="invalid")
 
 
-def status(config: Config, url: str) -> dict:
+def status(config: Config, url: str | None) -> dict:
     """Inspect only local files. The URL selects the expected receipt cursor."""
     trust = config.trust
     if not trust:
         raise ValueError("Expected managed configuration")
-    origin = Client(url, "").origin
+    if config.endpoint:
+        url = config.endpoint.verify_url(url)
+    origin = endpoint_origin(url if url is not None else "http://127.0.0.1:8765")
     try:
         envelope = decode_json(read_limited(config.policy, MAX_BUNDLE))
         snapshot = trust.verify(envelope, allow_expired=True)

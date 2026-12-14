@@ -111,6 +111,8 @@ def intact(manifest: Path, config_path: Path) -> bool:
 
 
 def heartbeat(client, config: "Config", config_path: Path) -> dict:
+    if config.endpoint:
+        client.check_endpoint(config)
     state = "unchecked"
     number, tip = 0, GENESIS
     try:

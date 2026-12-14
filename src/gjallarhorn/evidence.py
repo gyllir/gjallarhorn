@@ -242,6 +242,8 @@ def case_action(args):
 def deposit(client, config, request_id, challenge, *, expected=None):
     from .confirmation import private_directory
 
+    if config.endpoint:
+        client.check_endpoint(config)
     context(challenge)
     if not config.trust or not config.reviewer or not config.reviewer.archive:
         raise ValueError("Managed reviewer archive required")

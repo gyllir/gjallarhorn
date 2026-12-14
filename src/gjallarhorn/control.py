@@ -291,7 +291,7 @@ def parser():
             op.add_argument("--proposal", type=UUID)
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
-    status.add_argument("--url", default="http://127.0.0.1:8765")
+    status.add_argument("--url")
     for cmd in (
         "sync",
         "upload",
@@ -323,7 +323,7 @@ def parser():
         "integrity",
     ):
         op = sub.add_parser(cmd)
-        op.add_argument("--url", default="http://127.0.0.1:8765")
+        op.add_argument("--url")
         op.add_argument("--ca-file", type=Path)
         op.add_argument("--client-cert", type=Path)
         op.add_argument("--client-key", type=Path)
@@ -665,7 +665,12 @@ def remote(args):
     options = {"ca_file": args.ca_file}
     if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
         options.update(client_cert=args.client_cert, client_key=args.client_key)
-    client = Client(args.url, token, **options)
+    url = args.url
+    device = Config.load(args.config) if hasattr(args, "config") else None
+    if device and device.endpoint:
+        url = device.endpoint.verify_url(url)
+        options = device.endpoint.options(options)
+    client = Client(url if url is not None else "http://127.0.0.1:8765", token, **options)
     if args.cmd in ("git-plan", "git-drift"):
         from .git_policy import managed
 
@@ -678,13 +683,16 @@ def remote(args):
     if args.cmd == "archive-sync":
         from .evidence import flush
 
-        return flush(client, Config.load(args.config), args.limit)
+        assert device
+        return flush(client, device, args.limit)
     if args.cmd == "archive-upload":
         from .evidence import deposit
 
-        return deposit(client, Config.load(args.config), args.request_id, args.challenge)
+        assert device
+        return deposit(client, device, args.request_id, args.challenge)
     if args.cmd in ("sync", "refresh"):
-        config = Config.load(args.config)
+        assert device
+        config = device
 
         def deliver():
             if not config.audit.exists():
@@ -726,9 +734,8 @@ def remote(args):
                     result["integrity"] = heartbeat(client, config, args.config)
         return result
     if args.cmd == "upload":
-        return {
-            "acknowledged": upload(client, Config.load(args.config), batch_size=args.batch_size)
-        }
+        assert device
+        return {"acknowledged": upload(client, device, batch_size=args.batch_size)}
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
