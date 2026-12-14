@@ -19,9 +19,9 @@ and operating system isolation remain necessary.
 | Does the host honor the decision? | [Host probe](../scripts/host_probe.py) compares a marker file with the recorded response using the installed CLI. | Print mode, one tool, scripted local messages. A native denial may happen before the hook. |
 | Do file and MCP rules reach the host? | [Isolated tests](action-contract.md#reproduce-the-tool-checks) verify read results, writes on disk and a local MCP receipt. | Explicit registrations, simple text and one local tool. No filesystem isolation or endpoint authentication. |
 | What about Codex and Copilot? | [CLI observations](guardrails.md#host-adapters) and [fixture coverage](../tests/test_guard.py) | Linux shell checks, plus Codex patches. Verify registration and host failures independently. |
-| Can a user override a denial? | [Reviewer tests](../tests/test_guard.py) and [signed organization limits](../tests/managed/test_guardrails.py) | Two steps by one trusted reviewer for team rules. No organization veto overrides. |
+| Can a user override a denial? | [Reviewer tests](../tests/test_guard.py) and [signed organization limits](../tests/managed/test_guardrails.py) | A team exception can require a security key or be disabled. Organization vetoes remain binding. |
 | What about Kiro? | [Replay](kiro-replay.md) exercises the proposed shell event and exit codes. | Synthetic fixtures only. Delegation is disabled. |
-| Can teams receive different policies? | [Pilot](../tests/managed/test_pilot.py) checks two workspaces and two teams, an update, rollback and conflicting writers. | Devices have one team each. A report is a claim by that device. |
+| Can teams receive different policies? | [Pilot](../tests/managed/test_pilot.py) checks two workspaces and two teams, an update, rollback and conflicting writers. | One home team owns each device. Up to eight [additional policy teams](organization-rollout.md#apply-more-than-one-teams-rules) can restrict its actions without granting access. |
 | Can an author approve a policy change? | [Independent review tests](../tests/managed/test_review.py) check self-approval, competing reviewers, role revocation and stale inputs. | Enable per team. Distinct accounts require independent control. Organization baselines remain operator-managed. |
 | Can a team override organization denials? | [Rollout tests](../tests/managed/test_rollout.py) cover precedence, independent generations and release under a new revision. | Offline clients keep the previous assignment until expiry. Observation never enforces a denial. |
 | What if a file is replaced or an update fails? | [Bundle tests](../tests/test_bundle.py) cover signatures, identity, interruption, expiry and rollback. | A principal controlling local storage can replace a cache with an older valid snapshot or disable the hook. |
@@ -40,6 +40,24 @@ and operating system isolation remain necessary.
 | Can a shadow model override the primary answer? | [Gateway tests](../tests/managed/test_model_gateway.py) exercise delayed disagreement, budgets and source restrictions. | Hosted providers use fixtures. [Local Qwen results](evaluation.md#local-gateway-prompt-comparison) do not support live deployment. |
 | Are finding dispositions policy changes? | [Workflow tests](../tests/managed/test_findings.py) cover competing updates and expiry. | The webhook receiver is simulated. Risk acceptance only records a decision. |
 | Can an approved Git plan be reused for another commit? | [Git tests](../tests/managed/test_git_policy.py) exercise commit changes and drift. | The repository and branch controls remain external. |
+
+## Managed rollout checks
+
+Start with the [restricted example](organization-rollout.md#start-a-restricted-enterprise-pilot).
+Use the same client, packaged dependencies and host release planned for
+the pilot. Record a successful operation and a refused operation at each
+boundary. Keep evidence in the organization's own restricted storage.
+
+| Boundary | Automated evidence | Verify on site |
+| --- | --- | --- |
+| Distribution | [Package tests](../tests/test_sbom.py) reject unexpected files and select the verified wheel. | Verify the [release attestation](packages.md) against an independently trusted root before installation. |
+| Identity | [Layer checks](../tests/test_layers.py) permute conflicting memberships. [Database tests](../tests/managed/test_database.py) revoke linked devices. | Compare the directory export with actual grants, including a second workstation. Measure how long a disconnected machine retains policy. |
+| Endpoint | [Renewal tests](../tests/managed/test_recovery_faults.py) exercise client restarts, trust changes and encrypted uploads. | Validate installation and removal with independent endpoint controls. Match device identifiers in the SIEM. |
+| Decisions | [Factor tests](../tests/test_factor.py) check synthetic assertions. [Receipt tests](../tests/managed/test_guardrails.py) check central acknowledgement. | Test the chosen hardware, user verification, refused requests and lost-key recovery. Confirm the host waits for the required receipt. |
+| Offline evidence | [Local authentication](../tests/test_offline_anchor.py) rejects a rewritten queue head. | Test a full queue and loss of the device. Only independently retained commitments can establish what reached the service. |
+| Reporting | [Population tests](../tests/managed/test_incident.py) count an individual with multiple devices once. | Verify the [restricted reporting path](audit-learning.md) with actual role mappings. Review metadata that could identify a small group. |
+| Models | [Routing tests](../tests/managed/test_model_gateway.py) cover shared failover, competing reservations and delegated budget increases. | Disconnect the primary, then both providers. Check data disclosure, response times and the organization's outage decision. |
+| Database | [Split service tests](../tests/managed/test_database.py) exercise separate logins, team restrictions and live credential changes. | Verify network isolation, certificate trust and denied reads on each deployed service. Rehearse [restore](recovery.md) with separate backup custodians. |
 
 ## Trust and data flow
 
