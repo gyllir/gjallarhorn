@@ -644,23 +644,15 @@ def create_app(
                 raise HTTPException(422, "Invalid agent scope")
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
-        payload = event.model_dump()
-        for name in (
-            "peer_generations",
-            "receipt_required",
-            "action_class",
-            "incident",
-            "confirmation",
-            "chain",
-            "judge_delay",
-            "denial_explanation",
-        ):
-            if payload[name] is None:
-                payload.pop(name)
-        if event.advice is None:
-            payload.pop("advice")
-        if event.baseline_revision is None:
-            payload.pop("baseline_revision")  # Keep pre-migration receipts idempotent.
+        # Required nullable fields are part of the signed record. Never add
+        # absent optional fields to a chain or a retry from an older client.
+        payload = event.model_dump(
+            exclude={
+                name
+                for name, field in Event.model_fields.items()
+                if not field.is_required() and getattr(event, name) is None
+            }
+        )
         result = db.execute(
             """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
                VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",

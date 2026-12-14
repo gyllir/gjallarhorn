@@ -43,12 +43,15 @@ def evaluate(team, cmd):
     )
 
 
-def test_integrity_delivery_and_tamper(database, server, tmp_path):
-    team = Team(database, server, tmp_path, "sequence", "A")
+@pytest.mark.parametrize("bands", [False, True])
+def test_integrity_delivery_and_tamper(database, server, tmp_path, bands):
+    team = Team(database, server, tmp_path, f"sequence{int(bands)}", "A")
     publish(team.admin, "A", POLICY)
     team.path.write_text(
         'audit_chain=true\nintegrity_manifest="manifest"\n' + team.path.read_text()
     )
+    if bands:
+        team.path.write_text("length_bands=true\n" + team.path.read_text())
     settings = team.root / "hooks.json"
     settings.write_text("expected settings")
     config = team.config
