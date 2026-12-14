@@ -45,6 +45,10 @@ def main() -> int:
     recovery.add_argument("--signer")
     for item in ("manifest", "target", "source"):
         recovery.add_argument("--" + item, type=Path, required=True)
+    registration = sub.add_parser(
+        "register-factor", help="Register a local FIDO2 review credential"
+    )
+    registration.add_argument("--output", type=Path, required=True)
     reviewer = sub.add_parser("reviewer", help="Listen for one-shot action confirmations")
     reviewer.add_argument("--socket", type=Path, required=True)
     reviewer.add_argument("--key", type=Path, required=True)
@@ -137,6 +141,18 @@ def main() -> int:
         try:
             seal(args.output, args.file)
         except (ValueError, OSError):
+            return 1
+        return 0
+    if args.command == "register-factor":
+        try:
+            from .factor import register
+
+            print(register(args.output))
+        except Exception:  # noqa: BLE001 - device errors may contain local details
+            print(
+                "FIDO2 registration unavailable. Check the key, terminal and output path.",
+                file=sys.stderr,
+            )
             return 1
         return 0
     if args.command == "reviewer":
