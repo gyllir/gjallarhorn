@@ -203,6 +203,17 @@ def _send(client: Client, trust, events: list[dict]):
         raise ValueError("Invalid receipt")
 
 
+def acknowledge_decision(config: Config, event: dict) -> None:
+    from .control import _credential
+
+    endpoint = config.endpoint
+    if not config.trust or not endpoint or not endpoint.token_file:
+        raise ValueError("Missing online enrollment")
+    client = Client(endpoint.url, _credential(endpoint.token_file), **endpoint.options({}))
+    client.check_endpoint(config)
+    _send(client, config.trust, [event])
+
+
 def _cursor(stream, origin: str) -> dict:
     # Remember a small prefix of the previously acknowledged end to detect
     # truncation and reuse of the same inode. A mismatch causes safe replay.

@@ -344,3 +344,31 @@ loading an assignment with a higher required version blocks locally.
 Earlier cached assignments are independent until refresh or expiry.
 The version header is self-reported. Verify installed software independently
 with endpoint management.
+
+## Require central evidence before returning a confirmation
+
+For enterprise enrollment set `receipt_mode = "elevated"` at the top
+level of the version 3 organization baseline. Teams can require a stricter
+mode. Existing installations default to `offline` to preserve their delivery
+schedule. Add `token_file = "/absolute/private/device.token"` to the
+[managed endpoint](install.md) and regenerate host settings to allow for
+the extra network operation. Use the same private token as refresh.
+
+| Mode | Wait for a signed receipt |
+|---|---|
+| `offline` | Queue locally and deliver through normal refresh |
+| `elevated` | Before returning a confirmed denial exception or a FIDO2 review |
+| `all` | Before returning any confirmed action |
+
+Use guard or enforce mode. A signed receipt binds the request bytes,
+device, endpoint and a fresh nonce. A missing credential, network error,
+wrong signature or intervening policy change prevents release. The hook
+never releases an action later when queued delivery succeeds. Retry with
+a new request after restoring connectivity. With chained delivery an
+earlier unsent record can prevent immediate acknowledgement. Refresh to
+drain the queue first.
+
+An event marked `receipt_required` records the intended policy response
+before delivery. Its `continue` value indicates a confirmed decision
+conditional on receipt. The hook can still return a block if the reply
+is lost. Only independent host evidence can establish what actually ran.

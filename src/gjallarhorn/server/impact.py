@@ -122,6 +122,7 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
         return (
             {
                 "classes": dict(policy.class_rules),
+                "receipt_mode": policy.receipt_mode,
                 "exceptions": dict(policy.exceptions),
                 "confirmation": dict(policy.confirmation),
                 "factors": dict(policy.factors),

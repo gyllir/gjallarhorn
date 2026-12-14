@@ -325,6 +325,10 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             )
             if pin:
                 description = {**description, "security_key": pin}
+            if policy.needs_receipt(decision.verdict, bool(pin)):
+                if not config.endpoint or not config.endpoint.token_file:
+                    raise ValueError("Missing online enrollment")
+                event["receipt_required"] = True
             result = config.reviewer.ask(
                 event, action, description, 2 if decision.verdict is Verdict.DENY else 1
             )
@@ -357,6 +361,15 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         print("Gjallarhorn: audit_unavailable", file=sys.stderr)
         if config.mode is not Mode.OBSERVE:
             return failure_result("audit_unavailable")
+    if event.get("receipt_required") and response is Response.CONTINUE:
+        from .client import acknowledge_decision
+
+        try:
+            acknowledge_decision(config, event)
+            if Config.load(config_path) != config or _load_policy(config, config_path) != policy:
+                raise ValueError("Policy changed")
+        except Exception:  # noqa: BLE001 - never release on an ambiguous delivery
+            return failure_result("receipt_unavailable")
     if description and (
         config.mode in (Mode.EXPLAIN, Mode.ADVISE, Mode.GUARD)
         or (config.mode is not Mode.OBSERVE and decision.verdict in (Verdict.REVIEW, Verdict.DENY))
@@ -402,6 +415,8 @@ def format_reason(result: dict) -> str:
             else "Submit smaller, independently reviewable steps for separate checks."
         )
         reason += f" · {why} {instruction}"
+    if reason == "receipt_unavailable":
+        return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
     if result["rule_id"]:

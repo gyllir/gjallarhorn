@@ -108,12 +108,13 @@ class Endpoint:
     ca_file: Path
     client_cert: Path | None = None
     client_key: Path | None = None
+    token_file: Path | None = None
 
     @classmethod
     def parse(cls, root: Path, fields: dict):
         from .client import endpoint_origin
 
-        if not isinstance(fields, dict) or set(fields) not in (
+        if not isinstance(fields, dict) or set(fields) - {"token_file"} not in (
             {"url", "ca_file"},
             {"url", "ca_file", "client_cert", "client_key"},
         ):
@@ -298,6 +299,8 @@ class Config:
         paths = [path, policy, audit]
         if endpoint:
             paths.extend(p for p in endpoint.options({}).values() if p is not None)
+            if endpoint.token_file:
+                paths.append(endpoint.token_file)
         if personal:
             paths.append(personal)
         if judge:
@@ -358,6 +361,7 @@ class Config:
                 layer.minimum is not None
                 or layer.minimum_client_version is not None
                 or layer.reviewer_keys is not None
+                or layer.receipt_mode is not None
                 or layer.exceptions
                 or layer.confirmation
                 or layer.factors

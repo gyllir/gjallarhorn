@@ -570,6 +570,7 @@ def create_app(
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
         for name in (
+            "receipt_required",
             "action_class",
             "incident",
             "confirmation",

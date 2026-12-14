@@ -61,6 +61,11 @@ def validate_event(db, scope, event: Event) -> None:
             team = Policy.parse(row["policy"].encode())
             factor = getattr(event.confirmation, "factor", None)
             try:
+                if (
+                    replace(team, baseline=baseline).needs_receipt(event.verdict, bool(factor))
+                    and not event.receipt_required
+                ):
+                    raise ValueError("Missing receipt requirement")
                 for layer in (baseline, latest):
                     pin = replace(team, baseline=layer).verification(
                         event.verdict, reviewer, event.reason, event.denial_explanation

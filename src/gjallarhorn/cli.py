@@ -207,6 +207,8 @@ def main() -> int:
             config = Config.load(args.config)
             policy = config.load_policy()
             timeout = 5 + (config.reviewer.timeout if config.reviewer else 0)
+            if config.endpoint and config.endpoint.token_file:
+                timeout += 6
             if config.judge and config.judge.explain:
                 timeout += (config.judge.timeout_ms + 999) // 1000
             if args.command == "host-settings":

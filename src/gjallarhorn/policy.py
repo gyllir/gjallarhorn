@@ -169,6 +169,12 @@ class Policy:
 
     exceptions: tuple[tuple[str, str], ...] = ()
 
+    receipt_mode: str | None = None
+
+    def needs_receipt(self, verdict: str, factor: bool) -> bool:
+        modes = {layer.receipt_mode for layer in (self, self.baseline) if layer}
+        return "all" in modes or ("elevated" in modes and (verdict == "deny" or factor))
+
     def exception_mode(self, reason: str) -> str:
         if (
             not self.baseline
@@ -230,10 +236,15 @@ class Policy:
         max_command_chars = None
         minimum_client_version = None
         command_judge = None
+        receipt_mode = None
         exceptions = {}
         confirmation = {}
         factors = {}
         if version == 3:
+            if "receipt_mode" in data:
+                receipt_mode = data.pop("receipt_mode")
+                if receipt_mode not in ("offline", "elevated", "all"):
+                    raise ValueError("Invalid central receipt mode")
             exceptions = data.pop("exceptions", {})
             if (
                 not isinstance(exceptions, dict)
@@ -351,6 +362,7 @@ class Policy:
             minimum=minimum,
             minimum_client_version=minimum_client_version,
             max_command_chars=max_command_chars,
+            receipt_mode=receipt_mode,
             exceptions=tuple(sorted(exceptions.items())),
             confirmation=tuple(sorted(confirmation.items())),
             factors=tuple(sorted(factors.items())),
@@ -387,6 +399,8 @@ class Policy:
         return decision
 
     def check_mode(self, mode: Mode):
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):
+            raise MinimumError("Online approvals require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and (
             self.exceptions or (self.baseline and self.baseline.exceptions)
         ):

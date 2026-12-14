@@ -821,3 +821,91 @@ max_cost_per_day_micros=0
     row["confirmation"]["factor"] = proof[:-2] + "abcd"
     reject(422, team.device.request, "POST", "/v1/events", row)
     assert upload(team.device, team.config) == 6
+
+
+def test_online_release_needs_verified_receipt(database, tls_files, tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.client import Client
+    from gjallarhorn.confirmation import Reviewer, statement
+    from gjallarhorn.server.store import enroll
+    from scripts.demo import running_server
+
+    org = "centralreceipt"
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+
+    def agree(self, event, action, details, count):
+        digest = bytes.fromhex(event["request_id"].replace("-", "") * 2)
+        return {
+            "outcome": "confirmed",
+            "count": count,
+            "reviewer": pub,
+            "challenge": digest.hex(),
+            "signature": key.sign(statement(digest, event, "confirmed", count)).hex(),
+        }
+
+    monkeypatch.setattr(Reviewer, "ask", agree)
+    with running_server(database, tls=tls_files) as (url, signer):
+        admin = Client(url, enroll(database, org, "A", "operator", "admin"), ca_file=tls_files[0])
+        token = enroll(database, org, "A", "client", "device")
+        device = Client(url, token, ca_file=tls_files[0])
+        secret = tmp_path / "token"
+        secret.write_text(token)
+        secret.chmod(0o600)
+        path = tmp_path / "device.toml"
+        path.write_text(f'''mode="guard"
+policy="snapshot"
+audit="events"
+audit_chain=true
+[managed]
+organization="{org}"
+team="A"
+device="client"
+public_key="{signer}"
+[managed.endpoint]
+url="{url}"
+ca_file="{tls_files[0]}"
+token_file="{secret}"
+[reviewer]
+socket_path="/tmp/unused"
+public_key="{pub}"
+''')
+        from gjallarhorn.local import Config
+
+        config = Config.load(path)
+        publish(admin, "A", POLICY)
+
+        def select(n, mode):
+            publish_baseline(
+                database,
+                org,
+                f'version=3\nrevision="r{n}"\nreviewer_keys=["{pub}"]\nreceipt_mode="{mode}"\nrules=[]'.encode(),
+                n,
+            )
+            device.sync(config)
+
+        team = SimpleNamespace(path=path)
+        select(0, "elevated")
+        assert evaluate(team, "whoami")["response"] == "continue"
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 1
+        assert evaluate(team, "git status")["response"] == "continue"
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 1
+        assert upload(device, config, incremental=True) == 2
+        select(1, "all")
+        assert evaluate(team, "git status")["response"] == "continue"
+        original = Client.request
+
+        def tampered(self, *args, **kwargs):
+            result = original(self, *args, **kwargs)
+            if kwargs.get("nonce"):
+                result["signature"] = "0" * 128
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Client, "request", tampered)
+            response = evaluate(team, "git status")
+            assert response["response"] == "block" and response["reason"] == "receipt_unavailable"
+        assert upload(device, config, incremental=True) == 2
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 4
+    assert evaluate(team, "whoami")["response"] == "block"

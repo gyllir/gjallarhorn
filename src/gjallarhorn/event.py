@@ -90,6 +90,7 @@ class Event(BaseModel):
         "mcp.call",
         "unknown",
     ]
+    receipt_required: bool | None = None
     advice: Advice | Unavailable | None = None
     denial_explanation: (
         Literal[
@@ -220,6 +221,12 @@ class Event(BaseModel):
         if unsupported and self.verdict != "error":
             raise ValueError("Expected unsupported mode error")
         expected = Decision(Verdict(self.verdict), self.reason).response(Mode(self.mode))
+        if self.receipt_required is not None and (
+            not self.receipt_required
+            or self.verdict not in ("deny", "review")
+            or self.mode not in ("guard", "enforce")
+        ):
+            raise ValueError("Unexpected receipt requirement")
         if self.confirmation is not None:
             c = self.confirmation
             if (
