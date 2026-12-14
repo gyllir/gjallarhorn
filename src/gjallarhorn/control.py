@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Management CLI. Operator commands use an explicit database, clients use HTTP."""
 
 import argparse
@@ -86,6 +88,7 @@ def parser():
     destination = siem.add_mutually_exclusive_group(required=True)
     destination.add_argument("--syslog", type=Path)
     destination.add_argument("--hec")
+    destination.add_argument("--wazuh", type=Path, help="Append JSON lines for a local Wazuh agent")
     binding = sub.add_parser("incident-bind", help="Seal an account mapping for two custodians")
     for option in ("input", "output"):
         binding.add_argument("--" + option, type=Path, required=True)
@@ -105,6 +108,38 @@ def parser():
     for step in (release, opening):
         step.add_argument("--case", required=True)
         for option in ("key", "access-log", "output"):
+            step.add_argument("--" + option, type=Path, required=True)
+    attest = sub.add_parser("reviewer-enroll", help="Sign an offline account-to-key mapping")
+    summary = sub.add_parser(
+        "decision-report", help="Verify one decision against a receipt and render private HTML"
+    )
+    for option in ("input", "output"):
+        for stage in (attest, summary):
+            stage.add_argument("--" + option, type=Path, required=True)
+    attest.add_argument("--key", type=Path, required=True)
+    summary.add_argument("--grant", type=Path, required=True)
+    summary.add_argument("--release-public", required=True)
+    summary.add_argument("--receipt", type=Path, required=True)
+    summary.add_argument("--binding", type=Path)
+    summary.add_argument("--registrar")
+    summary.add_argument("--host-receipt", type=Path)
+    summary.add_argument("--host-public")
+    summary.add_argument("--include-action", action="store_true")
+    for option in ("reviewer", "case", "purpose"):
+        summary.add_argument("--" + option, required=True)
+    disclose = sub.add_parser(
+        "decision-release", help="Authorize one encrypted reviewer record for a case"
+    )
+    disclose.add_argument("--release-key", type=Path, required=True)
+    disclose.add_argument("--minutes", type=int, default=15)
+    inspect = sub.add_parser(
+        "decision-open", help="Check a disclosure grant and open the signed record"
+    )
+    inspect.add_argument("--release-public", required=True)
+    for step in (disclose, inspect):
+        for option in ("case", "purpose", "challenge", "reviewer"):
+            step.add_argument("--" + option, required=True)
+        for option in ("key", "access-log", "output", "input"):
             step.add_argument("--" + option, type=Path, required=True)
     assessment = sub.add_parser(
         "model-assess", help="Compare a local Evaluation Lab export with preset criteria"
@@ -133,11 +168,25 @@ def parser():
         compare.add_argument("--" + option, required=True)
     for option in ("sample", "export"):
         compare.add_argument("--" + option, required=True, type=Path)
+    hold = sub.add_parser(
+        "archive-hold", help="Protect a live audit receipt and its archive from retirement"
+    )
+    hold.add_argument("--release", action="store_true")
+    fetch = sub.add_parser(
+        "archive-fetch", help="Export one encrypted decision to the first custodian"
+    )
+    fetch.add_argument("--purpose", required=True)
+    fetch.add_argument("--output", type=Path, required=True)
+    for operation in (hold, fetch):
+        for opt in ("org", "team", "device", "case"):
+            operation.add_argument("--" + opt, required=True)
+        operation.add_argument("--request-id", type=UUID, required=True)
     retire = sub.add_parser(
         "retire-events", help="Preview retirement of a team's older audit payloads"
     )
     for option in ("org", "team", "before"):
         retire.add_argument("--" + option, required=True)
+    retire.add_argument("--include-archives", action="store_true")
     retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
     impact = sub.add_parser(
         "baseline-plan", help="Review the impact of an organization policy on every published team"
@@ -175,6 +224,8 @@ def parser():
     serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
+    serve.add_argument("--specialists-only", action="store_true")
+    serve.add_argument("--decision-vault", action="store_true")
     serve.add_argument("--events-per-minute", type=int, default=0)
     serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument("--key", required=True, type=Path)
@@ -194,12 +245,12 @@ def parser():
     login.add_argument("--federation", type=Path, required=True)
     login.add_argument("--ca-file", type=Path)
     login.add_argument("--port", type=int, default=0)
-    login.add_argument("--scope", choices=("read", "admin"), default="read")
+    login.add_argument("--scope", choices=("read", "admin", "policy", "responder"), default="read")
     login.add_argument("--output", type=Path, required=True)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
     for option in ("team", "name", "subject"):
         bind.add_argument("--" + option, required=True)
-    bind.add_argument("--kind", choices=["admin", "reader"], required=True)
+    bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
     for cmd in ("enroll", "rotate", "revoke"):
@@ -213,7 +264,11 @@ def parser():
             op.add_argument(
                 "--agent-file", type=Path, help="Immutable agent registration TOML for a new device"
             )
-            op.add_argument("--kind", required=True, choices=["admin", "reader", "device"])
+            op.add_argument(
+                "--kind",
+                required=True,
+                choices=["admin", "reader", "policy", "responder", "device"],
+            )
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
     for cmd in ("git-check", "git-plan", "git-drift"):
@@ -239,6 +294,8 @@ def parser():
     for cmd in (
         "sync",
         "upload",
+        "archive-upload",
+        "archive-sync",
         "refresh",
         "plan",
         "publish",
@@ -275,10 +332,15 @@ def parser():
             auth.add_argument("--federation", type=Path)
             op.add_argument("--login-port", type=int)
             op.add_argument("--issuer-ca-file", type=Path)
-            op.add_argument("--scope", choices=("read", "admin"))
+            op.add_argument("--scope", choices=("read", "admin", "policy", "responder"))
         else:
             op.add_argument("--token-file", type=Path, required=True)
-        if cmd in ("sync", "upload", "refresh"):
+        if cmd == "archive-sync":
+            op.add_argument("--limit", type=int, default=10)
+        if cmd == "archive-upload":
+            op.add_argument("--challenge", required=True)
+            op.add_argument("--request-id", required=True, type=UUID)
+        if cmd in ("sync", "upload", "refresh", "archive-upload", "archive-sync"):
             op.add_argument("--config", required=True, type=Path)
         elif cmd == "console":
             op.add_argument("--port", default=0, type=int)
@@ -330,6 +392,17 @@ def tls_options(listen: ipaddress.IPv4Address, cert: Path | None, key: Path | No
 def operator(args):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+    if args.cmd in ("reviewer-enroll", "decision-report"):
+        from .case_report import attest
+        from .case_report import report as case_report
+
+        (attest if args.cmd == "reviewer-enroll" else case_report)(args)
+        return
+    if args.cmd in ("decision-release", "decision-open"):
+        from .evidence import case_action
+
+        case_action(args)
+        return
     if args.cmd == "forward-events":
         from .siem import forward
 
@@ -384,6 +457,11 @@ def operator(args):
     dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
     if not dsn:
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    if args.cmd in ("archive-hold", "archive-fetch"):
+        from .server.vault import manage
+
+        manage(dsn, args)
+        return
     if args.cmd == "forward-findings":
         from .server.notifications import forward as notify_findings
 
@@ -459,7 +537,19 @@ def operator(args):
     elif args.cmd == "retire-events":
         from .server.retention import retire
 
-        print(json.dumps(retire(dsn, args.org, args.team, args.before, args.apply), indent=2))
+        print(
+            json.dumps(
+                retire(
+                    dsn,
+                    args.org,
+                    args.team,
+                    args.before,
+                    args.apply,
+                    include_archives=args.include_archives,
+                ),
+                indent=2,
+            )
+        )
     elif args.cmd == "baseline-review":
         from .server.approvals import configure
 
@@ -517,6 +607,8 @@ def operator(args):
                 key,
                 federation,
                 events_per_minute=args.events_per_minute,
+                decision_vault=args.decision_vault,
+                specialists_only=args.specialists_only,
                 security_readers=tuple(tuple(row) for row in args.security_reader),
                 models=Registry.load(args.model_registry) if args.model_registry else None,
             ),
@@ -581,6 +673,14 @@ def remote(args):
 
         serve(client, args.port, expires=expires)
         return {"console": "closed"}
+    if args.cmd == "archive-sync":
+        from .evidence import flush
+
+        return flush(client, Config.load(args.config), args.limit)
+    if args.cmd == "archive-upload":
+        from .evidence import deposit
+
+        return deposit(client, Config.load(args.config), args.request_id, args.challenge)
     if args.cmd in ("sync", "refresh"):
         config = Config.load(args.config)
 
@@ -763,6 +863,8 @@ def main(argv):
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
+            if args.cmd == "archive-sync" and result["failed"]:
+                return 2
             if args.cmd == "finding-status" and args.fail_on_attention and result["attention"]:
                 return 2
             if args.cmd in ("git-plan", "git-drift") and not result["ok"]:

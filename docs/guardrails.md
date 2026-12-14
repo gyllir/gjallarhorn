@@ -189,7 +189,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 18 and
+Upgrade operators, database, API replicas and readers to schema 20 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -255,6 +255,8 @@ with a separate collector token.
 gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --syslog /dev/log
 gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
 ```
+
+See [Wazuh and Splunk delivery](siem.md) for per-destination setup and retries.
 
 The sender omits device identifiers, signatures, evidence, raw actions,
 classes and rule names. Request IDs and timing can still permit correlation.

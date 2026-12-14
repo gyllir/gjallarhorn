@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Database lifecycle and trusted operator actions. No public enrollment endpoint."""
 
 import hashlib
@@ -32,6 +34,8 @@ MIGRATIONS = (
     "016.sql",
     "017.sql",
     "018.sql",
+    "019.sql",
+    "020.sql",
 )
 
 
@@ -140,7 +144,7 @@ def rotate(
 
 
 def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "admin") -> None:
-    """Grant an existing team's admin or reader role without issuing an opaque token."""
+    """Grant an existing team role without issuing an opaque token."""
     with psycopg.connect(dsn) as conn:
         conn.execute(
             """INSERT INTO principals (organization,team,id,kind,external_subject)
@@ -266,6 +270,17 @@ def _recovery_digests(conn, org):
             "shadow_verdict",
         ),
         "finding_updates": ("team", "serial"),
+        "decision_archives": ("team", "device", "request_id"),
+        "decision_holds": ("team", "device", "request_id", "case_id"),
+        "decision_exports": (
+            "team",
+            "device",
+            "request_id",
+            "case_id",
+            "exported_at",
+            "purpose",
+            "exported_by",
+        ),
     }
     result = {}
     for table, order in tables.items():

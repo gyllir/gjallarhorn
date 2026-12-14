@@ -223,6 +223,9 @@ unsupported. Recheck grants after upgrades and restores.
 
 ## Team permissions
 
+For separate platform and CSIRT duties use [specialist grants](accountability.md#split-policy-maintenance-from-incident-response).
+The table below covers the original general-purpose roles.
+
 Each local credential belongs to one team. Federated subjects can hold several grants. The operator uses the database for
 enrollment, role grants, revocation, inventory and organization rules.
 
@@ -673,6 +676,8 @@ to measure host coverage. A matching checksum does not authenticate the
 source of either file.
 
 ## Retire older server event payloads
+
+[Decision vault holds and archive retirement](decision-vault.md#retire-explicitly) apply before any general retirement.
 
 The server keeps events until the operator explicitly applies a retention
 plan. Choose a cutoff using the team's retention requirements. Preview the

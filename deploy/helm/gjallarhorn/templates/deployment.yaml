@@ -100,6 +100,12 @@ spec:
             - /keys/tls.key
             - --tls-cert
             - /keys/tls.crt
+            {{- if .Values.specialistsOnly }}
+            - --specialists-only
+            {{- end }}
+            {{- if .Values.decisionVault }}
+            - --decision-vault
+            {{- end }}
             {{- range .Values.securityReaders }}
             - --security-reader
             - {{ required "Missing security reader organization" .organization | quote }}

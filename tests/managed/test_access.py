@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 import json
 import os
 import subprocess
@@ -149,3 +151,101 @@ def test_device_transfer_uses_fresh_scope_and_preserves_history(database, server
     assert upload(b.device, b.config) == 1
     assert a.admin.request("GET", "/v1/teams/A/events")[0]["event"]["revision"] == "A1"
     assert b.admin.request("GET", "/v1/teams/B/events")[0]["event"]["revision"] == "B1"
+
+
+def test_specialist_scopes_do_not_inherit_reader_or_admin(database, server, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, revoke
+
+    config, issue, _ = issuer
+    org = config.organization
+    a = Team(database, server, tmp_path, org, "Specialists")
+    root = "/v1/teams/Specialists"
+    bind(database, org, "Specialists", "author", config.binding("policy-user"), "policy")
+    bind(database, org, "Specialists", "investigator", config.binding("csirt-user"), "responder")
+    with running_server(database, federation=config) as (origin, _):
+
+        def scoped(subject, scope):
+            return Client(origin, issue(sub=subject, scope="gjallarhorn:" + scope))
+
+        author = scoped("policy-user", "policy")
+        csirt = scoped("csirt-user", "responder")
+        assert author.request("GET", "/v1/memberships")[0]["kind"] == "policy"
+        assert csirt.request("GET", "/v1/memberships")[0]["kind"] == "responder"
+        publish(author, "Specialists", A)
+        assert author.request("GET", root + "/policy")["generation"] == 1
+        assert author.request("GET", root + "/intelligence")["days"] == 30
+        assert csirt.request("GET", root + "/findings") is not None
+        reject(403, publish, csirt, "Specialists", B)
+        for suffix in ("policy", "policy/context", "proposals", "intelligence"):
+            reject(403, csirt.request, "GET", root + "/" + suffix)
+        for client in (author, csirt):
+            for suffix in (
+                "members",
+                "devices",
+                "events",
+                "audit",
+                "models",
+                "report",
+                "metrics",
+                "rollout",
+                "history",
+                "integrity",
+                "organization-intelligence",
+            ):
+                reject(403, client.request, "GET", root + "/" + suffix)
+            reject(403, client.request, "GET", "/v1/teams/other/policy")
+        reject(403, author.request, "GET", root + "/findings")
+        for role in ("read", "admin", "responder"):
+            reject(403, scoped("policy-user", role).request, "GET", "/v1/memberships")
+        reject(
+            401, scoped("policy-user", "policy gjallarhorn:read").request, "GET", "/v1/memberships"
+        )
+        revoke(database, org, "Specialists", "author")
+        reject(403, author.request, "GET", root + "/policy")
+        assert a.admin.request("GET", root + "/policy")["generation"] == 1
+
+
+def test_specialists_only_disallows_legacy_grants(database, tmp_path, issuer):
+    from gjallarhorn.server.store import bind, revoke
+
+    from .test_model_gateway import registry
+
+    config, issue, _ = issuer
+    from dataclasses import replace
+
+    config = replace(config, organization="strict-roles")
+    org = config.organization
+    models = registry(org)
+    with (
+        pytest.raises(ValueError, match="independent review"),
+        running_server(database, models=models, specialists_only=True),
+    ):
+        pytest.fail("Unsafe model registry")
+    models.admins.append(type(models.admins[0])(team="A", id="second"))
+    models.independent_review = True
+    with running_server(
+        database, federation=config, models=models, specialists_only=True
+    ) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        Team(database, server, tmp_path, org, "B")
+        root = "/v1/teams/A/"
+
+        def local(name, kind):
+            return Client(server[0], enroll(database, org, "A", name, kind))
+
+        for client in (local("legacy", "admin"), local("reader", "reader")):
+            reject(403, client.request, "GET", "/v1/memberships")
+            reject(403, client.request, "GET", root + "events")
+        assert team.admin.request("GET", "/v1/memberships")[0]["kind"] == "models"
+        assert team.admin.request("GET", root + "models")["managed"]
+        for suffix in ("events", "findings", "devices", "policy", "members", "intelligence"):
+            reject(403, team.admin.request, "GET", root + suffix)
+        author = local("special", "policy")
+        reject(403, publish, author, "A", A)
+        reject(403, author.request, "GET", root + "models")
+        for team_id, kind in (("A", "policy"), ("B", "responder")):
+            bind(database, org, team_id, "conflict", config.binding("dual"), kind)
+        actor = Client(server[0], issue(sub="dual", scope="gjallarhorn:policy"))
+        reject(403, actor.request, "GET", "/v1/memberships")
+        revoke(database, org, "B", "conflict")
+        assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"

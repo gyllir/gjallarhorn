@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """One fixed synthetic tool over stdio, exclusively for the isolated host probe."""
 
 import json

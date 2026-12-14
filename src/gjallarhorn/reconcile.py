@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Offline comparison of an operator export with a preserved local audit sample."""
 
 import hashlib

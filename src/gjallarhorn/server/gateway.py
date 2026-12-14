@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Versioned organization settings and pre-paid, bounded judge routing."""
 
 import hashlib

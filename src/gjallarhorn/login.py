@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """One interactive authorization-code exchange for a native public client."""
 
 import base64
@@ -146,7 +148,7 @@ def _authorize(
 def login(
     config: Federation, role: str, port: int = 0, ca_file: Path | None = None
 ) -> tuple[str, int]:
-    if role not in ("read", "admin") or not 0 <= port <= 65535:
+    if role not in ("read", "admin", "policy", "responder") or not 0 <= port <= 65535:
         raise ValueError("Invalid login options")
     issuer = config.issuer
     context = ssl.create_default_context(cafile=ca_file)
@@ -182,6 +184,6 @@ def login(
     if str(response.get("token_type", "")).lower() != "bearer" or not isinstance(token, str):
         raise ValueError("Expected an access token")
     access = config.authenticate(token)
-    if not access or access.admin != (role == "admin"):
+    if not access or (access.specialist or ("admin" if access.admin else "read")) != role:
         raise ValueError("Unexpected access token or scope")
     return token, access.expires

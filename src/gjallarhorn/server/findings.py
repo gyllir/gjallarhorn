@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Append-only analyst decisions. A disposition never changes a hook verdict."""
 
 from typing import Literal
@@ -20,7 +22,7 @@ class Change(BaseModel):
     hours: int | None = Field(default=None, ge=1, le=720)
 
 
-def change(db, scope, actor, device, request_id: UUID, update: Change):
+def change(db, scope, actor, device, request_id: UUID, update: Change, *, specialists_only=False):
     key = (*scope, device, request_id)
     if (
         not update.note.strip()
@@ -29,6 +31,12 @@ def change(db, scope, actor, device, request_id: UUID, update: Change):
     ):
         raise HTTPException(422, "Expected rationale and bounded acceptance")
     lock_team(db, scope)
+    if not db.execute(
+        """SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s
+        AND kind IN ('admin','responder') AND active""",
+        (*scope, actor),
+    ).fetchone():
+        raise HTTPException(403, "Forbidden")
     latest = db.execute(
         """SELECT version,state FROM finding_updates
        WHERE organization=%s AND team=%s AND device=%s AND request_id=%s ORDER BY version DESC LIMIT 1""",
@@ -50,10 +58,10 @@ def change(db, scope, actor, device, request_id: UUID, update: Change):
         raise HTTPException(422, "Open the finding first")
     if not db.execute(
         """SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s
-        AND kind='admin' AND active""",
-        (*scope, update.owner),
+        AND kind IN ('admin','responder') AND active AND (NOT %s OR kind='responder')""",
+        (*scope, update.owner, specialists_only),
     ).fetchone():
-        raise HTTPException(422, "Expected an active team administrator")
+        raise HTTPException(422, "Expected an active findings owner")
     return db.execute(
         """INSERT INTO finding_updates
         (organization,team,device,request_id,version,actor,owner,priority,state,note,expires_at)
@@ -75,7 +83,7 @@ def change(db, scope, actor, device, request_id: UUID, update: Change):
 type QueueView = Literal["all", "unresolved", "attention"]
 
 
-def queue(db, scope, before=None, view: QueueView = "all"):
+def queue(db, scope, before=None, view: QueueView = "all", *, specialists_only=False):
     # Resolve the latest version before applying the cursor or the view.
     result = db.execute(
         """WITH latest AS (
@@ -83,8 +91,8 @@ def queue(db, scope, before=None, view: QueueView = "all"):
       FROM finding_updates WHERE organization=%s AND team=%s
       ORDER BY device,request_id,version DESC),
       visible AS (
-      SELECT latest.*,CASE WHEN expires_at<=now() THEN 'expired' ELSE state END AS status,p.active AS assigned,
-        state<>'resolved' AND (NOT p.active OR coalesce(expires_at<=now(),false)
+      SELECT latest.*,CASE WHEN expires_at<=now() THEN 'expired' ELSE state END AS status,(p.active AND (NOT %s OR p.kind='responder')) AS assigned,
+        state<>'resolved' AND (NOT p.active OR (%s AND p.kind<>'responder') OR coalesce(expires_at<=now(),false)
           OR state='escalated' OR (priority='critical' AND state<>'accepted')) AS attention
       FROM latest JOIN principals p ON p.organization=%s AND p.team=%s AND p.id=latest.owner),
       page AS (
@@ -97,7 +105,7 @@ def queue(db, scope, before=None, view: QueueView = "all"):
         count(*) FILTER(WHERE status='expired') AS expired,
         count(*) FILTER(WHERE NOT assigned AND state<>'resolved') AS unassigned,
         (SELECT jsonb_agg(page ORDER BY serial DESC) FROM page) AS rows FROM visible""",
-        (*scope, *scope, before, before, view),
+        (*scope, specialists_only, specialists_only, *scope, before, before, view),
     ).fetchone()
     rows = result.pop("rows") or []
     return {

@@ -156,3 +156,16 @@ against the survivor and checks for a single receipt. It then verifies
 a new revision and revocation on the survivor and checks the state of a
 replacement process. Clients select the endpoints explicitly. Kubernetes
 routing, failover timing and PostgreSQL availability remain unmeasured.
+
+## Optional accountability controls
+
+Helm accepts two strict booleans. Both default to false.
+
+- `specialistsOnly: true` requires [separate duties](accountability.md#restrict-the-entire-api-to-specialist-duties).
+  Complete all prerequisite reviews and stop permissive replicas before switching.
+- `decisionVault: true` enables [sealed deposits](decision-vault.md).
+  Provision the optional column grants first. Keep custodian keys out of
+  the cluster. Configure authenticated upload limits on the ingress.
+
+Run `scripts/check-deployment.sh` to check flag presence and absence,
+reject string-valued booleans and validate the generated resources.

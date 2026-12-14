@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Exercise the installed Claude Code CLI with a local, scripted Messages endpoint."""
 
 import json

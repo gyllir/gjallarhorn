@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Optional per-attempt evidence. The two custodians open one layer each."""
 
 import base64

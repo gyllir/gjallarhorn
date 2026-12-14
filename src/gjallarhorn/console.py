@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """One local, short-lived browser session. API credentials stay in the CLI."""
 
 import json
@@ -93,6 +95,8 @@ def dispatch(client: Client, data: dict):
         if type(generation) is not int or not 1 <= generation < 2**63:
             raise ValueError
         return client.request("GET", f"{root}/history/{generation}")
+    if operation == "incident":
+        return client.request("GET", root + f"/incident/{UUID(data['id'])}")
     if operation == "trace":
         return client.request("GET", root + f"/events/{label(data['device'])}/{UUID(data['id'])}")
     if operation == "audit":

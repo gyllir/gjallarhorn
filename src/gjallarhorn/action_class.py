@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """A closed vocabulary for policy maintenance. Never copy arbitrary arguments."""
 
 from . import shell

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Verify a private pilot directory offline using an independently supplied manifest digest."""
 
 import argparse
@@ -135,6 +137,8 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
             or root["name"] != "gjallarhorn"
             or root["version"] != version
             or root["type"] != "application"
+            or root.get("licenses") != [{"license": {"id": "MPL-2.0"}}]
+            or root.get("author") != "Ronny Fauth"
             or root["hashes"] != [{"alg": "SHA-256", "content": sums[wheel]}]
             or len(properties) != 4
             or {p["name"]: p["value"] for p in properties}

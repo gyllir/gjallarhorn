@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Local sequence commitments and independent settings checks for managed installations."""
 
 import hashlib

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Optional verification of short-lived JWT access tokens for a single issuer."""
 
 import hashlib
@@ -41,6 +43,7 @@ class Access:
     binding: bytes
     admin: bool
     expires: int
+    specialist: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,8 +143,22 @@ class Federation:
             ):
                 return None
             scopes = set(claims["scope"].split(" "))
-            if not scopes.intersection({"gjallarhorn:admin", "gjallarhorn:read"}):
+            roles = scopes.intersection(
+                {
+                    "gjallarhorn:admin",
+                    "gjallarhorn:read",
+                    "gjallarhorn:policy",
+                    "gjallarhorn:responder",
+                }
+            )
+            special = roles.intersection({"gjallarhorn:policy", "gjallarhorn:responder"})
+            if not roles or (special and len(roles) != 1):
                 return None
-            return Access(self.binding(claims["sub"]), "gjallarhorn:admin" in scopes, claims["exp"])
+            return Access(
+                self.binding(claims["sub"]),
+                "gjallarhorn:admin" in roles,
+                claims["exp"],
+                next(iter(special)).split(":")[1] if special else None,
+            )
         except (jwt.PyJWTError, ValueError, TypeError, OverflowError, RecursionError):
             return None

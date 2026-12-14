@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 # Local validation only. No cluster credentials or registry push.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,10 +20,12 @@ for variant in default federated replicated; do
         options=(--set federationConfigMap=pilot-federation --set databaseCaConfigMap=pilot-database-ca --set 'imagePullSecrets[0].name=registry')
     fi
     if [[ "$variant" == replicated ]]; then
-        options+=(--set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
+        options+=(--set decisionVault=true --set specialistsOnly=true --set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
     fi
     rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
     if [[ "$variant" == replicated ]]; then
+        grep -q -- '--specialists-only' <<< "$rendered"
+        grep -q -- '--decision-vault' <<< "$rendered"
         grep -q -- '--security-reader' <<< "$rendered"
         grep -q -- '--model-registry' <<< "$rendered"
         grep -q '/keys/models/models.toml' <<< "$rendered"
@@ -32,6 +36,7 @@ for variant in default federated replicated; do
         grep -qx '          minDomains: 2' <<< "$rendered"
         grep -qx 'kind: PodDisruptionBudget' <<< "$rendered"
     else
+        if grep -Eq -- '--specialists-only|--decision-vault' <<< "$rendered"; then exit 1; fi
         grep -qx '  replicas: 1' <<< "$rendered"
         grep -qx '    type: Recreate' <<< "$rendered"
         if grep -qx 'kind: PodDisruptionBudget' <<< "$rendered"; then exit 1; fi
@@ -49,7 +54,7 @@ for invalid in \
     'securityReaders=[{"organization":"pilot","team":"*","id":"lead"}]' \
     'securityReaders=[{"organization":"pilot","team":"Security","id":"lead","admin":true}]' \
     'securityReaders=[{"organization":"pilot","team":"A","id":"x"},{"organization":"pilot","team":"A","id":"x"}]' \
-    'modelRegistrySecret=true' 'modelRegistrySecret="keys/production"' 'modelRegistrySecret="keys..prod"'; do
+    'decisionVault="false"' 'specialistsOnly=1' 'modelRegistrySecret=true' 'modelRegistrySecret="keys/production"' 'modelRegistrySecret="keys..prod"'; do
     if "$helm_bin" template pilot "$chart" --set-json "$invalid" >/dev/null 2>&1; then
         echo "Unexpected chart setting accepted: $invalid" >&2
         exit 1

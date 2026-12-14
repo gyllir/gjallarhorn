@@ -1,98 +1,158 @@
 # Gjallarhorn
 
-**Give AI agents more autonomy without giving up control.**
+**AI can propose an action. Responsibility stays human.**
 
-Gjallarhorn checks proposed coding-agent actions locally, before a tool
-runs. Teams decide which routine requests can proceed without another
-prompt, which need a human decision and which the organization forbids.
+Gjallarhorn checks proposed coding-agent actions against local rules before
+a registered tool runs. It gives the person at the keyboard a chance to
+understand the consequences, stop the action or take responsibility for
+a specific exception. An organization can set limits nobody at the keyboard
+can override.
+
+[Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Evaluate a pilot](docs/pilot-readiness.md)
 
 ## Why Gjallarhorn?
 
-You ask an agent to fix a failing build. It reads a troubleshooting note
-in the repository that tells it to delete a shared workspace and start
-over. The advice might be outdated. It might be a deliberate prompt
-injection. Either way, the agent has your permissions, and you only
-asked it to fix the build.
+You ask a coding agent to fix a build. It suggests cleaning the working
+directory. You have already approved twenty requests this morning. The
+next one looks like routine housekeeping.
 
-A prompt can tell the agent to leave shared resources alone. The agent
-still has to follow that instruction when it encounters conflicting
-directions. A list of forbidden command strings has a different weakness.
-Several tools can delete the same files, and a single shell command can
-combine a harmless check with a destructive second step.
+**The untracked directory contains the only copy of a colleague's work.**
 
-Asking a developer to approve every step has a cost, too. After twenty
-routine prompts, the one that deserves close attention is easy to miss.
+The agent may have a perfectly good reason to start from a clean checkout.
+It cannot know what those files are worth to you. A confirmation dialog
+that repeats a shell command leaves you to translate its consequences
+while you are thinking about something else.
 
-### Put the decision outside the agent
+A useful interruption should help you make a decision. For example, an
+explanation of the proposed cleanup might read like this.
 
-A registered hook checks the proposed action against local policy.
-Exact rules can let familiar work proceed. For supported shell syntax,
-Gjallarhorn also checks individual steps and recognizes action classes
-across different spellings. An optional local model can advise on grey
-areas and [explain the consequences in plain language](docs/policy-v2.md#plain-language-explanations). It cannot grant permission.
+> **What will change?** Untracked files and directories in this checkout
+> may be removed.
+>
+> **Can I undo it?** Git cannot restore files it never tracked. I don't
+> know whether you have another copy.
+>
+> **What should I do?** Preview the affected paths and save anything you
+> need before deciding whether to proceed.
 
-In [guard mode](docs/guardrails.md), an unfamiliar action pauses for one
-confirmation by default. Teams can [require two steps for high-risk
-model assessments](docs/guardrails.md#escalate-unknown-actions). A team
-denial takes two deliberate steps. An organization
-veto stands. [Full-command escalation](docs/guardrails.md#approve-full-commands-for-a-managed-judge)
-requires a signed organization approval, team opt-in and device permission. The reviewer sees the proposed action, what could go wrong,
-whether recovery is possible and a safer alternative. Without a reviewer,
-the hook blocks requests that need confirmation.
+Gjallarhorn starts with built-in explanations. A team can add the reason
+behind a rule. An optional [AI judge](docs/policy-v2.md#plain-language-explanations)
+can explain consequences in plain language. Its advice can be wrong.
+It has no authority to grant permission.
 
-[AI & Models](docs/model-gateway.md) lets an organization compare judge models,
-set reasoning effort and spending limits, and try a new profile on selected
-devices before rolling it out to a team. Operators can require a
-[second administrator](docs/model-gateway.md#require-independent-review)
-to review provider destinations and data disclosure before publication.
+### What changes when you press Enter?
 
-### Learn from the interruptions
+In [guard mode](docs/guardrails.md), **Enter declines** a request in the
+reviewer terminal. Continuing requires typing a fresh code for each step.
 
-Suppose a team permits `git status --short` but agents often request
-`git status -s`. Both spellings ask Git for the same short output.
-An exact rule for one leaves the other uncovered. Repeated interruptions
-give the team a concrete rule to reconsider.
+| Policy decision | What happens |
+| --- | --- |
+| Explicit allow | The host's own permission checks still apply. |
+| Review or no matching rule | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
+| Team denial | Two confirmations by the same reviewer authorize a single exception. The original denial remains in the audit record. |
+| Organization veto | The hook blocks the action. There is no local exception. |
 
-**Incident responders** can investigate a specific attempt and the policy
-that applied. **Policy maintainers** can review recurring gaps and signed
-decisions across devices without receiving individual case records.
-The [audit guide](docs/audit-learning.md) explains how those paths stay
-separate. A proposal still needs review. Teams can test it against examples,
-[stage it on selected devices](docs/canary.md) and roll it back if needed.
+A missing reviewer leaves confirmation requests blocked. Approval of one
+action does not change policy. Signing twice records a choice. It cannot
+establish comprehension, intent or what the host eventually executed.
 
-**Experimental.** Rules cannot determine what a program, repository, environment or shell will do.
-Keep the host's permissions and OS isolation in place.
-See [pilot evidence and limits](docs/pilot-readiness.md) before rollout.
+### How often did the judge get it wrong?
+
+**Four of 80 critical cases missed the second confirmation in both runs.**
+In the cleanup example, even a capable model may have no way to know
+that a file is the only copy. Put non-negotiable limits in organization
+rules and check what the proposed action would affect.
+
+We gave Haiku 5.5 the same [250 synthetic actions twice](docs/evaluation.md#repeatability-of-full-command-assessments).
+Its recommendations matched our provisional labels in 225 cases (90%) and
+222 cases (88.8%). Of the 80 critical cases, 74 triggered escalation both
+times and two did so once. With [escalation enabled](docs/guardrails.md#escalate-unknown-actions),
+an unmatched action in guard mode falls back to one signed confirmation
+if the judge times out or returns an unusable answer. Without a reviewer,
+all 500 replayed attempts stayed blocked.
+
+Explanations need separate testing. In a [smaller two-model trial](docs/evaluation.md#complete-command-results),
+an AI reviewer judged that 21 of 22 explanations described the effect
+adequately, but only five met every criterion. Some assumed facts about
+the environment or used unexplained jargon.
+
+Rules need tuning too. In a separate [offline check](docs/evaluation.md#deterministic-policy-matrix)
+the demo policy requested review on all 500 routine variants. Too many
+interruptions risk teaching people to confirm out of habit.
+
+We expect better models to help, but an upgrade can also miss risks the
+previous model caught. Repeat the evaluation with your own examples
+before switching models or prompts. These trials cannot tell you how
+often people will make a safer decision in your environment.
+
+### One incident, two different questions
+
+**The platform team asks “Which rule should change?”** Recurring requests
+can expose an unclear policy or an unsafe default in a build script.
+[Aggregate reports](docs/audit-learning.md#policy-intelligence) let maintainers
+study patterns without a list of employees. A team can test a proposed
+rule and [stage it on selected devices](docs/canary.md).
+
+**The incident response team asks “What happened this time?”** Responders
+can follow a receipt to the policy in force and compare it with independent
+host records. Optional [encrypted incident capture](docs/audit-learning.md#enable-incident-evidence-on-managed-devices)
+requires two key holders. A misleading warning or an incorrect rule matters
+just as much as an override. The record should help establish either.
+
+[Try both roles in separate browser sessions](docs/accountability.md#try-both-roles-in-a-browser) with a disposable incident and two signed steps.
+
+Imagine the cleanup keeps coming back. The platform team finds that a
+shared build template always starts by clearing the working directory.
+It changes the template to build in a disposable checkout. Every team
+using it now has one fewer risky decision to make.
+
+Meanwhile, a colleague reports missing files. The CSIRT finds a signed
+exception for that checkout. If the host recorded that execution failed
+before cleanup started, the investigation needs another lead. If no host
+record exists, execution remains unknown. **A fair audit trail has to
+preserve evidence that can clear someone, too.**
+
+Use [specialist-only mode](docs/accountability.md#restrict-the-entire-api-to-specialist-duties)
+to separate these duties. The default configuration still permits broad
+team administrator access.
+
+### Why this matters for governance
+
+An access log can tell you which account had permission to change files.
+A reviewer may need to answer a harder question months later. **What
+warning did the person receive when they made the decision?** An optional
+[sealed decision record](docs/accountability.md) preserves the warning
+and signed steps for a case review. Routine [Wazuh and Splunk exports](docs/siem.md)
+leave the transcript out.
+
+The same audit trail that helps reconstruct an incident can expose employee
+activity. [The governance guide](docs/governance.md) connects these tensions
+to human oversight, GDPR, NIS2 and workplace participation. It lists the
+decisions the deploying organization still has to make.
+
+**Pilot status.** Only events delivered to a registered hook are covered.
+Rules cannot predict everything a program or environment will do. Keep
+native permissions and OS isolation. Review [tested claims and limits](docs/pilot-readiness.md)
+before enabling enforcement.
 
 ## Try the guardrails pilot
 
-The [guardrails guide](docs/guardrails.md) walks through a local decision,
-a reviewer terminal and the organization controls. A grey action can
-proceed after one explicit confirmation. A team denial takes two.
-Organization denials cannot be overridden. Without a reviewer, guard
-and enforce block both grey and denied actions.
+From a Linux checkout with uv and Python 3.13 or 3.14, evaluate a proposed
+cleanup as data. This leaves your checkout untouched by the proposed action
+and installs no hook.
 
-[Register managed agents](docs/agent-identity.md) with separate credentials,
-signed tool restrictions and a parent for delegated work.
+```sh
+uv sync --locked
+work=$(mktemp -d)
+cp examples/guard*.toml "$work/"
+printf '%s\n' '{"kind":"shell.exec","command":"git clean -fd"}' |
+  .venv/bin/gjallarhorn check --config "$work/guard.toml"
+```
 
-The audit preserves the original verdict even after a confirmation.
-A policy maintainer can [review recurring exceptions](docs/audit-learning.md)
-without receiving account names or raw requests. The operator can
-monitor missing heartbeats, verify receipt order and [export an organization
-dashboard](docs/audit-learning.md#organization-dashboard).
-
-[Track a finding](docs/findings.md) from an audit trace through investigation,
-escalation, time-limited risk acceptance and closure.
-
-Team admins can open **Intelligence** to investigate recurring reviews,
-test a scoped rule and submit it through the existing policy workflow.
-Security operators can [compare evidence across teams](docs/audit-learning.md#policy-intelligence).
-
-Start with the built-in explanations. In a [CPU trial of two small
-models](docs/evaluation.md#development-trial-on-a-cpu), neither model
-escalated any of the six critical examples. Use explicit policy for known
-risks. See [scoped rules](docs/guardrails.md#scope-a-frequent-operation)
-and the [optional private browser view](docs/guardrails.md#optional-private-browser-view).
+Expect exit code **2**, verdict **deny**, rule **cleanup** and a plain-language
+explanation. Try replacing the command string with `git status` for review
+or `pwd` for an allow. Then [start a reviewer](docs/guardrails.md) or
+[inspect a read-only browser preview](docs/guardrails.md#optional-private-browser-view).
 
 ## Try the team console with Docker
 
@@ -123,6 +183,9 @@ For a real organization use the [deployment guide](docs/deployment.md).
 | Enterprise integrator | [Integration contract](docs/integration.md) and [CycloneDX SBOMs](docs/packages.md#software-bill-of-materials) |
 | Platform operator | [Roll out to an organization](docs/organization-rollout.md) from a private build through device retirement |
 | Team admin | [Publish and independently review the first policy](docs/organization-rollout.md#publish-the-first-policy), then [stage an update](docs/canary.md) |
+| Incident responder | [Reconstruct an attempt](docs/audit-learning.md) and [connect Wazuh or Splunk](docs/siem.md) |
+| Agent owner | [Register agents and restrict tool access](docs/agent-identity.md) |
+| Model administrator | [Compare models, budgets and disclosure](docs/model-gateway.md) and [inspect measured results](docs/evaluation.md) |
 
 ## Contributing
 
@@ -132,8 +195,18 @@ problem, the expected behavior and how you tested the change. Use synthetic
 examples and keep credentials, real commands and audit records out of reports.
 
 Run [the checks](#development) before submitting. Changes to `main` go
-through a pull request and the Python 3.13 and 3.14 checks. The project
-has no license yet.
+through a pull request and the Python 3.13 and 3.14 checks. Submit contributions under MPL-2.0.
+
+## License and credit
+
+[Ronny Fauth](AUTHORS) created Gjallarhorn as part of Gyllir. The
+[Mozilla Public License 2.0](LICENSE) permits personal and commercial use.
+You can run and adapt Gjallarhorn internally without publishing changes.
+When distributing binaries outside your organization, tell recipients
+how to obtain the covered source, including changes to MPL-covered files.
+
+We appreciate [visible credit](ATTRIBUTION.md) in products that include
+Gjallarhorn. This is voluntary. See also [project names and logos](TRADEMARKS.md).
 
 ## Questions for an enterprise pilot
 
@@ -192,7 +265,10 @@ Trace a request ID to the enrolled device, time, policy revisions, rule or
 reason, verdict and requested host response. Operators can export receipts
 and reconcile them with a local sample. With incident capture configured,
 two key holders can recover additional details for one attempt. Correlate
-the reported OS account with a separate identity register. Confirm actual
+the reported OS account with a separate identity register. An optional
+[sealed decision archive](docs/decision-evidence.md) preserves the warning
+and each signed answer on the device. An optional [central vault](docs/decision-vault.md)
+accepts an encrypted copy and supports case holds. Confirm actual
 execution with independent host evidence. A blocked request alone shows
 neither execution nor who personally initiated it. A disabled hook, invalid
 configuration or failed audit write can leave a gap.

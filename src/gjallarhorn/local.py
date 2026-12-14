@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Trusted local configuration and per-attempt audit storage."""
 
 import fcntl
@@ -176,7 +178,14 @@ class Config:
                 from .confirmation import Reviewer
             except ImportError:
                 raise ValueError("Install the managed extra") from None
-            reviewer = Reviewer(**data.pop("reviewer"))
+            options = data.pop("reviewer")
+            if "archive" in options:
+                from .evidence import Archive
+
+                options["archive"] = Archive(**options["archive"])
+                if options["archive"].queue_for_vault and not trust:
+                    raise ValueError("Managed device required for vault deposits")
+            reviewer = Reviewer(**options)
         chain = data.pop("audit_chain", False)
         manifest = (
             path.parent / data.pop("integrity_manifest") if "integrity_manifest" in data else None

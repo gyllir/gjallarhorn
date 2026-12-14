@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Serialize anchor changes with receipt writes, including concurrent batch retries."""
 
 from typing import Literal

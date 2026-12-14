@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Plan one team publication against the exact policy layers seen by an admin."""
 
 import hashlib

@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 Ronny Fauth
+ * SPDX-License-Identifier: MPL-2.0 */
 const { chromium } = require("playwright");
 const { url, user, password, pin, port } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 let stage = 10;

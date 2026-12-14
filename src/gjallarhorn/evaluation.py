@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Offline advisory evaluation. Predictions never reach the live hook."""
 
 import hashlib

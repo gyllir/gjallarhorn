@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 import json
 import os
 import subprocess
@@ -86,3 +88,87 @@ def test_invalid_retirement_dates():
     ):
         with pytest.raises(ValueError):
             retire("unused", "org", "team", value)
+
+
+def test_archive_retirement_requires_explicit_plan_and_released_holds(database, server, tmp_path):
+    import base64
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from gjallarhorn.server.vault import manage
+    from scripts.demo import running_server
+
+    org = "archive"
+    cutoff = datetime.now(UTC).date().isoformat()
+    sealed = base64.b64encode(b"a" * 16480).decode()
+    data = {"challenge": "a" * 64, "sealed": sealed}
+    with running_server(database, decision_vault=True) as enabled:
+        a = Team(database, enabled, tmp_path, org, "A")
+        publish(a.admin, "A", A)
+        a.sync()
+        a.invoke("A1", "allow", True)
+        upload(a.device, a.config)
+        with psycopg.connect(database) as db:
+            uid = str(
+                db.execute(
+                    "SELECT request_id FROM audit_events WHERE organization=%s", (org,)
+                ).fetchone()[0]
+            )
+        route = "/v1/decisions/" + uid
+        reject(403, a.admin.request, "POST", route, data)
+        reject(409, a.device.request, "POST", route, data)
+        reject(422, a.device.request, "POST", route, dict(data, sealed="abc"))
+        # Storage test only. Emulate an existing opaque confirmation marker.
+        with psycopg.connect(database) as db:
+            db.execute(
+                """UPDATE audit_events SET received_at=now()-interval '2 days',
+             event=event||jsonb_build_object('confirmation',jsonb_build_object('challenge',%s::text))
+             WHERE organization=%s""",
+                ("a" * 64, org),
+            )
+        reply = a.device.request("POST", route, data)
+        assert a.device.request("POST", route, data) == reply
+        reject(
+            409,
+            a.device.request,
+            "POST",
+            route,
+            dict(data, sealed=base64.b64encode(b"b" * 16480).decode()),
+        )
+        assert retire(database, org, "A", cutoff)["protected_archives"] == 1
+        plan = retire(database, org, "A", cutoff, include_archives=True)
+        assert plan["archives"] == 1
+        with pytest.raises(ValueError):
+            retire(database, org, "A", cutoff, plan["plan"])
+        args = SimpleNamespace(
+            cmd="archive-fetch",
+            org=org,
+            team="A",
+            device="client",
+            request_id=UUID(uid),
+            case="one",
+            purpose="review",
+            output=tmp_path / "sealed",
+        )
+        manage(database, args)
+        assert args.output.read_text() == sealed
+        args.cmd = "archive-hold"
+        args.release = False
+        for args.case in ("one", "two"):
+            manage(database, args)
+        args.release = True
+        manage(database, args)
+        assert retire(database, org, "A", cutoff, include_archives=True)["held"] == 1
+        with pytest.raises(ValueError):
+            retire(database, org, "A", cutoff, plan["plan"], include_archives=True)
+        args.case = "one"
+        manage(database, args)
+        assert retire(database, org, "A", cutoff, plan["plan"], include_archives=True)["applied"]
+        reject(409, a.device.request, "POST", route, data)
+        with psycopg.connect(database) as db:
+            assert not db.execute(
+                "SELECT 1 FROM decision_archives WHERE organization=%s", (org,)
+            ).fetchone()
+            assert db.execute(
+                "SELECT case_id FROM decision_exports WHERE organization=%s", (org,)
+            ).fetchone() == ("one",)

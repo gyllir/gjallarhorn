@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -39,6 +41,15 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
         "priority": "high",
         "note": "Inspect team rule.",
     }
+    csirt = Client(server[0], enroll(database, org, "A", "triage", "responder"))
+    platform = Client(server[0], enroll(database, org, "A", "maintainer", "policy"))
+    route = "/v1/teams/A/incident/"
+    reject(404, csirt.request, "GET", route + allowed)
+    reject(403, platform.request, "GET", route + review)
+    reject(403, platform.request, "POST", path, update)
+    record = csirt.request("GET", route + review)
+    assert record["device"] == "client"
+    assert record["event"]["request_id"] == review
     reject(404, team.admin.request, "POST", root + "/client/" + allowed, update)
     for client in (
         team.device,

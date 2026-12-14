@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 # Run from a checkout. All built artifacts and wheel checks use a disposable directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Exercise independent HTTPS processes sharing one database and policy signing key."""
 
 from concurrent.futures import ThreadPoolExecutor

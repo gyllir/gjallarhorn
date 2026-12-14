@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Validate historical rule claims without receiving the original action."""
 
 from dataclasses import replace

@@ -6,12 +6,15 @@ WORKDIR /app
 FROM base AS build
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md LICENSE AUTHORS ATTRIBUTION.md TRADEMARKS.md ./
 RUN uv sync --frozen --extra server --no-dev --no-install-project
 COPY src/ ./src/
 RUN uv sync --frozen --extra server --no-dev --no-editable
 
 FROM base AS installed
+LABEL org.opencontainers.image.authors="Ronny Fauth" \
+      org.opencontainers.image.licenses="MPL-2.0" \
+      org.opencontainers.image.source="https://github.com/gyllir/gjallarhorn"
 COPY --from=build /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 USER 65532:65532

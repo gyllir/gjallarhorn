@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """One interactive decision per live, signed challenge. No reusable grants."""
 
 import hashlib
@@ -11,6 +13,10 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .evidence import Archive
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
@@ -27,6 +33,7 @@ class Reviewer:
     socket_path: str
     public_key: str
     timeout: int = 20
+    archive: "Archive | None" = None
 
     def __post_init__(self):
         if (
@@ -49,6 +56,8 @@ class Reviewer:
             "nonce": secrets.token_hex(32),
             "expires": int(time.time()) + self.timeout,
         }
+        if self.archive:
+            challenge["record"] = {"version": 1, "uid": os.getuid()}
         raw = encoded(challenge)
         if len(raw) > 1024 * 1024:
             raise ValueError("Challenge too large")
@@ -69,7 +78,7 @@ class Reviewer:
             )
             channel.sendall(raw)
             channel.shutdown(socket.SHUT_WR)
-            result = decode_json(receive(channel, 1024, deadline))
+            result = decode_json(receive(channel, 1024 * 1024 if self.archive else 1024, deadline))
         digest = hashlib.sha256(raw).digest()
         outcome = result["outcome"]
         if outcome not in ("confirmed", "declined") or time.monotonic() >= deadline:
@@ -77,6 +86,10 @@ class Reviewer:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
             bytes.fromhex(result["signature"]), statement(digest, event, outcome, count)
         )
+        if self.archive:
+            self.archive.store(decode_json(raw), result, self.public_key)
+            if time.monotonic() >= deadline:
+                raise TimeoutError
         return {
             "outcome": outcome,
             "count": count if outcome == "confirmed" else 0,
@@ -208,6 +221,13 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
             "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
         )
     print(summary, file=sys.stderr, flush=True)
+    steps: list[dict] = []
+    display = {"explanation": text, "summary": summary, "browser_preview": view is not None}
+    record = None
+    if challenge.get("record"):
+        from .evidence import recorder
+
+        record = recorder(challenge, display, steps, key)
     if prompt is None:
         prompt = _terminal_prompt(time.monotonic() + max(0, expires - time.time()))
     if view is not None:
@@ -215,15 +235,18 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
 
         with preview(view, challenge, summary, text) as url:
             print(url, file=sys.stderr, flush=True)
-            outcome = _confirm(count, de, prompt)
+            outcome = _confirm(count, de, prompt, record)
     else:
-        outcome = _confirm(count, de, prompt)
+        outcome = _confirm(count, de, prompt, record)
     if challenge["expires"] <= time.time():
         raise TimeoutError
     signature = key.sign(
         statement(hashlib.sha256(raw).digest(), challenge["event"], outcome, count)
     )
-    return {"outcome": outcome, "signature": signature.hex()}
+    reply = {"outcome": outcome, "signature": signature.hex()}
+    if record:
+        return {**reply, "display": display, "steps": steps}
+    return reply
 
 
 def _terminal_prompt(deadline: float):
@@ -237,17 +260,18 @@ def _terminal_prompt(deadline: float):
     return ask
 
 
-def _confirm(count: int, de: bool, prompt) -> str:
+def _confirm(count: int, de: bool, prompt, record=None) -> str:
     for index in range(count):
         code = secrets.token_hex(3)
-        if (
-            prompt(
-                f"Schritt {index + 1}/{count}. Trotzdem ausführen? Zum Fortfahren {code} eingeben. Eingabetaste bricht ab. "
-                if de
-                else f"Step {index + 1}/{count}. Proceed anyway? Type {code} to continue. Press Enter to decline. "
-            )
-            != code
-        ):
+        message = (
+            f"Schritt {index + 1}/{count}. Trotzdem ausführen? Zum Fortfahren {code} eingeben. Eingabetaste bricht ab. "
+            if de
+            else f"Step {index + 1}/{count}. Proceed anyway? Type {code} to continue. Press Enter to decline. "
+        )
+        accepted = prompt(message) == code
+        if record:
+            record(message, accepted)
+        if not accepted:
             return "declined"
     return "confirmed"
 

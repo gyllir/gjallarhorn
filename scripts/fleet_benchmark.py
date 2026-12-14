@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Exercise bounded team and canary rollout waves using only a disposable local control plane."""
 
 import argparse

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Ephemeral two-team demo. No live model, user hooks or existing database."""
 
 import argparse
@@ -82,7 +84,15 @@ def database():
 
 @contextmanager
 def running_server(
-    database, key=None, federation=None, *, models=None, tls=None, security_readers=()
+    database,
+    key=None,
+    federation=None,
+    *,
+    models=None,
+    tls=None,
+    security_readers=(),
+    decision_vault=False,
+    specialists_only=False,
 ):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
@@ -91,7 +101,13 @@ def running_server(
         server = uvicorn.Server(
             uvicorn.Config(
                 create_app(
-                    database, key, federation, models=models, security_readers=security_readers
+                    database,
+                    key,
+                    federation,
+                    decision_vault=decision_vault,
+                    specialists_only=specialists_only,
+                    models=models,
+                    security_readers=security_readers,
                 ),
                 log_level="error",
                 access_log=False,

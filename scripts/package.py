@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Package the committed pilot in a fresh directory without uploading anything."""
 
 import argparse
@@ -47,6 +49,8 @@ def export(source: Path, out: Path, env: dict[str, str], profile: str, build_inf
     root = metadata["component"]
     (wheel,) = [name for name in build_info["packages"] if name.endswith(".whl")]
     root["type"] = "application"
+    root["licenses"] = [{"license": {"id": "MPL-2.0"}}]
+    root["author"] = "Ronny Fauth"
     root["hashes"] = [{"alg": "SHA-256", "content": build_info["packages"][wheel]}]
     root.setdefault("properties", []).extend(
         {"name": f"gjallarhorn:{name}", "value": value}

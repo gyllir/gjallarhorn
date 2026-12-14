@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Interrupt a disposable API's database and rotate its TLS trust root."""
 
 import json

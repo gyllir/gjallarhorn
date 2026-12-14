@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
 """Claude Code PreToolUse input and output. Never evaluate shell code."""
 
 import hashlib
