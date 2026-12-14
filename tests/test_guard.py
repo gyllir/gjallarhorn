@@ -409,6 +409,8 @@ escalate=true
 
 @pytest.mark.parametrize("answers", [[True, True], [True, False], [False]])
 def test_escalation_signed_receipt(tmp_path, monkeypatch, answers):
+    pytest.importorskip("pydantic")
+    pytest.importorskip("cryptography")
     from gjallarhorn.confirmation import Reviewer
     from gjallarhorn.event import Event
 
@@ -750,6 +752,7 @@ def test_archive_unavailable_blocks_confirmation(tmp_path):
 @pytest.mark.parametrize("status", ["timeout", "error", "budget", "uncertain"])
 @pytest.mark.parametrize("accept", [False, True])
 def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, status, accept):
+    pytest.importorskip("cryptography")
     from scripts.judge_stability import configure
 
     monkeypatch.setattr("gjallarhorn.judge._call", lambda *args: {"status": status})
