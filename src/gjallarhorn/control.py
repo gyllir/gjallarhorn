@@ -261,6 +261,12 @@ def parser():
     bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
+    owner = sub.add_parser(
+        "bind-reviewer", help="Bind an approved reviewer public key to a private subject reference"
+    )
+    owner.add_argument("--org", required=True)
+    owner.add_argument("--subject-file", type=Path, required=True)
+    owner.add_argument("--public-key", required=True)
     provision = sub.add_parser(
         "provision", help="Reconcile a complete operator-supplied directory entry"
     )
@@ -655,6 +661,10 @@ def operator(args):
             server_header=False,
             proxy_headers=False,
             **options,
+        )
+    elif args.cmd == "bind-reviewer":
+        store.bind_reviewer(
+            dsn, args.org, bytes.fromhex(_credential(args.subject_file)), args.public_key
         )
     elif args.cmd == "provision":
         from .json_input import decode_json

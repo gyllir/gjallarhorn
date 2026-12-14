@@ -60,6 +60,11 @@ def validate_event(db, scope, event: Event) -> None:
         latest = Policy.parse(current["policy"].encode(), deny_only=True) if current else None
         if not latest or reviewer not in (latest.reviewer_keys or ()):
             raise HTTPException(422, "Unauthorized reviewer")
+        if baseline.personal_review or latest.personal_review:
+            from .store import assigned_reviewers
+
+            if reviewer not in assigned_reviewers(db, scope, event.device, [reviewer]):
+                raise HTTPException(422, "Reviewer not assigned")
         if event.confirmation.outcome == "confirmed":
             factor = getattr(event.confirmation, "factor", None)
             try:

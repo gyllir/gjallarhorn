@@ -329,9 +329,11 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from gjallarhorn.confirmation import Reviewer, statement
+    from gjallarhorn.server.store import bind_reviewer
 
     org = "pinned"
-    team = Team(database, server, tmp_path, org, "A")
+    owner = b"x" * 32
+    team = Team(database, server, tmp_path, org, "A", subject=owner)
     publish(team.admin, "A", POLICY)
     key = Ed25519PrivateKey.generate()
     pub = key.public_key().public_bytes_raw().hex()
@@ -374,7 +376,23 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
     assert activity["unavailable"] == 3 and activity["declined"] == 0
     assert evaluate(team, "git status")["response"] == "continue"
     pending = json.loads(team.config.audit.read_text().splitlines()[-1])
-    publish_baseline(database, org, b'version=3\nrevision="revoked"\nrules=[]', 2)
+    baseline = f'version=3\nminimum_mode="guard"\nrevision="owners"\npersonal_review=true\nreviewer_keys=["{pub}"]\nrules=[]'.encode()
+    publish_baseline(database, org, baseline, 2)
+    reject(422, team.device.request, "POST", "/v1/events", pending)
+    team.sync()
+    assert evaluate(team, "git status")["response"] == "block"
+    bind_reviewer(database, org, owner, pub)
+    bind_reviewer(database, org, owner, pub)
+    with pytest.raises(ValueError, match="already assigned"):
+        bind_reviewer(database, org, b"y" * 32, pub)
+    team.sync()
+    assert evaluate(team, "git status")["response"] == "continue"
+    assert upload(team.device, team.config) == 10
+    other = Team(database, server, tmp_path, org, "B", subject=b"y" * 32)
+    publish(other.admin, "B", POLICY)
+    assert other.sync().policy.baseline.reviewer_keys == ()
+    assert team.config.snapshot().policy.baseline.reviewer_keys == (pub,)
+    publish_baseline(database, org, b'version=3\nrevision="revoked"\nrules=[]', 3)
     reject(422, team.device.request, "POST", "/v1/events", pending)
 
 

@@ -191,7 +191,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 29 and
+Upgrade operators, database, API replicas and readers to schema 30 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -597,3 +597,27 @@ classification only. Schedule refresh through the organization's existing
 scheduler. Stale and missing signals always mean unknown availability.
 The endpoint platform correlates independent online evidence before
 escalation. Enable the Wazuh or Splunk export separately.
+
+### Bind confirmation keys to individual accounts
+
+For a managed workforce set `personal_review = true` at the top of the
+organization's v3 baseline. Keep the approved `reviewer_keys` list.
+Have an authorized operator independently verify the account and public
+key. Use the same private random reference as device provisioning.
+
+```sh
+gjallarhorn control bind-reviewer --org pilot --subject-file "$ref" \
+  --public-key "$reviewer_public_key"
+```
+
+A key can belong to only one person in the organization. Repeating the
+binding is safe. Use a new key when ownership changes. Remove retired keys
+from the baseline and sync. The signed assignment narrows the allowed
+reviewers to the intersection of the owner's keys and the organization
+list. No subject assignment means no human exception. The API checks
+ownership again for the device when accepting confirmation evidence,
+including delayed uploads when either applicable baseline requires it.
+Plan the transition around pending queues. The account mapping remains
+operator-controlled. A shared account must never receive a personal
+reference. Key ownership alone cannot prove presence or understanding.
+For higher assurance require user verification on a separate authenticator.

@@ -360,6 +360,7 @@ class Config:
             if (
                 layer.minimum is not None
                 or layer.minimum_client_version is not None
+                or layer.personal_review
                 or layer.reviewer_keys is not None
                 or layer.installation is not None
                 or layer.receipt_mode is not None

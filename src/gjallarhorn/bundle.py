@@ -148,7 +148,7 @@ class Trust:
             "issued",
             "expires",
         }
-        if not isinstance(p, dict) or set(p) - {"agent", "peers"} not in (
+        if not isinstance(p, dict) or set(p) - {"agent", "peers", "assigned_reviewers"} not in (
             required,
             required | {"baseline"},
         ):
@@ -175,11 +175,24 @@ class Trust:
         if self.agent and team.agent != self.agent:
             raise ValueError("Unexpected agent assignment")
         if "baseline" not in p:
+            if "assigned_reviewers" in p:
+                raise ValueError("Unscoped reviewers")
             return Snapshot(p["generation"], p["expires"], team, p["policy"], signer)
         layer = p["baseline"]
         if not isinstance(layer, dict) or set(layer) != {"generation", "revision", "policy"}:
             raise ValueError("Invalid organization baseline")
         baseline = _parse_layer(layer, deny_only=True)
+        if baseline.personal_review:
+            assigned = p.get("assigned_reviewers")
+            if (
+                not isinstance(assigned, list)
+                or len(assigned) > 256
+                or any(k not in (baseline.reviewer_keys or ()) for k in assigned)
+            ):
+                raise ValueError("Missing or invalid personal reviewer assignment")
+            baseline = replace(baseline, reviewer_keys=tuple(assigned))
+        elif "assigned_reviewers" in p:
+            raise ValueError("Unexpected reviewer assignment")
         return Snapshot(
             p["generation"],
             p["expires"],

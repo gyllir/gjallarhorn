@@ -159,6 +159,7 @@ class Policy:
     class_rules: tuple[tuple[str, Verdict], ...] = ()
     minimum: Mode | None = None
     personal: "Policy | None" = None
+    personal_review: bool = False
     reviewer_keys: tuple[str, ...] | None = None
     command_judge: JudgeEndpoint | None = None
     agent: Agent | None = None
@@ -235,6 +236,7 @@ class Policy:
             raise ValueError("Unsupported policy version")
         class_rules = []
         minimum = None
+        personal_review = False
         reviewer_keys = None
         max_command_chars = None
         minimum_client_version = None
@@ -288,6 +290,10 @@ class Policy:
                 ):
                     raise ValueError("Invalid command judge approval")
                 command_judge = JudgeEndpoint(**endpoint)
+            if deny_only and "personal_review" in data:
+                personal_review = data.pop("personal_review")
+                if type(personal_review) is not bool:
+                    raise ValueError("Invalid reviewer assignment setting")
             if deny_only and "reviewer_keys" in data:
                 keys = data.pop("reviewer_keys")
                 if (
@@ -390,6 +396,7 @@ class Policy:
             exceptions=tuple(sorted(exceptions.items())),
             confirmation=tuple(sorted(confirmation.items())),
             factors=tuple(sorted(factors.items())),
+            personal_review=personal_review,
             reviewer_keys=reviewer_keys,
             command_judge=command_judge,
         )

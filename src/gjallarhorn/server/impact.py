@@ -131,6 +131,8 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
                 "minimum_client_version": policy.minimum_client_version,
                 "command_judge": asdict(policy.command_judge) if policy.command_judge else None,
                 "reviewer_keys": policy.reviewer_keys,
+                "personal_review": policy.personal_review,
+                "installation": policy.installation,
             }
             if policy
             else None

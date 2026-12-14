@@ -45,6 +45,7 @@ MIGRATIONS = (
     "027.sql",
     "028.sql",
     "029.sql",
+    "030.sql",
 )
 
 
@@ -369,6 +370,7 @@ def _recovery_digests(conn, org):
     tables = {
         "device_layers": ("team", "device", "peer"),
         "directory_state": ("binding",),
+        "reviewer_owners": ("reviewer",),
         "revoked_bindings": ("binding",),
         "report_subjects": ("team", "device"),
         "budget_grants": ("ticket",),
@@ -481,3 +483,32 @@ def inventory(dsn: str, org: str) -> dict:
             "baselines": baselines,
             "baseline_settings": reviewers,
         }
+
+
+def bind_reviewer(dsn: str, org: str, subject: bytes, reviewer: str):
+    ref = _reference(label(org), subject)
+    if len(reviewer) != 64 or bytes.fromhex(reviewer).hex() != reviewer:
+        raise ValueError("Invalid reviewer public key")
+    with psycopg.connect(dsn) as db:
+        _binding_lock(db, org, ref)
+        db.execute(
+            """INSERT INTO reviewer_owners(organization,subject,reviewer) VALUES (%s,%s,%s)
+           ON CONFLICT DO NOTHING""",
+            (org, ref, reviewer),
+        )
+        if not db.execute(
+            "SELECT 1 FROM reviewer_owners WHERE organization=%s AND subject=%s AND reviewer=%s",
+            (org, ref, reviewer),
+        ).fetchone():
+            raise ValueError("Key already assigned")
+
+
+def assigned_reviewers(db, scope, device, keys):
+    return [
+        r["reviewer"]
+        for r in db.execute(
+            """SELECT reviewer FROM assigned_reviewers
+        WHERE organization=%s AND team=%s AND device=%s AND reviewer=ANY(%s) ORDER BY reviewer""",
+            (*scope, device, list(keys or ())),
+        )
+    ]

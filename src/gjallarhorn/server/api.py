@@ -556,6 +556,15 @@ def create_app(
             from ..policy import Policy
 
             baseline = Policy.parse(row["baseline"]["policy"].encode(), deny_only=True)
+            if baseline.personal_review:
+                from .store import assigned_reviewers
+
+                row = dict(
+                    row,
+                    assigned_reviewers=assigned_reviewers(
+                        db, scope, principal["id"], baseline.reviewer_keys
+                    ),
+                )
             releases = request.headers.getlist("X-Gjallarhorn-Version")
             if baseline.minimum_client_version and (
                 len(releases) != 1 or not supported(releases[0], baseline.minimum_client_version)
