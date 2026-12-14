@@ -698,10 +698,17 @@ fails if it differs. The API runtime login cannot perform this update.
 
 **Applying a plan permanently removes the selected event contents from
 the active database.** Event lists and metrics exclude retired payloads.
-A receipt retains organization, team, device, request ID, receipt time and
-a SHA-256 digest for deduplication. Replaying a matching event acknowledges
-delivery without restoring its contents. Reusing an ID with different
-content returns 409. Receipt rows continue to consume storage.
+A receipt retains organization, team, device, request ID and receipt time.
+Schema 26 drops legacy content hashes, including those for previously
+retired events. The server cannot verify equality after deletion. **All
+replays of retired IDs return 409**, including identical requests. Receipt
+rows still occupy space and can identify devices.
+
+Before retirement, drain pending queues with incremental refresh and verify
+the export. Keep the cutoff older than any expected retry window. A full
+replay of a local log containing retired IDs will stop. Preserve the log,
+reconcile affected IDs against the pre-retirement export and separate
+already delivered records before resuming. Never change IDs just to retry.
 
 Manage access to these receipts separately. This operation does not
 remove data from local logs, exported reports, database backups, replay

@@ -619,11 +619,9 @@ def create_app(
             integrity.advance(db, key[:3], payload)
         else:
             previous = db.execute(
-                """SELECT CASE WHEN event IS NULL
-                             THEN receipt_hash=sha256(convert_to(%s::jsonb::text,'UTF8'))
-                             ELSE event=%s END AS identical
+                """SELECT event=%s AS identical
                    FROM audit_events WHERE organization=%s AND team=%s AND device=%s AND request_id=%s""",
-                (Jsonb(payload), Jsonb(payload), *key),
+                (Jsonb(payload), *key),
             ).fetchone()
             if not previous or not previous["identical"]:
                 raise HTTPException(409, "Request ID already used")
