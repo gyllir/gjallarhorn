@@ -91,6 +91,9 @@ def _authorize(
     denied = False
 
     class Callback(BaseHTTPRequestHandler):
+        def version_string(self):
+            return "Gjallarhorn"
+
         timeout = 2
 
         def log_message(self, format, *args):

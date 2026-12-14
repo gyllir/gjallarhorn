@@ -615,6 +615,7 @@ def operator(args):
             host=str(args.listen),
             port=args.port,
             access_log=False,
+            server_header=False,
             proxy_headers=False,
             **options,
         )

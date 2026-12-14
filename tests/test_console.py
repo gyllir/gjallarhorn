@@ -53,6 +53,7 @@ def request(server, body=None, path="/rpc", headers=None):
         raw = result.read()
         assert server.client.token.encode() not in raw and server.key.encode() not in raw
         assert result.getheader("Cache-Control") == "no-store"
+        assert result.getheader("Server") == "Gjallarhorn"
         assert "frame-ancestors 'none'" in result.getheader("Content-Security-Policy")
         return result.status, raw
     finally:

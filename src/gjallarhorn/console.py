@@ -165,6 +165,9 @@ class Console(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def version_string(self):
+        return "Gjallarhorn"
+
     server: Console
     timeout = 6
 

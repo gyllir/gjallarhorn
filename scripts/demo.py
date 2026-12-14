@@ -111,6 +111,7 @@ def running_server(
                 ),
                 log_level="error",
                 access_log=False,
+                server_header=False,
                 ssl_certfile=str(tls[1]) if tls else None,
                 ssl_keyfile=str(tls[2]) if tls else None,
             )
