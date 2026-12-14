@@ -288,3 +288,10 @@ def test_authentication_precedes_event_decoding(server, monkeypatch):
     client = Client(server[0], "invalid")
     reject(401, client.request, "POST", "/v1/events", {})
     reject(413, client.request, "POST", "/v1/events", {"body": "x" * 5000})
+
+
+def test_access_failure_logs_only_route_and_outcome(server, caplog):
+    client = Client(server[0], "sensitive-private-credential")
+    reject(401, client.request, "GET", "/v1/teams/sensitive-team/integrity")
+    messages = [r.getMessage() for r in caplog.records if r.name == "gjallarhorn.access"]
+    assert messages == ["http event=authentication_failed method=GET route=fleet status=401"]

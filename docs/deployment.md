@@ -192,3 +192,14 @@ egress:
   - {cidr: "192.0.2.53/32", protocol: TCP, port: 53}
   - {cidr: "192.0.2.10/32", protocol: TCP, port: 5432}
 ```
+
+### HTTP operational log
+
+The API CLI emits a record on response start to `gjallarhorn.access` with
+a bounded method, static handler name and status. Status 401 uses
+`authentication_failed` and 403 uses `access_denied`. Successful readiness
+probes are omitted. The handler name is shared across teams. The logger
+omits addresses, raw paths, query strings, credentials and payloads.
+Configure retention and log rotation at the service boundary. Check proxy
+and ingress logging separately. A response status is operational telemetry
+and does not establish that a host executed an action.

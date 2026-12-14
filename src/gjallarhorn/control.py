@@ -594,6 +594,8 @@ def operator(args):
         )
         print(json.dumps(result))
     elif args.cmd == "serve":
+        import logging
+
         import uvicorn
 
         from .server.api import create_app
@@ -607,6 +609,8 @@ def operator(args):
                 raise ValueError("Client authentication requires TLS")
             options.update(ssl_ca_certs=str(args.client_ca_file), ssl_cert_reqs=ssl.CERT_REQUIRED)
         key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+        logging.basicConfig(level=logging.WARNING)
+        logging.getLogger("gjallarhorn.access").setLevel(logging.INFO)
         uvicorn.run(
             create_app(
                 dsn,

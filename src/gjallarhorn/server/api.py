@@ -34,6 +34,7 @@ from .publication import (
     resolve,
     submit,
 )
+from .requests import AccessLog
 from .requests import json_body as validated_body
 from .store import digest, registration, schema_current
 
@@ -81,6 +82,7 @@ def create_app(
 
     public_key = signing_key.public_key().public_bytes_raw().hex()
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(AccessLog)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request: Request, exc: RequestValidationError):
