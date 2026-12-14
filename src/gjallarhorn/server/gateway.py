@@ -21,7 +21,7 @@ from ..hints import valid_hints
 from ..judge import _assessment
 from ..model_sample import sample_action
 from ..policy import Policy
-from . import providers
+from . import budget, providers
 from .providers import Profile, Registry, Strict
 from .publication import current
 from .store import lock_team, registration
@@ -30,6 +30,7 @@ from .store import lock_team, registration
 class Assignment(Strict):
     profile: Identifier | None = None
     daily_micros: int = Field(ge=0, le=10**12)
+    monthly_micros: int | None = Field(default=None, ge=0, le=10**14)
     disclosure: Literal["analysis", "command"] = "analysis"
     allowed_sources: list[Identifier] = Field(default_factory=list, max_length=64)
     shadow: Identifier | None = None
@@ -41,11 +42,18 @@ class Assignment(Strict):
 class Catalog(Strict):
     route: Identifier
     daily_micros: int = Field(ge=0, le=10**12)
+    monthly_micros: int | None = Field(default=None, ge=0, le=10**14)
     default: Identifier | None = None
     profiles: dict[Identifier, Profile] = Field(max_length=32)
     teams: dict[Identifier, Assignment] = Field(max_length=500)
 
     def validate_routes(self, registry: Registry):
+        caps = [a.monthly_micros for a in self.teams.values()]
+        if any((cap is None) != (self.monthly_micros is None) for cap in caps) or (
+            self.monthly_micros is not None and sum(c or 0 for c in caps) > self.monthly_micros
+        ):
+            raise ValueError("Invalid monthly allocations")
+
         def active(name):
             if name and (name not in self.profiles or self.profiles[name].stage != "active"):
                 raise ValueError("Unknown or inactive profile")
@@ -240,6 +248,7 @@ def view(db, registry, principal, generation=None):
         "config": selected["config"] if selected else None,
         "history": history,
         "usage": usage,
+        "monthly": budget.status(db, org, record),
         "comparisons": db.execute(
             """SELECT generation,team,primary_profile,shadow_profile,
             primary_verdict,shadow_verdict,attempts FROM judge_comparisons
@@ -373,6 +382,7 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
         (team, name, team, org, day),
     ).fetchone()
     p = catalog.profiles[name]
+    budget.check(db, org, team, catalog, day, p.cost_micros)
     allocation = catalog.teams[team].shadow_daily_micros if team in catalog.teams else 0
     if purpose == "shadow":
         if spent["shadow_team"] + p.cost_micros > allocation:

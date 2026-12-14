@@ -426,3 +426,24 @@ A configured provider that times out or runs out of budget still follows the
 outage path. This flag cannot prove that a compromised client really contacted
 a provider. Leave it unset for optional advice. Deploy compatible clients
 before publishing the new field.
+
+## Monthly limits and forecast
+
+Monthly budgeting is optional. In **AI & Models** set the organization's
+monthly USD limit and a monthly allocation for each assigned team.
+Leave every monthly field empty for daily controls alone. Zero explicitly
+stops paid attempts. API clients use integer `monthly_micros` values
+(one USD equals one million units). Allocations may total less than the
+organization limit. The balance forms the reserve.
+
+The dashboard reports month-to-date reservations, current limits and the
+highest reached threshold (80%, 95% or 100%). The projection scales spend
+by calendar days including the partial current UTC day. It can understate
+demand early in the day. Refresh for new values. The amount is the
+configured charge per attempt, not an invoice.
+
+Every live, fallback, evaluation and comparison reservation counts toward
+the month's team and organization ceilings across catalog revisions.
+An unassigned team cannot run paid evaluations with monthly limits active.
+Daily organization, team and profile limits continue to apply. Exhaustion
+uses the existing budget failure path. The model cannot change those limits.

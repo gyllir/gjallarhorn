@@ -560,3 +560,31 @@ def test_shared_failover_window(database, tmp_path):
     with ThreadPoolExecutor(4) as pool:
         assert sum(pool.map(use, range(8))) == 5
     assert not use(None)
+
+
+def test_monthly_limits_survive_catalog_changes(database, tmp_path, monkeypatch):
+    org = "monthly"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", lambda *a: ANSWER.copy())
+        config = dict(
+            CONFIG, monthly_micros=50, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=20)}
+        )
+        reject(
+            422,
+            team.admin.request,
+            "PUT",
+            ROOT,
+            {"expected_generation": 0, "config": dict(config, monthly_micros=19)},
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+        run = {"generation": 1, "profile": "primary", "command": "echo simulated"}
+        for _ in range(2):
+            team.admin.request("POST", ROOT + "/evaluate", run)
+        status = team.admin.request("GET", ROOT)["monthly"]
+        assert status["reserve"] == 30
+        assert status["rows"][1]["warning"] == 100
+        assert status["rows"][0]["spent"] == 20
+        assert status["rows"][0]["forecast"] >= 20
+        team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
+        reject(429, team.admin.request, "POST", ROOT + "/evaluate", dict(run, generation=2))

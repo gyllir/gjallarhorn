@@ -1024,6 +1024,13 @@ async function models() {
     f.step = "0.000001";
     return f;
   };
+  const monthlyField = (n) => {
+    const field = amount(n ?? 0);
+    if (n == null) field.value = "";
+    field.placeholder = "No monthly cap";
+    return field;
+  };
+  const monthlyLimit = (n) => n == null ? "Off" : money(n);
   const micros = (f) => Math.round(Number(f.value) * 1000000);
   const field = (name, control) => el("label", "", name, control);
   const grid = (...fields) => div("ai-grid", ...fields);
@@ -1178,6 +1185,7 @@ async function models() {
     });
     const profile = pick(active(), current.profile, "Inherit organization default"),
       cap = amount(current.daily_micros ?? 0),
+      monthly = monthlyField(current.monthly_micros),
       mode = select(["analysis", "command"], current.disclosure || "analysis"),
       candidate = pick(active(), current.candidate, "No canary"),
       shadow = pick(
@@ -1197,6 +1205,7 @@ async function models() {
       grid(
         field("Model profile", profile),
         field("Daily limit (USD)", cap),
+        field("Monthly allocation (USD)", monthly),
         field("Maximum disclosure", mode),
         field("Canary profile", candidate),
         field("Shadow profile", shadow),
@@ -1220,6 +1229,7 @@ async function models() {
               allowed_sources: permitted.filter((x) => x.checked).map((x) => x.value),
               profile: profile.value || null,
               daily_micros: micros(cap),
+              monthly_micros: monthly.value === "" ? null : micros(monthly),
               disclosure: mode.value,
               candidate: candidate.value || null,
               shadow: shadow.value || null,
@@ -1610,6 +1620,7 @@ async function models() {
           money(team.shadow_daily_micros || 0) +
           " shadow",
       );
+      parts.push("Monthly · " + monthlyLimit(team.monthly_micros));
       return parts.join("\n");
     }
     const rows = [...new Set([...Object.keys(before?.teams || {}), ...Object.keys(after.teams)])]
@@ -1632,6 +1643,7 @@ async function models() {
           money(before?.daily_micros || 0) +
           " → " +
           money(after.daily_micros) +
+          ". Monthly limit " + monthlyLimit(before?.monthly_micros) + " → " + monthlyLimit(after.monthly_micros) +
           ". Command eligibility also requires signed policy and device permission.",
       ),
       ...rows.map(([t, old, next]) =>
@@ -1729,6 +1741,7 @@ async function models() {
   }
   function draw() {
     const cap = amount(draft.daily_micros),
+      monthly = monthlyField(draft.monthly_micros),
       route = input(draft.route),
       def = pick(active(), draft.default, "Disabled");
     const save = btn(
@@ -1780,6 +1793,10 @@ async function models() {
       draft.route = route.value;
       mark();
     };
+    monthly.oninput = () => {
+      draft.monthly_micros = monthly.value === "" ? null : micros(monthly);
+      mark();
+    };
     cap.oninput = () => {
       draft.daily_micros = micros(cap);
       mark();
@@ -1797,6 +1814,7 @@ async function models() {
           field("Gateway route", route),
           field("Default profile", def),
           field("Daily limit (USD)", cap),
+          field("Monthly limit (USD)", monthly),
         ),
         txt(
           "The route must match the signed device configuration. Only assigned teams can use the gateway.",
@@ -1855,6 +1873,13 @@ async function models() {
           ]),
         ),
       ),
+      ...(state.monthly ? [panel(
+        "Monthly budget · " + state.monthly.month + " UTC",
+        small("Unallocated reserve · " + money(state.monthly.reserve)),
+        table(["Scope", "Reserved", "Limit", "Projected month end", "Threshold"],
+          state.monthly.rows.map((r) => [r.team ?? "Organization", money(r.spent), money(r.limit), money(r.forecast), r.warning ? r.warning + "%" : "—"])),
+        small("Projection uses spending through the current UTC day. Daily limits still apply."),
+      )] : []),
       panel(
         "Usage today · UTC",
         small(money(used) + " reserved"),
