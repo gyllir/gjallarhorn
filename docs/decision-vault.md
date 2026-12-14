@@ -82,7 +82,7 @@ for every writer. The team lock is cooperative.
 The general audit export excludes archive contents. Its retirement
 fingerprint can differ when a hold or archive exists. Reconcile the
 separate preview before applying. Hold history, export history, findings,
-receipt identifiers and hashes remain. Set and test retention for these
+and receipt identifiers remain. Schema 26 removed the retired event content hash. Separate chain commitments may persist. Set and test retention for these
 and for offline copies before collecting personal data.
 
 ## Schedule bounded retries
