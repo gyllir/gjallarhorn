@@ -3,6 +3,7 @@
 """Local sequence commitments and independent settings checks for managed installations."""
 
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,27 @@ def digest(record: dict) -> str:
     ).hexdigest()
 
 
+def _tag(config: "Config", number: int, link: str) -> str:
+    from .local import private_file
+
+    if config.audit_key_file is None or config.trust is None:
+        raise ValueError("Managed audit key required")
+    with private_file(config.audit_key_file, os.O_RDONLY) as fd:
+        key = os.read(fd, 33)
+    if len(key) != 32:
+        raise ValueError("Expected 32-byte audit key")
+    trust = config.trust
+    payload = json.dumps([trust.organization, trust.team, trust.device, number, link]).encode()
+    return hmac.digest(key, b"gjallarhorn:anchor:v1\0" + payload, "sha256").hex()
+
+
+def encode_head(config: "Config", number: int, link: str) -> bytes:
+    fields: list[int | str] = [number, link]
+    if config.audit_key_file is not None:
+        fields.append(_tag(config, number, link))
+    return json.dumps(fields).encode()
+
+
 def head(config: "Config") -> tuple[int, str]:
     from .json_input import decode_json
     from .local import private_file
@@ -32,7 +54,7 @@ def head(config: "Config") -> tuple[int, str]:
         return 0, GENESIS
     if (
         not isinstance(data, list)
-        or len(data) != 2
+        or len(data) != (3 if config.audit_key_file else 2)
         or type(data[0]) is not int
         or data[0] < 1
         or not isinstance(data[1], str)
@@ -40,6 +62,12 @@ def head(config: "Config") -> tuple[int, str]:
         or bytes.fromhex(data[1]).hex() != data[1]
     ):
         raise ValueError("Invalid local anchor")
+    if config.audit_key_file and (
+        not isinstance(data[2], str)
+        or not data[2].isascii()
+        or not hmac.compare_digest(_tag(config, data[0], data[1]), data[2])
+    ):
+        raise ValueError("Unauthenticated local anchor")
     return data[0], data[1]
 
 

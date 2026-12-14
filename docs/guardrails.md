@@ -205,6 +205,21 @@ gjallarhorn control refresh --url "$api" --config "$config" --token-file "$devic
 gjallarhorn control integrity --url "$api" --team "$team" --token-file "$reader_token"
 ```
 
+For offline protection on a fresh chain, set `audit_key_file` alongside
+`audit_chain` before signing the configuration. Generate a unique 32-byte
+random binary secret per enrollment in a separate private directory.
+The hook account must own the file with mode 0600. Keep it outside the
+queue and its backups. Never reuse the API token or a reviewer key.
+
+HMAC-SHA256 binds the local head to the enrollment, sequence and final
+record digest. Changing a queued record and recomputing the hashes fails
+verification without the secret. An existing unsigned head cannot be
+upgraded in place. Drain and reconcile the old enrollment before starting
+a fresh one with a new key. Restoring a complete older copy or deleting
+all local state may still hide an unreported tail. A process with access
+to the key can forge a local head. Use [central receipts](organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
+for decisions that must reach independent storage before release.
+
 Schedule refresh independently of the hook, more often than every ten
 minutes. Review the Devices table. Each receipt links to the previous
 digest. The service checks sequence and digest in the transaction that

@@ -165,6 +165,7 @@ class Config:
     language: str = "en"
     endpoint: Endpoint | None = None
     integrity_signer: str | None = None
+    audit_key_file: Path | None = None
 
     @property
     def anchor(self):
@@ -253,6 +254,11 @@ class Config:
                     raise ValueError("Managed device required for vault deposits")
             reviewer = Reviewer(**options)
         chain = data.pop("audit_chain", False)
+        key_file = None
+        if "audit_key_file" in data:
+            key_file = path.parent / data.pop("audit_key_file")
+            if not chain:
+                raise ValueError("Audit key requires audit_chain")
         manifest = (
             path.parent / data.pop("integrity_manifest") if "integrity_manifest" in data else None
         )
@@ -293,6 +299,7 @@ class Config:
             language,
             endpoint,
             signer,
+            key_file,
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")
@@ -307,6 +314,8 @@ class Config:
             paths.extend([config.budget, config.budget_guard, config.advice_state])
         if manifest:
             paths.append(manifest)
+        if key_file:
+            paths.append(key_file)
         if chain:
             paths.append(config.anchor)
         if limit is not None or chain:
@@ -379,7 +388,7 @@ def append_event(config: Config, event: dict) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     with config.guard_queue(), private_file(config.audit, flags) as fd:
         if config.chain:
-            from .integrity import digest, head
+            from .integrity import digest, encode_head, head
 
             seq, prev = head(config)
             if seq == 0 and os.fstat(fd).st_size:
@@ -392,6 +401,8 @@ def append_event(config: Config, event: dict) -> None:
         size = os.fstat(fd).st_size if limit is not None else 0
         if limit is not None and size + len(line) > limit:
             raise OSError("Audit queue full")
+        if config.chain:
+            anchor = encode_head(config, seq + 1, digest(event))
         written = os.write(fd, line)
         if written != len(line):
             # Only a bounded queue holds the writer guard. Undo exactly our
@@ -403,7 +414,7 @@ def append_event(config: Config, event: dict) -> None:
         if limit is not None or config.chain:
             os.fdatasync(fd)
         if config.chain:
-            atomic_write(config.anchor, json.dumps([seq + 1, digest(event)]).encode())
+            atomic_write(config.anchor, anchor)
 
 
 def atomic_write(target: Path, raw: bytes):
