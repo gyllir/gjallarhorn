@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
+  "additionalProperties": false,
   "required": ["replicaCount"],
   "definitions": {
     "identifier": {
@@ -10,6 +11,28 @@
   },
   "properties": {
     "replicaCount": { "type": "integer", "enum": [1, 2] },
+    "image": { "type": "string", "minLength": 1 },
+    "imagePullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "existingSecret": { "type": "string", "minLength": 1 },
+    "federationConfigMap": { "type": "string" },
+    "databaseCaConfigMap": { "type": "string" },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "type": "object" },
+        "limits": { "type": "object" }
+      }
+    },
     "decisionVault": { "type": "boolean" },
     "specialistsOnly": { "type": "boolean" },
     "modelRegistrySecret": {
