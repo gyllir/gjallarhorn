@@ -220,7 +220,9 @@ def _validate_request(raw: bytes) -> dict:
     details = challenge["details"]
     preferred = parsed.rule_id if parsed.reason == "class_rule" else None
     expected = describe(action, preferred, details.get("language", "en"))
-    if any(details.get(k) != v for k, v in expected.items()):
+    if details.get("steps") != expected.get("steps") or any(
+        details.get(k) != v for k, v in expected.items()
+    ):
         raise ValueError("Explanation mismatch")
     return challenge
 
@@ -243,12 +245,12 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
     de = details.get("language") == "de"
     event = challenge["event"]
     print("\nGjallarhorn · " + ("Freigabe prüfen" if de else "Review request"), file=sys.stderr)
-    print(json.dumps(challenge["action"], ensure_ascii=True, indent=2), file=sys.stderr)
-    print(json.dumps(event, ensure_ascii=True, separators=(", ", ": ")), file=sys.stderr)
     text = explain_text(details)
     if not text.replace("\n", " ").isprintable():
         raise ValueError("Invalid terminal text")
     print(text, file=sys.stderr)
+    print(json.dumps(challenge["action"], ensure_ascii=True, indent=2), file=sys.stderr)
+    print(json.dumps(event, ensure_ascii=True, separators=(", ", ": ")), file=sys.stderr)
     verdict = challenge["event"]["verdict"]
     if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
         raise ValueError("Invalid confirmation count")

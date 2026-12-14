@@ -842,3 +842,31 @@ def test_policy_inputs_require_controlled_files(tmp_path, filename, unsafe):
     else:
         tmp_path.chmod(0o777)
     assert attempt(path, "pwd")["response"] == "block"
+
+
+def test_length_is_measured_before_normalization_and_team_can_only_tighten(tmp_path):
+    from gjallarhorn.hook import format_reason
+
+    path = config(tmp_path, "advise")
+    assert attempt(path, "pwd".ljust(256))["verdict"] == "allow"
+    result = attempt(path, "pwd".ljust(257))
+    assert result["reason"] == "split_required" and result["response"] == "block"
+    assert "smaller" in format_reason(result)
+    team = Policy.parse(
+        POLICY.replace("version = 3", "version = 3\nmax_command_chars=512").encode()
+    )
+    assert team.evaluate(Bash("pwd".ljust(257))).reason == "split_required"
+    org = Policy.parse(
+        b'version=3\nrevision="org"\nmax_command_chars=1024\nrules=[]', deny_only=True
+    )
+    paired = replace(team, baseline=org)
+    assert paired.evaluate(Bash("pwd".ljust(512))).reason == "matched"
+    assert paired.evaluate(Bash("pwd".ljust(513))).reason == "split_required"
+
+
+def test_action_summary_lists_risky_step_first_and_omits_arguments(tmp_path):
+    result = attempt(config(tmp_path), "pwd; git status; git clean -fd")
+    steps = result["explanation"]["steps"]
+    assert steps[0]["number"] == 3
+    assert {s["number"] for s in steps} == {1, 2, 3}
+    assert "-fd" not in json.dumps(steps)

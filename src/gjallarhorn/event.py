@@ -118,6 +118,7 @@ class Event(BaseModel):
         "review_rule",
         "agent_scope",
         "unclassified",
+        "split_required",
         "personal_deny",
         "minimum_mode",
         "upgrade_required",
@@ -247,7 +248,7 @@ class Event(BaseModel):
             raise ValueError("Missing team revision")
         if judged:
             return self
-        if self.reason == "unclassified":
+        if self.reason in ("unclassified", "split_required"):
             if (
                 self.kind != "shell.exec"
                 or self.verdict != "deny"

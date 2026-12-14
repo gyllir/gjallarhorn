@@ -437,3 +437,16 @@ Managed observation requires a readable, valid signed assignment. A missing,
 expired or corrupt snapshot blocks even in observation mode because the
 organization minimum cannot be verified. Complete initial sync before hook
 registration and refresh before expiry. Standalone observation is unchanged.
+
+## Command review size
+
+With a version 3 policy the default is 256 Unicode characters, counted
+before whitespace normalization. A version 3 organization baseline can
+set `max_command_chars = 512` at the top level (1–4096). Teams may lower
+the limit. A longer command receives `split_required` unless an organization
+veto already applies. The agent must propose separate actions. Each one
+receives a fresh decision. No exception or automatic split is performed.
+
+For recognized chains the review includes numbered local risk descriptions
+and keeps the original command. Priority is a presentation aid based on
+known classes. It cannot determine runtime effects or branch reachability.

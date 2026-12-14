@@ -160,6 +160,7 @@ class Policy:
     command_judge: JudgeEndpoint | None = None
     agent: Agent | None = None
     minimum_client_version: str | None = None
+    max_command_chars: int | None = None
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
@@ -170,9 +171,14 @@ class Policy:
         class_rules = []
         minimum = None
         reviewer_keys = None
+        max_command_chars = None
         minimum_client_version = None
         command_judge = None
         if version == 3:
+            if "max_command_chars" in data:
+                max_command_chars = data.pop("max_command_chars")
+                if type(max_command_chars) is not int or not 1 <= max_command_chars <= 4096:
+                    raise ValueError("Invalid command length limit")
             groups = data.pop("classes", {})
             if not isinstance(groups, dict):
                 raise ValueError("Invalid classes")
@@ -253,6 +259,7 @@ class Policy:
             class_rules=tuple(class_rules),
             minimum=minimum,
             minimum_client_version=minimum_client_version,
+            max_command_chars=max_command_chars,
             reviewer_keys=reviewer_keys,
             command_judge=command_judge,
         )
@@ -300,6 +307,7 @@ class Policy:
             "organization_deny",
             "organization_class",
             "unclassified",
+            "split_required",
         ):
             restriction = self.personal._evaluate(action)
             if restriction.verdict is Verdict.DENY:
@@ -329,6 +337,14 @@ class Policy:
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
                 continue
+            if (
+                layer is self
+                and isinstance(action, Bash)
+                and (self.version == 3 or (self.baseline and self.baseline.version == 3))
+            ):
+                maximum = (self.baseline.max_command_chars if self.baseline else None) or 256
+                if len(action.command) > min(maximum, self.max_command_chars or maximum):
+                    return Decision(Verdict.DENY, "split_required")
             if partial and layer is self:
                 # A team exception cannot authorize an unchecked remainder.
                 return Decision(Verdict.DENY, "unclassified")

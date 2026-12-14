@@ -140,7 +140,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             else policy.evaluate(action)
         )
         if (
-            decision.reason not in ("agent_scope", "unclassified")
+            decision.reason not in ("agent_scope", "unclassified", "split_required")
             and source != "kiro_replay"
             and policy.judge
             and config.judge
@@ -348,6 +348,22 @@ def process(config_path: Path, raw: bytes, *, source: HookSource) -> tuple[Respo
 
 def format_reason(result: dict) -> str:
     reason = result["reason"]
+    if reason in ("split_required", "unclassified"):
+        de = result.get("explanation", {}).get("language") == "de"
+        if reason == "split_required":
+            why = "Der Befehl ist zu lang." if de else "The command exceeds the review limit."
+        else:
+            why = (
+                "Der Befehl konnte nicht vollständig geprüft werden."
+                if de
+                else "The command could not be fully analyzed."
+            )
+        instruction = (
+            "Bitte in einzeln prüfbare Schritte aufteilen und erneut vorlegen."
+            if de
+            else "Submit smaller, independently reviewable steps for separate checks."
+        )
+        reason += f" · {why} {instruction}"
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
     if result["rule_id"]:
@@ -427,6 +443,15 @@ def explain_text(details: dict) -> str:
 
 
 def _static_text(details: dict) -> str:
+    lines = []
+    de = details.get("language") == "de"
+    for step in details.get("steps", []):
+        label = "Schritt" if de else "Step"
+        lines.append(f"{label} {step['number']} · {step['action']} · {step['risk']}")
+    return "\n".join([*lines, _guidance(details)])
+
+
+def _guidance(details: dict) -> str:
     if info := details.get("guidance"):
         de = details.get("language") == "de"
         labels = (

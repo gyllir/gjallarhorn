@@ -549,7 +549,49 @@ def describe(action: Action, preferred: str | None = None, language: str = "en")
     if not preferred and name == "git.inspect" and "shell.chain" in names:
         # A leading read must not hide a later mutation in the static fallback.
         name = next((item for item in names if item != "git.inspect"), "shell.chain")
-    return category_text(name, language)
+    result = category_text(name, language)
+    if isinstance(action, Bash):
+        from .shell import parse
+
+        chain = parse(action.command)
+        if chain and len(chain.steps) > 1:
+            ranked = []
+            for number, step in enumerate(chain.steps, 1):
+                flags = categories(Bash(step))
+                category = preferred if preferred in flags else flags[0]
+                text = category_text(category, language)
+                priority = (
+                    0
+                    if category == preferred
+                    else 1
+                    if category
+                    in {
+                        "disk.write",
+                        "file.remove",
+                        "file.system",
+                        "file.secret",
+                        "git.discard",
+                        "git.force",
+                        "firewall.clear",
+                        "database.drop",
+                        "database.truncate",
+                        "cluster.namespace",
+                        "cluster.volume",
+                        "network.execute",
+                    }
+                    else 3
+                    if category in {"git.inspect", "shell.exec"}
+                    else 2
+                )
+                ranked.append(
+                    (
+                        priority,
+                        number,
+                        {"number": number, "action": text["action"], "risk": text["risk"]},
+                    )
+                )
+            result["steps"] = [step for _, _, step in sorted(ranked)]
+    return result
 
 
 def category_text(name: str, language: str) -> dict:
