@@ -388,3 +388,22 @@ def test_browser_to_team(database, server, tmp_path, provider):
         reject(403, Client(origin, admin.token).request, "GET", "/v1/memberships")
         revoke(database, config.organization, "A", "investigator")
         reject(403, response.request, "GET", "/v1/memberships")
+
+
+@pytest.mark.skipif(os.getenv("GJALLARHORN_FLEET_TEST") != "1", reason="Opt-in fleet integration")
+def test_repeated_team_names_with_real_login(provider, tmp_path):
+    from dataclasses import replace
+
+    from scripts.demo import database as disposable
+    from scripts.enterprise_trial import run
+
+    config = replace(Federation.load(provider[0]), organization="org0")
+    with disposable() as dsn, running_server(dsn, federation=config) as server:
+        report = run(dsn, server, tmp_path, 200)
+        assert report["events"] == 1500
+        bind(dsn, "org0", "team0", "pilot", config.binding(SUBJECT), "reader")
+        reader = Client(server[0], login(provider, "read"))
+        rows = reader.request("GET", "/v1/memberships")
+        assert [(row["organization"], row["team"]) for row in rows] == [("org0", "team0")]
+        assert reader.request("GET", "/v1/teams/team0/history")[0]["revision"] == "A1"
+        reject(403, reader.request, "GET", "/v1/teams/team1/history")

@@ -214,3 +214,18 @@ requests adds two units at the same rate. Compare with actual provider
 invoices and token prices before setting a monthly ceiling. The
 [budget ledger](model-gateway.md) measures reservations, including
 unsuccessful calls. Its forecast is not an invoice.
+
+### Verify tenant boundaries with a real browser login
+
+With the [Keycloak test prerequisites](federation.md), run
+
+```sh
+GJALLARHORN_FLEET_TEST=1 GJALLARHORN_KEYCLOAK_TEST=1 GJALLARHORN_POSTGRES_TEST=1 \
+  CHROMIUM="$(command -v chromium)" .venv/bin/pytest -q tests/managed/test_keycloak.py -k repeated_team
+```
+
+This combines the 200-person workload with one interactive test identity.
+The reader sees only its own organization and team, including the correct
+policy revision for a team name reused in other organizations. The other
+devices use synthetic enrollment. This exercise measures neither concurrent
+SSO throughput nor transaction-bound MFA.
