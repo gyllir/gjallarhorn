@@ -245,3 +245,18 @@ the last CPU reading was 268.68 CPU seconds. Child process accounting
 103,568 KiB maximum RSS for the largest child and 233.21 CPU seconds in
 total. Concurrent jobs shared this host. Sampling can miss peaks and
 maximum child RSS cannot describe aggregate memory.
+
+## Compare builds
+
+Use identical data generation, telemetry choices, concurrency, warmups,
+hardware and dependency versions. Record at least three runs per build
+before drawing conclusions. Keep one row per run and include failures.
+
+| Commit / run | CPU / RAM / OS | Python / PostgreSQL | People / devices / workers | Events / errors | Wall s / events per s | Sync / five hooks / upload p95 ms | Payload / table bytes | Peak sampled DB bytes / interval | App / DB CPU s | Model reservations / actual cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline | | | | | | | | | | |
+| Candidate | | | | | | | | | | |
+
+Also record denied actions, rejected uploads, queue backlog, whether
+models were simulated, and any competing load. Compare the same action
+mix and include operator wait separately from machine latency.

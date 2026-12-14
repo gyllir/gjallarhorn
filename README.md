@@ -12,6 +12,8 @@ can override.
 
 **Development build 0.3.0a1** uses database schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
 
+[First pilot day](docs/pilot-day.md) · [Voluntary trial worksheet](docs/field-trial.md)
+
 ## Why Gjallarhorn?
 
 You ask a coding agent to fix a build. It suggests cleaning the working
