@@ -39,6 +39,7 @@ MIGRATIONS = (
     "021.sql",
     "022.sql",
     "023.sql",
+    "024.sql",
 )
 
 
@@ -79,6 +80,7 @@ def enroll(
     *,
     persist: Callable[[str], None] | None = None,
     agent: Agent | None = None,
+    subject: bytes | None = None,
 ) -> str:
     """Create one identity and return the credential exactly once."""
     scope = (label(org), label(team))
@@ -91,6 +93,19 @@ def enroll(
                VALUES (%s,%s,%s,%s,%s)""",
             (*scope, label(name), kind, digest(token)),
         )
+        if subject is not None:
+            if kind != "device" or len(subject) != 32:
+                raise ValueError("Expected an opaque personal device binding")
+            conn.execute(
+                "INSERT INTO report_subjects(organization,team,device,subject) VALUES (%s,%s,%s,%s)",
+                (
+                    *scope,
+                    name,
+                    hashlib.sha256(
+                        b"gjallarhorn:report:v1\0" + org.encode() + b"\0" + subject
+                    ).digest(),
+                ),
+            )
         if agent:
             from dataclasses import asdict
 
@@ -268,6 +283,8 @@ def _recovery_digests(conn, org):
     conn.execute("SET LOCAL TIME ZONE 'UTC'")
     conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
     tables = {
+        "report_subjects": ("team", "device"),
+        "report_thresholds": ("organization",),
         "agent_registrations": ("team", "device"),
         "judge_catalogs": ("generation",),
         "model_proposals": ("id",),

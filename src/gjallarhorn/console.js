@@ -1931,7 +1931,7 @@ async function intelligence(organization = false) {
   const data = await rpc(organization ? "organization-intelligence" : "intelligence");
   const limit = (k) =>
     small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last 30 days");
-  const empty = "No qualifying groups. Each row needs three distinct devices.";
+  const empty = "No qualifying groups. Each row needs " + data.minimum + " distinct people.";
   const signal = (r) => {
     if (r.detail === "error") return "Check integration";
     if (r.basis.startsWith("organization")) return "Organization veto";
@@ -2040,7 +2040,7 @@ async function intelligence(organization = false) {
         (organization ? "Organization" : "Team") +
           " receipts from the last 30 days. Each row covers at least " +
           data.minimum +
-          " devices. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts, not users.",
+          " distinct people. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts.",
       ),
     ),
     organization

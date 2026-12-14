@@ -270,6 +270,11 @@ def parser():
             op.add_argument("--expected-generation", required=True, type=int)
         if cmd == "enroll":
             op.add_argument(
+                "--subject-file",
+                type=Path,
+                help="Private random subject reference, shared across one person’s devices",
+            )
+            op.add_argument(
                 "--agent-file", type=Path, help="Immutable agent registration TOML for a new device"
             )
             op.add_argument(
@@ -649,7 +654,16 @@ def operator(args):
 
                 agent = Agent.parse(tomllib.loads(read_limited(args.agent_file).decode()))
             store.enroll(
-                dsn, args.org, args.team, args.name, args.kind, persist=persist, agent=agent
+                dsn,
+                args.org,
+                args.team,
+                args.name,
+                args.kind,
+                persist=persist,
+                agent=agent,
+                subject=bytes.fromhex(_credential(args.subject_file))
+                if args.subject_file
+                else None,
             )
         else:
             store.rotate(dsn, args.org, args.team, args.name, args.expected_generation, persist)

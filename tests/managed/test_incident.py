@@ -144,8 +144,8 @@ def test_reject_equivalent_or_invalid_recipient_keys():
 
 def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, server, tmp_path):
     org = "policy-feedback"
-    for name in ("red", "blue", "green"):
-        team = Team(database, server, tmp_path, org, name)
+    for name in ("red", "blue", "green", "yellow", "white"):
+        team = Team(database, server, tmp_path, org, name, subject=name.encode().ljust(32))
         publish(team.admin, name, B)
         team.sync()
         attempt(team, "git status -s")
@@ -164,7 +164,7 @@ def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, s
     assert "git.status.plain" in html and "git.status.s" in html
     assert "private-detail" not in html and "shell.other" not in html
     assert "git status" not in html and "request_id" not in html
-    assert 'data-label="Attempts">6' in html
+    assert 'data-label="Attempts">10' in html
     control(database, *args, fail=True)
     report_path = tmp_path / "intelligence.html"
     control(database, "policy-learning", "--org", org, "--intelligence-dashboard", report_path)
@@ -177,17 +177,17 @@ def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, s
     ]
     data = json.loads(control(database, "policy-learning", "--org", org))
     assert data == {
-        "minimum_devices_per_group": 3,
+        "minimum_people_per_group": 5,
         "groups": [
             {
                 "action_class": "git.status.plain",
-                "attempts": 3,
+                "attempts": 5,
                 "response": "block",
                 "verdict": "deny",
             },
             {
                 "action_class": "git.status.s",
-                "attempts": 3,
+                "attempts": 5,
                 "response": "block",
                 "verdict": "review",
             },
@@ -291,3 +291,24 @@ def test_private_enrollment_mapping(tmp_path):
     event["timestamp"] = "2026-02-01T00:00:00Z"
     with pytest.raises(ValueError):
         _open_binding(inner, event, keys[1], {"uid": 123})
+
+
+def test_privacy_threshold_counts_people_across_memberships(database, server, tmp_path):
+    org = "one-person-many-devices"
+    for i, identity in enumerate([1, 1, 2, 3, 4, None, 5]):
+        subject = bytes([identity]) * 32 if identity else None
+        name = f"team{i}"
+        team = Team(database, server, tmp_path, org, name, subject=subject)
+        publish(team.admin, name, B)
+        team.sync()
+        attempt(team, "git status -s")
+        upload(team.device, team.config)
+        if i < 6:
+            assert not report(database, org)["groups"]
+    data = report(database, org)
+    assert data["groups"][0]["attempts"] == 6
+    with psycopg.connect(database) as db:
+        db.execute("INSERT INTO report_thresholds VALUES (%s,6)", (org,))
+    assert report(database, org) == {"minimum_people_per_group": 6, "groups": []}
+    with pytest.raises(psycopg.errors.CheckViolation), psycopg.connect(database) as db:
+        db.execute("UPDATE report_thresholds SET minimum=4 WHERE organization=%s", (org,))

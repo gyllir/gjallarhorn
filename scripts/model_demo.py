@@ -49,7 +49,7 @@ def seed_reviews(team, dsn, *, additional_keys=()):
     from gjallarhorn.server.store import publish_baseline
 
     team.publish("guard-policy.toml")
-    keys = [Ed25519PrivateKey.generate() for _ in range(3)]
+    keys = [Ed25519PrivateKey.generate() for _ in range(5)]
     with psycopg.connect(dsn) as db:
         row = db.execute(
             "SELECT generation,policy FROM baselines WHERE organization='demo' ORDER BY generation DESC LIMIT 1"
@@ -79,7 +79,16 @@ def seed_reviews(team, dsn, *, additional_keys=()):
             parent="pilot-0" if number else None,
         )
         client = Client(
-            team.admin.origin, enroll(dsn, "demo", team.name, device, "device", agent=agent)
+            team.admin.origin,
+            enroll(
+                dsn,
+                "demo",
+                team.name,
+                device,
+                "device",
+                agent=agent,
+                subject=key.public_key().public_bytes_raw(),
+            ),
         )
         root = team.root / device
         root.mkdir()

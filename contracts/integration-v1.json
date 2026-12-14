@@ -44,7 +44,7 @@
     }
   },
   "api": {
-    "database_schema": 23,
+    "database_schema": 24,
     "snapshot_max_seconds": 3600,
     "authentication": "bearer",
     "optional_client_tls": true,

@@ -7,6 +7,7 @@ GRANT SELECT ON
     public.gjallarhorn_migrations,
     public.principals,
     public.organizations,
+    public.report_subjects, public.report_thresholds,
     public.teams,
     public.agent_registrations,
     public.judge_catalogs,

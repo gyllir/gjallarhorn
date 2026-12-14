@@ -38,11 +38,11 @@ def reject(status, func, *args):
 
 
 class Team:
-    def __init__(self, database, server, tmp_path, org, name):
+    def __init__(self, database, server, tmp_path, org, name, *, subject=None):
         url, key = server
         self.name = name
         self.admin = Client(url, enroll(database, org, name, "lead", "admin"))
-        self.device = Client(url, enroll(database, org, name, "client", "device"))
+        self.device = Client(url, enroll(database, org, name, "client", "device", subject=subject))
         self.root = tmp_path / org / name
         self.root.mkdir(parents=True)
         self.work = self.root / "repo"

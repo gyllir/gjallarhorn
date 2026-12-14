@@ -27,8 +27,8 @@ def test_intelligence_visibility_and_dissent(database, server, tmp_path):
     report = team.admin.request("GET", route)
     assert len(report["rules"]) == 2 and len(report["actions"]) == 3
     assert report["teams"] == []
-    assert all(x["attempts"] == 3 for x in report["actions"])
-    assert report["drafts"] == [{"name": "git.status.s", "command": "git status -s", "attempts": 3}]
+    assert all(x["attempts"] == 5 for x in report["actions"])
+    assert report["drafts"] == [{"name": "git.status.s", "command": "git status -s", "attempts": 5}]
     assert not any(
         key in json.dumps(report) for key in ["pilot-", "request_id", "signature", "public_key"]
     )
@@ -37,7 +37,7 @@ def test_intelligence_visibility_and_dissent(database, server, tmp_path):
     assert org["rules"] == []
     with psycopg.connect(database) as db:
         # Inject one dissent into the aggregate fixture. Receipt validation is
-        # exercised separately by the three real hook uploads above.
+        # exercised separately by the five real hook uploads above.
         db.execute("""INSERT INTO audit_events (organization,team,device,request_id,event)
           SELECT organization,team,device,gen_random_uuid(),
               jsonb_set(event,'{confirmation,outcome}','"declined"')

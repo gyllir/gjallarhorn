@@ -136,8 +136,8 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
         }
 
     monkeypatch.setattr(Reviewer, "ask", ask)
-    for name in ("red", "green", "blue"):
-        team = Team(database, server, tmp_path, org, name)
+    for name in ("red", "green", "yellow", "purple", "blue"):
+        team = Team(database, server, tmp_path, org, name, subject=name.encode().ljust(32))
         team.path.write_text(
             team.path.read_text() + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{pub}"\n'
         )
@@ -414,10 +414,10 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
     from gjallarhorn.server.store import enroll, set_review
 
     org = "learning-loop"
-    keys = [Ed25519PrivateKey.generate() for _ in range(3)]
+    keys = [Ed25519PrivateKey.generate() for _ in range(5)]
     teams = []
-    for name in ("red", "green", "blue"):
-        team = Team(database, server, tmp_path, org, name)
+    for name in ("red", "green", "yellow", "purple", "blue"):
+        team = Team(database, server, tmp_path, org, name, subject=name.encode().ljust(32))
         if not teams:
             authorize(database, org, [k.public_key().public_bytes_raw().hex() for k in keys])
         teams.append(team)
@@ -444,10 +444,10 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
         monkeypatch.setattr(Reviewer, "ask", agree)
         assert evaluate(team, "git status -s")["response"] == "continue"
         assert upload(team.device, team.config) == 1
-        if len(teams) < 3:
+        if len(teams) < 5:
             with pytest.raises(ValueError):
                 scoped_example(database, org, "git.status.s", "/workspace")
-    assert overview(database, org)["answers"] == [("git.status.s", "confirmed", 3)]
+    assert overview(database, org)["answers"] == [("git.status.s", "confirmed", 5)]
     for name, directory in [
         ("shell.other", "/repo"),
         ("git.status.s", "/"),
@@ -456,7 +456,7 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
         with pytest.raises(ValueError):
             scoped_example(database, org, name, directory)
     draft = scoped_example(database, org, "git.status.s", "/workspace")
-    assert draft["requires_review"] and draft["decisions"] == 3
+    assert draft["requires_review"] and draft["decisions"] == 5
     target = teams[0]
     assert target.sync().policy.revision == "guard1"
     peer = Client(server[0], enroll(database, org, "red", "peer", "admin"))
