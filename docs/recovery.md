@@ -290,3 +290,18 @@ revision and revokes a device. The current service migrates twice and
 checks read-only access, denial for the revoked credential and a new
 publication. Also rehearse your own packages, PostgreSQL roles, existing
 queues and restore plan before a real cutover.
+
+## Interpreting a local recovery measurement
+
+Run the restore test with `pytest -s` to capture a conservative snapshot
+age (from the start of the dump to loss) and elapsed recovery through
+policy and revocation reconciliation. The test removes its own disposable
+source database after saving its expected state. It checks a surviving
+case hold and deliberately loses two later changes. A previously revoked
+credential can work again until those changes are replayed. Keep the
+restored API isolated throughout that interval.
+
+The timer excludes incident detection, obtaining replacement
+infrastructure, fetching an off-site copy, key recovery, directory
+reconciliation outside this fixture and operator response. Measure those
+stages separately on site before accepting a recovery target.

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 import secrets
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -73,6 +74,12 @@ def test_restore_to_fresh_database(postgres, tmp_path):
                 "note": "Internal rationale.",
             },
         )
+        with psycopg.connect(source) as db:
+            db.execute(
+                "INSERT INTO decision_holds(organization,team,device,request_id,case_id) VALUES ('recover','A','client',%s,'case1')",
+                (event["request_id"],),
+            )
+        snapshot_start = time.monotonic()
         docker(
             "exec",
             container,
@@ -99,6 +106,10 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         publish(a.admin, "A", A.replace("A1", "A2"), 1)
         assert a.sync().generation == 2
 
+    target_state = inventory(source, "recover")
+    assert target_state != backup_state
+    docker("exec", container, "dropdb", "-U", "postgres", "source")
+    loss = time.monotonic()
     docker(
         "exec",
         container,
@@ -114,7 +125,10 @@ def test_restore_to_fresh_database(postgres, tmp_path):
     )
     migrate(restored)
     assert inventory(restored, "recover") == backup_state
-    assert inventory(source, "recover") != backup_state
+    with psycopg.connect(restored) as db:
+        assert db.execute(
+            "SELECT case_id FROM decision_holds WHERE released_at IS NULL"
+        ).fetchall() == [("case1",)]
     with running_server(restored, key) as (origin, public_key):
         assert public_key == original[1]
         admin = Client(origin, a.admin.token)
@@ -139,7 +153,10 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         # Replay the exact missing revision and verify the existing cache can refresh.
         publish(admin, "A", A.replace("A1", "A2"), 1)
         assert device.sync(a.config).generation == 2
-        assert inventory(restored, "recover") == inventory(source, "recover")
+        assert inventory(restored, "recover") == target_state
+        print(
+            f"Snapshot age upper bound {loss - snapshot_start:.3f}s, recovery through reconciliation {time.monotonic() - loss:.3f}s"
+        )
 
 
 def test_upgrade_preserves_existing_device_and_policy(postgres):
@@ -423,7 +440,10 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
             switch_login(make_conninfo(**params), path, candidate, False)
         assert json.loads(path.read_text())["user"] == "runtime_a"
         candidate.write_text(json.dumps({"user": "runtime_b", "password": passwords["runtime_b"]}))
-        switch_login(make_conninfo(**params), path, candidate, False)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(client.request, "GET", "/v1/memberships") for _ in range(32)]
+            switch_login(make_conninfo(**params), path, candidate, False)
+            assert all(job.result()[0]["id"] == "operator" for job in jobs)
         assert path.stat().st_mode & 0o777 == 0o600
         with psycopg.connect(database) as db:
             db.execute("ALTER ROLE runtime_a NOLOGIN")

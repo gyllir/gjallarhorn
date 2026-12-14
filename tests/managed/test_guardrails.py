@@ -754,6 +754,11 @@ def test_silent_fleet_is_unknown_in_wazuh(database, server, tmp_path):
     assert data["device"] == rows[0]["id"]
     assert data["last_heartbeat"]
     assert "incident" not in data and "position" not in data
+    team.device.request(
+        "POST", "/v1/heartbeat", {"number": 0, "digest": "0" * 64, "state": "intact"}
+    )
+    fresh = team.admin.request("GET", "/v1/teams/A/integrity")[0]
+    assert fresh["status"] == "intact" and fresh["last_heartbeat"] != data["last_heartbeat"]
     args.team = "B"
     with pytest.raises(ValueError):
         forward(args)

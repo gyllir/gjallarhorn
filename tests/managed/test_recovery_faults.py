@@ -95,6 +95,13 @@ def test_database_unavailable(outage_database, tmp_path, tls_files, signing_key,
 
 def test_tls_root_rollover(database, tmp_path, tls_files, renewed_tls, signing_key):
     signer, public = signing_key
+    from concurrent.futures import ThreadPoolExecutor
+
+    def burst(api):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(api.request, "GET", "/health/ready") for _ in range(16)]
+            assert all(job.result() == {"ready": True} for job in jobs)
+
     overlap = tmp_path / "overlap.pem"
     overlap.write_bytes(tls_files[0].read_bytes() + renewed_tls[0].read_bytes())
     with replica(database, signer, tls_files) as (origin, _):
@@ -106,19 +113,23 @@ def test_tls_root_rollover(database, tmp_path, tls_files, renewed_tls, signing_k
         new = Client(origin, team.device.token, ca_file=renewed_tls[0])
         publish(admin, "A", A)
         old.sync(config)
+        burst(admin)
         assert device.sync(config).generation == 1
         with pytest.raises(ssl.SSLCertVerificationError):
             new.sync(config)
         assert not run_hook(team.path, EVENT)
         assert upload(device, config, incremental=True) == 1
 
-    # Restart at the same origin. Only the transport trust changes.
+    # The endpoint is unavailable between the two certificate generations.
+    with pytest.raises(OSError):
+        device.sync(config)
     assert not run_hook(team.path, EVENT)
     cursor = config.audit.with_suffix(".jsonl.cursor")
     ack = cursor.read_bytes()
     snapshot = config.policy.read_bytes()
     with replica(database, signer, renewed_tls, port=device.port) as (replacement, _):
         assert replacement == origin
+        burst(admin)
         publish(admin, "A", A.replace("A1", "A2"), 1)
         with pytest.raises(ssl.SSLCertVerificationError):
             old.sync(config)
