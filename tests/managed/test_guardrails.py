@@ -571,3 +571,18 @@ def test_minimum_release_checked_at_sync_and_on_cached_use(database, server, tmp
     result = evaluate(team, "pwd")
     assert result["reason"] == "upgrade_required" and result["response"] == "block"
     assert upload(team.device, team.config) == 2
+
+
+def test_operator_wait_is_bounded_and_retry_is_clean(database, server, tmp_path):
+    from gjallarhorn.server.store import lock_baseline
+
+    org = "bounded-writer"
+    Team(database, server, tmp_path, org, "A")
+    policy = b'version=3\nrevision="one"\nrules=[]'
+    with psycopg.connect(database) as holder:
+        holder.execute("SET LOCAL lock_timeout='50ms'")
+        lock_baseline(holder, org, shared=True)
+        assert holder.execute("SHOW lock_timeout").fetchone()[0] == "50ms"
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            publish_baseline(database, org, policy, 0)
+    assert publish_baseline(database, org, policy, 0)["generation"] == 1

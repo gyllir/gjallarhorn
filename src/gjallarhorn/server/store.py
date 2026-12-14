@@ -168,7 +168,16 @@ def revoke(dsn: str, org: str, team: str, name: str) -> None:
             raise ValueError("Principal not found")
 
 
+def _bound_writes(db):
+    # Also applies to operator CLI transactions without the API connection
+    # defaults. Preserve stricter site limits. PostgreSQL reports milliseconds.
+    db.execute("""SELECT set_config('lock_timeout','1500ms',true)
+                  FROM pg_settings WHERE name='lock_timeout'
+                  AND (setting::bigint=0 OR setting::bigint>1500)""")
+
+
 def lock_team(db, scope):
+    _bound_writes(db)
     db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
 
 
@@ -191,6 +200,7 @@ def set_review(dsn: str, org: str, team: str, expected: int, required: bool) -> 
 
 
 def lock_baseline(conn, org: str, *, shared: bool) -> None:
+    _bound_writes(conn)
     # Single bigint keys use a separate namespace from the team writer locks.
     if shared:
         conn.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 1))", (org,))
