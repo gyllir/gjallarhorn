@@ -83,6 +83,11 @@ def parser():
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
     for key in ("org", "team", "sha256"):
         siem.add_argument("--" + key, required=True)
+    siem.add_argument(
+        "--integrity",
+        action="store_true",
+        help="Forward an integrity snapshot with device identifiers",
+    )
     siem.add_argument("--export", type=Path, required=True)
     siem.add_argument("--token-file", type=Path)
     siem.add_argument("--ca-file", type=Path)

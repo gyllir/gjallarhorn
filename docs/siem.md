@@ -61,3 +61,29 @@ indexing independently. Save successful export digests per destination.
 On failure replay only the failed destination and deduplicate by organization,
 team and request ID. Never infer execution, human identity or understanding
 from a confirmation. Reconcile execution with an independent host record.
+
+## Device integrity snapshots
+
+Use a separate restricted input for endpoint operations. Integrity snapshots
+include a device identifier for correlation. Keep them out of policy reports.
+On a protected host, capture a new snapshot per run and keep the original
+digest for retries. Use an empty private directory for this example.
+
+```sh
+umask 077
+file=$(mktemp ./fleet.XXXXXXXX)
+gjallarhorn control integrity --url "$api" --team "$team" --token-file "$reader_token" > "$file" || exit 1
+sum=$(sha256sum "$file" | cut -d' ' -f1)
+gjallarhorn control forward-events --integrity --org "$org" --team "$team" \
+  --export "$file" --sha256 "$sum" --wazuh /var/log/gjallarhorn/integrity.jsonl
+gjallarhorn control forward-events --integrity --org "$org" --team "$team" \
+  --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
+```
+
+The Splunk source type is `gjallarhorn:integrity`. Both destinations receive
+product, kind, organization, team, device, last heartbeat in UTC and status.
+These are repeated snapshots. Group by scope and device to avoid duplicate
+alerts. Missing and stale reports both map to `unknown`, even after three weeks.
+Silence alone never constitutes an incident. Only the organization's security
+infrastructure can compare these timestamps with independent evidence of
+device availability and apply its own grace period and escalation rules.

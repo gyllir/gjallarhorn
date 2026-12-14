@@ -84,7 +84,7 @@ def record(db, identity, report: Heartbeat):
 
 def fleet(db, scope):
     return db.execute(
-        """SELECT p.id, h.position, h.reported_position, h.last_heartbeat,
+        """SELECT p.organization, p.team, p.id, h.position, h.reported_position, h.last_heartbeat,
         CASE WHEN h.last_heartbeat IS NULL THEN 'missing'
              WHEN h.last_heartbeat < clock_timestamp()-interval '10 minutes' THEN 'stale'
              ELSE h.reported_state END AS status

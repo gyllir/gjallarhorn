@@ -218,7 +218,7 @@ def test_splunk_protocol_and_errors(tmp_path, tls_files, monkeypatch):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     requests = []
-    replies = [0, 5, False]
+    replies = [0, 5, False, 0]
 
     class Collector(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -233,7 +233,7 @@ def test_splunk_protocol_and_errors(tmp_path, tls_files, monkeypatch):
             self.end_headers()
             self.wfile.write(json.dumps({"code": replies.pop(0)}).encode())
 
-    def send_one(path, expected, org, team, send):
+    def send_one(path, expected, org, team, send, *, integrity=False):
         send({"reason": "review_rule"})
         return 1
 
@@ -264,6 +264,31 @@ def test_splunk_protocol_and_errors(tmp_path, tls_files, monkeypatch):
             for _ in range(2):
                 with pytest.raises(ValueError):
                     forward(args)
+            monkeypatch.undo()
+            import hashlib
+
+            args.integrity = True
+            args.export = tmp_path / "fleet"
+            args.export.write_text(
+                json.dumps(
+                    [
+                        {
+                            "organization": "pilot",
+                            "team": "test",
+                            "id": "device1",
+                            "last_heartbeat": "2026-01-01T00:00:00Z",
+                            "status": "changed",
+                            "command": "private",
+                        }
+                    ]
+                )
+            )
+            args.export.chmod(0o600)
+            args.sha256 = hashlib.sha256(args.export.read_bytes()).hexdigest()
+            assert forward(args) == {"sent": 1}
+            assert requests[-1][2]["sourcetype"] == "gjallarhorn:integrity"
+            assert requests[-1][2]["event"]["status"] == "changed"
+            assert "private" not in str(requests)
             args.ca_file = None
             with pytest.raises(ssl.SSLError):
                 forward(args)
@@ -645,3 +670,42 @@ def test_signed_registration_and_recovery(database, server, tmp_path):
         restore(manifest, settings, backup, signer)
     manifest.write_bytes(pins.read_bytes())
     assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+
+
+def test_silent_fleet_is_unknown_in_wazuh(database, server, tmp_path):
+    import hashlib
+
+    team = Team(database, server, tmp_path, "silent", "A")
+    team.device.request(
+        "POST", "/v1/heartbeat", {"number": 0, "digest": "0" * 64, "state": "intact"}
+    )
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_heads SET last_heartbeat=now()-interval '21 days' WHERE organization='silent'"
+        )
+    rows = team.admin.request("GET", "/v1/teams/A/integrity")
+    assert rows[0]["status"] == "stale"
+    src = tmp_path / "status"
+    src.write_text(json.dumps(rows))
+    src.chmod(0o600)
+    args = SimpleNamespace(
+        integrity=True,
+        export=src,
+        sha256=hashlib.sha256(src.read_bytes()).hexdigest(),
+        org="silent",
+        team="A",
+        wazuh=tmp_path / "wazuh",
+        hec=None,
+        token_file=None,
+        ca_file=None,
+        syslog=None,
+    )
+    assert forward(args) == {"sent": 1}
+    data = json.loads(args.wazuh.read_bytes())
+    assert data["status"] == "unknown"
+    assert data["device"] == rows[0]["id"]
+    assert data["last_heartbeat"]
+    assert "incident" not in data and "position" not in data
+    args.team = "B"
+    with pytest.raises(ValueError):
+        forward(args)
