@@ -5,6 +5,65 @@ Run this exercise on disposable infrastructure. Keep the recovered API
 isolated from clients until credentials and policy generations have been
 reconciled. A backup can contain active credentials that were revoked later.
 
+## Decide what the service must survive
+
+The service owner sets the recovery point objective (RPO, maximum data
+loss) and recovery time objective (RTO, time to usable service). These
+are suggested planning targets. Measure both before adopting them.
+
+| Profile | Suggested RPO | Suggested RTO | Backup and rehearsal |
+|---|---|---|---|
+| Home or small office | 24 hours | One working day | Daily encrypted copy, one disconnected copy, quarterly restore to a fresh host |
+| Enterprise | 15 minutes | Four hours | Continuous PostgreSQL log archiving with monitored delay, scheduled base backups, independent immutable copies and monthly isolated restores |
+
+For a local-only installation preserve the configuration, policies, host
+settings and private audit queue together with its head and cursor. Check
+the recovered queue before enabling hooks. For managed devices keep the
+signed assignment and its floor together. If the restored workstation
+might predate revocation, reconcile with central enrollment before use.
+The logical dump exercise below tests application recovery. A site with
+a short RPO must also rehearse recovery from its own base backups and
+archived transaction logs.
+
+### Protect against deletion and insider access
+
+Separate production administration from backup custody. Give the backup
+writer permission to create new recovery points. Keep deletion, retention
+changes and restore authorization in a separate administrative domain.
+Protect a copy from changes by production administrators, including the
+database owner. Periodically verify this boundary with a disposable test
+object. Alert backup custodians if a scheduled copy or log segment fails to
+arrive. Replication alone propagates unwanted changes too.
+
+Back up the signer, trust roots, installation signing material, private
+configuration and the mapping of opaque reporting references separately.
+Keep vault custodians' recovery material under independent custody so that
+no one backup reader obtains both decryption keys. A lost security key
+requires identity verification and a new enrollment. Remove its old public
+binding. If the policy signer may have been exposed, distribute replacement
+trust through independent endpoint management before reconnecting devices.
+Preserve revoked identities, outstanding legal holds, releases, case export
+history and retirement decisions outside the production database. Apply
+the organization's retention schedule to backup copies as well.
+
+### Acceptance record for each drill
+
+Record the backup ID, start and finish in UTC, last independently confirmed
+receipt before the outage, newest recovered receipt, missing ranges, target
+and measured recovery times, approvers and unresolved differences. Exercise
+a revoked device, a recent policy change and a held case on the isolated
+copy. Verify both custody steps with synthetic evidence. Compare the
+`report_thresholds` and `report_subjects` inventory digests before enabling
+learning reports. Keep notifications and external exports disabled during
+the exercise. Clear the isolated copy under the backup retention policy.
+
+If a recovery point is incomplete or a digest differs, preserve both
+inventories and investigate before reopening writes. If the central service
+is unavailable, valid cached assignments retain their existing restrictions.
+An expired assignment cannot be renewed from an older backup alone.
+Local queues can fill. Record gaps explicitly and never count a restored
+confirmation as evidence of host execution.
+
 ## Reproduce the drill
 
 Use the [managed test prerequisites](managed-pilot.md#run-the-acceptance-test).
