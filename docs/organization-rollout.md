@@ -331,3 +331,16 @@ until expiry.
 Check `team_control devices` for `revoked`. Follow the separate procedures
 for [token rotation](managed-pilot.md#replace-a-local-credential) and
 [device transfers](managed-pilot.md#move-a-device-between-teams).
+
+## Require a minimum client version
+
+Set `minimum_client_version = "0.2.0a1"` at the top level of a version 3
+organization policy. Use three numeric components with an optional
+`aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
+software distribution channel before activating the requirement.
+The API returns HTTP 426 on assignment requests from clients reporting an
+older or missing version. Audit delivery remains available. A client
+loading an assignment with a higher required version blocks locally.
+Earlier cached assignments are independent until refresh or expiry.
+The version header is self-reported. Verify installed software independently
+with endpoint management.

@@ -120,6 +120,7 @@ class Event(BaseModel):
         "unclassified",
         "personal_deny",
         "minimum_mode",
+        "upgrade_required",
         "no_match",
         "judge_review",
         "judge_escalation",
@@ -279,6 +280,7 @@ class Event(BaseModel):
                     "invalid_event",
                     "unsupported_mode",
                     "minimum_mode",
+                    "upgrade_required",
                 )
                 or self.rule_id is not None
             ):

@@ -532,3 +532,42 @@ max_cost_per_day_micros=0
     ]:
         forged = dict(base, request_id=str(uuid4()), denial_explanation=status)
         reject(422, team.device.request, "POST", "/v1/events", forged)
+
+
+@pytest.mark.parametrize(
+    ("release", "ok"),
+    [
+        ("0.1.9", False),
+        ("0.2.0a1", False),
+        ("0.2.0a2", True),
+        ("0.2.0a10", True),
+        ("0.2.0rc1", True),
+        ("0.2.0", True),
+        ("broken", False),
+    ],
+)
+def test_release_order(release, ok):
+    from gjallarhorn.client_version import supported
+
+    assert supported(release, "0.2.0a2") is ok
+
+
+def test_minimum_release_checked_at_sync_and_on_cached_use(database, server, tmp_path, monkeypatch):
+    from gjallarhorn import client_version
+
+    org = "versions"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(
+        team.admin, "A", POLICY.replace("rules=[", 'rules=[{id="pwd",effect="allow",argv=["pwd"]},')
+    )
+    publish_baseline(
+        database, org, b'version=3\nrevision="m1"\nrules=[]\nminimum_client_version="0.2.0a2"', 0
+    )
+    monkeypatch.setattr(client_version, "installed", lambda: "0.2.0a2")
+    team.sync()
+    assert evaluate(team, "pwd")["response"] == "continue"
+    monkeypatch.setattr(client_version, "installed", lambda: "0.2.0a1")
+    reject(426, team.device.request, "GET", "/v1/assignment")
+    result = evaluate(team, "pwd")
+    assert result["reason"] == "upgrade_required" and result["response"] == "block"
+    assert upload(team.device, team.config) == 2

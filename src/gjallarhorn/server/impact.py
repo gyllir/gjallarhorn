@@ -123,6 +123,7 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
             {
                 "classes": dict(policy.class_rules),
                 "minimum_mode": policy.minimum,
+                "minimum_client_version": policy.minimum_client_version,
                 "command_judge": asdict(policy.command_judge) if policy.command_judge else None,
                 "reviewer_keys": policy.reviewer_keys,
             }

@@ -14,6 +14,7 @@ from . import claude, hosts, kiro
 from .action_class import classify
 from .actions import Action, parse_action
 from .catalog import describe
+from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
 from .policy import Decision, JudgeEndpoint, MinimumError, Mode, Policy, Response, Verdict
@@ -186,6 +187,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             if routed != decision:
                 advice = advice or {"status": "disabled"}
                 decision = routed
+    except UpgradeRequired:
+        config = replace(config, mode=Mode.ENFORCE)
+        decision = Decision(Verdict.ERROR, "upgrade_required")
     except MinimumError:
         config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, "minimum_mode")
@@ -344,6 +348,8 @@ def process(config_path: Path, raw: bytes, *, source: HookSource) -> tuple[Respo
 
 def format_reason(result: dict) -> str:
     reason = result["reason"]
+    if reason == "upgrade_required":
+        return "Gjallarhorn client update required. Contact your software distributor."
     if result["rule_id"]:
         reason += f" rule {result['rule_id']}"
     reason += f" ({result['request_id']})"

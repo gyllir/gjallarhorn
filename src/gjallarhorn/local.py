@@ -334,6 +334,11 @@ class Config:
     def load_policy(self) -> Policy:
         if self.trust:
             policy = self.snapshot().policy
+            if policy.baseline and policy.baseline.minimum_client_version:
+                from .client_version import UpgradeRequired, installed, supported
+
+                if not supported(installed(), policy.baseline.minimum_client_version):
+                    raise UpgradeRequired("Update the managed client")
         else:
             policy = Policy.parse(read_limited(self.policy, trusted=True))
         policy.check_mode(self.mode)
@@ -341,6 +346,7 @@ class Config:
             layer = Policy.parse(read_limited(self.personal, trusted=True), deny_only=True)
             if (
                 layer.minimum is not None
+                or layer.minimum_client_version is not None
                 or layer.reviewer_keys is not None
                 or layer.command_judge is not None
             ):

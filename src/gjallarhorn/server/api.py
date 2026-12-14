@@ -504,11 +504,21 @@ def create_app(
         }
 
     @app.get("/v1/assignment")
-    def assignment(principal=authenticated, db=connection):
+    def assignment(request: Request, principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
         row = current(db, scope, principal["id"])
         if not row["generation"]:
             raise HTTPException(404, "No policy assigned")
+        if row.get("baseline"):
+            from ..client_version import supported
+            from ..policy import Policy
+
+            baseline = Policy.parse(row["baseline"]["policy"].encode(), deny_only=True)
+            releases = request.headers.getlist("X-Gjallarhorn-Version")
+            if baseline.minimum_client_version and (
+                len(releases) != 1 or not supported(releases[0], baseline.minimum_client_version)
+            ):
+                raise HTTPException(426, "Client upgrade required")
         if agent := registration(db, scope, principal["id"]):
             row = dict(row, agent=agent)
         return issue(

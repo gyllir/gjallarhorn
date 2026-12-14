@@ -159,6 +159,7 @@ class Policy:
     reviewer_keys: tuple[str, ...] | None = None
     command_judge: JudgeEndpoint | None = None
     agent: Agent | None = None
+    minimum_client_version: str | None = None
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
@@ -169,6 +170,7 @@ class Policy:
         class_rules = []
         minimum = None
         reviewer_keys = None
+        minimum_client_version = None
         command_judge = None
         if version == 3:
             groups = data.pop("classes", {})
@@ -204,6 +206,11 @@ class Policy:
                 ):
                     raise ValueError("Invalid reviewer keys")
                 reviewer_keys = tuple(keys)
+            if deny_only and "minimum_client_version" in data:
+                from .client_version import order
+
+                minimum_client_version = data.pop("minimum_client_version")
+                order(minimum_client_version)
             if deny_only and "minimum_mode" in data:
                 minimum = Mode(data.pop("minimum_mode"))
                 if minimum not in (Mode.GUARD, Mode.ENFORCE):
@@ -245,6 +252,7 @@ class Policy:
             judge=judge,
             class_rules=tuple(class_rules),
             minimum=minimum,
+            minimum_client_version=minimum_client_version,
             reviewer_keys=reviewer_keys,
             command_judge=command_judge,
         )

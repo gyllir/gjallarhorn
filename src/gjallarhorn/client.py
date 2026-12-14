@@ -27,7 +27,11 @@ class CachedSnapshotError(ValueError):
 class Rejected(Exception):
     def __init__(self, status: int):
         self.status = status
-        super().__init__(f"Server returned HTTP {status}")
+        super().__init__(
+            "Client upgrade required (HTTP 426). Contact your software distributor."
+            if status == 426
+            else f"Server returned HTTP {status}"
+        )
 
 
 def endpoint_origin(url: str) -> str:
@@ -100,6 +104,10 @@ class Client:
             conn = HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
         try:
             headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+            if path == "/v1/assignment":
+                from .client_version import installed
+
+                headers["X-Gjallarhorn-Version"] = installed()
             if nonce:
                 headers["X-Gjallarhorn-Nonce"] = nonce
             conn.request(
