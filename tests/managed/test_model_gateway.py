@@ -588,3 +588,53 @@ def test_monthly_limits_survive_catalog_changes(database, tmp_path, monkeypatch)
         assert status["rows"][0]["forecast"] >= 20
         team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
         reject(429, team.admin.request, "POST", ROOT + "/evaluate", dict(run, generation=2))
+
+
+def test_delegated_reserve(database, tmp_path, monkeypatch):
+    import hashlib
+    from datetime import UTC, datetime
+
+    org = "reserve"
+    key = "a" * 64
+    models = registry(org)
+    models.budget_delegates = {"A": hashlib.sha256(key.encode()).hexdigest()}
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", lambda *a: ANSWER.copy())
+        config = dict(
+            CONFIG, monthly_micros=30, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=10)}
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+        workflow = Client(server[0], key)
+        path = "/v1/teams/A/budget-grants"
+        grant = {
+            "generation": 1,
+            "ticket": "REQ-12",
+            "amount_micros": 10,
+            "month": datetime.now(UTC).strftime("%Y-%m"),
+        }
+        reject(401, workflow.request, "GET", ROOT)
+        reject(401, team.admin.request, "POST", path, grant)
+        reject(401, workflow.request, "POST", path.replace("/A/", "/B/"), grant)
+        reject(409, workflow.request, "POST", path, dict(grant, month="2000-01"))
+        for _ in range(2):
+            assert workflow.request("POST", path, grant) == grant
+        reject(409, workflow.request, "POST", path, dict(grant, amount_micros=1))
+        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 10
+
+        def issue(ticket):
+            try:
+                workflow.request("POST", path, dict(grant, ticket=ticket))
+                return 200
+            except Rejected as exc:
+                return exc.status
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(issue, ["REQ-13", "REQ-14"])) == [200, 409]
+        run = {"generation": 1, "profile": "primary", "command": "echo simulated"}
+        for _ in range(3):
+            team.admin.request("POST", ROOT + "/evaluate", run)
+        reject(429, team.admin.request, "POST", ROOT + "/evaluate", run)
+        team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
+        reject(409, workflow.request, "POST", path, grant)
+        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 0

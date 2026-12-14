@@ -69,6 +69,9 @@ class Operator(Strict):
 
 
 class Registry(Strict):
+    budget_delegates: dict[Identifier, Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] = Field(
+        default_factory=dict
+    )
     independent_review: bool = False
 
     @model_validator(mode="after")

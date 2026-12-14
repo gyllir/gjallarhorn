@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 24. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 25. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    deployment-controlled location. Set one organization per registry and
@@ -447,3 +447,36 @@ the month's team and organization ceilings across catalog revisions.
 An unassigned team cannot run paid evaluations with monthly limits active.
 Daily organization, team and profile limits continue to apply. Exhaustion
 uses the existing budget failure path. The model cannot change those limits.
+
+### Delegate a release from the monthly reserve
+
+The existing approval system can grant a team more headroom. It retains
+the approval record and authenticates the approver. Generate a dedicated
+random secret per team (32 random bytes encoded as hex). Store the secret
+in the workflow's secret manager. Put the lowercase SHA-256 digest of the
+exact ASCII bearer string without a newline in the deployment registry.
+
+```toml
+[budget_delegates]
+A = "<64 lowercase hex characters>"
+```
+
+Restart all API replicas after provisioning or rotating the credential.
+The workflow sends the secret as a Bearer credential over HTTPS to
+`POST /v1/teams/A/budget-grants`. Only send the approved amount, the
+current UTC month, the approved catalog generation and an opaque unique
+ticket identifier. For example, an additional USD 5 would look like this.
+
+```json
+{"ticket":"REQ-12","generation":7,"month":"2026-12","amount_micros":5000000}
+```
+
+A successful call returns the grant with HTTP 200. Retrying the identical
+request while current is safe. A conflicting ticket, stale month or
+revision, or insufficient unallocated funds returns 409. A new catalog
+or month ends the grant. Previous spending still counts for its month,
+even if a team is removed or its allocation lowered. Daily limits remain
+binding. The workflow token alone grants no read or configuration access.
+Anyone holding it can release the entire available reserve to that team.
+Use a dedicated workflow with restricted access and never reuse an API
+credential. Omit the mapping to disable delegated grants.

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MPL-2.0
 """Small team-scoped pilot API. Every role and scope comes from the credential."""
 
+import hashlib
+import hmac
 import time
 from datetime import datetime
 from pathlib import Path
@@ -274,6 +276,28 @@ def create_app(
             body,
             specialists_only=specialists_only,
         )
+
+    def delegated(team: str, request: Request):
+        values = request.headers.getlist("authorization")
+        scheme, _, key = values[0].partition(" ") if len(values) == 1 else ("", "", "")
+        expected = models.budget_delegates.get(team) if models else None
+        if (
+            not expected
+            or scheme.lower() != "bearer"
+            or not 32 <= len(key) <= MAX_TOKEN
+            or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), expected)
+        ):
+            raise HTTPException(401, "Invalid budget credential")
+        return models
+
+    delegate = Depends(delegated)
+    grant_body = Depends(validated_body(gateway.budget.Grant, 2048, delegate))
+
+    @app.post("/v1/teams/{team}/budget-grants")
+    def grant_budget(
+        team: str, body: gateway.budget.Grant = grant_body, registry=delegate, db=connection
+    ):
+        return gateway.grant(db, registry, team, body)
 
     def model_access(team, principal):
         check(principal, team, "admin", "models")

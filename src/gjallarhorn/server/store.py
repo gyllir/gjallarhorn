@@ -40,6 +40,7 @@ MIGRATIONS = (
     "022.sql",
     "023.sql",
     "024.sql",
+    "025.sql",
 )
 
 
@@ -284,6 +285,7 @@ def _recovery_digests(conn, org):
     conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
     tables = {
         "report_subjects": ("team", "device"),
+        "budget_grants": ("ticket",),
         "report_thresholds": ("organization",),
         "agent_registrations": ("team", "device"),
         "judge_catalogs": ("generation",),

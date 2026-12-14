@@ -163,7 +163,9 @@ class Decision(Strict):
 
 def _digest(registry):
     return hashlib.sha256(
-        json.dumps(registry.model_dump(mode="json"), sort_keys=True).encode()
+        json.dumps(
+            registry.model_dump(mode="json", exclude={"budget_delegates"}), sort_keys=True
+        ).encode()
     ).hexdigest()
 
 
@@ -382,7 +384,7 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
         (team, name, team, org, day),
     ).fetchone()
     p = catalog.profiles[name]
-    budget.check(db, org, team, catalog, day, p.cost_micros)
+    budget.check(db, org, team, catalog, day, p.cost_micros, generation)
     allocation = catalog.teams[team].shadow_daily_micros if team in catalog.teams else 0
     if purpose == "shadow":
         if spent["shadow_team"] + p.cost_micros > allocation:
@@ -752,3 +754,9 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
         return
     finally:
         _slots.release()
+
+
+def grant(db, registry, team, body):
+    org = registry.organization
+    _lock(db, org)
+    return budget.issue(db, org, team, _head(db, org), body, registry.budget_delegates[team])
