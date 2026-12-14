@@ -352,3 +352,48 @@ def test_directory_delivery(database, tmp_path, issuer):
         assert offboard(database, org, subject)["revoked"] == 2
         reject(403, reader.request, "GET", "/v1/memberships")
         deliver(4, groups, ["first"], False)
+
+
+def test_keycloak_membership_refresh(issuer, monkeypatch):
+    from dataclasses import replace
+    from uuid import uuid4
+
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.directory import Directory, Entry, keycloak_entry
+
+    cfg = replace(issuer[0], profile="keycloak", issuer="https://issuer.example.test/realms/staff")
+    directory = Directory.model_validate(
+        {"organization": cfg.organization, "groups": {"group1": {"team": "A", "role": "reader"}}}
+    )
+    entry = Entry(
+        organization=cfg.organization, subject=str(uuid4()), generation=1, groups=[], devices=[]
+    )
+    enabled = True
+    pages = []
+
+    def get(client, method, path):
+        assert client.host == "issuer.example.test" and method == "GET"
+        assert path.startswith("/admin/realms/staff/users/" + entry.subject)
+        if "groups?" in path:
+            return pages.pop(0)
+        return {"id": entry.subject, "enabled": enabled}
+
+    monkeypatch.setattr(Client, "request", get)
+
+    def run():
+        return keycloak_entry(cfg, directory, entry, "read-only")
+
+    group = [{"id": "group1"}]
+    pages = [group, [{"id": "ignored"}], []] * 2
+    assert run().groups == ["group1"]
+    for series in ([group, [], []], [group, group], [{}], [[{}]]):
+        pages = series
+        with pytest.raises(ValueError):
+            run()
+    pages = [[], []]
+    assert not run().groups
+    enabled = False
+    assert run() == entry
+    entry.groups.append("group1")
+    with pytest.raises(ValueError):
+        run()

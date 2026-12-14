@@ -526,3 +526,36 @@ publish policy.
 
 Record the tested host, client build, policy revisions and outcomes.
 Keep native permission controls enabled throughout the pilot.
+
+## Refresh direct Keycloak memberships
+
+For a root-path Keycloak realm with stable UUID subjects the provisioning
+host can read direct group IDs from the [Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+Use the same trusted mapping and per-person entry as above. Replace group
+aliases in the mapping with immutable group IDs. Set the entry's groups
+to an empty list. Keep the approved device list and an increasing
+generation in the operator inventory. Check the mapping against the
+realm before enabling removal. Only mapped IDs participate.
+
+```sh
+gjallarhorn control provision --federation "$federation" --mapping "$mapping" \
+  --entry "$entry" --subject-file "$ref" --output-dir "$private_handoff" \
+  --keycloak-token-file "$read_only_token" --keycloak-ca-file "$issuer_ca"
+```
+
+Invoke this command from the existing scheduler or directory event job,
+including on membership changes. Issue a short-lived, read-only directory
+token for this job. Never deploy it to clients. The provisioner reads
+account state and two matching paginated membership lists, up to 1,024
+direct memberships. A disabled account supplies an empty set. A changed
+page, missing account, unavailable server or failed check stops the update.
+Alert on failed refreshes. Existing grants can persist until explicit
+revocation. Use offboarding for deleted accounts and urgent removal.
+This is a point-in-time comparison, without transaction isolation at the
+directory. Reconcile again after a concurrent directory change.
+
+For the [Keycloak 26.8.2 Admin REST API](https://www.keycloak.org/docs/26.8.2/upgrading/)
+assign the built-in `kc-admin-api` client scope and check the realm
+Admin API audience, in addition to the required read grants. The isolated
+realm fixture declares this scope explicitly because it imports its own
+scope list. Do not copy fixture credentials or broaden a user login client.

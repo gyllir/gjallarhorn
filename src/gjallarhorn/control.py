@@ -281,6 +281,8 @@ def parser():
     provision = sub.add_parser(
         "provision", help="Reconcile a complete operator-supplied directory entry"
     )
+    provision.add_argument("--keycloak-token-file", type=Path)
+    provision.add_argument("--keycloak-ca-file", type=Path)
     for option in ("federation", "mapping", "entry", "subject-file", "output-dir"):
         provision.add_argument("--" + option, type=Path, required=True)
     offboard = sub.add_parser(
@@ -709,6 +711,18 @@ def operator(args):
             raise ValueError("Expected federation")
         directory = Directory.model_validate(decode_json(read_limited(args.mapping, trusted=True)))
         entry = Entry.model_validate(decode_json(read_limited(args.entry, trusted=True)))
+        if args.keycloak_token_file:
+            from .server.directory import keycloak_entry
+
+            entry = keycloak_entry(
+                federation,
+                directory,
+                entry,
+                _credential(args.keycloak_token_file),
+                args.keycloak_ca_file,
+            )
+        elif args.keycloak_ca_file:
+            raise ValueError("Missing directory token")
         print(
             json.dumps(
                 provision(

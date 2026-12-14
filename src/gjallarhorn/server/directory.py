@@ -160,3 +160,63 @@ def provision(dsn, federation, directory: Directory, entry: Entry, subject: byte
         for name, token in tokens.items():
             persist(name, token)
     return {"grants": grants, "issued": len(tokens), "revoked": removed}
+
+
+def keycloak_entry(federation, directory: Directory, entry: Entry, token: str, ca_file=None):
+    """Read one direct membership snapshot from the provisioner's pinned realm."""
+    import re
+    from urllib.parse import urlsplit
+    from uuid import UUID
+
+    from ..client import Client
+
+    issuer = urlsplit(federation.issuer)
+    if (
+        federation.profile != "keycloak"
+        or not re.fullmatch(r"/realms/[a-zA-Z0-9_-]+", issuer.path)
+        or str(UUID(entry.subject)) != entry.subject
+        or entry.groups
+        or federation.organization != directory.organization
+        or directory.organization != entry.organization
+    ):
+        raise ValueError("Expected Keycloak realm, matching org and unpopulated groups")
+    client = Client(f"https://{issuer.netloc}", token, ca_file=ca_file)
+    user = "/admin" + issuer.path + "/users/" + entry.subject
+
+    def active():
+        row = client.request("GET", user)
+        if (
+            not isinstance(row, dict)
+            or row.get("id") != entry.subject
+            or type(row.get("enabled")) is not bool
+        ):
+            raise ValueError("Invalid directory identity")
+        return row["enabled"]
+
+    if not active():
+        return entry
+
+    def memberships():
+        ids: set[str] = set()
+        while True:
+            page = client.request("GET", user + f"/groups?first={len(ids)}&max=128")
+            if not isinstance(page, list) or len(page) > 128 or len(ids) + len(page) > 1024:
+                raise ValueError("Unexpected group response")
+            if not page:
+                return ids
+            for group in page:
+                if (
+                    not isinstance(group, dict)
+                    or not isinstance(group.get("id"), str)
+                    or not group["id"]
+                    or group["id"] in ids
+                ):
+                    raise ValueError("Invalid or repeated group")
+                ids.add(group["id"])
+
+    initial = memberships()
+    if initial != memberships() or not active():
+        raise ValueError("Directory changed during provisioning")
+    return Entry.model_validate(
+        entry.model_dump() | {"groups": sorted(initial & directory.groups.keys())}
+    )
