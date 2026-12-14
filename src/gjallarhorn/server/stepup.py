@@ -25,7 +25,7 @@ def create_app():
 
 def verifier(path: Path):
     cfg = tomllib.loads(read_limited(path, 1024 * 1024, trusted=True).decode())
-    public = _read_key(path.parent / cfg["public_key_file"])
+    public = _read_key(path.parent / cfg["public_key_file"], trusted=True)
     with private_file(path.parent / cfg["signing_key"], os.O_RDONLY) as fd:
         signer = Ed25519PrivateKey.from_private_bytes(os.read(fd, 33))
     subjects = cfg["subjects"]

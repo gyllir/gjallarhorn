@@ -38,6 +38,11 @@ acr="urn:pilot:verified"
 "{reviewer}"="subject-01"
 "{other}"="other"
 ''')
+    public = tmp_path / "issuer.pem"
+    public.chmod(0o666)
+    with pytest.raises(PermissionError):
+        verifier(config)
+    public.chmod(0o644)
     app = verifier(config)
 
     def request(form):

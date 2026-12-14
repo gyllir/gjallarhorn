@@ -97,3 +97,10 @@ Use a dedicated test organization. Validate the challenge, identity,
 factor, cancellation, routing, revocation and failure behavior with the
 actual identity service. Keep the native path available through a
 separate approved configuration during the pilot.
+
+Stage the verifier configuration and issuer PEM as regular files in
+operator-controlled directories owned by root or the verifier account.
+Neither the files nor their containing directories may be writable by
+group or others. Use a private signing key and reload the verifier after
+rotation. Copy projected secrets into a protected runtime directory
+before startup if the platform supplies symbolic links.
