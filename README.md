@@ -176,6 +176,13 @@ For a real organization use the [deployment guide](docs/deployment.md).
 
 ## Start here
 
+**Managed hooks require a running central service for initial setup.**
+First [set up PostgreSQL and the Gjallarhorn service](docs/organization-rollout.md#initialize-the-service),
+make the service reachable over trusted HTTPS and publish the signed team
+policy. Then [enroll each device](docs/organization-rollout.md#prepare-a-device)
+and verify that its first sync succeeds before generating and installing
+the agent’s hook settings. Standalone use requires no central service.
+
 | Your role | Guide |
 | --- | --- |
 | Individual user | [Install the CLI and try one Claude Code session](docs/install.md) |
@@ -323,7 +330,7 @@ events. Kiro host behavior remains unverified.
 
 Place the executable, configuration and policy in trusted locations outside
 the agent workspace. Start with `mode = "observe"` in a disposable project.
-For a managed client, sync before generating settings.
+For a managed client, complete the [initial setup](#start-here) before generating settings.
 
 ```sh
 gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
