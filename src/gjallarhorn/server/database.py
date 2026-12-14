@@ -48,6 +48,10 @@ def connect_string(base: str, credentials: Path | None):
         raw = stream.read(16385)
     if len(raw) > 16384:
         raise ValueError("Oversized credential")
+    return _pair(base, raw)
+
+
+def _pair(base, raw):
     data = decode_json(raw)
     if (
         not isinstance(data, dict)
@@ -58,3 +62,60 @@ def connect_string(base: str, credentials: Path | None):
     ):
         raise ValueError("Invalid database credentials")
     return make_conninfo(base, user=data["user"], password=data["password"])
+
+
+def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
+    """Preflight both dedicated logins, then atomically replace a private local file."""
+    import fcntl
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from ..local import atomic_write, private_file, read_limited
+    from .store import schema_current
+
+    params = conninfo_to_dict(dsn)
+    host = params.get("host", "")
+    if not params.get("dbname") or not isinstance(host, str) or not host:
+        raise ValueError("Expected explicit database name and host")
+    base = configure(
+        dsn, current, require_tls or (host not in ("127.0.0.1", "::1") and not host.startswith("/"))
+    )
+    if current == candidate:
+        raise ValueError("Provide separate files")
+
+    def check(raw):
+        with psycopg.connect(
+            _pair(base, raw),
+            connect_timeout=3,
+            row_factory=dict_row,
+            options="-c statement_timeout=3000 -c default_transaction_read_only=on",
+        ) as db:
+            if not schema_current(db):
+                raise ValueError("Run migrations first")
+            role = db.execute("""SELECT current_user AS login,
+                rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication AS elevated
+                FROM pg_roles WHERE rolname=current_user""").fetchone()
+            if not role or role["elevated"] or role["login"] != decode_json(raw)["user"]:
+                raise ValueError("Expected unprivileged service login")
+            if db.execute(
+                "SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace AND relrowsecurity LIMIT 1"
+            ).fetchone():
+                raise ValueError("Use scoped credential rotation for row policies")
+            db.execute("SELECT id FROM public.principals LIMIT 0")
+            return db.execute("""SELECT c.relname,v.privilege,has_table_privilege(c.oid,v.privilege) AS allowed
+                 FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) AS v(privilege)
+                 WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','v')
+                 ORDER BY 1,2""").fetchall()
+
+    with private_file(current, os.O_RDONLY) as fd, private_file(candidate, os.O_RDONLY) as new:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        old = read_limited(current, 16384, trusted=True)
+        raw = os.read(new, 16385)
+        if len(raw) > 16384 or check(old) != check(raw):
+            raise ValueError("Database privileges differ")
+        if not os.path.samestat(os.fstat(fd), current.lstat()) or old != read_limited(
+            current, 16384, trusted=True
+        ):
+            raise ValueError("Credentials changed during rotation")
+        atomic_write(current, raw)

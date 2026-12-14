@@ -414,7 +414,17 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
     with running_server(make_conninfo(**params), database_credentials=path) as (url, _):
         client = Client(url, token)
         assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
-        rotate("runtime_b", passwords["runtime_b"])
+        from gjallarhorn.server.database import switch_login
+
+        candidate = tmp_path / "candidate"
+        candidate.write_text(json.dumps({"user": "runtime_b", "password": "wrong"}))
+        candidate.chmod(0o600)
+        with pytest.raises(psycopg.Error):
+            switch_login(make_conninfo(**params), path, candidate, False)
+        assert json.loads(path.read_text())["user"] == "runtime_a"
+        candidate.write_text(json.dumps({"user": "runtime_b", "password": passwords["runtime_b"]}))
+        switch_login(make_conninfo(**params), path, candidate, False)
+        assert path.stat().st_mode & 0o777 == 0o600
         with psycopg.connect(database) as db:
             db.execute("ALTER ROLE runtime_a NOLOGIN")
         assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"

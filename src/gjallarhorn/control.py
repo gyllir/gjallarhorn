@@ -48,6 +48,12 @@ def parser():
     root = argparse.ArgumentParser(prog="gjallarhorn control")
     sub = root.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="Apply migrations to GJALLARHORN_DATABASE_URL")
+    switch = sub.add_parser(
+        "switch-database-login", help="Validate and replace local runtime credentials"
+    )
+    switch.add_argument("--current", required=True, type=Path)
+    switch.add_argument("--candidate", required=True, type=Path)
+    switch.add_argument("--require-database-tls", action="store_true")
     learning = sub.add_parser(
         "policy-learning", help="Aggregate action classes across an organization"
     )
@@ -510,6 +516,12 @@ def operator(args):
     dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
     if not dsn:
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    if args.cmd == "switch-database-login":
+        from .server.database import switch_login
+
+        switch_login(dsn, args.current, args.candidate, args.require_database_tls)
+        print(json.dumps({"switched": True}))
+        return
     if args.cmd in ("archive-hold", "archive-fetch"):
         from .server.vault import manage
 

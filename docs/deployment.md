@@ -274,3 +274,25 @@ receipt requirements and signed registration checks.
 For scoped reports use fresh role grants for every replacement login as
 described in the [row policy procedure](managed-pilot.md#restrict-a-reporting-process-to-one-team).
 Do not use the inherited rotation role pattern for those logins.
+
+### Switch a small installation to a prepared login
+
+When using local private credential files and a database without row
+policies, provision the new PostgreSQL login with the same grants first.
+Keep the old login valid. Use the same password-free runtime
+`GJALLARHORN_DATABASE_URL` as the service, with explicit host and dbname.
+Remote hosts require verified TLS. Run as the service account.
+
+```sh
+gjallarhorn control switch-database-login \
+  --current /private/runtime.json --candidate /private/next.json
+```
+
+Both files must already exist and be private. The command connects
+with both pairs, checks the schema and compares table-level privileges
+in the public schema before atomically replacing the current file.
+Authentication failures leave the original in place. The command does
+not change PostgreSQL passwords, validate individual column and function
+grants or disable the previous login. Check readiness and application
+access before retiring it. Keep a protected rollback copy. Use your
+secret manager for projected volumes, scoped row policies or fleets.
