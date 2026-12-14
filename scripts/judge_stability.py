@@ -24,7 +24,7 @@ BATCH = 25
 BATCHES = 10
 
 
-def configure(root: Path, port: int, model: str) -> Path:
+def configure(root: Path, port: int, model: str, *, reviewers: tuple[str, ...] = ()) -> Path:
     key = Ed25519PrivateKey.generate()
     endpoint = f"""profile="demo"
 provider="openai_chat"
@@ -39,7 +39,10 @@ profile="demo"
 share="command"
 escalate=true
 """
-    baseline = 'version=3\nrevision="org"\nrules=[]\n[command_judge]\n' + endpoint
+    baseline = (
+        f'version=3\nrevision="org"\nrules=[]\nreviewer_keys={json.dumps(reviewers)}\n[command_judge]\n'
+        + endpoint
+    )
     payload = {
         "organization": "demo",
         "team": "trial",

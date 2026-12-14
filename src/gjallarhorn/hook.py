@@ -281,7 +281,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     ):
         try:
             keys = policy.baseline.reviewer_keys if policy.baseline else None
-            if keys is not None and config.reviewer.public_key not in keys:
+            if (config.trust or keys is not None) and config.reviewer.public_key not in (
+                keys or ()
+            ):
                 raise ValueError("Untrusted reviewer")
             result = config.reviewer.ask(
                 event, action, description, 2 if decision.verdict is Verdict.DENY else 1

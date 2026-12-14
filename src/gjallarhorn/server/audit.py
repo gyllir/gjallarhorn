@@ -45,9 +45,18 @@ def validate_event(db, scope, event: Event) -> None:
         if not layer:
             raise HTTPException(422, "Unknown baseline revision")
     baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
-    if baseline and event.confirmation and event.confirmation.outcome != "unavailable":
-        keys = baseline.reviewer_keys
-        if keys is not None and event.confirmation.reviewer not in keys:
+    if event.confirmation and event.confirmation.outcome != "unavailable":
+        reviewer = event.confirmation.reviewer
+        if not baseline or reviewer not in (baseline.reviewer_keys or ()):
+            raise HTTPException(422, "Unauthorized reviewer")
+        # A device cannot establish current authority by citing an old grant.
+        current = db.execute(
+            "SELECT policy FROM baselines WHERE organization=%s ORDER BY generation DESC LIMIT 1",
+            (scope[0],),
+        ).fetchone()
+        if not current or reviewer not in (
+            Policy.parse(current["policy"].encode(), deny_only=True).reviewer_keys or ()
+        ):
             raise HTTPException(422, "Unauthorized reviewer")
     if event.rule_id or event.advice or event.denial_explanation or event.reason == "no_match":
         team = Policy.parse(row["policy"].encode())

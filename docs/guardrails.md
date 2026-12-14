@@ -87,10 +87,12 @@ rules = []
 "cluster.namespace" = "deny"
 ```
 
-An empty reviewer list disables exceptions. Populate it with authorized
-Ed25519 public keys as lowercase hex. Omitting it trusts the device's
-configured key. The server verifies each signed outcome against its
-receipt and any pinned keys in the referenced historical baseline. The
+For managed devices a missing baseline or an omitted or empty reviewer list disables exceptions. Populate it with authorized
+Ed25519 public keys as lowercase hex. Standalone clients use their locally configured key. The server checks signed
+outcomes against both the referenced and current organization key lists.
+Before rotating a key, drain pending receipts while both keys are trusted.
+Revocation rejects late uploads signed with that key, which can stall the queue.
+Preserve those local records for investigation. The
 private action is committed by a digest. A device can misreport facts or
 omit events. A receipt proves neither execution nor physical presence.
 

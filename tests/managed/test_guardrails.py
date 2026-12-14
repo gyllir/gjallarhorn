@@ -28,6 +28,15 @@ rules=[{id="grey",effect="review",argv=["git","status"]},{id="stop",effect="deny
 """
 
 
+def authorize(database, org, keys):
+    publish_baseline(
+        database,
+        org,
+        f'version=3\nrevision="keys"\nreviewer_keys={json.dumps(keys)}\nrules=[]'.encode(),
+        0,
+    )
+
+
 def evaluate(team, cmd):
     return assess(
         team.path, json.dumps({"kind": "shell.exec", "command": cmd}).encode(), source="action_json"
@@ -132,6 +141,8 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
         team.path.write_text(
             team.path.read_text() + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{pub}"\n'
         )
+        if name == "red":
+            authorize(database, org, [pub])
         publish(team.admin, name, POLICY)
         team.sync()
         assert evaluate(team, "git status")["response"] == "continue"
@@ -317,6 +328,9 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         }
 
     monkeypatch.setattr(Reviewer, "ask", answer)
+    team.sync()
+    assert evaluate(team, "git status")["response"] == "block"
+    assert upload(team.device, team.config) == 1
     for n, keys in enumerate([[], [pub]]):
         publish_baseline(
             database,
@@ -329,10 +343,14 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         assert evaluate(team, "whoami")["response"] == ("continue" if keys else "block")
         assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
     assert calls == [2, 1]
-    assert upload(team.device, team.config) == 6
+    assert upload(team.device, team.config) == 7
     activity = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]["review_activity"]
     assert activity["confirmed"] == 2 and activity["exceptions"] == 1
-    assert activity["unavailable"] == 2 and activity["declined"] == 0
+    assert activity["unavailable"] == 3 and activity["declined"] == 0
+    assert evaluate(team, "git status")["response"] == "continue"
+    pending = json.loads(team.config.audit.read_text().splitlines()[-1])
+    publish_baseline(database, org, b'version=3\nrevision="revoked"\nrules=[]', 2)
+    reject(422, team.device.request, "POST", "/v1/events", pending)
 
 
 def test_historical_rule_guidance(database, server, tmp_path):
@@ -371,13 +389,16 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
     from gjallarhorn.server.store import enroll, set_review
 
     org = "learning-loop"
+    keys = [Ed25519PrivateKey.generate() for _ in range(3)]
     teams = []
     for name in ("red", "green", "blue"):
         team = Team(database, server, tmp_path, org, name)
+        if not teams:
+            authorize(database, org, [k.public_key().public_bytes_raw().hex() for k in keys])
         teams.append(team)
         publish(team.admin, name, POLICY)
         team.sync()
-        key = Ed25519PrivateKey.generate()
+        key = keys[len(teams) - 1]
         public = key.public_key().public_bytes_raw().hex()
         team.path.write_text(
             team.path.read_text()

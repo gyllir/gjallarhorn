@@ -561,7 +561,10 @@ def test_signed_full_command_two_steps(tmp_path, monkeypatch, answers):
 
     monkeypatch.setattr("gjallarhorn.judge._call", high)
     with interactive(tmp_path, "git status -s", answers) as (reviewer, steps):
-        cfg = configure(tmp_path, 8080, "fake")
+        import tomllib
+
+        pub = tomllib.loads(reviewer.read_text())["reviewer"]["public_key"]
+        cfg = configure(tmp_path, 8080, "fake", reviewers=(pub,))
         cfg.write_text(
             cfg.read_text().replace('language="de"', 'language="en"')
             + "\n[reviewer]"
@@ -757,7 +760,10 @@ def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, s
 
     monkeypatch.setattr("gjallarhorn.judge._call", lambda *args: {"status": status})
     with interactive(tmp_path, "git status -s", [accept]) as (reviewer, steps):
-        cfg = configure(tmp_path, 8080, "fake")
+        import tomllib
+
+        pub = tomllib.loads(reviewer.read_text())["reviewer"]["public_key"]
+        cfg = configure(tmp_path, 8080, "fake", reviewers=(pub,))
         cfg.write_text(
             cfg.read_text().replace('language="de"', 'language="en"')
             + "\n[reviewer]"
