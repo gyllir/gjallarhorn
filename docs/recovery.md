@@ -61,7 +61,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 21. Older
+replicas and operator writers before migrating to schema 22. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -187,3 +187,19 @@ both copies and the lock file together during backup and retirement.
 This detects a single-file rollback. Someone able to replace all local
 state can restore both files. The central installation report and host
 protection remain necessary for independent rollback detection.
+
+### Database enforcement in schema 22
+
+Run migrations as the dedicated database owner and keep the API on a
+separate non-owner login. PostgreSQL checks policy and model decisions
+against the stored proposal, reviewer and published contents. A team with
+mandatory policy review also needs a matching approved decision at commit.
+The model registry still determines whether direct catalog publication is
+enabled. PostgreSQL cannot authenticate the human behind an application
+principal or check settings held outside the database.
+
+Statement triggers reject changes to existing history by non-owner roles
+even after accidental grants to update, delete or truncate. Run retirement
+as controlled owner maintenance. The owner and privileged administrators
+remain trusted. Protect and independently test backups against mistakes
+and intentional destruction. Existing history is not retroactively verified.
