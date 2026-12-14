@@ -767,7 +767,8 @@ def test_silent_fleet_is_unknown_in_wazuh(database, server, tmp_path):
         forward(args)
 
 
-def test_required_security_key_review_and_intake(database, server, tmp_path, monkeypatch):
+@pytest.mark.parametrize("broker", [False, True])
+def test_required_security_key_review_and_intake(database, server, tmp_path, monkeypatch, broker):
     import hashlib
     import tempfile
     import time
@@ -780,16 +781,20 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     from fido2.webauthn import CollectedClientData
 
-    from gjallarhorn import factor
+    from gjallarhorn import factor, stepup
     from gjallarhorn.confirmation import authenticate, receive, respond
+    from gjallarhorn.server.store import bind_reviewer
 
-    org = "factorcheck"
-    team = Team(database, server, tmp_path, org, "A")
+    org = "brokercheck" if broker else "factorcheck"
+    team = Team(database, server, tmp_path, org, "A", subject=b"x" * 32)
     publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\n')
     key = Ed25519PrivateKey.generate()
     pub = key.public_key().public_bytes_raw().hex()
     security_key = ec.generate_private_key(ec.SECP256R1())
     pin = security_key.public_key().public_bytes(Encoding.X962, PublicFormat.CompressedPoint).hex()
+    signer = Ed25519PrivateKey.generate()
+    if broker:
+        pin = "ff" + signer.public_key().public_bytes_raw().hex()
     baseline = f'version=3\nrevision="key1"\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
     baseline += """
 [exceptions]
@@ -801,11 +806,20 @@ provider="ollama_chat"
 port=11434
 model="fake"
 """
+    if broker:
+        baseline = baseline.replace('deny="fido2"', 'deny="mfa"').replace(
+            "version=3", "version=3\npersonal_review=true"
+        )
+        bind_reviewer(database, org, b"x" * 32, pub)
     publish_baseline(database, org, baseline.encode(), 0)
     seen = []
 
+    recovered = False
+
     def failed(config, request, action, revision, *, denied):
         seen.append(action.command)
+        if recovered:
+            return {"status": "ok", "verdict": "deny", "risk": "high"}
         return {"status": "timeout"}
 
     monkeypatch.setattr("gjallarhorn.judge.advise", failed)
@@ -820,6 +834,18 @@ model="fake"
             pin + auth.hex() + security_key.sign(auth + data.hash, ec.ECDSA(hashes.SHA256())).hex()
         )
 
+    def approve(path, reviewer, message, expected, expires):
+        assert reviewer == pub and expected == pin
+        if not recovered:
+            raise TimeoutError
+        return (
+            pin
+            + signer.sign(
+                stepup.DOMAIN + bytes.fromhex(pub) + stepup.commitment(pub, message)
+            ).hex()
+        )
+
+    monkeypatch.setattr(stepup, "approve", approve)
     monkeypatch.setattr(factor, "sign", signed)
     with tempfile.TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as listener:
         path = Path(root) / "socket"
@@ -833,6 +859,7 @@ port=11434
 model="fake"
 allow_command=true
 explain=true
+explain_denials=true
 timeout_ms=1000
 max_calls_per_day=10
 cost_per_call_micros=0
@@ -859,24 +886,43 @@ max_cost_per_day_micros=0
                 )
                 conn.sendall(json.dumps(reply).encode())
 
+        if broker:
+            with ThreadPoolExecutor() as pool:
+                worker = pool.submit(answer)
+                result = evaluate(team, "whoami")
+                with pytest.raises(ValueError, match="unavailable"):
+                    worker.result()
+                assert result["response"] == "block"
+            assert (
+                json.loads(team.config.audit.read_text().splitlines()[-1])["denial_explanation"]
+                == "timeout"
+            )
+            recovered = True
         with ThreadPoolExecutor() as pool:
             worker = pool.submit(answer)
             result = evaluate(team, "whoami")
             worker.result()
         assert result["response"] == "continue"
+        if broker:
+            assert (
+                json.loads(team.config.audit.read_text().splitlines()[-1])["denial_explanation"]
+                == "no_text"
+            )
         with ThreadPoolExecutor() as pool:
-            worker = pool.submit(answer)
+            if not broker:
+                worker = pool.submit(answer)
             result = evaluate(team, 'echo "test"')
-            worker.result()
-        assert result["response"] == "continue"
+            if not broker:
+                worker.result()
+        assert result["response"] == ("block" if broker else "continue")
         assert seen[-1] == 'echo "test"'
         assert result["reason"] == "unclassified"
-    row = json.loads(team.config.audit.read_text().splitlines()[-1])
+    row = json.loads(team.config.audit.read_text().splitlines()[-2 if broker else -1])
     proof = row["confirmation"].pop("factor")
     reject(422, team.device.request, "POST", "/v1/events", row)
     row["confirmation"]["factor"] = proof[:-2] + "abcd"
     reject(422, team.device.request, "POST", "/v1/events", row)
-    assert upload(team.device, team.config) == 6
+    assert upload(team.device, team.config) == (7 if broker else 6)
 
 
 def test_online_release_needs_verified_receipt(database, tls_files, tmp_path, monkeypatch):
