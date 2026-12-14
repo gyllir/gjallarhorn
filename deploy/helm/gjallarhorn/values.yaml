@@ -26,3 +26,8 @@ resources:
   limits:
     cpu: "1"
     memory: 512Mi
+# The existing Secret must also contain client-ca.pem, probe-ca.pem, probe.crt and probe.key.
+mutualTLS: false
+# Explicitly allow DNS, database and model destinations before enabling isolation.
+restrictEgress: false
+egress: []

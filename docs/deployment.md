@@ -169,3 +169,26 @@ Helm accepts two strict booleans. Both default to false.
 
 Run `scripts/check-deployment.sh` to check flag presence and absence,
 reject string-valued booleans and validate the generated resources.
+
+## Optional network restrictions
+
+With `mutualTLS: true`, add the trusted client issuer bundle as
+`client-ca.pem` in the runtime Secret. Every API client needs a certificate
+and key in addition to its normal credential. The in-container readiness
+probe uses a dedicated client pair (`probe.crt`, `probe.key`) and server
+CA bundle (`probe-ca.pem`). Include the IP SAN `127.0.0.1` on the server
+certificate for this loopback check. Restart pods after Secret rotation.
+
+Set `restrictEgress: true` to isolate outbound traffic. An empty list denies
+all egress under this policy. Replace the illustrative addresses below with
+the actual DNS, PostgreSQL and optional model destinations. Verify the
+effective rules with the cluster network plugin and other policies before
+rollout. NetworkPolicy allows traffic permitted by any applicable policy.
+
+```yaml
+restrictEgress: true
+egress:
+  - {cidr: "192.0.2.53/32", protocol: UDP, port: 53}
+  - {cidr: "192.0.2.53/32", protocol: TCP, port: 53}
+  - {cidr: "192.0.2.10/32", protocol: TCP, port: 5432}
+```
