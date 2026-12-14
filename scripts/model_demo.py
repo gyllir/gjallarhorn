@@ -37,6 +37,7 @@ def simulated(source, profile, job, timeout):
 
 def seed_reviews(team, dsn):
     """Drive real hooks and receipt verification with ephemeral simulated reviewers."""
+    import psycopg
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from gjallarhorn.agent import Agent
@@ -44,11 +45,31 @@ def seed_reviews(team, dsn):
     from gjallarhorn.confirmation import Reviewer, statement
     from gjallarhorn.hook import assess
     from gjallarhorn.local import Config
+    from gjallarhorn.policy import Policy
+    from gjallarhorn.server.store import publish_baseline
 
     team.publish("guard-policy.toml")
-    for number in range(3):
+    keys = [Ed25519PrivateKey.generate() for _ in range(3)]
+    with psycopg.connect(dsn) as db:
+        row = db.execute(
+            "SELECT generation,policy FROM baselines WHERE organization='demo' ORDER BY generation DESC LIMIT 1"
+        ).fetchone()
+    generation = row[0] if row else 0
+    existing = Policy.parse(row[1].encode(), deny_only=True) if row else None
+    if existing and (
+        existing.revision != f"demo-keys-{generation}" or existing.rules or existing.class_rules
+    ):
+        raise ValueError("Expected disposable demo baseline")
+    pins = list(existing.reviewer_keys or ()) if existing else []
+    pins.extend(k.public_key().public_bytes_raw().hex() for k in keys)
+    publish_baseline(
+        dsn,
+        "demo",
+        f'version=3\nrevision="demo-keys-{generation + 1}"\nrules=[]\nreviewer_keys={json.dumps(pins)}'.encode(),
+        generation,
+    )
+    for number, key in enumerate(keys):
         device = f"pilot-{number}"
-        key = Ed25519PrivateKey.generate()
         agent = Agent(
             "action_json",
             "demo-fast",
