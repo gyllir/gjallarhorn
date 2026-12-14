@@ -779,6 +779,15 @@ function editor(state, row = null) {
           " cases · Simulation uses the fallback without calling a model."),
       ] : []),
       ...(result.classes ? [txt("Class rules · " + JSON.stringify(result.classes.before) + " → " + JSON.stringify(result.classes.after))] : []),
+      ...(result.confirmation ? [txt("Confirmation requirements · " + JSON.stringify(result.confirmation.before) + " → " + JSON.stringify(result.confirmation.after))] : []),
+      ...(result.review_settings ? [
+        title("Review settings changed"),
+        table(["Setting", "Before", "Candidate"], Object.keys(result.review_settings.after).map((field) => [
+          field,
+          JSON.stringify(result.review_settings.before[field] ?? "inherit"),
+          JSON.stringify(result.review_settings.after[field] ?? "inherit"),
+        ])),
+      ] : []),
       txt("Judge disclosure · " + judge(result.judge.before) + " → " + judge(result.judge.after)),
       table(
         ["Case", "Expected", "Before", "Candidate", "Response", "Rule"],

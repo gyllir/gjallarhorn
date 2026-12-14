@@ -99,6 +99,15 @@ def _interventions(rows: list[dict]) -> dict:
     }
 
 
+def _review_settings(policy: Policy):
+    return {
+        "rules": {rule.id: rule.confirmation for rule in policy.rules if rule.confirmation},
+        "exceptions": dict(policy.exceptions),
+        "max_command_chars": policy.max_command_chars,
+        "receipt_mode": policy.receipt_mode,
+    }
+
+
 def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) -> dict:
     candidate.check_mode(mode)
     if candidate.revision == current.revision and current != candidate:
@@ -147,6 +156,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
         )
 
     mismatches = [r for r in results if r["after"] != r["expected"]]
+    previous, proposed = _review_settings(current), _review_settings(candidate)
     return {
         **(
             {"classes": {"before": dict(current.class_rules), "after": dict(candidate.class_rules)}}
@@ -161,6 +171,11 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
                 }
             }
             if current.confirmation or candidate.confirmation
+            else {}
+        ),
+        **(
+            {"review_settings": {"before": previous, "after": proposed}}
+            if previous != proposed
             else {}
         ),
         "current": current.revision,

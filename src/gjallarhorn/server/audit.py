@@ -75,7 +75,11 @@ def validate_event(db, scope, event: Event) -> None:
                     raise ValueError("Missing receipt requirement")
                 for layer in (baseline, latest):
                     pin = replace(team, baseline=layer).verification(
-                        event.verdict, reviewer, event.reason, event.denial_explanation
+                        event.verdict,
+                        reviewer,
+                        event.reason,
+                        event.denial_explanation,
+                        rule_id=event.rule_id,
                     )
                     if pin and (not factor or factor[:66] != pin):
                         raise ValueError("Verification required")

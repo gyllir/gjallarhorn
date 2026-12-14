@@ -118,6 +118,7 @@ class Rule:
     action: Action
     effect: Verdict
     guidance: tuple[tuple[str, str], ...] = ()
+    confirmation: str | None = None
 
 
 def guidance(item: dict) -> tuple[tuple[str, str], ...]:
@@ -195,8 +196,32 @@ class Policy:
             key=options.index,
         )
 
+    def rule_requirements(self, reason, rule_id, action):
+        restricted = [rule for rule in self.rules if rule.confirmation]
+        if not restricted:
+            return []
+        if reason in ("unclassified", "split_required"):
+            return [r.confirmation for r in restricted]
+        candidates = set()
+        if action:
+            candidates.add(action)
+            if isinstance(action, Bash) and (chain := shell.parse(action.command)):
+                candidates.update(chain.fragments())
+        return [
+            r.confirmation
+            for r in restricted
+            if r.action in candidates or (r.id == rule_id and reason in ("matched", "review_rule"))
+        ]
+
     def verification(
-        self, verdict: str, reviewer: str, reason: str = "", explanation: str | None = None
+        self,
+        verdict: str,
+        reviewer: str,
+        reason: str = "",
+        explanation: str | None = None,
+        *,
+        rule_id: str | None = None,
+        action: Action | None = None,
     ) -> str:
         """Return a required public key, or an empty string for ordinary review."""
         levels = [
@@ -204,6 +229,7 @@ class Policy:
             for layer in (self, self.baseline)
             if layer
         ]
+        levels.extend(self.rule_requirements(reason, rule_id, action))
         if reason in ("split_required", "unclassified"):
             mode = self.exception_mode(reason)
             outage = explanation in (
@@ -379,7 +405,17 @@ class Policy:
             if deny_only and effect is not Verdict.DENY:
                 raise ValueError("Organization policies can only deny")
             info = guidance(item) if version == 3 else ()
-            rules.append(Rule(key, _action(version, item, effect), effect, info))
+            requirement = None
+            if (
+                version == 3
+                and not deny_only
+                and effect is not Verdict.ALLOW
+                and "confirmation" in item
+            ):
+                requirement = item.pop("confirmation")
+                if requirement not in ("fido2", "block"):
+                    raise ValueError("Invalid rule confirmation")
+            rules.append(Rule(key, _action(version, item, effect), effect, info, requirement))
         if not rules and not class_rules and not deny_only:
             raise ValueError("Empty policy")
         return cls(
@@ -430,6 +466,8 @@ class Policy:
         return decision
 
     def check_mode(self, mode: Mode):
+        if mode not in (Mode.GUARD, Mode.ENFORCE) and any(rule.confirmation for rule in self.rules):
+            raise MinimumError("Restricted rules require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):
             raise MinimumError("Online approvals require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and (

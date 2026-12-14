@@ -32,3 +32,41 @@ def test_order_independent_memberships():
         joined.verification("deny", "reviewer")
     with pytest.raises(ValueError):
         intersect(a, [("X", 3, replace(b, version=2))])
+
+
+def test_per_rule_requirements_cannot_be_masked_by_another_match():
+    from gjallarhorn.policy import Mode
+
+    policy = Policy.parse(b"""version=3
+revision="requirements"
+rules=[
+ {id="one",effect="deny",argv=["whoami"]},
+ {id="two",effect="review",argv=["pwd"],confirmation="block"},
+ {id="three",effect="review",argv=["hostname"],confirmation="fido2"}
+]""")
+    policy = replace(policy, baseline=Policy("org", (), factors=(("reviewer", "pin"),)))
+    assert not policy.verification("deny", "reviewer", "matched", rule_id="one")
+    for command in ("whoami ; pwd", "pwd ; whoami"):
+        with pytest.raises(ValueError, match="No exception"):
+            policy.verification("deny", "reviewer", "matched", rule_id="one", action=Bash(command))
+    assert (
+        policy.verification(
+            "deny", "reviewer", "matched", rule_id="one", action=Bash("whoami ; hostname")
+        )
+        == "pin"
+    )
+    with pytest.raises(ValueError):
+        policy.verification("review", "reviewer", "review_rule", rule_id="two")
+    with pytest.raises(ValueError):
+        policy.check_mode(Mode.ADVISE)
+
+
+def test_review_changes_are_visible_even_when_verdict_stays_denied():
+    from gjallarhorn.policy import Mode
+    from gjallarhorn.simulation import simulate
+
+    old = Policy("old", (Rule("r", Bash("pwd"), Verdict.DENY, confirmation="block"),), version=3)
+    new = replace(old, revision="new", rules=(replace(old.rules[0], confirmation=None),))
+    report = simulate(old, new, [], Mode.ENFORCE)
+    assert report["review_settings"]["before"]["rules"] == {"r": "block"}
+    assert report["review_settings"]["after"]["rules"] == {}

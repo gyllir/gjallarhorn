@@ -333,7 +333,12 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             ):
                 raise ValueError("Untrusted reviewer")
             pin = policy.verification(
-                decision.verdict, config.reviewer.public_key, decision.reason, denial_explanation
+                decision.verdict,
+                config.reviewer.public_key,
+                decision.reason,
+                denial_explanation,
+                rule_id=decision.rule_id,
+                action=action,
             )
             if pin:
                 description = {**description, "security_key": pin}

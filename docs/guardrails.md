@@ -627,3 +627,25 @@ Plan the transition around pending queues. The account mapping remains
 operator-controlled. A shared account must never receive a personal
 reference. Key ownership alone cannot prove presence or understanding.
 For higher assurance require user verification on a separate authenticator.
+
+### Tighten individual team rules
+
+A version 3 review or deny rule can set its own stronger requirement.
+
+```toml
+[[rules]]
+id = "review-context"
+effect = "review"
+argv = ["pwd"]
+confirmation = "fido2"
+```
+
+Use `block` to prohibit exceptions. Omit the field for normal inheritance.
+The hook checks overlapping literal rules across all assigned teams,
+including each recognized step in a chain. A weaker first match cannot
+cancel another matching rule's restriction. For exceptional review of a
+partially analyzed or oversized action the strictest individual requirement
+in the assignment applies. Use guard or enforce. Review the settings
+comparison even if a simulation shows the same verdict for both revisions.
+The server can verify the cited rule independently. It cannot reconstruct
+every overlapping match from a minimized event without the action.
