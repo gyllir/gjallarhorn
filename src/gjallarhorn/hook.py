@@ -33,15 +33,25 @@ type HookSource = Literal[
 
 
 def _load_policy(config: Config, path: Path):
-    if config.manifest:
-        from .integrity import intact
+    policy = config.load_policy()
+    requirements = policy.baseline.installation if policy.baseline else None
+    if requirements or config.manifest:
+        from .integrity import intact, registration_check
 
         try:
-            if not intact(config.manifest, path, config.integrity_signer):
+            if requirements:
+                if not registration_check(config, path, requirements):
+                    if requirements.get("on_registration_change") != "report":
+                        raise MinimumError("Changed registration")
+                    print(
+                        "Gjallarhorn warning. Hook registration changed. Check endpoint integrity.",
+                        file=sys.stderr,
+                    )
+            elif config.manifest and not intact(config.manifest, path, config.integrity_signer):
                 raise MinimumError("Changed installation")
         except (ValueError, OSError, TypeError, RecursionError):
             raise MinimumError("Cannot verify installation") from None
-    return config.load_policy()
+    return policy
 
 
 def _minimum_violation(config: Config, path: Path) -> bool:

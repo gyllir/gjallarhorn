@@ -157,7 +157,7 @@ def sign_installation(source: Path, output: Path, registrations: list[Path], key
         json.dump({"payload": payload, "signature": signature}, target, sort_keys=True, indent=2)
 
 
-def _pins(manifest: Path, signer: str | None):
+def _pins(manifest: Path, signer: str | None, registrations: set[str] | None = None):
     from .json_input import decode_json
     from .local import read_limited
 
@@ -181,7 +181,30 @@ def _pins(manifest: Path, signer: str | None):
         )
     except InvalidSignature:
         raise ValueError("Untrusted installation") from None
-    return _validate(data["payload"])
+    pins = _validate(data["payload"])
+    if registrations is not None:
+        registrations.update(data["payload"]["registrations"])
+    return pins
+
+
+def registration_check(config, path, requirements):
+    if not config.manifest or config.integrity_signer != requirements["signer"]:
+        raise ValueError("Missing installation trust")
+    registrations: set[str] = set()
+    pins = _pins(config.manifest, config.integrity_signer, registrations)
+    if str(path) not in pins or str(path) in registrations:
+        raise ValueError("Missing installation configuration pin")
+    changed = False
+    for name, expected in pins.items():
+        try:
+            if fingerprint(Path(name)) == expected:
+                continue
+        except FileNotFoundError:
+            pass
+        if name not in registrations:
+            raise ValueError("Installation changed")
+        changed = True
+    return not changed
 
 
 def intact(manifest: Path, config_path: Path, signer: str | None = None) -> bool:
@@ -199,7 +222,14 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
     state = "unchecked"
     number, tip = 0, GENESIS
     try:
-        if config.manifest:
+        baseline = config.snapshot(allow_expired=True).policy.baseline
+        if baseline and baseline.installation:
+            state = (
+                "intact"
+                if registration_check(config, config_path, baseline.installation)
+                else "changed"
+            )
+        elif config.manifest:
             state = (
                 "intact"
                 if intact(config.manifest, config_path, config.integrity_signer)

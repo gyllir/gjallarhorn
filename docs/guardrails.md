@@ -216,7 +216,7 @@ Retries of identical receipts are idempotent. Inspect the following states.
 | intact | Confirm host coverage periodically with an independent test. |
 | unchecked | No settings check was reported. Verify the manifest configuration. |
 | pending | Drain the queue and check again. Investigate persistent lag. |
-| missing or stale | Check enrollment, independent scheduler and connectivity. Stale means over ten minutes. |
+| missing or stale | Check enrollment, independent scheduler and connectivity. The default stale threshold is ten minutes. |
 | changed | Investigate pins and settings. Preserve evidence before recovery. |
 | broken, rollback or mismatch | Isolate the client. Preserve queue, cursor, head and server receipts. Reconcile before re-enrollment. |
 
@@ -569,3 +569,31 @@ A command that is both incomplete and over the limit must be rewritten.
 The audit event records the original denial, advice availability and
 confirmation outcome. Only the optional encrypted record captures the
 displayed explanation. Model text cannot establish the actual effect.
+
+### Require a managed installation
+
+The organization can require signed pins in a version 3 baseline. Replace
+the placeholder with the same Ed25519 public key used for the manifest.
+
+```toml
+[installation]
+signer = "<64 lowercase hex characters>"
+on_registration_change = "block"
+stale_minutes = 10
+```
+
+With this section present a missing manifest, wrong signer, invalid
+signature, changed device configuration or changed non-registration file
+blocks the hook. The default `block` also stops a changed or missing
+registration. During deployment `report` lets an invoked hook warn on
+stderr and continue normal policy evaluation for that specific drift.
+The next refresh reports a still-present discrepancy and exits with an
+error. A short-lived discrepancy between refreshes may escape central
+reporting. For independent coverage use endpoint monitoring. Store
+registration files separately from executable code and configuration.
+
+Set the fleet threshold from 1 to 43200 minutes. This changes freshness
+classification only. Schedule refresh through the organization's existing
+scheduler. Stale and missing signals always mean unknown availability.
+The endpoint platform correlates independent online evidence before
+escalation. Enable the Wazuh or Splunk export separately.

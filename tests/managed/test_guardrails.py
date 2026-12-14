@@ -660,6 +660,36 @@ def test_signed_registration_and_recovery(database, server, tmp_path):
     assert evaluate(team, "whoami")["reason"] == "minimum_mode"
     with pytest.raises(ValueError):
         heartbeat(team.device, team.config, team.path)
+    baseline = f'''version=3
+revision="monitor"
+rules=[]
+[installation]
+signer="{signer}"
+on_registration_change="report"
+stale_minutes=60
+'''
+    publish_baseline(database, "signedhooks", baseline.encode(), 0)
+    team.sync()
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    with pytest.raises(ValueError):
+        heartbeat(team.device, team.config, team.path)
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_heads SET last_heartbeat=now()-interval '30 minutes' WHERE organization='signedhooks'"
+        )
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "changed"
+    team.path.write_text(team.path.read_text() + "\n# drift")
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    team.path.write_text(team.path.read_text().removesuffix("\n# drift"))
+    publish_baseline(
+        database,
+        "signedhooks",
+        baseline.replace("monitor", "protect").replace("report", "block").encode(),
+        1,
+    )
+    team.sync()
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "changed"
     assert restore(manifest, settings, backup, signer)
     assert evaluate(team, "whoami")["reason"] == "matched"
     forged = json.loads(manifest.read_text())

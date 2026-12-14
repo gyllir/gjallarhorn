@@ -169,6 +169,7 @@ class Policy:
 
     exceptions: tuple[tuple[str, str], ...] = ()
 
+    installation: dict | None = None
     receipt_mode: str | None = None
 
     def needs_receipt(self, verdict: str, factor: bool) -> bool:
@@ -236,6 +237,7 @@ class Policy:
         max_command_chars = None
         minimum_client_version = None
         command_judge = None
+        installation = None
         receipt_mode = None
         exceptions = {}
         confirmation = {}
@@ -314,6 +316,25 @@ class Policy:
                     )
                 if len(set(factors.values())) != len(factors):
                     raise ValueError("Shared verification key")
+            if deny_only and "installation" in data:
+                installation = data.pop("installation")
+                if not isinstance(installation, dict) or set(installation) - {
+                    "signer",
+                    "on_registration_change",
+                    "stale_minutes",
+                }:
+                    raise ValueError("Invalid installation requirements")
+                signer = installation.get("signer")
+                minutes = installation.get("stale_minutes", 10)
+                if (
+                    not isinstance(signer, str)
+                    or not re.fullmatch("[0-9a-f]{64}", signer)
+                    or installation.get("on_registration_change", "block")
+                    not in ("block", "report")
+                    or type(minutes) is not int
+                    or not 1 <= minutes <= 43200
+                ):
+                    raise ValueError("Invalid installation requirements")
             if deny_only and "minimum_client_version" in data:
                 from .client_version import order
 
@@ -362,6 +383,7 @@ class Policy:
             minimum=minimum,
             minimum_client_version=minimum_client_version,
             max_command_chars=max_command_chars,
+            installation=installation,
             receipt_mode=receipt_mode,
             exceptions=tuple(sorted(exceptions.items())),
             confirmation=tuple(sorted(confirmation.items())),
