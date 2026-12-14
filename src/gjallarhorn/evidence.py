@@ -253,8 +253,8 @@ def deposit(client, config, request_id, challenge, *, expected=None):
     fingerprint = hashlib.sha256(base64.b64decode(raw, validate=True)).hexdigest()
     if expected is not None and expected != fingerprint:
         raise ValueError("Local archive changed")
-    result = client.request(
-        "POST",
+    result = client.receipt(
+        config.trust,
         f"/v1/decisions/{request_id}",
         {"challenge": challenge, "sealed": raw.decode("ascii")},
     )

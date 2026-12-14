@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Authenticated, device-scoped policy snapshots. Local verification requires no API connection."""
 
+import hashlib
 import json
 import time
 from dataclasses import dataclass, replace
@@ -19,6 +20,18 @@ CONTEXT = b"gjallarhorn:assignment:v1\0"
 
 def encoded(document: dict) -> bytes:
     return json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def receipt_message(scope, path, nonce, body, result) -> bytes:
+    return b"gjallarhorn:upload-receipt:v1\0" + encoded(
+        {
+            "scope": list(scope),
+            "path": path,
+            "nonce": nonce,
+            "request": hashlib.sha256(encoded(body)).hexdigest(),
+            "result": result,
+        }
+    )
 
 
 def issue(private_key: Ed25519PrivateKey, assignment: dict) -> dict:
@@ -103,6 +116,18 @@ class Trust:
             except InvalidSignature:
                 continue
         raise ValueError("Invalid signature")
+
+    def verify_receipt(self, path, nonce, body, envelope):
+        if not isinstance(envelope, dict) or set(envelope) != {"receipt", "signature"}:
+            raise ValueError("Missing signed receipt")
+        result = envelope["receipt"]
+        if not isinstance(result, dict) or not isinstance(envelope["signature"], str):
+            raise TypeError("Invalid signed receipt")
+        scope = self.organization, self.team, self.device
+        self._signer(
+            bytes.fromhex(envelope["signature"]), receipt_message(scope, path, nonce, body, result)
+        )
+        return result
 
     def verify(self, envelope: dict, *, allow_expired: bool = False) -> Snapshot:
         if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}:

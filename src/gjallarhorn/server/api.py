@@ -576,6 +576,28 @@ def create_app(
                 raise HTTPException(409, "Request ID already used")
         return event.request_id
 
+    def acknowledge(request, principal, body, result):
+        from ..bundle import receipt_message
+
+        nonces = request.headers.getlist("X-Gjallarhorn-Nonce")
+        if not nonces:
+            return result  # Existing clients receive the original response shape.
+        if (
+            len(nonces) != 1
+            or len(nonces[0]) != 64
+            or any(c not in "0123456789abcdef" for c in nonces[0])
+        ):
+            raise HTTPException(422, "Invalid receipt nonce")
+        scope = principal["organization"], principal["team"], principal["id"]
+        message = receipt_message(
+            scope,
+            request.url.path,
+            nonces[0],
+            body.model_dump(mode="json", exclude_unset=True),
+            result,
+        )
+        return {"receipt": result, "signature": signing_key.sign(message).hex()}
+
     if decision_vault:
         from .vault import Deposit, accept
 
@@ -583,19 +605,30 @@ def create_app(
 
         @app.post("/v1/decisions/{request_id}")
         def store_decision(
-            request_id: UUID, body: Deposit = envelope, principal=authenticated, db=connection
+            request: Request,
+            request_id: UUID,
+            body: Deposit = envelope,
+            principal=authenticated,
+            db=connection,
         ):
             check(principal, principal["team"], "device")
-            return accept(db, principal, request_id, body)
+            return acknowledge(request, principal, body, accept(db, principal, request_id, body))
 
     @app.post("/v1/events")
-    def record(event: Event = event_body, principal=authenticated, db=connection):
-        return {"request_id": persist(event, principal, db)}
+    def record(request: Request, event: Event = event_body, principal=authenticated, db=connection):
+        return acknowledge(request, principal, event, {"request_id": persist(event, principal, db)})
 
     @app.post("/v1/events/batch")
-    def batch(body: EventBatch = batch_body, principal=authenticated, db=connection):
+    def batch(
+        request: Request, body: EventBatch = batch_body, principal=authenticated, db=connection
+    ):
         # The request owns a single transaction. Any rejected item aborts the group.
-        return {"request_ids": [persist(event, principal, db) for event in body.events]}
+        return acknowledge(
+            request,
+            principal,
+            body,
+            {"request_ids": [persist(event, principal, db) for event in body.events]},
+        )
 
     @app.get("/v1/teams/{team}/events")
     def events(team: str, principal=authenticated, db=connection):

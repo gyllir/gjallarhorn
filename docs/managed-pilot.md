@@ -750,3 +750,15 @@ do not limit the number of simultaneous connections.
   for host failure modes and the limits of action matching.
 
 See the [PostgreSQL recovery drill](recovery.md) for a tested restore into a fresh database and reconciliation of later changes.
+
+## Signed upload acknowledgements
+
+Upgrade the API before the device CLI. Every new audit upload, batch and
+decision deposit asks for a signed acknowledgement using a fresh
+`X-Gjallarhorn-Nonce` header. Preserve that header through reverse proxies.
+The device checks its configured policy signing keys, scope, request path,
+nonce, canonical payload digest and returned identifiers or archive digest.
+Unsigned responses from older servers leave the local queue pending.
+Legacy callers without the header receive the previous response format.
+A receipt attests to API acceptance. It cannot prove host execution or
+guarantee that the database retains the record indefinitely.

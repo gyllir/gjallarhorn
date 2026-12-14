@@ -5,6 +5,7 @@
 import fcntl
 import hashlib
 import os
+import secrets
 import ssl
 import time
 from http.client import HTTPConnection, HTTPSConnection
@@ -83,7 +84,14 @@ class Client:
                 self.context.load_cert_chain(client_cert, f"/proc/self/fd/{fd}", password=b"")
         self.token = token
 
-    def request(self, method: str, path: str, body: dict | None = None):
+    def receipt(self, trust, path, body):
+        nonce = secrets.token_hex(32)
+        envelope = self.request("POST", path, body, nonce=nonce)
+        return trust.verify_receipt(path, nonce, body, envelope)
+
+    def request(
+        self, method: str, path: str, body: dict | None = None, *, nonce: str | None = None
+    ):
         timeout = 15 if path.endswith("/models/evaluate") else 5
         conn: HTTPConnection
         if self.context is None:
@@ -92,6 +100,8 @@ class Client:
             conn = HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
         try:
             headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+            if nonce:
+                headers["X-Gjallarhorn-Nonce"] = nonce
             conn.request(
                 method, path, body=encoded(body) if body is not None else None, headers=headers
             )
@@ -169,12 +179,12 @@ def _event(config: Config, line: bytes):
     return event
 
 
-def _send(client: Client, events: list[dict]):
+def _send(client: Client, trust, events: list[dict]):
     if len(events) == 1:
-        receipt = client.request("POST", "/v1/events", events[0])
+        receipt = client.receipt(trust, "/v1/events", events[0])
         confirmed = receipt.get("request_id") == events[0]["request_id"]
     else:
-        receipt = client.request("POST", "/v1/events/batch", {"events": events})
+        receipt = client.receipt(trust, "/v1/events/batch", {"events": events})
         confirmed = receipt.get("request_ids") == [item["request_id"] for item in events]
     if not confirmed:
         raise ValueError("Invalid receipt")
@@ -264,7 +274,7 @@ def upload(
             size = min(100 - count, batch_size) if incremental else batch_size
             while stream.tell() < end and len(events) < size:
                 events.append(_event(config, stream.readline(4097)).model_dump(exclude_unset=True))
-            _send(client, events)
+            _send(client, config.trust, events)
             count += len(events)
             if incremental:
                 atomic_write(cursor, encoded(_cursor(stream, client.origin)))

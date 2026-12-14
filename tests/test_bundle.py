@@ -136,11 +136,11 @@ def test_incremental_retries_and_rotation(signed, monkeypatch):
 
     for _ in range(3):
         attempt()
-    monkeypatch.setattr(client, "request", receive)
+    monkeypatch.setattr(client, "receipt", receive)
     with pytest.raises(OSError):
         upload(client, config, incremental=True)
     assert len(seen) == 1
-    monkeypatch.setattr(client, "request", lambda method, path, body: body)
+    monkeypatch.setattr(client, "receipt", lambda method, path, body: body)
     assert upload(client, config, incremental=True) == 2
     assert upload(client, config, incremental=True) == 0
     attempt()
@@ -162,7 +162,7 @@ def test_audit_boundary_rejects_extra_fields(signed, monkeypatch):
     config.audit.write_bytes(b'{"command":"sensitive"}\n')
     config.audit.chmod(0o600)
     client = Client("http://127.0.0.1:8000", "unused")
-    monkeypatch.setattr(client, "request", lambda *args: pytest.fail("Unexpected network request"))
+    monkeypatch.setattr(client, "receipt", lambda *args: pytest.fail("Unexpected network request"))
     with pytest.raises(ValueError):
         upload(client, config, incremental=True)
 
@@ -284,3 +284,28 @@ def test_client_authentication(tls_files):
         finally:
             server.shutdown()
             worker.join()
+
+
+def test_receipt_requires_fresh_signature_for_exact_scope_path_and_body(signed):
+    key, config, _ = signed
+    trust = config.trust
+    path = "/v1/events"
+    nonce = "1" * 64
+    body = {"request_id": "test", "verdict": "deny"}
+    result = {"request_id": "test"}
+    message = bundle.receipt_message(
+        (trust.organization, trust.team, trust.device), path, nonce, body, result
+    )
+    envelope = {"receipt": result, "signature": key.sign(message).hex()}
+    assert trust.verify_receipt(path, nonce, body, envelope) == result
+    for args in [
+        (path, nonce, body, result),
+        (path, "2" * 64, body, envelope),
+        (path, nonce, dict(body, verdict="allow"), envelope),
+        (path + "/batch", nonce, body, envelope),
+        (path, nonce, body, dict(envelope, receipt={})),
+    ]:
+        with pytest.raises(ValueError):
+            trust.verify_receipt(*args)
+    with pytest.raises(ValueError):
+        replace(trust, device="another").verify_receipt(path, nonce, body, envelope)

@@ -106,7 +106,7 @@ def test_bounded_queue_full_then_drained(queue, monkeypatch):
         sent.append(body["request_id"])
         return body
 
-    monkeypatch.setattr(client, "request", receive)
+    monkeypatch.setattr(client, "receipt", receive)
     assert upload(client, config, incremental=True) == 100
     assert ids(config) == original[100:]
     assert run_hook(path, EVENT) == ""
@@ -134,7 +134,7 @@ def test_append_during_network_and_interrupted_compaction(queue, monkeypatch):
         received.append(body["request_id"])
         return body
 
-    monkeypatch.setattr(client, "request", send)
+    monkeypatch.setattr(client, "receipt", send)
     import gjallarhorn.client as module
 
     real = module.atomic_write
@@ -169,7 +169,7 @@ def test_successful_compaction_preserves_concurrent_tail(queue, monkeypatch):
             assert run_hook(path, EVENT) == ""
         return body
 
-    monkeypatch.setattr(client, "request", send)
+    monkeypatch.setattr(client, "receipt", send)
     assert upload(client, config, incremental=True) == 100
     assert ids(config)[:-1] == initial[100:]
     assert len(ids(config)) == 31
@@ -196,7 +196,7 @@ def test_status_is_local_read_only_and_redacted(queue, monkeypatch):
     assert first["queue"]["checked"] == 1
     assert "git status" not in json.dumps(first) and client.token not in json.dumps(first)
     assert config.trust.public_key not in json.dumps(first)
-    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    monkeypatch.setattr(client, "receipt", lambda method, url, body: body)
     assert upload(client, config, incremental=True) == 1
     cursor = config.audit.with_name(config.audit.name + ".cursor")
     before = cursor.read_bytes()
@@ -293,7 +293,7 @@ def test_batched_upload_rejects_reordered_ids_and_advances_by_confirmed_groups(q
             return {"request_id": group[0]}
         return {"request_ids": group}
 
-    monkeypatch.setattr(client, "request", receive)
+    monkeypatch.setattr(client, "receipt", receive)
     with pytest.raises(ValueError, match="receipt"):
         upload(client, config, incremental=True, batch_size=7)
     assert ids(config) == original
@@ -318,7 +318,7 @@ def test_batch_respects_refresh_limit_and_compacts_only_confirmed_prefix(queue, 
         groups.append(group)
         return {"request_ids": group}
 
-    monkeypatch.setattr(client, "request", receive)
+    monkeypatch.setattr(client, "receipt", receive)
     assert upload(client, config, incremental=True, batch_size=7) == 100
     assert [len(g) for g in groups] == [7] * 14 + [2]
     assert ids(config) == original[100:]
@@ -344,7 +344,7 @@ def test_bounded_short_write_preserves_existing_records(queue, monkeypatch):
         assert "audit_unavailable" in run_hook(path, EVENT)
     assert config.audit.read_bytes() == original
     assert run_hook(path, EVENT) == ""
-    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    monkeypatch.setattr(client, "receipt", lambda method, url, body: body)
     assert upload(client, config, incremental=True) == 2
 
 
@@ -356,7 +356,7 @@ def test_foreign_line_is_rejected_before_upload(queue, monkeypatch, field):
     record[field] = "elsewhere"
     with config.audit.open("a") as out:
         out.write(json.dumps(record) + "\n")
-    monkeypatch.setattr(client, "request", lambda *a: pytest.fail("Unexpected upload"))
+    monkeypatch.setattr(client, "receipt", lambda *a: pytest.fail("Unexpected upload"))
     with pytest.raises(ValueError, match="scope"):
         upload(client, config, incremental=True, batch_size=2)
     assert not config.audit.with_name(config.audit.name + ".cursor").exists()
@@ -365,7 +365,7 @@ def test_foreign_line_is_rejected_before_upload(queue, monkeypatch, field):
 def test_broken_cursor_replays_without_losing_records(queue, monkeypatch):
     path, config, client = queue
     run_hook(path, EVENT)
-    monkeypatch.setattr(client, "request", lambda method, url, body: body)
+    monkeypatch.setattr(client, "receipt", lambda method, url, body: body)
     assert upload(client, config, incremental=True) == 1
     cursor = config.audit.with_name(config.audit.name + ".cursor")
     cursor.write_bytes(b'{"offset":')
@@ -417,3 +417,18 @@ def test_enrolled_endpoint_persists_and_rejects_conflicting_destinations(queue):
     path.write_text(path.read_text().replace("https://EXAMPLE.org", "http://127.0.0.1"))
     with pytest.raises(ValueError, match="HTTPS"):
         Config.load(path)
+
+
+def test_unsigned_echo_cannot_compact_queue(queue, monkeypatch):
+    path, config, client = queue
+    run_hook(path, (EXAMPLES / "status.json").read_bytes())
+    original = config.audit.read_bytes()
+
+    def echo(method, endpoint, body, *, nonce):
+        return {"request_id": body["request_id"]}
+
+    monkeypatch.setattr(client, "request", echo)
+    with pytest.raises(ValueError, match="signed receipt"):
+        upload(client, config, incremental=True)
+    assert config.audit.read_bytes() == original
+    assert not config.audit.with_name(config.audit.name + ".cursor").exists()
