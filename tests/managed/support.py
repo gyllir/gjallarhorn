@@ -94,7 +94,7 @@ public_key="{key}"
 
 
 @contextmanager
-def replica(dsn, signer, tls, *, port=None, service="combined"):
+def replica(dsn, signer, tls, *, port=None, service="combined", mutual_vault=False):
     root, cert, key = tls
     if port is None:
         with socket.socket() as sock:
@@ -110,6 +110,7 @@ def replica(dsn, signer, tls, *, port=None, service="combined"):
             service,
             "--verification-key" if service == "reports" else "--key",
             signer,
+            *(["--decision-vault", "--client-ca-file", root] if mutual_vault else []),
             "--tls-cert",
             cert,
             "--tls-key",
@@ -122,7 +123,13 @@ def replica(dsn, signer, tls, *, port=None, service="combined"):
         stderr=subprocess.DEVNULL,
     )
     try:
-        probe = Client(url, "probe", ca_file=root)
+        probe = Client(
+            url,
+            "probe",
+            ca_file=root,
+            client_cert=cert if mutual_vault else None,
+            client_key=key if mutual_vault else None,
+        )
         for _ in range(150):
             if proc.poll() is not None:
                 pytest.fail("Replica exited during startup")
