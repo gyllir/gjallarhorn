@@ -37,7 +37,7 @@ def _load_policy(config: Config, path: Path):
         from .integrity import intact
 
         try:
-            if not intact(config.manifest, path):
+            if not intact(config.manifest, path, config.integrity_signer):
                 raise MinimumError("Changed installation")
         except (ValueError, OSError, TypeError, RecursionError):
             raise MinimumError("Cannot verify installation") from None

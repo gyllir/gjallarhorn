@@ -601,3 +601,47 @@ def test_required_judge_cannot_be_disabled_locally(database, server, tmp_path):
     assert result["response"] == "block"
     assert evaluate(team, "whoami")["reason"] == "matched"
     assert upload(team.device, team.config) == 2
+
+
+def test_signed_registration_and_recovery(database, server, tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.integrity import restore, sign_installation
+
+    team = Team(database, server, tmp_path, "signedhooks", "A")
+    publish(team.admin, "A", POLICY)
+    key = Ed25519PrivateKey.generate()
+    signer = key.public_key().public_bytes_raw().hex()
+    keyfile = tmp_path / "signer"
+    keyfile.write_text(key.private_bytes_raw().hex())
+    keyfile.chmod(0o600)
+    team.path.write_text(
+        f'audit_chain=true\nintegrity_manifest="signed"\nintegrity_signer="{signer}"\n'
+        + team.path.read_text()
+    )
+    settings = team.root / "hooks.json"
+    backup = tmp_path / "approved"
+    settings.write_text('{"hook":"approved"}')
+    backup.write_bytes(settings.read_bytes())
+    pins = tmp_path / "pins"
+    seal(pins, [team.path, settings])
+    manifest = team.config.manifest
+    with pytest.raises(ValueError):
+        sign_installation(pins, manifest, [backup], keyfile)
+    sign_installation(pins, manifest, [settings], keyfile)
+    team.sync()
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    settings.unlink()
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    with pytest.raises(ValueError):
+        heartbeat(team.device, team.config, team.path)
+    assert restore(manifest, settings, backup, signer)
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    forged = json.loads(manifest.read_text())
+    forged["payload"]["registrations"] = [str(team.path)]
+    manifest.write_text(json.dumps(forged))
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    with pytest.raises(ValueError):
+        restore(manifest, settings, backup, signer)
+    manifest.write_bytes(pins.read_bytes())
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"

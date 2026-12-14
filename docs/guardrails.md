@@ -450,3 +450,35 @@ receives a fresh decision. No exception or automatic split is performed.
 For recognized chains the review includes numbered local risk descriptions
 and keeps the original command. Priority is a presentation aid based on
 known classes. It cannot determine runtime effects or branch reachability.
+
+### Sign expected hook registrations
+
+For managed installations generate a dedicated Ed25519 key on a protected
+signing host with `gjallarhorn control keygen --key "$installation_key"`.
+Put the printed public key in the top-level `integrity_signer` setting and
+set `integrity_manifest` to the final signed file path before capturing pins.
+Protect both the config and the verification code through endpoint management.
+
+```sh
+gjallarhorn seal-installation --output "$candidate" --file "$config" --file "$settings"
+# Transfer only the candidate list to the signing host and review each pin.
+gjallarhorn sign-installation --input "$candidate" --key "$installation_key" \
+  --registration "$settings" --output "$signed"
+```
+
+Check that the approved settings actually register the expected hook for all
+required tools. Supply each absolute settings path with a separate
+`--registration`. Distribute the signed JSON to the configured path.
+The payload contains the format, registration file paths and a map of absolute
+paths to SHA-256 digests. The hook and refresh check the complete file bytes,
+so even a formatting change requires approval. Recovery with a signed file
+requires `restore-settings --signer "$public_key"` alongside the usual flags.
+An unsigned replacement fails when the public key is pinned.
+
+An endpoint file monitor can watch every path in `payload.files` and compare
+its hash with the approved inventory. For example, generate a Wazuh syscheck
+entry for each path using the site's XML encoder, such as
+`<directories realtime="yes" check_sha256sum="yes">/etc/gjallarhorn/device.toml</directories>`.
+Use a separately trusted copy for that inventory. Never automatically sign
+pins supplied by an endpoint. This check covers changes to approved files.
+It cannot attest that a host invoked a missing hook or ran the verifier.

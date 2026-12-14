@@ -97,14 +97,97 @@ def seal(manifest: Path, files: list[Path]):
         json.dump(content, target, sort_keys=True, indent=2)
 
 
-def intact(manifest: Path, config_path: Path) -> bool:
+def _signed_bytes(payload):
+    return (
+        b"gjallarhorn:installation:v1\0"
+        + json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    )
+
+
+def _validate(payload):
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"format", "files", "registrations"}
+        or payload["format"] != "gjallarhorn-installation-v1"
+    ):
+        raise ValueError("Invalid installation format")
+    pins, registrations = payload["files"], payload["registrations"]
+    if (
+        not isinstance(pins, dict)
+        or len(pins) < 2
+        or not isinstance(registrations, list)
+        or not registrations
+    ):
+        raise ValueError("Missing monitored files")
+    for path, digest in pins.items():
+        if (
+            not Path(path).is_absolute()
+            or ".." in Path(path).parts
+            or str(Path(path)) != path
+            or not isinstance(digest, str)
+            or len(digest) != 64
+            or bytes.fromhex(digest).hex() != digest
+        ):
+            raise ValueError("Invalid installation pin")
+    if len(set(registrations)) != len(registrations) or any(
+        path not in pins for path in registrations
+    ):
+        raise ValueError("Unpinned hook registration")
+    return pins
+
+
+def sign_installation(source: Path, output: Path, registrations: list[Path], key_file: Path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from .json_input import decode_json
+    from .local import private_file, read_limited
+
+    payload = {
+        "format": "gjallarhorn-installation-v1",
+        "files": decode_json(read_limited(source)),
+        "registrations": sorted(map(str, registrations)),
+    }
+    _validate(payload)
+    with private_file(key_file, os.O_RDONLY) as fd:
+        private = Ed25519PrivateKey.from_private_bytes(
+            bytes.fromhex(os.read(fd, 256).decode().strip())
+        )
+    signature = private.sign(_signed_bytes(payload)).hex()
+    with output.open("x", encoding="utf-8") as target:
+        json.dump({"payload": payload, "signature": signature}, target, sort_keys=True, indent=2)
+
+
+def _pins(manifest: Path, signer: str | None):
     from .json_input import decode_json
     from .local import read_limited
 
     data = decode_json(read_limited(manifest))
+    if signer is None:
+        if not isinstance(data, dict) or "signature" in data:
+            raise ValueError("Expected local pins")
+        return data
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"payload", "signature"}
+        or not isinstance(data["signature"], str)
+    ):
+        raise ValueError("Expected signed installation")
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(signer)).verify(
+            bytes.fromhex(data["signature"]), _signed_bytes(data["payload"])
+        )
+    except InvalidSignature:
+        raise ValueError("Untrusted installation") from None
+    return _validate(data["payload"])
+
+
+def intact(manifest: Path, config_path: Path, signer: str | None = None) -> bool:
+    data = _pins(manifest, signer)
     return (
-        isinstance(data, dict)
-        and len(data) >= 2
+        len(data) >= 2
         and str(config_path) in data
         and all(fingerprint(Path(path)) == expected for path, expected in data.items())
     )
@@ -117,7 +200,11 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
     number, tip = 0, GENESIS
     try:
         if config.manifest:
-            state = "intact" if intact(config.manifest, config_path) else "changed"
+            state = (
+                "intact"
+                if intact(config.manifest, config_path, config.integrity_signer)
+                else "changed"
+            )
     except (OSError, ValueError, TypeError, RecursionError):
         state = "changed"
     try:
@@ -132,11 +219,10 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
     return result
 
 
-def restore(manifest: Path, target: Path, source: Path) -> bool:
+def restore(manifest: Path, target: Path, source: Path, signer: str | None = None) -> bool:
     """Recover one explicitly selected settings file from an independently trusted copy."""
     import secrets
 
-    from .json_input import decode_json
     from .local import atomic_write, private_file, read_limited
 
     if (
@@ -146,7 +232,7 @@ def restore(manifest: Path, target: Path, source: Path) -> bool:
         or source.is_symlink()
     ):
         raise ValueError("Expected a canonical target and trusted files")
-    pins = decode_json(read_limited(manifest))
+    pins = _pins(manifest, signer)
     clean = read_limited(source)
     if not isinstance(pins, dict) or hashlib.sha256(clean).hexdigest() != pins.get(str(target)):
         raise ValueError("Recovery copy does not match the pin")

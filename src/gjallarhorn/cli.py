@@ -35,9 +35,14 @@ def main() -> int:
     )
     manifest.add_argument("--output", type=Path, required=True)
     manifest.add_argument("--file", type=Path, action="append", required=True)
+    signing = sub.add_parser("sign-installation", help="Sign reviewed installation pins offline")
+    for item in ("input", "output", "key"):
+        signing.add_argument("--" + item, type=Path, required=True)
+    signing.add_argument("--registration", type=Path, action="append", required=True)
     recovery = sub.add_parser(
         "restore-settings", help="Restore a private settings file matching a trusted manifest"
     )
+    recovery.add_argument("--signer")
     for item in ("manifest", "target", "source"):
         recovery.add_argument("--" + item, type=Path, required=True)
     reviewer = sub.add_parser("reviewer", help="Listen for one-shot action confirmations")
@@ -95,13 +100,25 @@ def main() -> int:
     hook.add_argument("--tool", choices=tools, default="Bash")
     sub.add_parser("validate").add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "sign-installation":
+        from .integrity import sign_installation
+
+        try:
+            sign_installation(args.input, args.output, args.registration, args.key)
+        except (ImportError, ValueError, TypeError, OSError, RecursionError):
+            return 1
+        return 0
     if args.command == "restore-settings":
         from .integrity import restore
 
         try:
-            print(json.dumps({"restored": restore(args.manifest, args.target, args.source)}))
+            print(
+                json.dumps(
+                    {"restored": restore(args.manifest, args.target, args.source, args.signer)}
+                )
+            )
             return 0
-        except (OSError, ValueError, TypeError, RecursionError):
+        except (ImportError, OSError, ValueError, TypeError, RecursionError):
             return 1
     if args.command == "judge-stats":
         from .judge_state import stats

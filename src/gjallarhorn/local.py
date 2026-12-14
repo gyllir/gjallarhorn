@@ -163,6 +163,7 @@ class Config:
     manifest: Path | None = None
     language: str = "en"
     endpoint: Endpoint | None = None
+    integrity_signer: str | None = None
 
     @property
     def anchor(self):
@@ -254,6 +255,14 @@ class Config:
         manifest = (
             path.parent / data.pop("integrity_manifest") if "integrity_manifest" in data else None
         )
+        signer = data.pop("integrity_signer", None)
+        if signer is not None and (
+            not manifest
+            or not isinstance(signer, str)
+            or len(signer) != 64
+            or bytes.fromhex(signer).hex() != signer
+        ):
+            raise ValueError("Expected pinned Ed25519 installation key and manifest")
         if type(chain) is not bool or (chain and not trust) or (manifest and not chain):
             raise ValueError("Managed audit chain required")
         limit = data.pop("audit_queue_bytes", None)
@@ -282,6 +291,7 @@ class Config:
             manifest,
             language,
             endpoint,
+            signer,
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")
