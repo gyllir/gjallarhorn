@@ -56,6 +56,35 @@ A missing reviewer leaves confirmation requests blocked. Approval of one
 action does not change policy. Signing twice records a choice. It cannot
 establish comprehension, intent or what the host eventually executed.
 
+### How often did the judge get it wrong?
+
+**Four of 80 critical cases missed the second confirmation in both runs.**
+In the cleanup example, even a capable model may have no way to know
+that a file is the only copy. Put non-negotiable limits in organization
+rules and check what the proposed action would affect.
+
+We gave Haiku 5.5 the same [250 synthetic actions twice](docs/evaluation.md#repeatability-of-full-command-assessments).
+Its recommendations matched our provisional labels in 225 cases (90%) and
+222 cases (88.8%). Of the 80 critical cases, 74 triggered escalation both
+times and two did so once. With [escalation enabled](docs/guardrails.md#escalate-unknown-actions),
+an unmatched action in guard mode falls back to one signed confirmation
+if the judge times out or returns an unusable answer. Without a reviewer,
+all 500 replayed attempts stayed blocked.
+
+Explanations need separate testing. In a [smaller two-model trial](docs/evaluation.md#complete-command-results),
+an AI reviewer judged that 21 of 22 explanations described the effect
+adequately, but only five met every criterion. Some assumed facts about
+the environment or used unexplained jargon.
+
+Rules need tuning too. In a separate [offline check](docs/evaluation.md#deterministic-policy-matrix)
+the demo policy requested review on all 500 routine variants. Too many
+interruptions risk teaching people to confirm out of habit.
+
+We expect better models to help, but an upgrade can also miss risks the
+previous model caught. Repeat the evaluation with your own examples
+before switching models or prompts. These trials cannot tell you how
+often people will make a safer decision in your environment.
+
 ### One incident, two different questions
 
 **The platform team asks “Which rule should change?”** Recurring requests
