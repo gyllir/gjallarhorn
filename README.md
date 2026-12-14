@@ -199,6 +199,10 @@ authorized reviewer keys. Then [enroll each device](docs/organization-rollout.md
 and verify that its first sync succeeds before generating and installing
 the agent’s hook settings. Standalone use requires no central service.
 
+For a separate enterprise pilot, use the [restricted rollout checklist](docs/organization-rollout.md#start-a-restricted-enterprise-pilot).
+The example starts with an empty reviewer list. Publishing an organization
+baseline replaces the previous rules, so preserve existing vetoes.
+
 | Your role | Guide |
 | --- | --- |
 | Individual user | [Install the CLI and try one Claude Code session](docs/install.md) |

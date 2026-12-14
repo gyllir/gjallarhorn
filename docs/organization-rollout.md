@@ -495,3 +495,34 @@ gjallarhorn control provision --federation "$state/federation.toml" \
   With directory state present it also finds the federated binding from
   the private subject reference. Legacy grants must be retired before
   switching to directory ownership. Do not mix the two provisioning paths.
+
+## Start a restricted enterprise pilot
+
+Use a dedicated organization. The [example baseline](../examples/enterprise-baseline.toml)
+is a complete replacement with no site-specific vetoes. Carry forward
+every required prohibition. Applying it unchanged to an existing fleet
+would remove those rules and disable observation. Helm settings do not
+publish policy.
+
+1. Prepare [separate services](deployment.md#split-deployments-in-kubernetes)
+   and the matching database grants. Restrict each team reporting process
+   with the [row policy](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+   Test both authorized and denied reads before connecting workstations.
+2. Publish v3 team rules. Start clients in guard or enforce with a pinned
+   endpoint and private token file. Add the lowest tested client version
+   and the organization's [installation signer](guardrails.md#require-a-managed-installation)
+   to a private copy of the example. Place top-level keys before any table.
+3. Review the impact with `control baseline-plan` and publish through
+   the organization's approval path. Initially the reviewer list is empty.
+   Only permitted actions should continue. Verify a known allowed action,
+   an unmatched action, an oversized command and an organization veto.
+4. [Bind individual keys](guardrails.md#bind-confirmation-keys-to-individual-accounts)
+   and [register security keys](guardrails.md#require-a-verified-security-key-for-exceptions).
+   Add approved public keys and their factor mappings in a fresh revision.
+   Repeat impact review and sync. Check an ordinary review and a team
+   denial separately. A denial exception requires both confirmations,
+   the registered factor and a signed central receipt. Test loss of
+   connectivity before considering wider distribution.
+
+Record the tested host, client build, policy revisions and outcomes.
+Keep native permission controls enabled throughout the pilot.

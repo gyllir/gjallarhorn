@@ -70,3 +70,23 @@ def test_review_changes_are_visible_even_when_verdict_stays_denied():
     report = simulate(old, new, [], Mode.ENFORCE)
     assert report["review_settings"]["before"]["rules"] == {"r": "block"}
     assert report["review_settings"]["after"]["rules"] == {}
+
+
+def test_enterprise_baseline():
+    from pathlib import Path
+
+    from gjallarhorn.policy import MinimumError, Mode
+
+    pytest.importorskip("cryptography")
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    baseline = Policy.parse((examples / "enterprise-baseline.toml").read_bytes(), deny_only=True)
+    policy = replace(Policy.parse((examples / "guard-policy.toml").read_bytes()), baseline=baseline)
+    policy.check_mode(Mode.GUARD)
+    with pytest.raises(MinimumError):
+        policy.check_mode(Mode.OBSERVE)
+    assert baseline.personal_review and baseline.reviewer_keys == ()
+    assert policy.needs_receipt("deny", False)
+    assert policy.needs_receipt("review", True)
+    assert not policy.needs_receipt("review", False)
+    assert policy.exception_mode("unclassified") == "block"
+    assert policy.evaluate(Bash("pwd" + " " * 254)).reason == "split_required"
