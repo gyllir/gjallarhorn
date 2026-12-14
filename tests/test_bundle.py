@@ -309,3 +309,21 @@ def test_receipt_requires_fresh_signature_for_exact_scope_path_and_body(signed):
             trust.verify_receipt(*args)
     with pytest.raises(ValueError):
         replace(trust, device="another").verify_receipt(path, nonce, body, envelope)
+
+
+@pytest.mark.parametrize("event", [b"{}", b'{"kind":"shell.exec","command":"pwd"}'])
+def test_managed_observation_needs_a_verified_floor(signed, monkeypatch, event):
+    from gjallarhorn.hook import assess
+
+    key, config, data = signed
+    config = replace(config, mode=Mode.OBSERVE)
+    monkeypatch.setattr(Config, "load", lambda _: config)
+
+    def attempt():
+        return assess(Path("test"), event, source="action_json")["response"]
+
+    assert attempt() == "block"
+    activate(config, bundle.issue(key, data))
+    assert attempt() == "continue"
+    config.policy.write_bytes(b"{}")
+    assert attempt() == "block"

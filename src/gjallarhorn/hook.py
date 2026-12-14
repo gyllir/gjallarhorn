@@ -48,8 +48,8 @@ def _minimum_violation(config: Config, path: Path) -> bool:
         _load_policy(config, path)
     except MinimumError:
         return True
-    except Exception:  # noqa: BLE001 - preserve observation semantics without a valid assignment
-        return False
+    except Exception:  # noqa: BLE001 - no verified minimum is available
+        return True
     return False
 
 
@@ -191,12 +191,14 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         decision = Decision(Verdict.ERROR, "minimum_mode")
     except Exception:  # noqa: BLE001 - contain engine failures at the hook boundary
         # Even exception text may contain the full command or other secrets.
-        # Even undecodable host input must respect a valid signed minimum.
+        # Managed observation needs a verified assignment, even for bad input.
         if (
-            failure == "invalid_event"
-            and config.trust
+            config.trust
             and config.mode is Mode.OBSERVE
-            and _minimum_violation(config, config_path)
+            and (
+                failure == "invalid_policy"
+                or (failure == "invalid_event" and _minimum_violation(config, config_path))
+            )
         ):
             config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, failure)

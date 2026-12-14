@@ -432,3 +432,8 @@ another step or a missing directory cannot match this rule. Denied
 fragments and restrictive classes retain precedence. The hook cannot
 track directory changes inside a command. Review each step before allowing
 a sequence. Upgrade all readers before using this version 3 extension.
+
+Managed observation requires a readable, valid signed assignment. A missing,
+expired or corrupt snapshot blocks even in observation mode because the
+organization minimum cannot be verified. Complete initial sync before hook
+registration and refresh before expiry. Standalone observation is unchanged.
