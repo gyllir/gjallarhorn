@@ -34,7 +34,7 @@ from .publication import (
     resolve,
     submit,
 )
-from .requests import json_body
+from .requests import json_body as validated_body
 from .store import digest, registration, schema_current
 
 
@@ -194,6 +194,9 @@ def create_app(
         raise HTTPException(403, "Forbidden")
 
     authenticated = Depends(identity, scope="function")
+
+    def json_body(model, limit):
+        return validated_body(model, limit, authenticated)
 
     def check(principal, team, *roles):
         if principal["kind"] not in roles or team != principal["team"]:

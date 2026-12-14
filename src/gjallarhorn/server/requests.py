@@ -4,20 +4,13 @@
 
 import asyncio
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 
 from ..json_input import decode_json
 
 
-def json_body(model: type[BaseModel], limit: int):
-    def validate(raw):
-        try:
-            return model.model_validate(decode_json(raw))
-        except (ValueError, TypeError, RecursionError, OverflowError):
-            raise HTTPException(422, "Invalid request") from None
-
+def bounded_body(limit: int):
     async def read(request: Request):
         media = request.headers.getlist("content-type")
         if (
@@ -40,6 +33,20 @@ def json_body(model: type[BaseModel], limit: int):
                     raw.extend(chunk)
         except TimeoutError:
             raise HTTPException(408, "Request timeout") from None
-        return await run_in_threadpool(validate, raw)
+        return bytes(raw)
 
     return read
+
+
+def json_body(model: type[BaseModel], limit: int, authenticated):
+    # FastAPI resolves dependencies left to right. Bound the raw stream
+    # without holding a connection, then authenticate before decoding.
+    read = Depends(bounded_body(limit))
+
+    def validate(raw=read, principal=authenticated):
+        try:
+            return model.model_validate(decode_json(raw))
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            raise HTTPException(422, "Invalid request") from None
+
+    return validate
