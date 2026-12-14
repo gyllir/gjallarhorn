@@ -12,6 +12,7 @@ from uuid import UUID
 
 from .local import Config, private_file, read_limited
 from .policy import Mode, label
+from .server import DEFAULT_EVENTS_PER_MINUTE
 
 
 def _credential(path: Path) -> str:
@@ -226,7 +227,7 @@ def parser():
     serve.add_argument("--tls-key", type=Path)
     serve.add_argument("--specialists-only", action="store_true")
     serve.add_argument("--decision-vault", action="store_true")
-    serve.add_argument("--events-per-minute", type=int, default=0)
+    serve.add_argument("--events-per-minute", type=int, default=DEFAULT_EVENTS_PER_MINUTE)
     serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument("--key", required=True, type=Path)
     serve.add_argument("--federation", type=Path)

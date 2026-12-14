@@ -20,7 +20,7 @@ from ..actions import label
 from ..agent import Agent
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import canary, findings, gateway, integrity, learning, reporting
+from . import DEFAULT_EVENTS_PER_MINUTE, canary, findings, gateway, integrity, learning, reporting
 from .audit import validate_event
 from .federation import MAX_TOKEN, Federation
 from .providers import Registry
@@ -59,7 +59,7 @@ def create_app(
     *,
     decision_vault: bool = False,
     specialists_only: bool = False,
-    events_per_minute: int = 0,
+    events_per_minute: int = DEFAULT_EVENTS_PER_MINUTE,
     models: Registry | None = None,
     security_readers: tuple[tuple[str, str, str], ...] = (),
 ) -> FastAPI:

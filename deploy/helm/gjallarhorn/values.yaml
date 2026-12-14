@@ -1,5 +1,7 @@
 # Two replicas require compatible API builds, a common signer and two eligible nodes.
 replicaCount: 1
+# Newly accepted receipts per device per minute. Zero disables the limit.
+eventsPerMinute: 600
 # Supply a private registry image by digest for an actual pilot.
 image: gjallarhorn:pilot-local
 imagePullPolicy: Never

@@ -241,7 +241,8 @@ along with the server TLS options. Every TLS connection including probes
 then needs a client certificate. Supply `--client-cert` and `--client-key`
 on API commands. Use private keys. The enrollment bearer still controls
 scope. `--events-per-minute N` limits newly committed events per enrollment
-across replicas. Zero disables the limit. Set it at least as large as the
+across replicas. The CLI and Helm chart default to 600 per minute per device.
+Use `eventsPerMinute` to configure the chart. Zero disables the limit. Set it at least as large as the
 upload batch. A 429 rolls back the batch. Keep request rate limits at
 the gateway as well.
 

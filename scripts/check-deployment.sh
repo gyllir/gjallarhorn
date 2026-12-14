@@ -50,6 +50,7 @@ for count in 0 1.5 3; do
     fi
 done
 for invalid in \
+    'eventsPerMinute=-1' 'eventsPerMinute=1000001' 'eventsPerMinute="600"' \
     'specialistOnly=true' 'resources.limts={"cpu":"1"}' 'imagePullSecrets=[{"name":"registry","extra":true}]' \
     'securityReaders=[{"organization":"pilot","team":"Security"}]' \
     'securityReaders=[{"organization":"pilot","team":"*","id":"lead"}]' \

@@ -92,6 +92,8 @@ spec:
           args:
             - control
             - serve
+            - --events-per-minute
+            - {{ .Values.eventsPerMinute | int | quote }}
             - --listen
             - "0.0.0.0"
             - --key
