@@ -120,7 +120,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 28. Older
+replicas and operator writers before migrating to schema 29. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -247,7 +247,7 @@ This detects a single-file rollback. Someone able to replace all local
 state can restore both files. The central installation report and host
 protection remain necessary for independent rollback detection.
 
-### Database enforcement in schema 28
+### Database enforcement in schema 29
 
 Schema 26 permanently removes legacy payload fingerprints. Drain active queues
 and review [retirement and retry behavior](managed-pilot.md#retire-older-server-event-payloads)

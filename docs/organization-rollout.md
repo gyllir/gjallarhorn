@@ -434,3 +434,64 @@ even after a new policy is published. The fleet installation report currently
 tracks home team and baseline generations only. To change membership revoke
 the previous credential and provision a fresh device ID and snapshot location.
 Do not leave a second, less restrictive enrollment active.
+
+### Reconcile directory groups and devices
+
+Use this alternative to manual enrollment on a trusted provisioning host.
+The enterprise's login or directory automation verifies identity, group
+membership and device ownership and delivers a **complete** snapshot per
+person. Never accept these files from workstations. This CLI has operator
+authority. Its input is a trusted export, not a self-service login. Keep
+the federation configuration, keys, input, output and parent directories
+private. Use opaque asset IDs and group aliases. Keep stdout private too.
+
+Create the organization, teams and policies first. Example mapping file
+for the organization configured in the federation file is shown below.
+
+```json
+{"organization":"pilot","groups":{
+  "developers":{"team":"A","role":"device"},
+  "operations":{"team":"B","role":"device"},
+  "reporting":{"team":"B","role":"reader"}
+}}
+```
+
+Send only relevant groups. The subject is the issuer's exact OIDC subject.
+Give the operator the same private random reference used for offboarding.
+
+```json
+{"organization":"pilot","subject":"example-oidc-subject","generation":1,
+ "groups":["developers","operations","reporting"],"devices":["asset42","asset57"]}
+```
+
+```sh
+umask 077
+mkdir -p "$state/issued"
+gjallarhorn control provision --federation "$state/federation.toml" \
+  --mapping "$state/mapping.json" --entry "$state/entry.json" \
+  --subject-file "$ref" --output-dir "$state/issued"
+```
+
+- A device membership gives each asset an opaque ID and its own
+  `<id>.token` file. The first team in ASCII sort order is home. Other
+  device groups contribute [additional policies](#apply-more-than-one-teams-rules).
+  A role group grants an existing federated role. Only one kind of human
+  role per person is accepted. Token scopes still apply.
+- Increment the generation on every change, including mapping changes.
+  Replaying an identical desired state preserves active credentials.
+  Stale or conflicting generations, unknown groups and conflicting human
+  roles abort the transaction. **Existing rights survive failed imports.**
+  Alert on failures. Use offboarding for urgent revocation.
+- Ship each new credential only to the corresponding managed user and
+  asset. Use the returned team and ID in the managed configuration.
+  [Sync and verify](install.md#check-the-installation) the signed
+  assignment before registering hooks. Never distribute the output directory.
+  Tokens are written before commit. Only distribute files named by a
+  successful result. Clean up orphaned files after a failure.
+- Keep the complete device list when a laptop is offline. Omitted devices
+  and roles are revoked. Changed team sets require fresh credentials.
+  Existing local policy can survive until its expiry. Empty groups remove
+  all directory grants. Use `control offboard` for permanent departure.
+  With directory state present it also finds the federated binding from
+  the private subject reference. Legacy grants must be retired before
+  switching to directory ownership. Do not mix the two provisioning paths.

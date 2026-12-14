@@ -44,6 +44,7 @@ MIGRATIONS = (
     "026.sql",
     "027.sql",
     "028.sql",
+    "029.sql",
 )
 
 
@@ -99,7 +100,15 @@ def offboard(dsn: str, org: str, subject: bytes, binding: bytes | None = None):
     """Fence delayed grants and retire linked credentials in a single transaction."""
     ref = _reference(label(org), subject)
     with psycopg.connect(dsn) as conn:
-        for key in sorted([ref] if binding is None else [ref, binding]):
+        _binding_lock(conn, org, ref, check=False)
+        linked = conn.execute(
+            "SELECT binding FROM directory_state WHERE organization=%s AND subject=%s", (org, ref)
+        ).fetchone()
+        if linked:
+            if binding is not None and binding != linked[0]:
+                raise ValueError("Directory binding mismatch")
+            binding = linked[0]
+        for key in [ref] if binding is None else [ref, binding]:
             _binding_lock(conn, org, key, check=False)
             conn.execute(
                 "INSERT INTO revoked_bindings(organization,binding) VALUES(%s,%s) ON CONFLICT DO NOTHING",
@@ -168,6 +177,10 @@ def enroll(
                 raise ValueError("Expected an opaque personal device binding")
             ref = _reference(org, subject)
             _binding_lock(conn, org, ref)
+            if conn.execute(
+                "SELECT 1 FROM directory_state WHERE organization=%s AND subject=%s", (org, ref)
+            ).fetchone():
+                raise ValueError("Use directory provisioning")
             conn.execute(
                 "INSERT INTO report_subjects(organization,team,device,subject) VALUES (%s,%s,%s,%s)",
                 (*scope, name, ref),
@@ -231,6 +244,10 @@ def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "
     """Grant an existing team role without issuing an opaque token."""
     with psycopg.connect(dsn) as conn:
         _binding_lock(conn, org, binding)
+        if conn.execute(
+            "SELECT 1 FROM directory_state WHERE organization=%s AND binding=%s", (org, binding)
+        ).fetchone():
+            raise ValueError("Use directory provisioning")
         conn.execute(
             """INSERT INTO principals (organization,team,id,kind,external_subject)
                VALUES (%s,%s,%s,%s,%s)""",
@@ -351,6 +368,7 @@ def _recovery_digests(conn, org):
     conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
     tables = {
         "device_layers": ("team", "device", "peer"),
+        "directory_state": ("binding",),
         "revoked_bindings": ("binding",),
         "report_subjects": ("team", "device"),
         "budget_grants": ("ticket",),

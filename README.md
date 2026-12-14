@@ -189,6 +189,7 @@ the agent’s hook settings. Standalone use requires no central service.
 | Managed workstation owner | [Install the managed profile](docs/install.md#install-the-cli), then [sync your team's rules](docs/install.md#managed-device) |
 | Enterprise integrator | [Integration contract](docs/integration.md) and [CycloneDX SBOMs](docs/packages.md#software-bill-of-materials) |
 | Platform operator | [Roll out to an organization](docs/organization-rollout.md) from a private build through device retirement |
+| Directory operator | [Reconcile directory groups and devices](docs/organization-rollout.md#reconcile-directory-groups-and-devices) and [revoke linked access](docs/organization-rollout.md#revoke-every-linked-workstation) |
 | Team admin | [Publish and independently review the first policy](docs/organization-rollout.md#publish-the-first-policy), then [stage an update](docs/canary.md) |
 | Incident responder | [Reconstruct an attempt](docs/audit-learning.md) and [connect Wazuh or Splunk](docs/siem.md) |
 | Agent owner | [Register agents and restrict tool access](docs/agent-identity.md) |

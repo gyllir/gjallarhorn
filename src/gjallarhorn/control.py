@@ -261,6 +261,11 @@ def parser():
     bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
+    provision = sub.add_parser(
+        "provision", help="Reconcile a complete operator-supplied directory entry"
+    )
+    for option in ("federation", "mapping", "entry", "subject-file", "output-dir"):
+        provision.add_argument("--" + option, type=Path, required=True)
     offboard = sub.add_parser(
         "offboard", help="Revoke linked devices and optionally federated access"
     )
@@ -650,6 +655,26 @@ def operator(args):
             server_header=False,
             proxy_headers=False,
             **options,
+        )
+    elif args.cmd == "provision":
+        from .json_input import decode_json
+        from .server.directory import Directory, Entry, provision
+
+        if federation is None:
+            raise ValueError("Expected federation")
+        directory = Directory.model_validate(decode_json(read_limited(args.mapping, trusted=True)))
+        entry = Entry.model_validate(decode_json(read_limited(args.entry, trusted=True)))
+        print(
+            json.dumps(
+                provision(
+                    dsn,
+                    federation,
+                    directory,
+                    entry,
+                    bytes.fromhex(_credential(args.subject_file)),
+                    lambda name, token: _write(args.output_dir / (name + ".token"), token),
+                )
+            )
         )
     elif args.cmd == "offboard":
         if bool(federation) != bool(args.idp_subject_file) or (
