@@ -78,6 +78,7 @@ const { origin, code, output, reviewer, exportPath } = JSON.parse(fs.readFileSyn
     await p.getByText("Scoped example", { exact: true }).waitFor();
     assert.match(await p.locator(".editor textarea").nth(1).inputValue(), /subdirectory/);
     await click("AI & Models");
+    await p.getByText("Live routing", {exact:true}).waitFor();
     await click("Add profile");
     const modal = p.locator("dialog");
     await modal.getByLabel("Profile name").fill("critical");

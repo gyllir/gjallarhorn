@@ -253,6 +253,12 @@ def view(db, registry, principal, generation=None):
         "history": history,
         "usage": usage,
         "monthly": budget.status(db, org, record),
+        "failover": db.execute(
+            """SELECT team, profile, remaining FROM judge_failover
+            WHERE organization=%s AND generation=%s AND (remaining>0 OR failed_once)
+            ORDER BY team,profile""",
+            (org, record["generation"] if record else 0),
+        ).fetchall(),
         "comparisons": db.execute(
             """SELECT generation,team,primary_profile,shadow_profile,
             primary_verdict,shadow_verdict,attempts FROM judge_comparisons

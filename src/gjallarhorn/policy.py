@@ -176,6 +176,13 @@ class Policy:
     installation: dict | None = None
     receipt_mode: str | None = None
 
+    @property
+    def command_limit(self) -> int | None:
+        if self.version != 3 and (not self.baseline or self.baseline.version != 3):
+            return None
+        maximum = (self.baseline.max_command_chars if self.baseline else None) or 256
+        return min(maximum, self.max_command_chars or maximum)
+
     def needs_receipt(self, verdict: str, factor: bool) -> bool:
         modes = {layer.receipt_mode for layer in (self, self.baseline) if layer}
         return "all" in modes or ("elevated" in modes and (verdict == "deny" or factor))
@@ -560,11 +567,10 @@ class Policy:
             if (
                 layer is self
                 and isinstance(action, Bash)
-                and (self.version == 3 or (self.baseline and self.baseline.version == 3))
+                and (limit := self.command_limit) is not None
+                and len(action.command) > limit
             ):
-                maximum = (self.baseline.max_command_chars if self.baseline else None) or 256
-                if len(action.command) > min(maximum, self.max_command_chars or maximum):
-                    return Decision(Verdict.DENY, "split_required")
+                return Decision(Verdict.DENY, "split_required")
             for name, effect in layer.class_rules:
                 if name in classes:
                     if effect is Verdict.DENY:

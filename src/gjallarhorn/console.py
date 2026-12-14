@@ -16,7 +16,7 @@ from .canary import Canary
 from .client import Client, Rejected
 from .json_input import decode_json
 from .planning import plan_bytes, state_digest
-from .policy import Mode, label
+from .policy import Mode, Policy, label
 
 ASSETS = {
     "/": ("console.html", "text/html"),
@@ -27,6 +27,31 @@ CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
 )
+
+
+def review_settings(state: dict) -> dict | None:
+    if not state["generation"]:
+        return None
+    from dataclasses import replace
+
+    team = Policy.parse(state["policy"].encode())
+    org = (
+        Policy.parse(state["baseline"]["policy"].encode(), deny_only=True)
+        if state.get("baseline")
+        else None
+    )
+    policy = replace(team, baseline=org)
+    return {
+        "limit": policy.command_limit,
+        "reviewers": len(org.reviewer_keys or ()) if org else 0,
+        "minimum": org.minimum if org else None,
+        "receipt": "all"
+        if policy.needs_receipt("review", False)
+        else "elevated"
+        if policy.needs_receipt("deny", True)
+        else "offline",
+        "exceptions": {k: policy.exception_mode(k) for k in ("unclassified", "split_required")},
+    }
 
 
 def dispatch(client: Client, data: dict):
@@ -90,7 +115,7 @@ def dispatch(client: Client, data: dict):
         return client.request("GET", root + "/" + operation)
     if operation == "policy":
         state = client.request("GET", root + "/policy/context")
-        return {**state, "digest": state_digest(state)}
+        return {**state, "digest": state_digest(state), "settings": review_settings(state)}
     if operation == "revision":
         generation = data["generation"]
         if type(generation) is not int or not 1 <= generation < 2**63:

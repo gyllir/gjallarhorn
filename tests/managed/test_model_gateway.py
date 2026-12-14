@@ -558,6 +558,12 @@ def test_shared_failover_window(database, tmp_path):
         with db.transaction(force_rollback=True):
             assert _consume_fallback(db, route)
 
+    with running_server(database, models=registry(org)) as server:
+        reader = Client(server[0], team.admin.token)
+        assert reader.request("GET", ROOT)["failover"] == [
+            {"team": "A", "profile": "primary", "remaining": 5}
+        ]
+
     def use(_):
         with psycopg.connect(database) as db:
             return _consume_fallback(db, route)

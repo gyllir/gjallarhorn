@@ -141,7 +141,7 @@ async function rpc(op, params = {}) {
       403: "Session invalid or access denied. Check the code and your team permissions.",
       404: "Record unavailable. Refresh to see the latest team state.",
       409: "This change conflicts with the current policy or review state. Reload and compare again.",
-      429: "The judge budget is exhausted. Check today’s usage.",
+      429: page === "AI & Models" ? "Request limit reached. Check the model budget and retry later." : "Request limit reached. Wait before retrying.",
       413: "Input too large. Keep each file below 1 MiB.",
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
@@ -477,6 +477,22 @@ function canaryPanel(trial) {
   block.append(actions);
   return block;
 }
+function onboarding(report) {
+  const box = el("details", "panel", el("summary", "", "Set up this team"));
+  const current = report.metrics.devices.current;
+  const published = report.history.length > 0;
+  box.open = !published || !current;
+  box.append(
+    txt("1 · Confirm the service, database migration, trusted HTTPS origin and granted roles with the operator."),
+    div("tools", badge(published ? "published" : "pending"), btn("Review policy", () => go("Policies"))),
+    txt("2 · Publish team rules and check organization vetoes. Register personal reviewer keys before allowing exceptions."),
+    div("tools", badge(current ? "synced" : "pending"), btn("Check devices", () => go("Devices"))),
+    txt("3 · Enroll a test device. Verify its first signed sync before installing hooks. Check registration independently."),
+    div("tools", badge(report.metrics.last_24h.events ? "receipts_received" : "pending"), btn("Inspect receipts", () => go("Audit"))),
+    txt("4 · Try one permitted and one blocked action. Compare the host result with each receipt before expanding. A current device report alone cannot verify enforcement."),
+  );
+  return box;
+}
 async function overview() {
   const r = await rpc("report"),
     m = r.metrics.last_24h;
@@ -498,6 +514,7 @@ async function overview() {
           latest ? "Generation " + latest.generation : "No published revision",
       ),
     ),
+    ...(admin() ? [onboarding(r)] : []),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
     ...(m.denial_explanations?.requested ? [txt("Policy denials · model text available for " + count(m.denial_explanations.available) + " of " + count(m.denial_explanations.requested) + " explanation requests in 24 hours.")] : []),
@@ -879,6 +896,17 @@ function editor(state, row = null) {
     );
   if (!proposal && state.generation)
     block.append(el("label", "", "Distribution", delivery), trial);
+  if (state.settings) {
+    const s = state.settings;
+    block.append(el("details", "", el("summary", "", "Active team and organization controls"),
+      txt("Published revisions only. Device-specific memberships, local restrictions and pending drafts may change the result."),
+      txt("Review limit · " + (s.limit ? s.limit + " characters" : "Legacy policy") +
+        " · Central receipt · " + s.receipt + " · Organization mode floor · " + (s.minimum || "No explicit floor")),
+      txt("Incomplete analysis · " + s.exceptions.unclassified + " · Oversized · " + s.exceptions.split_required),
+      txt(s.reviewers ? "Listed reviewer keys · " + s.reviewers + ". Verify personal assignment and factor requirements separately." : "No reviewer keys listed. Managed exceptions are unavailable."),
+      txt("Use Run simulation below to check a proposed change against the organization rules."),
+    ));
+  }
   if (state.baseline)
     block.append(
       el(
@@ -1881,6 +1909,15 @@ async function models() {
             s.credential ? "Server file" : "None",
           ]),
         ),
+      ),
+      panel(
+        "Live routing",
+        small("Active generation " + generation),
+        txt(state.paused ? "Gateway paused. Review the registry before resuming." :
+          "Recent routing decisions for profiles with a fallback. This view does not probe providers."),
+        table(["Team", "Primary profile", "Next attempt"], (state.failover || []).map((r) =>
+          [r.team, r.profile, r.remaining ? "Fallback for " + r.remaining + " more requests" : "Retry primary after a failure"]),
+          "No pending fallback or retry."),
       ),
       ...(state.monthly ? [panel(
         "Monthly budget · " + state.monthly.month + " UTC",

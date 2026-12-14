@@ -209,3 +209,24 @@ proposals and past decisions during [recovery](recovery.md).
 See the [review tests](../tests/managed/test_review.py),
 [session tests](../tests/test_console.py) and
 [browser exercise](../scripts/test-console.cjs).
+
+## Commission a team
+
+On the admin overview expand **Set up this team**. Follow the links to
+Policies, Devices and Audit. The checklist opens automatically before
+the first publication or when no device reports the current revision.
+These indicators describe the selected team. They cannot establish that
+a particular hook is active. Verify both a permitted and a denied test
+on the target workstation.
+
+In Policies, expand **Active team and organization controls**. Compare
+the effective length and receipt requirements, explicit mode floor,
+exception paths and listed reviewers with the two source policies.
+The summary uses the published revisions. Check the separate simulation
+before accepting a draft. Additional team memberships, device-specific
+key assignments, agent scopes and local rules require device validation.
+
+In AI & Models compare the monthly forecast and reserved usage with
+**Live routing**. This lists pending primary retries and remaining
+fallback requests for the current catalog. No entry means no pending
+transition. It cannot certify provider health. This page sends no probe.

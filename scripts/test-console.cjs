@@ -47,6 +47,9 @@ async function shot(page, name) {
 async function check(browser) {
   const [author, reviewer, reader] = await Promise.all(sessions.map((s) => enter(browser, s)));
   await shot(author, "overview");
+  await author.getByText("Set up this team", { exact: true }).click();
+  await author.getByText(/Enroll a test device/).waitFor();
+  assert.equal(await reader.getByText("Set up this team").count(), 0);
   await reader.setViewportSize({ width: 390, height: 844 });
   await shot(reader, "mobile");
   assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -79,6 +82,7 @@ async function check(browser) {
   await click(author, "Access");
   await author.getByText("Human grants").waitFor();
   await click(author, "Policies");
+  await author.getByText("Active team and organization controls", { exact: true }).waitFor();
   assert.equal(await author.getByLabel("Distribution").inputValue(), "Whole team");
   await author.getByLabel("Load Policy TOML").setInputFiles("examples/team-b-next.toml");
   await author.waitForFunction(() => document.querySelector("textarea").value.includes("B2"));
@@ -112,6 +116,7 @@ async function check(browser) {
   for (const stop of [false, true]) {
     const next = stop ? "B5" : "B3", fallback = stop ? "B6" : "B4";
     await click(author, "Policies");
+  await author.getByText("Active team and organization controls", { exact: true }).waitFor();
     await author.getByLabel("Distribution").selectOption("Canary");
     await author.getByLabel("Canary devices").fill("workstation");
     const content = fs.readFileSync("examples/team-b-next.toml", "utf8");

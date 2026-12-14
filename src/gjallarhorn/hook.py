@@ -160,9 +160,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             and config.judge.explain
             and config.trust
         ):
-            maximum = (policy.baseline.max_command_chars if policy.baseline else None) or 256
-            exceptional_review = decision.reason == "split_required" or len(action.command) <= min(
-                maximum, policy.max_command_chars or maximum
+            exceptional_review = decision.reason == "split_required" or (
+                policy.command_limit is not None and len(action.command) <= policy.command_limit
             )
         if (
             decision.reason != "agent_scope"
@@ -445,6 +444,13 @@ def format_reason(result: dict) -> str:
         return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
+    if result.get("confirmation", {}).get("outcome") == "unavailable":
+        de = result.get("explanation", {}).get("language") == "de"
+        reason += " · " + (
+            "Freigabe fehlt. Prüfe den Freigabedienst, die Schlüsselzuordnung und das Zeitlimit."
+            if de
+            else "Approval unavailable. Check the reviewer, assigned keys and timeout."
+        )
     if result["rule_id"]:
         reason += f" rule {result['rule_id']}"
     reason += f" ({result['request_id']})"
