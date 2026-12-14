@@ -324,7 +324,7 @@ class Policy:
                 keys = data.pop("reviewer_keys")
                 if (
                     not isinstance(keys, list)
-                    or len(keys) > 256
+                    or len(keys) > 4096
                     or any(
                         not isinstance(k, str) or len(k) != 64 or bytes.fromhex(k).hex() != k
                         for k in keys

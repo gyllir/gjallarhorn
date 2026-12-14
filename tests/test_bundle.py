@@ -346,3 +346,27 @@ def test_restore_of_older_cache_does_not_restore_authority(signed):
     config.policy_floor.unlink()
     with pytest.raises(ValueError, match="Missing assignment floor"):
         config.load_policy()
+
+
+@pytest.mark.parametrize("size", [255, 256, 257, 2000, 4096, 4097])
+def test_large_organization_personal_assignment(signed, size):
+    import json
+
+    key, config, data = signed
+    keys = [f"{i:064x}" for i in range(size)]
+    raw = 'version=3\nrevision="org"\nrules=[]\npersonal_review=true\nreviewer_keys=' + json.dumps(
+        keys
+    )
+    data.update(
+        baseline={"generation": 1, "revision": "org", "policy": raw}, assigned_reviewers=[keys[-1]]
+    )
+    envelope = bundle.issue(key, data)
+    assert len(bundle.encoded(envelope)) < 1024 * 1024
+    if size > 4096:
+        with pytest.raises(ValueError, match="Invalid reviewer keys"):
+            activate(config, envelope)
+        return
+    activate(config, envelope)
+    assert config.load_policy().baseline.reviewer_keys == (keys[-1],)
+    with pytest.raises(ValueError, match="assignment"):
+        config.trust.verify(bundle.issue(key, {**data, "assigned_reviewers": ["f" * 64]}))

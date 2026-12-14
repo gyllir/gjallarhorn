@@ -664,3 +664,13 @@ in the assignment applies. Use guard or enforce. Review the settings
 comparison even if a simulation shows the same verdict for both revisions.
 The server can verify the cited rule independently. It cannot reconstruct
 every overlapping match from a minimized event without the action.
+
+### Size a reviewer directory
+
+A v3 organization baseline accepts up to 4,096 reviewer public keys.
+One personal assignment remains limited to 256 authorized keys. The
+complete signed baseline still travels to every device, so the public
+keys can be correlated across devices. Keep the identity register private.
+Check the 1 MiB policy limit with actual factor mappings and rules before
+distribution. Upgrade older clients with the former 256-key organization
+limit before publishing a larger directory.
