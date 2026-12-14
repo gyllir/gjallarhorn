@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 import secrets
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -73,6 +74,12 @@ def test_restore_to_fresh_database(postgres, tmp_path):
                 "note": "Internal rationale.",
             },
         )
+        with psycopg.connect(source) as db:
+            db.execute(
+                "INSERT INTO decision_holds(organization,team,device,request_id,case_id) VALUES ('recover','A','client',%s,'case1')",
+                (event["request_id"],),
+            )
+        snapshot_start = time.monotonic()
         docker(
             "exec",
             container,
@@ -99,6 +106,10 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         publish(a.admin, "A", A.replace("A1", "A2"), 1)
         assert a.sync().generation == 2
 
+    target_state = inventory(source, "recover")
+    assert target_state != backup_state
+    docker("exec", container, "dropdb", "-U", "postgres", "source")
+    loss = time.monotonic()
     docker(
         "exec",
         container,
@@ -114,7 +125,10 @@ def test_restore_to_fresh_database(postgres, tmp_path):
     )
     migrate(restored)
     assert inventory(restored, "recover") == backup_state
-    assert inventory(source, "recover") != backup_state
+    with psycopg.connect(restored) as db:
+        assert db.execute(
+            "SELECT case_id FROM decision_holds WHERE released_at IS NULL"
+        ).fetchall() == [("case1",)]
     with running_server(restored, key) as (origin, public_key):
         assert public_key == original[1]
         admin = Client(origin, a.admin.token)
@@ -139,7 +153,10 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         # Replay the exact missing revision and verify the existing cache can refresh.
         publish(admin, "A", A.replace("A1", "A2"), 1)
         assert device.sync(a.config).generation == 2
-        assert inventory(restored, "recover") == inventory(source, "recover")
+        assert inventory(restored, "recover") == target_state
+        print(
+            f"Snapshot age upper bound {loss - snapshot_start:.3f}s, recovery through reconciliation {time.monotonic() - loss:.3f}s"
+        )
 
 
 def test_upgrade_preserves_existing_device_and_policy(postgres):
@@ -342,6 +359,21 @@ def test_restricted_database_login(postgres, tmp_path):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(restricted) as db:
             db.execute(statement)
 
+    # Even accidental table grants cannot turn the service into a history editor.
+    with psycopg.connect(owner) as db:
+        db.execute("GRANT UPDATE,DELETE,TRUNCATE ON audit_events TO pilot_runtime")
+        db.execute("GRANT TRUNCATE ON policy_reviews TO pilot_runtime")
+    for statement in (
+        "DELETE FROM audit_events WHERE false",
+        "UPDATE audit_events SET event=NULL WHERE false",
+        "TRUNCATE policy_reviews",
+    ):
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege, match="Owner maintenance required"),
+            psycopg.connect(restricted) as db,
+        ):
+            db.execute(statement)
+
 
 def test_upgrade_preserves_direct_baseline(postgres):
     from importlib.resources import files
@@ -367,3 +399,216 @@ def test_upgrade_preserves_direct_baseline(postgres):
     with pytest.raises(psycopg.errors.NotNullViolation), psycopg.connect(old) as db:
         db.execute(legacy, (2, "org2", release.decode()))
     assert publish_baseline(old, "old", release, 1)["generation"] == 2
+
+
+def test_rotate_database_credentials_without_service_restart(database, tmp_path):
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    params = conninfo_to_dict(database)
+    del params["password"]
+    del params["user"]
+    path = tmp_path / "credentials"
+    token = enroll(database, "rotation", "A", "operator", "admin")
+
+    def rotate(user, password):
+        candidate = tmp_path / "next"
+        candidate.write_text(json.dumps({"user": user, "password": password}))
+        candidate.chmod(0o600)
+        candidate.replace(path)
+
+    passwords = {name: secrets.token_urlsafe(32) for name in ("runtime_a", "runtime_b")}
+    with psycopg.connect(database) as db:
+        db.execute("CREATE ROLE rotation_reader NOLOGIN")
+        db.execute("GRANT SELECT ON principals,gjallarhorn_migrations TO rotation_reader")
+        for user, password in passwords.items():
+            db.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE rotation_reader").format(
+                    sql.Identifier(user), sql.Literal(password)
+                )
+            )
+    rotate("runtime_a", passwords["runtime_a"])
+    with running_server(make_conninfo(**params), database_credentials=path) as (url, _):
+        client = Client(url, token)
+        assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+        from gjallarhorn.server.database import switch_login
+
+        candidate = tmp_path / "candidate"
+        candidate.write_text(json.dumps({"user": "runtime_b", "password": "wrong"}))
+        candidate.chmod(0o600)
+        with pytest.raises(psycopg.Error):
+            switch_login(make_conninfo(**params), path, candidate, False)
+        assert json.loads(path.read_text())["user"] == "runtime_a"
+        candidate.write_text(json.dumps({"user": "runtime_b", "password": passwords["runtime_b"]}))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(client.request, "GET", "/v1/memberships") for _ in range(32)]
+            switch_login(make_conninfo(**params), path, candidate, False)
+            assert all(job.result()[0]["id"] == "operator" for job in jobs)
+        assert path.stat().st_mode & 0o777 == 0o600
+        with psycopg.connect(database) as db:
+            db.execute("ALTER ROLE runtime_a NOLOGIN")
+        assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+        path.write_text("{}")
+        reject(503, client.request, "GET", "/v1/memberships")
+        rotate("runtime_b", passwords["runtime_b"])
+        assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+
+
+def test_explicit_database_tls(tmp_path):
+    from gjallarhorn.server.database import configure
+
+    for dsn in [
+        "host=db",
+        "sslmode=verify-full",
+        "host=/run/postgresql sslmode=verify-full",
+        "host=db sslmode=require",
+    ]:
+        with pytest.raises(ValueError):
+            configure(dsn, None, True)
+    with pytest.raises(ValueError):
+        configure("host=db password=secret", tmp_path / "account", False)
+    assert "gssencmode=disable" in configure(
+        "host=db sslmode=verify-full", tmp_path / "account", True
+    )
+
+
+def test_offboard_all_devices_and_block_delayed_grants(database, server, tmp_path):
+    from gjallarhorn.server.store import bind, offboard
+
+    person = secrets.token_bytes(32)
+    binding = secrets.token_bytes(32)
+    org = "departures"
+    one = Team(database, server, tmp_path, org, "A", subject=person)
+    two = Team(database, server, tmp_path, org, "B", subject=person)
+    other = Team(database, server, tmp_path, "elsewhere", "A", subject=person)
+    for team in (one, two, other):
+        publish(team.admin, team.name, A)
+        team.sync()
+    one.invoke("A1", "allow", True)
+    upload(one.device, one.config)
+    bind(database, org, "A", "operator", binding, "reader")
+    assert offboard(database, org, person, binding) == {"revoked": 3}
+    assert offboard(database, org, person, binding) == {"revoked": 0}
+    for team in (one, two):
+        reject(401, team.sync)
+    other.sync()
+    assert len(one.admin.request("GET", "/v1/teams/A/events")) == 1
+    with pytest.raises(ValueError, match="Revoked"):
+        enroll(database, org, "B", "delayed", "device", subject=person)
+    with pytest.raises(ValueError, match="Revoked"):
+        bind(database, org, "B", "delayed", binding, "reader")
+    enroll(database, org, "B", "delayed", "device", subject=secrets.token_bytes(32))
+
+
+def test_split_access(postgres, tmp_path, signing_key, tls_files):
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    from .support import replica
+
+    url, container = postgres
+    owner = url.rsplit("/", 1)[0] + "/split"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "split")
+    migrate(owner)
+    dsns = []
+    for role in ("opslimited", "reportslimited"):
+        pwd = secrets.token_urlsafe(32)
+        with psycopg.connect(owner) as db:
+            db.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(role), sql.Literal(pwd)
+                )
+            )
+        dsns.append(make_conninfo(owner, user=role, password=pwd))
+    docker(
+        "exec",
+        "-i",
+        container,
+        "psql",
+        "-X",
+        "-U",
+        "postgres",
+        "-d",
+        "split",
+        "-v",
+        "runtime_role=opslimited",
+        "-v",
+        "reports_role=reportslimited",
+        input=(EXAMPLES / "runtime-grants.sql").read_text()
+        + (EXAMPLES / "split-grants.sql").read_text(),
+    )
+    for dsn, query in [
+        (dsns[0], "SELECT event FROM audit_events"),
+        (dsns[1], "DELETE FROM audit_events"),
+        (dsns[1], "DELETE FROM revisions"),
+    ]:
+        with psycopg.connect(dsn) as db, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            db.execute(query)
+    key = Ed25519PrivateKey.generate()
+    with (
+        running_server(dsns[0], key=key, service="operations") as ops,
+        running_server(dsns[1], key=key, service="reports") as reports,
+    ):
+        team = Team(owner, ops, tmp_path, "split", "A")
+        publish(team.admin, "A", A)
+        team.sync()
+        team.invoke("A1", "allow", True)
+        for _ in range(2):
+            assert upload(team.device, team.config) == 1
+        reject(404, team.admin.request, "GET", "/v1/teams/A/events")
+        reader = Client(reports[0], enroll(owner, "split", "A", "viewer", "reader"))
+        assert len(reader.request("GET", "/v1/teams/A/events")) == 1
+        assert reader.request("GET", "/v1/teams/A/report")["events"]
+        reject(404, reader.request, "GET", "/v1/assignment")
+        reject(404, publish, reader, "A", B, 1)
+    with running_server(owner, key=key, service="operations") as bad:
+        reject(503, Client(bad[0], "test").request, "GET", "/health/ready")
+    signer, public = signing_key
+    with (
+        replica(dsns[0], signer, tls_files, service="operations") as writer,
+        replica(dsns[1], public, tls_files, service="reports") as reporter,
+    ):
+        token = enroll(owner, "split", "A", "viewer-two", "reader")
+        for (url, _proc), status in ((writer, 404), (reporter, 200)):
+            client = Client(url, token, ca_file=tls_files[0])
+            if status == 200:
+                assert len(client.request("GET", "/v1/teams/A/events")) == 1
+            else:
+                reject(status, client.request, "GET", "/v1/teams/A/events")
+    with running_server(dsns[0], key=key, service="operations") as ops:
+        other = Team(owner, ops, tmp_path, "split", "B")
+        publish(other.admin, "B", A)
+        other.sync()
+        other.invoke("A1", "allow", True)
+        upload(other.device, other.config)
+    for _ in range(2):
+        docker(
+            "exec",
+            "-i",
+            container,
+            "psql",
+            "-X",
+            "-U",
+            "postgres",
+            "-d",
+            "split",
+            "-v",
+            "runtime_role=opslimited",
+            "-v",
+            "reports_role=reportslimited",
+            "-v",
+            "organization=split",
+            "-v",
+            "team=A",
+            input=(EXAMPLES / "team-reports.sql").read_text(),
+        )
+    with psycopg.connect(dsns[1]) as db:
+        for table in ("principals", "revisions", "audit_events", "device_reports"):
+            assert db.execute(
+                sql.SQL("SELECT DISTINCT team FROM {}").format(sql.Identifier(table))
+            ).fetchall() == [("A",)]
+    with running_server(dsns[1], key=key, service="reports") as reports:
+        reader = Client(reports[0], token)
+        assert len(reader.request("GET", "/v1/teams/A/report")["events"]) == 1
+        denied = Client(reports[0], enroll(owner, "split", "B", "excluded", "reader"))
+        reject(401, denied.request, "GET", "/v1/teams/B/events")

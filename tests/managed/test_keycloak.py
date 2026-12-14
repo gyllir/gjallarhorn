@@ -117,10 +117,76 @@ def provider(tmp_path, tls_files):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     passwords = {user: secrets.token_urlsafe(24) for user in ("pilot", "peer")}
+    passwords["sync"] = secrets.token_urlsafe(32)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        service_port = sock.getsockname()[1]
+    fixture = realm(port, passwords)
+    fixture["clientScopes"].append(
+        {
+            "name": "kc-admin-api",
+            "protocol": "openid-connect",
+            "attributes": {"include.in.token.scope": "true"},
+            "protocolMappers": [
+                {
+                    "name": "admin audience",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-audience-mapper",
+                    "config": {
+                        "access.token.claim": "true",
+                        "included.custom.audience": f"https://127.0.0.1:{service_port}/admin/realms/trial",
+                    },
+                }
+            ],
+        }
+    )
+    fixture["groups"] = [{"name": "engineers", "id": "3dbdfd39-0182-485d-a3f3-4986bf060606"}]
+    fixture["users"][0]["groups"] = ["/engineers"]
+    fixture["clients"].append(
+        {
+            "clientId": "sync",
+            "defaultClientScopes": ["kc-admin-api"],
+            "protocolMappers": [
+                fixture["clients"][0]["protocolMappers"][0],
+                {
+                    "name": "management",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-audience-mapper",
+                    "config": {
+                        "access.token.claim": "true",
+                        "included.client.audience": "realm-management",
+                    },
+                },
+                {
+                    "name": "client roles",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-usermodel-client-role-mapper",
+                    "config": {
+                        "access.token.claim": "true",
+                        "multivalued": "true",
+                        "claim.name": "resource_access.${client_id}.roles",
+                        "jsonType.label": "String",
+                    },
+                },
+            ],
+            "protocol": "openid-connect",
+            "secret": passwords["sync"],
+            "serviceAccountsEnabled": True,
+            "standardFlowEnabled": False,
+        }
+    )
+    fixture["users"].append(
+        {
+            "username": "service-account-sync",
+            "enabled": True,
+            "serviceAccountClientId": "sync",
+            "clientRoles": {"realm-management": ["view-users"]},
+        }
+    )
     inputs = tmp_path / "issuer"
     inputs.mkdir(mode=0o755)
     for name, value in {
-        "trial-realm.json": json.dumps(realm(port, passwords)).encode(),
+        "trial-realm.json": json.dumps(fixture).encode(),
         "cert.pem": cert.read_bytes(),
         "key.pem": key.read_bytes(),
     }.items():
@@ -134,7 +200,7 @@ def provider(tmp_path, tls_files):
         "--pull=never",
         "--memory=1g",
         "-p",
-        "127.0.0.1::8443",
+        f"127.0.0.1:{service_port}:8443",
         "--mount",
         f"type=bind,src={inputs},dst=/opt/keycloak/data/import,readonly",
         IMAGE,
@@ -245,6 +311,29 @@ def login(provider, scope, user="pilot"):
 
 def test_browser_to_team(database, server, tmp_path, provider):
     config = Federation.load(provider[0])
+    from gjallarhorn.server.directory import Directory, Entry, keycloak_entry
+
+    service = _json(
+        config.issuer + "/protocol/openid-connect/token",
+        ssl.create_default_context(cafile=provider[1]),
+        {
+            "grant_type": "client_credentials",
+            "client_id": "sync",
+            "client_secret": provider[4]["sync"],
+        },
+    )
+    group = "3dbdfd39-0182-485d-a3f3-4986bf060606"
+    directory = Directory.model_validate(
+        {"organization": config.organization, "groups": {group: {"team": "A", "role": "reader"}}}
+    )
+    for sub, expected in [(SUBJECT, [group]), (REVIEWER, [])]:
+        entry = Entry(
+            organization=config.organization, subject=sub, generation=1, groups=[], devices=[]
+        )
+        assert (
+            keycloak_entry(config, directory, entry, service["access_token"], provider[1]).groups
+            == expected
+        )
     team = Team(database, server, tmp_path, config.organization, "A")
     bind(database, config.organization, "A", "pilot", config.binding(SUBJECT), "admin")
     with running_server(database, federation=config) as (origin, _):
@@ -299,3 +388,22 @@ def test_browser_to_team(database, server, tmp_path, provider):
         reject(403, Client(origin, admin.token).request, "GET", "/v1/memberships")
         revoke(database, config.organization, "A", "investigator")
         reject(403, response.request, "GET", "/v1/memberships")
+
+
+@pytest.mark.skipif(os.getenv("GJALLARHORN_FLEET_TEST") != "1", reason="Opt-in fleet integration")
+def test_repeated_team_names_with_real_login(provider, tmp_path):
+    from dataclasses import replace
+
+    from scripts.demo import database as disposable
+    from scripts.enterprise_trial import run
+
+    config = replace(Federation.load(provider[0]), organization="org0")
+    with disposable() as dsn, running_server(dsn, federation=config) as server:
+        report = run(dsn, server, tmp_path, 200)
+        assert report["events"] == 1500
+        bind(dsn, "org0", "team0", "pilot", config.binding(SUBJECT), "reader")
+        reader = Client(server[0], login(provider, "read"))
+        rows = reader.request("GET", "/v1/memberships")
+        assert [(row["organization"], row["team"]) for row in rows] == [("org0", "team0")]
+        assert reader.request("GET", "/v1/teams/team0/history")[0]["revision"] == "A1"
+        reject(403, reader.request, "GET", "/v1/teams/team1/history")

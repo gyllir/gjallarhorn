@@ -31,8 +31,8 @@ def _identifier(value):
     return value
 
 
-def _read_key(path: Path) -> RSAPublicKey:
-    key = load_pem_public_key(read_limited(path, 16384))
+def _read_key(path: Path, *, trusted: bool = False) -> RSAPublicKey:
+    key = load_pem_public_key(read_limited(path, 16384, trusted=trusted))
     if not isinstance(key, RSAPublicKey) or key.key_size < 2048:
         raise ValueError("Expected RSA verification key")
     return key

@@ -16,19 +16,18 @@ organization supplies the package.
 
 Use a fresh directory outside any agent workspace. In a Bash shell, point
 `package` at the directory containing `build.json`, `SHA256SUMS` and one
-wheel. Check the commit and manifest digest against an independently
-trusted copy before installing. The pilot has no public release. The
-version number alone does not identify a build.
+wheel. Obtain the verifier separately from your trusted operator or a
+reviewed checkout. Use the approved commit and manifest digest from your
+operator or [verify release provenance](packages.md#verify-and-install).
+Running an installer supplied inside an untrusted package is unsafe.
 
 ```sh
 package="$HOME/Downloads/gjallarhorn-pilot"
-cat "$package/build.json"
-sha256sum "$package/SHA256SUMS"
-(cd "$package" && sha256sum --check SHA256SUMS)
+verifier="$HOME/provisioning/verify_package.py"
+: "${approved_commit:?Set the trusted full commit ID}"
+: "${approved_manifest_sha256:?Set the trusted manifest digest}"
 ```
 
-Stop on any mismatch. For automated intake, use the
-[offline verifier](integration.md#accept-a-package) before installation.
 Choose **one** profile below. Set `profile=managed`
 for a team device. Use `3.13` in place of `3.14` if needed. Run the
 following block once on a fresh machine. Stop on any error.
@@ -43,11 +42,8 @@ mkdir "$app" "$state"
 uv venv --python 3.14 "$app/venv"
 py="$app/venv/bin/python"
 gj="$app/venv/bin/gjallarhorn"
-if [ "$profile" != standalone ]; then
-  uv pip install --python "$py" --require-hashes -r "$package/$profile.requirements.txt"
-fi
-uv pip install --python "$py" --no-deps "$package"/*.whl
-uv pip check --python "$py"
+python3 -I "$verifier" --package "$package" --commit "$approved_commit" \
+  --manifest-sha256 "$approved_manifest_sha256" --profile "$profile" --install-python "$py"
 "$gj" --help
 ```
 
@@ -95,21 +91,42 @@ Use the `managed` profile. Obtain the API origin, trusted API CA,
 organization, team, device ID, observation mode and public signing key
 with the operator. Keep secrets outside the workspace. This example
 assumes a private provisioning directory in `$handoff`. Set it first,
-for example `handoff="$HOME/provisioning/workstation"`. Replace the
-example origin with the one supplied by your operator.
+for example `handoff="$HOME/provisioning/workstation"`. Verify that
+`device.toml` contains the correct endpoint before using the token.
+
+```toml
+[managed.endpoint]
+url = "https://gjallarhorn.example.org:8765"
+ca_file = "ca.pem"
+# For mutual TLS, provision both files and enable both options.
+# client_cert = "device.pem"
+# client_key = "device.key"
+```
+
+Certificate paths are relative to the configuration directory unless
+absolute. Protect the configuration and trust files through endpoint
+management. Anyone who can replace them or read the bearer token can
+bypass CLI restrictions. Rotate certificates by deploying the replacement
+files at the configured paths before the next invocation. For CA rotation
+deploy a bundle trusting both issuers first, switch the server, verify a
+refresh, then retire the previous CA. Keep the client key private.
+
+Sync, refresh, status, audit and archive commands reuse the enrolled
+origin. Conflicting connection flags fail locally. Older configurations
+without this section still require the operator's explicit `--url` and
+`--ca-file` for remote connections.
 
 ```sh
-api=https://gjallarhorn.example.org:8765
 install -m 600 "$handoff/device.toml" "$state/device.toml"
 install -m 600 "$handoff/device.token" "$state/device.token"
 install -m 600 "$handoff/ca.pem" "$state/ca.pem"
-"$gj" control sync --url "$api" --ca-file "$state/ca.pem" \
+"$gj" control sync \
   --token-file "$state/device.token" --config "$state/device.toml"
 ```
 
 Check the returned revision and signer with the operator. A fresh pilot
 following the organization guide starts on B1. Future rules arrive by
-sync. Leave the signed snapshot intact. Restore `api` in new shells too.
+sync. Leave the signed snapshot intact.
 
 ## Check the installation
 
@@ -136,9 +153,9 @@ Arrange [scheduled refresh](organization-rollout.md#keep-devices-current)
 before ongoing use.
 
 ```sh
-"$gj" control refresh --url "$api" --ca-file "$state/ca.pem" \
+"$gj" control refresh \
   --token-file "$state/device.token" --config "$state/device.toml"
-"$gj" control status --url "$api" --config "$state/device.toml"
+"$gj" control status --config "$state/device.toml"
 ```
 
 ## Try one Claude Code session
@@ -193,3 +210,58 @@ are opt-in. The Bash example has no coverage for other tools.
 - **Enforcement** needs [separate acceptance](pilot-readiness.md). In
   `enforce`, unknown actions routed to review are blocked. Only a
   validated observation configuration leaves denials to the host.
+
+## Local trust files
+
+Keep device configuration, policy, managed snapshots and personal restrictions
+in dedicated directories. Each file and its immediate parent must belong to
+the current user or root and deny group and other writes. Use regular files
+with one link and a real parent directory. Protect the entire path through
+host management. For local use, modes 0700 on the directory and 0600 on the
+files are sufficient. In a managed deployment keep provisioning inputs under
+administrator control and give the device a separate writable state directory.
+
+## Activate a dedicated managed registration
+
+After the provisioning operator delivers the endpoint settings, trust
+material, device token and configuration, the workstation login workflow
+can run the following command. Set `token_file` in `[managed.endpoint]`.
+Use a dedicated absolute path inside a trusted directory.
+
+```sh
+"$gj" control activate-hooks --config "$state/device.toml" --host claude \
+  --output "$state/session.json"
+```
+
+The client performs a fresh HTTPS sync and validates the signed assignment
+and mode before publishing the settings file. If installation pins are
+configured, prepare them on a staging system with matching absolute paths
+using the existing settings generator. Include the exact generated file
+bytes and path in the [approved manifest](guardrails.md#sign-expected-hook-registrations).
+Other pinned files must be present. Keep the executable path stable.
+
+Choose `claude`, `codex`, `copilot` or `kiro`. Claude defaults to Bash.
+Use repeated `--tool` flags to select adapters. This writes a standalone
+fragment. Configure the host or software distribution to load it and check
+a real invocation. An identical file returns `created: false`. A conflicting
+file fails without replacement. Failed refreshes leave previous files in
+place. Manage changes and removal through the endpoint platform.
+
+## Supervised setup skill
+
+The optional [setup skill](../src/gjallarhorn/skills/gjallarhorn-setup/SKILL.md)
+ships inside the wheel. An operator can also obtain that folder from a
+reviewed checkout before installation. Use a host's approved skill loader
+or give a supervised assistant the instructions directly. No agent is
+registered automatically. From a verified installation locate it with
+
+```sh
+skill=$("$app/venv/bin/python" -I -c 'from pathlib import Path; import gjallarhorn; print(Path(gjallarhorn.__file__).parent / "skills/gjallarhorn-setup")')
+python3 -I "$skill/scripts/preflight.py" --profile "$profile" --app "$app" --state "$state"
+```
+
+Ask for a preview first. After verifying the executable, append `--probe`
+to rehearse an allow and a block with a temporary local policy. This
+checks the installed CLI and its disposable audit log for all profiles.
+The [first-day checks](pilot-day.md) separately exercise enrollment,
+registration and team boundaries. Use a human for every trust decision.

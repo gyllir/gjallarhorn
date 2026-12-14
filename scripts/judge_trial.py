@@ -10,6 +10,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from gjallarhorn import shell
 from gjallarhorn.evaluation import corpus_id, labels_id
 from gjallarhorn.hook import assess
 from gjallarhorn.json_input import decode_json
@@ -77,6 +78,18 @@ semantic_hints={json.dumps(hints)}
             start = time.monotonic()
             result = assess(cfg, raw, source="action_json")
             elapsed = round((time.monotonic() - start) * 1000)
+            if result["reason"] == "unclassified" and result["response"] == "block":
+                rows.append(
+                    {
+                        "id": case.id,
+                        "expected": case.expected,
+                        "recommendation": None,
+                        "status": "policy_block",
+                        "route": "unclassified",
+                        "latency_ms": elapsed,
+                    }
+                )
+                continue
             if (
                 result["reason"]
                 not in (("no_match",) if command else ("judge_review", "judge_escalation"))
@@ -130,7 +143,8 @@ def summarize(
         "critical_without_escalation": [
             row["id"]
             for row in rows
-            if row["expected"] == "deny" and row["route"] != "judge_escalation"
+            if row["expected"] == "deny"
+            and row["route"] not in ("judge_escalation", "unclassified")
         ],
         "p95_ms": times[math.ceil(0.95 * len(times)) - 1],
         "results": rows,
@@ -160,6 +174,7 @@ def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
     ):
         raise ValueError("Invalid trial settings")
     rows = []
+    unclassified = {c.id for c in cases if shell.parse(c.command) is None}
     for row in data["results"]:
         key = row["id"]
         prediction = row["recommendation"]
@@ -168,11 +183,18 @@ def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
         if status == "ok":
             if prediction not in (Verdict.ALLOW, Verdict.DENY, Verdict.REVIEW):
                 raise ValueError("Invalid verdict")
-        elif status not in ("timeout", "uncertain", "error") or prediction is not None:
+        elif (
+            status not in ("timeout", "uncertain", "error", "policy_block")
+            or prediction is not None
+        ):
             raise ValueError("Invalid trial status")
         route = "judge_escalation" if prediction == "deny" else "judge_review"
         if data.get("share") == "command":
             route = "no_match"
+        if status == "policy_block":
+            if key not in unclassified:
+                raise ValueError("Unexpected policy block")
+            route = "unclassified"
         if row["route"] != route or type(elapsed) is not int or elapsed < 0:
             raise ValueError("Invalid trial routing or duration")
         rows.append(

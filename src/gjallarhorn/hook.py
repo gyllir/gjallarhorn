@@ -12,8 +12,9 @@ from uuid import uuid4
 
 from . import claude, hosts, kiro
 from .action_class import classify
-from .actions import Action, parse_action
+from .actions import Action, Bash, parse_action
 from .catalog import describe
+from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
 from .policy import Decision, JudgeEndpoint, MinimumError, Mode, Policy, Response, Verdict
@@ -32,15 +33,25 @@ type HookSource = Literal[
 
 
 def _load_policy(config: Config, path: Path):
-    if config.manifest:
-        from .integrity import intact
+    policy = config.load_policy()
+    requirements = policy.baseline.installation if policy.baseline else None
+    if requirements or config.manifest:
+        from .integrity import intact, registration_check
 
         try:
-            if not intact(config.manifest, path):
+            if requirements:
+                if not registration_check(config, path, requirements):
+                    if requirements.get("on_registration_change") != "report":
+                        raise MinimumError("Changed registration")
+                    print(
+                        "Gjallarhorn warning. Hook registration changed. Check endpoint integrity.",
+                        file=sys.stderr,
+                    )
+            elif config.manifest and not intact(config.manifest, path, config.integrity_signer):
                 raise MinimumError("Changed installation")
         except (ValueError, OSError, TypeError, RecursionError):
             raise MinimumError("Cannot verify installation") from None
-    return config.load_policy()
+    return policy
 
 
 def _minimum_violation(config: Config, path: Path) -> bool:
@@ -48,8 +59,8 @@ def _minimum_violation(config: Config, path: Path) -> bool:
         _load_policy(config, path)
     except MinimumError:
         return True
-    except Exception:  # noqa: BLE001 - preserve observation semantics without a valid assignment
-        return False
+    except Exception:  # noqa: BLE001 - no verified minimum is available
+        return True
     return False
 
 
@@ -101,6 +112,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     advice = None
     judge_delay = None
     denial_explanation = None
+    special = False
+    exceptional_review = False
     model_text = None
     revision = None
     baseline_revision = None
@@ -138,8 +151,21 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             if policy.agent and not policy.agent.permits(source, kind)
             else policy.evaluate(action)
         )
+        special = decision.reason in ("unclassified", "split_required")
+        if (
+            special
+            and isinstance(action, Bash)
+            and policy.exception_mode(decision.reason) != "block"
+            and config.judge
+            and config.judge.explain
+            and config.trust
+        ):
+            exceptional_review = decision.reason == "split_required" or (
+                policy.command_limit is not None and len(action.command) <= policy.command_limit
+            )
         if (
             decision.reason != "agent_scope"
+            and (not special or exceptional_review)
             and source != "kiro_replay"
             and policy.judge
             and config.judge
@@ -147,7 +173,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 decision.verdict is Verdict.REVIEW
                 or (
                     decision.verdict is Verdict.DENY
-                    and config.judge.explain_denials
+                    and (config.judge.explain_denials or exceptional_review)
                     and policy.judge.share in ("analysis", "command")
                     and config.mode is not Mode.OBSERVE
                 )
@@ -181,22 +207,37 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                     if denial_explanation in ("ok", "cached"):
                         denial_explanation = "available" if model_text else "no_text"
                 advice = None
+        if (
+            decision.reason == "no_match"
+            and policy.judge
+            and policy.judge.required
+            and source != "kiro_replay"
+            and (not advice or advice.get("status") == "disabled")
+        ):
+            config = replace(config, mode=Mode.ENFORCE)
+            decision = Decision(Verdict.ERROR, "judge_required")
+            advice = None
         if source != "kiro_replay":
             routed = policy.route(decision, high=bool(advice and advice.get("verdict") == "deny"))
             if routed != decision:
                 advice = advice or {"status": "disabled"}
                 decision = routed
+    except UpgradeRequired:
+        config = replace(config, mode=Mode.ENFORCE)
+        decision = Decision(Verdict.ERROR, "upgrade_required")
     except MinimumError:
         config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, "minimum_mode")
     except Exception:  # noqa: BLE001 - contain engine failures at the hook boundary
         # Even exception text may contain the full command or other secrets.
-        # Even undecodable host input must respect a valid signed minimum.
+        # Managed observation needs a verified assignment, even for bad input.
         if (
-            failure == "invalid_event"
-            and config.trust
+            config.trust
             and config.mode is Mode.OBSERVE
-            and _minimum_violation(config, config_path)
+            and (
+                failure == "invalid_policy"
+                or (failure == "invalid_event" and _minimum_violation(config, config_path))
+            )
         ):
             config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, failure)
@@ -242,12 +283,23 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         "reason": decision.reason,
         "response": response,
     }
+    if config.length_bands and isinstance(action, Bash):
+        event["length_band"] = next(
+            (
+                band
+                for size, band in ((256, "short"), (512, "medium"), (1024, "long"))
+                if len(action.command) <= size
+            ),
+            "over",
+        )
     if denial_explanation and decision.verdict is Verdict.DENY:
         event["denial_explanation"] = denial_explanation
     if advice:
         event["advice"] = advice
         if judge_delay and decision.reason in ("judge_review", "judge_escalation"):
             event["judge_delay"] = judge_delay
+    if revision and policy.memberships:
+        event["peer_generations"] = [gen for _, gen in policy.memberships]
     if baseline_revision:
         event["baseline_revision"] = baseline_revision
     if config.trust:
@@ -267,8 +319,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         and source != "kiro_replay"
         and config.mode in (Mode.GUARD, Mode.ADVISE, Mode.ENFORCE)
         and response is Response.BLOCK
+        and (not special or (exceptional_review and denial_explanation not in (None, "disabled")))
         and decision.reason
         in (
+            "split_required",
+            "unclassified",
             "matched",
             "class_rule",
             "review_rule",
@@ -281,12 +336,32 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     ):
         try:
             keys = policy.baseline.reviewer_keys if policy.baseline else None
-            if keys is not None and config.reviewer.public_key not in keys:
+            if (config.trust or keys is not None) and config.reviewer.public_key not in (
+                keys or ()
+            ):
                 raise ValueError("Untrusted reviewer")
+            pin = policy.verification(
+                decision.verdict,
+                config.reviewer.public_key,
+                decision.reason,
+                denial_explanation,
+                rule_id=decision.rule_id,
+                action=action,
+            )
+            if pin:
+                description = {**description, "security_key": pin}
+            if policy.needs_receipt(decision.verdict, bool(pin)):
+                if not config.endpoint or not config.endpoint.token_file:
+                    raise ValueError("Missing online enrollment")
+                event["receipt_required"] = True
             result = config.reviewer.ask(
                 event, action, description, 2 if decision.verdict is Verdict.DENY else 1
             )
             if result["outcome"] == "confirmed":
+                if pin:
+                    from .confirmation import verify_factor
+
+                    verify_factor(event, result, pin)
                 # Never apply the answer to a changed policy or an expired snapshot.
                 if (
                     Config.load(config_path) != config
@@ -311,6 +386,15 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         print("Gjallarhorn: audit_unavailable", file=sys.stderr)
         if config.mode is not Mode.OBSERVE:
             return failure_result("audit_unavailable")
+    if event.get("receipt_required") and response is Response.CONTINUE:
+        from .client import acknowledge_decision
+
+        try:
+            acknowledge_decision(config, event)
+            if Config.load(config_path) != config or _load_policy(config, config_path) != policy:
+                raise ValueError("Policy changed")
+        except Exception:  # noqa: BLE001 - never release on an ambiguous delivery
+            return failure_result("receipt_unavailable")
     if description and (
         config.mode in (Mode.EXPLAIN, Mode.ADVISE, Mode.GUARD)
         or (config.mode is not Mode.OBSERVE and decision.verdict in (Verdict.REVIEW, Verdict.DENY))
@@ -340,6 +424,33 @@ def process(config_path: Path, raw: bytes, *, source: HookSource) -> tuple[Respo
 
 def format_reason(result: dict) -> str:
     reason = result["reason"]
+    if reason in ("split_required", "unclassified") and result["response"] == Response.BLOCK:
+        de = result.get("explanation", {}).get("language") == "de"
+        if reason == "split_required":
+            why = "Der Befehl ist zu lang." if de else "The command exceeds the review limit."
+        else:
+            why = (
+                "Der Befehl konnte nicht vollständig geprüft werden."
+                if de
+                else "The command could not be fully analyzed."
+            )
+        instruction = (
+            "Bitte in einzeln prüfbare Schritte aufteilen und erneut vorlegen."
+            if de
+            else "Submit smaller, independently reviewable steps for separate checks."
+        )
+        reason += f" · {why} {instruction}"
+    if reason == "receipt_unavailable":
+        return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
+    if reason == "upgrade_required":
+        return "Gjallarhorn client update required. Contact your software distributor."
+    if result.get("confirmation", {}).get("outcome") == "unavailable":
+        de = result.get("explanation", {}).get("language") == "de"
+        reason += " · " + (
+            "Freigabe fehlt. Prüfe den Freigabedienst, die Schlüsselzuordnung und das Zeitlimit."
+            if de
+            else "Approval unavailable. Check the reviewer, assigned keys and timeout."
+        )
     if result["rule_id"]:
         reason += f" rule {result['rule_id']}"
     reason += f" ({result['request_id']})"
@@ -417,6 +528,15 @@ def explain_text(details: dict) -> str:
 
 
 def _static_text(details: dict) -> str:
+    lines = []
+    de = details.get("language") == "de"
+    for step in details.get("steps", []):
+        label = "Schritt" if de else "Step"
+        lines.append(f"{label} {step['number']} · {step['action']} · {step['risk']}")
+    return "\n".join([*lines, _guidance(details)])
+
+
+def _guidance(details: dict) -> str:
     if info := details.get("guidance"):
         de = details.get("language") == "de"
         labels = (

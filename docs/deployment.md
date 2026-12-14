@@ -12,7 +12,7 @@ Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its n
 
 ## Verify locally
 
-Use a local Docker daemon with Buildx, the `postgres:16-alpine` test image,
+Use a local Docker daemon with Buildx, the [pinned PostgreSQL](../README.md#try-the-managed-pilot) test image,
 uv, Kubernetes Helm and kubeconform. The first run downloads public build
 images, Python packages and Kubernetes schemas. Run from the checkout.
 
@@ -76,7 +76,7 @@ namespace before any pilot use.
 
 The init container copies only the three key and certificate files into
 an in-memory volume using mode 0600. The API mounts that volume read-only.
-Replace the pod after changing any secret or federation setting. The
+Replace the pod after changing these startup secrets or federation settings. The
 single-replica Recreate strategy implies downtime. Plan upgrades within the
 client cache lifetime and follow the [recovery drill](recovery.md).
 
@@ -169,3 +169,130 @@ Helm accepts two strict booleans. Both default to false.
 
 Run `scripts/check-deployment.sh` to check flag presence and absence,
 reject string-valued booleans and validate the generated resources.
+
+## Optional network restrictions
+
+With `mutualTLS: true`, add the trusted client issuer bundle as
+`client-ca.pem` in the runtime Secret. Every API client needs a certificate
+and key in addition to its normal credential. The in-container readiness
+probe uses a dedicated client pair (`probe.crt`, `probe.key`) and server
+CA bundle (`probe-ca.pem`). Include the IP SAN `127.0.0.1` on the server
+certificate for this loopback check. Restart pods after probe credential rotation.
+
+Set `restrictEgress: true` to isolate outbound traffic. An empty list denies
+all egress under this policy. Replace the illustrative addresses below with
+the actual DNS, PostgreSQL and optional model destinations. Verify the
+effective rules with the cluster network plugin and other policies before
+rollout. NetworkPolicy allows traffic permitted by any applicable policy.
+
+```yaml
+restrictEgress: true
+egress:
+  - {cidr: "192.0.2.53/32", protocol: UDP, port: 53}
+  - {cidr: "192.0.2.53/32", protocol: TCP, port: 53}
+  - {cidr: "192.0.2.10/32", protocol: TCP, port: 5432}
+```
+
+### HTTP operational log
+
+The API CLI emits a record on response start to `gjallarhorn.access` with
+a bounded method, static handler name and status. Status 401 uses
+`authentication_failed` and 403 uses `access_denied`. Successful readiness
+probes are omitted. The handler name is shared across teams. The logger
+omits addresses, raw paths, query strings, credentials and payloads.
+Configure retention and log rotation at the service boundary. Check proxy
+and ingress logging separately. A response status is operational telemetry
+and does not establish that a host executed an action.
+
+### Rotate database logins while serving requests
+
+For enterprise deployments set `requireDatabaseTLS: true` or pass
+`control serve --require-database-tls`. Use a fixed, password-free runtime
+DSN such as `host=db.example.org dbname=pilot sslmode=verify-full sslrootcert=/database-ca/ca.pem`.
+The API rejects socket connections and weaker verification in this mode.
+Configure migration, backup and maintenance clients separately.
+
+Use a protected directory and set `--database-credentials` to an absolute
+file path. In Helm set `databaseCredentialsSecret` to the name of a separate
+Secret containing `credentials.json`. This also requires verified database TLS.
+The file contains exactly two JSON strings named `user` and `password`.
+Use mode 0600 or a dedicated service group with mode 0440. The file must
+belong to root or the service account. Protect all parent paths and any
+volume links. Keep the signer and the deployment DSN outside this file.
+
+1. Provision grants on a NOLOGIN role. Give the existing and replacement
+   logins membership in that same role. Verify the replacement against the
+   configured database using a private readiness check.
+2. Atomically replace the complete file or update the projected Secret.
+   Every new API connection reads one credential pair. In-flight connections
+   can finish. Missing or invalid credentials yield 503.
+3. Allow time for every replica to receive the new projection. Exercise
+   readiness on each replica and confirm the new login in PostgreSQL.
+   If necessary restore the previous file while both logins still work.
+4. Disable login on the old account after all replicas switch. Check for
+   outstanding sessions before retiring its credentials. Record the change
+   time and result in your secrets manager without copying passwords.
+
+The service needs no restart for this file. Changes to the target database,
+CA mount configuration or other startup secrets still require a rollout.
+
+## Split deployments in Kubernetes
+
+Use separate release names, Secrets, login credentials and service
+identities for [operations and reports](managed-pilot.md#split-audit-access-across-services).
+Set the following values in addition to the deployment-specific image,
+network, trust and federation settings. The public verification key is
+the 64-character lowercase hex output of `control keygen`.
+
+```yaml
+# Operations release
+enterprise: true
+serviceMode: operations
+existingSecret: gjallarhorn-operations
+databaseCredentialsSecret: gjallarhorn-operations-db
+```
+
+```yaml
+# Reports release
+enterprise: true
+serviceMode: reports
+verificationKey: "<replace with public verification key>"
+existingSecret: gjallarhorn-reports
+databaseCredentialsSecret: gjallarhorn-reports-db
+```
+
+The reports Secret supplies only its own database URL and TLS material,
+including optional client authentication and probe files. Keep signer and
+provider secrets out of the reports release. The chart rejects model and
+vault intake settings there. The enterprise option requires split services
+and sets database TLS verification and specialist-only access on both.
+Configure the client-facing route split separately. Check both endpoints
+and use the same issuer and public verification key across the pair.
+Use the separate organization baseline settings for personal confirmations,
+receipt requirements and signed registration checks.
+
+For scoped reports use fresh role grants for every replacement login as
+described in the [row policy procedure](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+Do not use the inherited rotation role pattern for those logins.
+
+### Switch a small installation to a prepared login
+
+When using local private credential files and a database without row
+policies, provision the new PostgreSQL login with the same grants first.
+Keep the old login valid. Use the same password-free runtime
+`GJALLARHORN_DATABASE_URL` as the service, with explicit host and dbname.
+Remote hosts require verified TLS. Run as the service account.
+
+```sh
+gjallarhorn control switch-database-login \
+  --current /private/runtime.json --candidate /private/next.json
+```
+
+Both files must already exist and be private. The command connects
+with both pairs, checks the schema and compares table-level privileges
+in the public schema before atomically replacing the current file.
+Authentication failures leave the original in place. The command does
+not change PostgreSQL passwords, validate individual column and function
+grants or disable the previous login. Check readiness and application
+access before retiring it. Keep a protected rollback copy. Use your
+secret manager for projected volumes, scoped row policies or fleets.

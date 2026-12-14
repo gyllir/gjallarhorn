@@ -1,0 +1,22 @@
+# Start on a dedicated pilot organization with v3 teams in guard or enforce.
+# Review and merge your existing vetoes before publishing a replacement.
+version = 3
+revision = "enterprise-1"
+minimum_mode = "guard"
+max_command_chars = 256
+receipt_mode = "elevated"
+personal_review = true
+# Empty until individual Ed25519 public keys have been bound and approved.
+reviewer_keys = []
+rules = []
+
+[confirmation]
+review = "standard"
+deny = "fido2"
+
+[exceptions]
+unclassified = "block"
+split_required = "block"
+
+# Add the reviewer-to-credential mapping before enabling denial exceptions.
+[factors]

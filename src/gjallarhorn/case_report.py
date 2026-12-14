@@ -79,7 +79,8 @@ def report(args):
     verify(document, args.reviewer, proof["challenge"])
     result = document["result"]
     if (
-        proof["signature"] != result["signature"]
+        proof.get("factor") != result.get("factor")
+        or proof["signature"] != result["signature"]
         or proof["outcome"] != result["outcome"]
         or case["scope"]
         != {
@@ -132,6 +133,7 @@ def report(args):
         ("Original verdict", event["verdict"]),
         ("Enrolled account", account or "Unverified"),
         ("Reviewer decision", proof["outcome"]),
+        ("FIDO2 assertion", "Verified" if proof.get("factor") else "None"),
         ("Reported hook response", event["response"]),
         *host,
         ("Received", receipt.received_at),

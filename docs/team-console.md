@@ -51,7 +51,7 @@ local trust and keeps its data in memory. Use synthetic inputs only.
 ## Developer alternatives
 
 With uv, Docker Compose on a local Unix socket and a cached
-`postgres:16-alpine` image, run `uv run --locked --extra server python -m scripts.console_demo`.
+[pinned PostgreSQL](../README.md#try-the-managed-pilot) image, run `uv run --locked --extra server python -m scripts.console_demo`.
 This variant runs Python on the host. Type `sync` at the prompt for step 6
 and press Enter on an empty line to shut down.
 
@@ -124,8 +124,10 @@ stops. Save drafts elsewhere before expiry. Restart to renew. A new
 issuer access token also requires a fresh process.
 
 - The CLI keeps the API token out of the
-  browser. The browser sends the temporary code with each local request.
-  Anyone with the code and access to that listener can exercise your
+  browser. The first tab to redeem the one-time terminal code receives a
+  separate bearer secret held in page memory. Reloading the page loses
+  that secret. Restart the CLI to sign in again. Anyone with an unused
+  code or the active secret and access to the listener can exercise your
   permissions. Keep the terminal and browser private. Avoid sharing logs,
   developer tools, clipboard history or a session with other users.
 - The listener binds to IPv4 loopback on a random port by default. Keep
@@ -207,3 +209,24 @@ proposals and past decisions during [recovery](recovery.md).
 See the [review tests](../tests/managed/test_review.py),
 [session tests](../tests/test_console.py) and
 [browser exercise](../scripts/test-console.cjs).
+
+## Commission a team
+
+On the admin overview expand **Set up this team**. Follow the links to
+Policies, Devices and Audit. The checklist opens automatically before
+the first publication or when no device reports the current revision.
+These indicators describe the selected team. They cannot establish that
+a particular hook is active. Verify both a permitted and a denied test
+on the target workstation.
+
+In Policies, expand **Active team and organization controls**. Compare
+the effective length and receipt requirements, explicit mode floor,
+exception paths and listed reviewers with the two source policies.
+The summary uses the published revisions. Check the separate simulation
+before accepting a draft. Additional team memberships, device-specific
+key assignments, agent scopes and local rules require device validation.
+
+In AI & Models compare the monthly forecast and reserved usage with
+**Live routing**. This lists pending primary retries and remaining
+fallback requests for the current catalog. No entry means no pending
+transition. It cannot certify provider health. This page sends no probe.

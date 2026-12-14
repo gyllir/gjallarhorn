@@ -93,6 +93,8 @@ def running_server(
     security_readers=(),
     decision_vault=False,
     specialists_only=False,
+    database_credentials=None,
+    service="combined",
 ):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
@@ -102,15 +104,21 @@ def running_server(
             uvicorn.Config(
                 create_app(
                     database,
-                    key,
-                    federation,
+                    key if service != "reports" else None,
+                    service=service,
+                    verification_key=key.public_key().public_bytes_raw().hex()
+                    if service == "reports"
+                    else None,
+                    federation=federation,
                     decision_vault=decision_vault,
                     specialists_only=specialists_only,
+                    database_credentials=database_credentials,
                     models=models,
                     security_readers=security_readers,
                 ),
                 log_level="error",
                 access_log=False,
+                server_header=False,
                 ssl_certfile=str(tls[1]) if tls else None,
                 ssl_keyfile=str(tls[2]) if tls else None,
             )
@@ -251,5 +259,5 @@ if __name__ == "__main__":
     except Exception as exc:  # noqa: BLE001 - redact sensitive exceptions
         # Keep database connection strings and hook details out of diagnostics.
         sys.exit(
-            f"Demo failed ({type(exc).__name__}). Check Docker, Compose and the local postgres:16-alpine image."
+            f"Demo failed ({type(exc).__name__}). Check Docker, Compose and the pinned PostgreSQL image in examples/compose.yaml."
         )

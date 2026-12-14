@@ -38,11 +38,11 @@ def reject(status, func, *args):
 
 
 class Team:
-    def __init__(self, database, server, tmp_path, org, name):
+    def __init__(self, database, server, tmp_path, org, name, *, subject=None):
         url, key = server
         self.name = name
         self.admin = Client(url, enroll(database, org, name, "lead", "admin"))
-        self.device = Client(url, enroll(database, org, name, "client", "device"))
+        self.device = Client(url, enroll(database, org, name, "client", "device", subject=subject))
         self.root = tmp_path / org / name
         self.root.mkdir(parents=True)
         self.work = self.root / "repo"
@@ -94,7 +94,7 @@ public_key="{key}"
 
 
 @contextmanager
-def replica(dsn, signer, tls, *, port=None):
+def replica(dsn, signer, tls, *, port=None, service="combined", mutual_vault=False):
     root, cert, key = tls
     if port is None:
         with socket.socket() as sock:
@@ -106,8 +106,11 @@ def replica(dsn, signer, tls, *, port=None):
             Path(sys.executable).with_name("gjallarhorn"),
             "control",
             "serve",
-            "--key",
+            "--service",
+            service,
+            "--verification-key" if service == "reports" else "--key",
             signer,
+            *(["--decision-vault", "--client-ca-file", root] if mutual_vault else []),
             "--tls-cert",
             cert,
             "--tls-key",
@@ -120,7 +123,13 @@ def replica(dsn, signer, tls, *, port=None):
         stderr=subprocess.DEVNULL,
     )
     try:
-        probe = Client(url, "probe", ca_file=root)
+        probe = Client(
+            url,
+            "probe",
+            ca_file=root,
+            client_cert=cert if mutual_vault else None,
+            client_key=key if mutual_vault else None,
+        )
         for _ in range(150):
             if proc.poll() is not None:
                 pytest.fail("Replica exited during startup")

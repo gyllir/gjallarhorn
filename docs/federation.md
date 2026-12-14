@@ -9,6 +9,14 @@ The CLI can [sign in with a browser](#browser-sign-in) or read a private
 access token from an external login tool. Both paths use the same local
 team grants on the API.
 
+## MFA for individual approvals
+
+Team API access and human approvals have separate credentials. Use the
+[native security key](guardrails.md#require-a-verified-security-key-for-exceptions)
+or the [experimental federated verifier](step-up.md). Existing login
+sessions cannot stand in for a fresh factor. Verify issuer compatibility
+before choosing the latter. See [accepting responsibility](accountability.md#accepting-responsibility-for-an-exception).
+
 ## Token profile
 
 The default `rfc9068` profile uses a narrow subset of [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-4)

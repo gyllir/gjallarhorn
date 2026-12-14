@@ -249,3 +249,151 @@ def test_specialists_only_disallows_legacy_grants(database, tmp_path, issuer):
         reject(403, actor.request, "GET", "/v1/memberships")
         revoke(database, org, "B", "conflict")
         assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"
+
+
+def test_directory_delivery(database, tmp_path, issuer):
+    import secrets
+    from dataclasses import replace
+
+    from gjallarhorn.server.store import offboard
+
+    config, issue, federation = issuer
+
+    org = "directory"
+    config = replace(config, organization=org)
+    federation.write_text(federation.read_text().replace("federated", org))
+    subject = secrets.token_bytes(32)
+    ref = tmp_path / "ref"
+    ref.write_text(subject.hex())
+    ref.chmod(0o600)
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text(
+        json.dumps(
+            {
+                "organization": org,
+                "groups": {
+                    "engineers": {"team": "A", "role": "device"},
+                    "platform": {"team": "B", "role": "device"},
+                    "read": {"team": "B", "role": "reader"},
+                    "ops": {"team": "A", "role": "admin"},
+                },
+            }
+        )
+    )
+    entry = tmp_path / "entry.json"
+
+    def deliver(gen, groups, devices, ok=True):
+        entry.write_text(
+            json.dumps(
+                {
+                    "organization": org,
+                    "subject": "directory-user",
+                    "generation": gen,
+                    "groups": groups,
+                    "devices": devices,
+                }
+            )
+        )
+        proc = subprocess.run(
+            [
+                Path(sys.executable).with_name("gjallarhorn"),
+                "control",
+                "provision",
+                "--mapping",
+                mapping,
+                "--entry",
+                entry,
+                "--federation",
+                federation,
+                "--subject-file",
+                ref,
+                "--output-dir",
+                tmp_path,
+            ],
+            check=False,
+            env={**os.environ, "GJALLARHORN_DATABASE_URL": database},
+            capture_output=True,
+        )
+        assert (proc.returncode == 0) == ok, (proc.stdout, proc.stderr)
+        return json.loads(proc.stdout) if ok else None
+
+    with running_server(database, federation=config) as server:
+        for name in ("A", "B"):
+            team = Team(database, server, tmp_path, org, name)
+            publish(
+                team.admin,
+                name,
+                'version=3\nrevision="one"\nrules=[{id="check",effect="allow",argv=["git","status"]}]',
+            )
+        groups = ["engineers", "platform", "read"]
+        deliver(1, ["missing"], ["first"], False)
+        deliver(1, ["ops", "read"], ["first"], False)
+        first = deliver(1, groups, ["first"])
+        assert first["issued"] == 1
+        assert deliver(1, list(reversed(groups)), ["first"])["issued"] == 0
+        deliver(1, [], [], False)
+        second = deliver(2, groups, ["first", "second"])
+        assert second["issued"] == 1
+
+        def client(grant):
+            return Client(server[0], (tmp_path / (grant["id"] + ".token")).read_text().strip())
+
+        one = client(first["grants"]["device.first"])
+        two = client(second["grants"]["device.second"])
+        assert "B" in one.request("GET", "/v1/assignment")["payload"]["peers"]
+        reader = Client(server[0], issue(sub="directory-user", scope="gjallarhorn:read"))
+        assert reader.request("GET", "/v1/memberships")[0]["kind"] == "reader"
+        moved = deliver(3, ["platform", "read"], ["first"])
+        assert moved["revoked"] == 2 and moved["issued"] == 1
+        for old in (one, two):
+            reject(401, old.request, "GET", "/v1/assignment")
+        assert reader.request("GET", "/v1/memberships")
+        deliver(2, groups, ["first", "second"], False)
+        assert offboard(database, org, subject)["revoked"] == 2
+        reject(403, reader.request, "GET", "/v1/memberships")
+        deliver(4, groups, ["first"], False)
+
+
+def test_keycloak_membership_refresh(issuer, monkeypatch):
+    from dataclasses import replace
+    from uuid import uuid4
+
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.directory import Directory, Entry, keycloak_entry
+
+    cfg = replace(issuer[0], profile="keycloak", issuer="https://issuer.example.test/realms/staff")
+    directory = Directory.model_validate(
+        {"organization": cfg.organization, "groups": {"group1": {"team": "A", "role": "reader"}}}
+    )
+    entry = Entry(
+        organization=cfg.organization, subject=str(uuid4()), generation=1, groups=[], devices=[]
+    )
+    enabled = True
+    pages = []
+
+    def get(client, method, path):
+        assert client.host == "issuer.example.test" and method == "GET"
+        assert path.startswith("/admin/realms/staff/users/" + entry.subject)
+        if "groups?" in path:
+            return pages.pop(0)
+        return {"id": entry.subject, "enabled": enabled}
+
+    monkeypatch.setattr(Client, "request", get)
+
+    def run():
+        return keycloak_entry(cfg, directory, entry, "read-only")
+
+    group = [{"id": "group1"}]
+    pages = [group, [{"id": "ignored"}], []] * 2
+    assert run().groups == ["group1"]
+    for series in ([group, [], []], [group, group], [{}], [[{}]]):
+        pages = series
+        with pytest.raises(ValueError):
+            run()
+    pages = [[], []]
+    assert not run().groups
+    enabled = False
+    assert run() == entry
+    entry.groups.append("group1")
+    with pytest.raises(ValueError):
+        run()

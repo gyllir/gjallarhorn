@@ -36,6 +36,17 @@ MIGRATIONS = (
     "018.sql",
     "019.sql",
     "020.sql",
+    "021.sql",
+    "022.sql",
+    "023.sql",
+    "024.sql",
+    "025.sql",
+    "026.sql",
+    "027.sql",
+    "028.sql",
+    "029.sql",
+    "030.sql",
+    "031.sql",
 )
 
 
@@ -67,6 +78,65 @@ def digest(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
+def _reference(org, subject):
+    if len(subject) != 32:
+        raise ValueError("Invalid subject reference")
+    return hashlib.sha256(b"gjallarhorn:report:v1\0" + org.encode() + b"\0" + subject).digest()
+
+
+def _binding_lock(conn, org, binding, *, check=True):
+    _bound_writes(conn)
+    conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,810424))", (org + "/" + binding.hex(),)
+    )
+    if (
+        check
+        and conn.execute(
+            "SELECT 1 FROM revoked_bindings WHERE organization=%s AND binding=%s", (org, binding)
+        ).fetchone()
+    ):
+        raise ValueError("Revoked identity")
+
+
+def offboard(dsn: str, org: str, subject: bytes, binding: bytes | None = None):
+    """Fence delayed grants and retire linked credentials in a single transaction."""
+    ref = _reference(label(org), subject)
+    with psycopg.connect(dsn) as conn:
+        _binding_lock(conn, org, ref, check=False)
+        linked = conn.execute(
+            "SELECT binding FROM directory_state WHERE organization=%s AND subject=%s", (org, ref)
+        ).fetchone()
+        if linked:
+            if binding is not None and binding != linked[0]:
+                raise ValueError("Directory binding mismatch")
+            binding = linked[0]
+        for key in [ref] if binding is None else [ref, binding]:
+            _binding_lock(conn, org, key, check=False)
+            conn.execute(
+                "INSERT INTO revoked_bindings(organization,binding) VALUES(%s,%s) ON CONFLICT DO NOTHING",
+                (org, key),
+            )
+        teams = conn.execute(
+            """SELECT team FROM report_subjects WHERE organization=%s AND subject=%s
+        UNION SELECT team FROM principals WHERE organization=%s AND external_subject=%s ORDER BY team""",
+            (org, ref, org, binding),
+        ).fetchall()
+        total = 0
+        for (team,) in teams:
+            lock_team(conn, (org, team))
+            result = conn.execute(
+                """WITH RECURSIVE tree(id) AS (
+              SELECT device FROM report_subjects WHERE organization=%s AND team=%s AND subject=%s
+              UNION SELECT a.device FROM agent_registrations a JOIN tree t ON t.id=a.parent
+              WHERE a.organization=%s AND a.team=%s)
+              UPDATE principals SET active=false WHERE organization=%s AND team=%s AND active
+              AND (id IN (SELECT id FROM tree) OR external_subject=%s)""",
+                (org, team, ref, org, team, org, team, binding),
+            )
+            total += result.rowcount
+    return {"revoked": total}
+
+
 def enroll(
     dsn: str,
     org: str,
@@ -76,6 +146,8 @@ def enroll(
     *,
     persist: Callable[[str], None] | None = None,
     agent: Agent | None = None,
+    subject: bytes | None = None,
+    policy_teams: tuple[str, ...] = (),
 ) -> str:
     """Create one identity and return the credential exactly once."""
     scope = (label(org), label(team))
@@ -88,6 +160,33 @@ def enroll(
                VALUES (%s,%s,%s,%s,%s)""",
             (*scope, label(name), kind, digest(token)),
         )
+        if policy_teams:
+            if (
+                kind != "device"
+                or agent
+                or team in policy_teams
+                or len(set(policy_teams)) != len(policy_teams)
+                or len(policy_teams) > 8
+            ):
+                raise ValueError("Invalid additional policy teams")
+            for peer in sorted(policy_teams):
+                conn.execute(
+                    "INSERT INTO device_layers(organization,team,device,peer) VALUES(%s,%s,%s,%s)",
+                    (*scope, label(name), label(peer)),
+                )
+        if subject is not None:
+            if kind != "device" or len(subject) != 32:
+                raise ValueError("Expected an opaque personal device binding")
+            ref = _reference(org, subject)
+            _binding_lock(conn, org, ref)
+            if conn.execute(
+                "SELECT 1 FROM directory_state WHERE organization=%s AND subject=%s", (org, ref)
+            ).fetchone():
+                raise ValueError("Use directory provisioning")
+            conn.execute(
+                "INSERT INTO report_subjects(organization,team,device,subject) VALUES (%s,%s,%s,%s)",
+                (*scope, name, ref),
+            )
         if agent:
             from dataclasses import asdict
 
@@ -146,6 +245,11 @@ def rotate(
 def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "admin") -> None:
     """Grant an existing team role without issuing an opaque token."""
     with psycopg.connect(dsn) as conn:
+        _binding_lock(conn, org, binding)
+        if conn.execute(
+            "SELECT 1 FROM directory_state WHERE organization=%s AND binding=%s", (org, binding)
+        ).fetchone():
+            raise ValueError("Use directory provisioning")
         conn.execute(
             """INSERT INTO principals (organization,team,id,kind,external_subject)
                VALUES (%s,%s,%s,%s,%s)""",
@@ -167,7 +271,16 @@ def revoke(dsn: str, org: str, team: str, name: str) -> None:
             raise ValueError("Principal not found")
 
 
+def _bound_writes(db):
+    # Also applies to operator CLI transactions without the API connection
+    # defaults. Preserve stricter site limits. PostgreSQL reports milliseconds.
+    db.execute("""SELECT set_config('lock_timeout','1500ms',true)
+                  FROM pg_settings WHERE name='lock_timeout'
+                  AND (setting::bigint=0 OR setting::bigint>1500)""")
+
+
 def lock_team(db, scope):
+    _bound_writes(db)
     db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", scope)
 
 
@@ -190,6 +303,7 @@ def set_review(dsn: str, org: str, team: str, expected: int, required: bool) -> 
 
 
 def lock_baseline(conn, org: str, *, shared: bool) -> None:
+    _bound_writes(conn)
     # Single bigint keys use a separate namespace from the team writer locks.
     if shared:
         conn.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 1))", (org,))
@@ -255,11 +369,19 @@ def _recovery_digests(conn, org):
     conn.execute("SET LOCAL TIME ZONE 'UTC'")
     conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
     tables = {
+        "device_layers": ("team", "device", "peer"),
+        "directory_state": ("binding",),
+        "reviewer_owners": ("reviewer",),
+        "revoked_bindings": ("binding",),
+        "report_subjects": ("team", "device"),
+        "budget_grants": ("ticket",),
+        "report_thresholds": ("organization",),
         "agent_registrations": ("team", "device"),
         "judge_catalogs": ("generation",),
         "model_proposals": ("id",),
         "model_decisions": ("id",),
         "judge_usage": ("day", "team", "generation", "profile", "purpose"),
+        "judge_failover": ("generation", "team", "profile"),
         "judge_comparisons": (
             "day",
             "generation",
@@ -362,3 +484,32 @@ def inventory(dsn: str, org: str) -> dict:
             "baselines": baselines,
             "baseline_settings": reviewers,
         }
+
+
+def bind_reviewer(dsn: str, org: str, subject: bytes, reviewer: str):
+    ref = _reference(label(org), subject)
+    if len(reviewer) != 64 or bytes.fromhex(reviewer).hex() != reviewer:
+        raise ValueError("Invalid reviewer public key")
+    with psycopg.connect(dsn) as db:
+        _binding_lock(db, org, ref)
+        db.execute(
+            """INSERT INTO reviewer_owners(organization,subject,reviewer) VALUES (%s,%s,%s)
+           ON CONFLICT DO NOTHING""",
+            (org, ref, reviewer),
+        )
+        if not db.execute(
+            "SELECT 1 FROM reviewer_owners WHERE organization=%s AND subject=%s AND reviewer=%s",
+            (org, ref, reviewer),
+        ).fetchone():
+            raise ValueError("Key already assigned")
+
+
+def assigned_reviewers(db, scope, device, keys):
+    return [
+        r["reviewer"]
+        for r in db.execute(
+            """SELECT reviewer FROM assigned_reviewers
+        WHERE organization=%s AND team=%s AND device=%s AND reviewer=ANY(%s) ORDER BY reviewer""",
+            (*scope, device, list(keys or ())),
+        )
+    ]

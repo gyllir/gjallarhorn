@@ -84,13 +84,23 @@ def _callback(target: str, state: str, issuer: str) -> str | None:
 
 
 def _authorize(
-    url: str, issuer: str, client_id: str, scope: str, challenge: str, port: int
+    url: str,
+    issuer: str,
+    client_id: str,
+    scope: str,
+    challenge: str,
+    port: int,
+    *,
+    approval: tuple[str, int, str] | None = None,
 ) -> tuple[str, str]:
     state = secrets.token_urlsafe(32)
     code = None
     denied = False
 
     class Callback(BaseHTTPRequestHandler):
+        def version_string(self):
+            return "Gjallarhorn"
+
         timeout = 2
 
         def log_message(self, format, *args):
@@ -127,14 +137,24 @@ def _authorize(
                 "state": state,
                 "code_challenge_method": "S256",
                 "code_challenge": challenge,
+                **(
+                    {
+                        "nonce": approval[0],
+                        "prompt": "login",
+                        "max_age": "0",
+                        "acr_values": approval[2],
+                    }
+                    if approval
+                    else {}
+                ),
             }
         )
         print(
-            f"Open in your local browser within 3 minutes\n{url}?{query}",
+            f"Open in your local browser before the request expires\n{url}?{query}",
             file=sys.stderr,
             flush=True,
         )
-        end = time.monotonic() + 180
+        end = time.monotonic() + (max(0, approval[1] - time.time()) if approval else 180)
         while code is None:
             server.timeout = end - time.monotonic()
             if server.timeout <= 0:

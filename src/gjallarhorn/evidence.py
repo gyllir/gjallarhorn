@@ -60,7 +60,16 @@ def verify(document, reviewer, expected):
         or digest(challenge) != expected
     ):
         raise ValueError("Untrusted decision")
-    if set(result) != {"outcome", "signature", "display", "steps"}:
+    fields_expected = {"outcome", "signature", "display", "steps"}
+    pin = challenge["details"].get("security_key")
+    if pin and result["outcome"] == "confirmed":
+        from .confirmation import verify_factor
+
+        verify_factor(
+            challenge["event"], {**result, "reviewer": reviewer, "challenge": expected}, pin
+        )
+        fields_expected.add("factor")
+    if set(result) != fields_expected:
         raise ValueError("Invalid decision fields")
     public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(reviewer))
     steps = result["steps"]
@@ -242,6 +251,8 @@ def case_action(args):
 def deposit(client, config, request_id, challenge, *, expected=None):
     from .confirmation import private_directory
 
+    if config.endpoint:
+        client.check_endpoint(config)
     context(challenge)
     if not config.trust or not config.reviewer or not config.reviewer.archive:
         raise ValueError("Managed reviewer archive required")
@@ -251,8 +262,8 @@ def deposit(client, config, request_id, challenge, *, expected=None):
     fingerprint = hashlib.sha256(base64.b64decode(raw, validate=True)).hexdigest()
     if expected is not None and expected != fingerprint:
         raise ValueError("Local archive changed")
-    result = client.request(
-        "POST",
+    result = client.receipt(
+        config.trust,
         f"/v1/decisions/{request_id}",
         {"challenge": challenge, "sealed": raw.decode("ascii")},
     )

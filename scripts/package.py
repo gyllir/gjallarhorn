@@ -109,7 +109,7 @@ def check_install(source: Path, package: Path, base: Path) -> None:
         not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "UV_PYTHON"}
     }
     env["UV_OFFLINE"] = "1"
-    (wheel,) = package.glob("*.whl")
+    build = json.loads((package / "build.json").read_bytes())
     schema = json.loads((package / "integration.json").read_text())["api"]["database_schema"]
     for profile in ("standalone", "managed", "server"):
         root = base / profile
@@ -121,12 +121,41 @@ def check_install(source: Path, package: Path, base: Path) -> None:
         run("uv", "venv", "--python", sys.executable, "venv")
         bin_dir = root / "venv" / "bin"
         python = bin_dir / "python"
-        install = ("uv", "pip", "install", "--python", python, "--only-binary=:all:")
-        if profile != "standalone":
-            run(*install, "--require-hashes", "-r", package / f"{profile}.requirements.txt")
-        run(*install, "--no-deps", wheel)
-        run("uv", "pip", "check", "--python", python)
+        run(
+            sys.executable,
+            ROOT / "scripts/verify_package.py",
+            "--package",
+            package,
+            "--manifest-sha256",
+            sha256(package / "SHA256SUMS"),
+            "--commit",
+            build["commit"],
+            "--install-python",
+            python,
+            "--profile",
+            profile,
+        )
         run(bin_dir / "gjallarhorn", "validate", "--config", source / "examples/local.toml")
+        skill = next(
+            (root / "venv").glob("lib/python*/site-packages/gjallarhorn/skills/gjallarhorn-setup")
+        )
+        for part in ("SKILL.md", "agents/openai.yaml", "scripts/preflight.py"):
+            if (skill / part).read_bytes() != (
+                source / "src/gjallarhorn/skills/gjallarhorn-setup" / part
+            ).read_bytes():
+                raise ValueError("Installed skill differs from checkout")
+        run(
+            python,
+            "-I",
+            skill / "scripts/preflight.py",
+            "--profile",
+            profile,
+            "--app",
+            root,
+            "--state",
+            root,
+            "--probe",
+        )
         if profile != "standalone":
             run(python, "-I", "-c", "from gjallarhorn import console, model_assess")
         if profile == "server":

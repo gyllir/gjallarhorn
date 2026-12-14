@@ -4,6 +4,26 @@ Human accountability requires a real opportunity to decline. Keep decisions
 bound to the specific request. Give the person a clear explanation and
 preserve uncertainty, including missing context and missing evidence.
 
+## Accepting responsibility for an exception
+
+For an exception that requires MFA, Gjallarhorn treats the reviewer's
+explicit approval and successful second-factor verification for that
+request as acceptance of responsibility. The reviewer must have the
+opportunity to inspect the proposed action, warning and available
+explanation before approving. The decision does not depend on proving
+that the reviewer read or understood the text.
+
+The approval applies once to the displayed action. A previous sign-in
+cannot satisfy this requirement. All other policy checks still apply,
+including organization vetoes and any required central receipt.
+
+The [native FIDO2 flow](guardrails.md#require-a-verified-security-key-for-exceptions)
+is available today. Use [personal key binding](guardrails.md#bind-confirmation-keys-to-individual-accounts)
+for account attribution. Enable [encrypted decision records](decision-evidence.md)
+to retain the displayed explanation and signed answers. A routine audit
+event alone cannot reconstruct the full prompt. Use independent host
+records to establish whether the approved action actually ran.
+
 ## Access review of the pilot
 
 | Principal | Current boundary | Remaining risk |
@@ -32,7 +52,7 @@ and owners for every copy. See [governance](governance.md).
 
 ## Split policy maintenance from incident response
 
-Migrate to schema 20 with writers stopped. The new index on team request
+Migrate to schema 31 with writers stopped. The new index on team request
 IDs can take time on a large audit table. Back up first and measure the
 migration on a copy. Existing grants remain unchanged. Review and revoke
 broad admin and reader accounts before issuing specialist access. Keep
@@ -78,7 +98,7 @@ PostgreSQL test image, run the disposable exercise below.
 
 ```sh
 uv sync --locked --extra server
-docker pull postgres:16-alpine
+docker pull postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 .venv/bin/python -m scripts.accountability_demo
 ```
 

@@ -8,7 +8,7 @@ pytest.importorskip("fastapi")
 from fastapi import HTTPException, Request
 
 from gjallarhorn.event import Event
-from gjallarhorn.server.requests import json_body
+from gjallarhorn.server.requests import bounded_body, json_body
 
 
 def rejected(chunks, status, headers=None):
@@ -23,7 +23,8 @@ def rejected(chunks, status, headers=None):
 
     request = Request({"type": "http", "headers": headers}, receive)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(json_body(Event, 4096)(request))
+        raw = asyncio.run(bounded_body(4096)(request))
+        json_body(Event, 4096, None)(raw, None)
     assert exc.value.status_code == status
     assert "secret" not in exc.value.detail
 

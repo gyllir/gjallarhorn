@@ -323,7 +323,7 @@ def intelligence_report(org: str, data: dict) -> str:
 <header><div><div class="brand">Gjallarhorn</div></div></header>
 <main><div class="intro"><div><p class="eyebrow">{label(org)} / Organization</p>
 <h1>Policy intelligence</h1></div><p>30 days through {_time(data["as_of"])} UTC</p></div>
-<p>Each row requires at least {_count(data["minimum"])} distinct team and device pairs.
+<p>Each row requires at least {_count(data["minimum"])} distinct people.
 Groups are suppressed independently. Receipt counts exclude observation, replay and allows.
 A scoped rule could affect any number of the listed reviews because working directories are absent.</p>
 {"".join(sections)}

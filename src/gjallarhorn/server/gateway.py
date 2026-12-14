@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import logging
 import threading
 import time
 from typing import Literal
@@ -21,7 +22,7 @@ from ..hints import valid_hints
 from ..judge import _assessment
 from ..model_sample import sample_action
 from ..policy import Policy
-from . import providers
+from . import budget, providers
 from .providers import Profile, Registry, Strict
 from .publication import current
 from .store import lock_team, registration
@@ -30,6 +31,7 @@ from .store import lock_team, registration
 class Assignment(Strict):
     profile: Identifier | None = None
     daily_micros: int = Field(ge=0, le=10**12)
+    monthly_micros: int | None = Field(default=None, ge=0, le=10**14)
     disclosure: Literal["analysis", "command"] = "analysis"
     allowed_sources: list[Identifier] = Field(default_factory=list, max_length=64)
     shadow: Identifier | None = None
@@ -41,11 +43,18 @@ class Assignment(Strict):
 class Catalog(Strict):
     route: Identifier
     daily_micros: int = Field(ge=0, le=10**12)
+    monthly_micros: int | None = Field(default=None, ge=0, le=10**14)
     default: Identifier | None = None
     profiles: dict[Identifier, Profile] = Field(max_length=32)
     teams: dict[Identifier, Assignment] = Field(max_length=500)
 
     def validate_routes(self, registry: Registry):
+        caps = [a.monthly_micros for a in self.teams.values()]
+        if any((cap is None) != (self.monthly_micros is None) for cap in caps) or (
+            self.monthly_micros is not None and sum(c or 0 for c in caps) > self.monthly_micros
+        ):
+            raise ValueError("Invalid monthly allocations")
+
         def active(name):
             if name and (name not in self.profiles or self.profiles[name].stage != "active"):
                 raise ValueError("Unknown or inactive profile")
@@ -115,6 +124,7 @@ class Update(RegistryBound):
 
 
 class Query(Strict):
+    timeout_ms: int = Field(default=15000, ge=1, le=15000)
     profile: Identifier
     route: Identifier
     share: Literal["analysis", "command"]
@@ -155,7 +165,9 @@ class Decision(Strict):
 
 def _digest(registry):
     return hashlib.sha256(
-        json.dumps(registry.model_dump(mode="json"), sort_keys=True).encode()
+        json.dumps(
+            registry.model_dump(mode="json", exclude={"budget_delegates"}), sort_keys=True
+        ).encode()
     ).hexdigest()
 
 
@@ -240,6 +252,13 @@ def view(db, registry, principal, generation=None):
         "config": selected["config"] if selected else None,
         "history": history,
         "usage": usage,
+        "monthly": budget.status(db, org, record),
+        "failover": db.execute(
+            """SELECT team, profile, remaining FROM judge_failover
+            WHERE organization=%s AND generation=%s AND (remaining>0 OR failed_once)
+            ORDER BY team,profile""",
+            (org, record["generation"] if record else 0),
+        ).fetchall(),
         "comparisons": db.execute(
             """SELECT generation,team,primary_profile,shadow_profile,
             primary_verdict,shadow_verdict,attempts FROM judge_comparisons
@@ -373,6 +392,7 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
         (team, name, team, org, day),
     ).fetchone()
     p = catalog.profiles[name]
+    budget.check(db, org, team, catalog, day, p.cost_micros, generation)
     allocation = catalog.teams[team].shadow_daily_micros if team in catalog.teams else 0
     if purpose == "shadow":
         if spent["shadow_team"] + p.cost_micros > allocation:
@@ -466,6 +486,9 @@ def _live(db, principal, query, catalog):
         or query.revision != f"{row['revision']}/{base['revision'] if base else None}"
     ):
         raise denied
+    from .memberships import active
+
+    active(db, (org, team), device, row)
     policy = Policy.parse(row["policy"].encode())
     if (
         not policy.judge
@@ -509,7 +532,49 @@ def _sample(command, lang, disclosure):
     return _job(action, lang)
 
 
+def _consume_fallback(db, route):
+    # The decrement commits with the budget reservation. A rejected
+    # reservation rolls back both changes.
+    return (
+        db.execute(
+            """UPDATE judge_failover SET remaining=remaining-1
+           WHERE organization=%s AND generation=%s AND team=%s AND profile=%s
+             AND remaining>0 RETURNING remaining""",
+            route,
+        ).fetchone()
+        is not None
+    )
+
+
+def _primary_result(db, route, success, window):
+    # Concurrent requests already in flight cannot shorten an open window.
+    db.execute(
+        """INSERT INTO judge_failover(organization,generation,team,profile,failed_once)
+           VALUES (%s,%s,%s,%s,%s)
+           ON CONFLICT (organization,generation,team,profile) DO UPDATE SET
+             remaining=CASE WHEN excluded.failed_once AND judge_failover.failed_once
+                            THEN %s ELSE 0 END,
+             failed_once=excluded.failed_once AND NOT judge_failover.failed_once
+           WHERE judge_failover.remaining=0""",
+        (*route, not success, window),
+    )
+
+
+_live_slots = threading.BoundedSemaphore(4)
+
+
 def run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
+    if not _live_slots.acquire(blocking=False):
+        raise HTTPException(503, "Judge capacity reached")
+    try:
+        return _run(db, registry, principal, query, background=background, dsn=dsn)
+    finally:
+        _live_slots.release()
+
+
+def _run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
+    window = min(12.0, query.timeout_ms / 1000 * 0.85) if isinstance(query, Query) else 12.0
+    deadline = time.monotonic() + window
     org, team = principal["organization"], principal["team"]
     row = _head(db, org)
     if not row:
@@ -535,10 +600,14 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
         name, cap, job, compare = _live(db, principal, query, catalog)
         purpose = "live"
     first = catalog.profiles[name]
-    attempts = [name] * (1 + first.retries)
-    if first.fallback and purpose == "live":
-        attempts.append(first.fallback)
-    deadline = time.monotonic() + 12
+    attempts = [name] * (1 + first.retries) if purpose == "evaluation" else [name]
+    route = (org, gen, team, name)
+    fallback = first.fallback if purpose == "live" else None
+    if fallback:
+        if _consume_fallback(db, route):
+            attempts = [fallback]
+        else:
+            attempts.append(fallback)
     charged = elapsed = 0
     failure = "error"
     for target in attempts:
@@ -558,16 +627,31 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
                 failure = "budget"
                 break
             raise
+        if fallback:
+            reason = "primary" if target == name else ("window" if len(attempts) == 1 else "retry")
+            logging.getLogger("gjallarhorn.routing").info(
+                "judge selection=%s generation=%d team=%s primary=%s target=%s",
+                reason,
+                gen,
+                team,
+                name,
+                target,
+            )
         charged += profile.cost_micros
         started = time.monotonic()
         ok = False
         failure = "error"
         try:
+            available = deadline - started
+            if fallback and target == name:
+                available /= 2
+            if available <= 0:
+                raise TimeoutError
             raw = providers.infer(
                 registry.sources[profile.source],
                 profile,
                 job,
-                max(0.01, min(profile.timeout_ms / 1000, deadline - started)),
+                min(profile.timeout_ms / 1000, available),
             )
             failure = "invalid_assessment"
             answer = _assessment(job, raw)
@@ -584,6 +668,8 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
             WHERE organization=%s AND team=%s AND generation=%s AND profile=%s AND day=%s AND purpose=%s""",
             (int(ok and answer["status"] == "ok"), ms, *key),
         )
+        if fallback and target == name:
+            _primary_result(db, route, ok, first.fallback_requests)
         db.commit()
         if ok:
             if purpose == "evaluation":
@@ -632,7 +718,7 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
         return
     try:
         with psycopg.connect(
-            dsn,
+            dsn() if callable(dsn) else dsn,
             row_factory=dict_row,
             connect_timeout=2,
             options="-c statement_timeout=2000 -c lock_timeout=500",
@@ -685,8 +771,14 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
                 DO UPDATE SET attempts=judge_comparisons.attempts+1""",
                 (org, generation, team, key[4], primary, name, verdict, outcome),
             )
-    except (HTTPException, psycopg.Error, ValueError):
+    except (HTTPException, psycopg.Error, ValueError, OSError, TypeError, RecursionError):
         # Stale permissions, unavailable storage or exhausted quota. The hook already has its answer.
         return
     finally:
         _slots.release()
+
+
+def grant(db, registry, team, body):
+    org = registry.organization
+    _lock(db, org)
+    return budget.issue(db, org, team, _head(db, org), body, registry.budget_delegates[team])

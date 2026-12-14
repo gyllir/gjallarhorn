@@ -5,6 +5,8 @@ may need to establish what was proposed, what the person was told and
 what actually happened. Collecting every conversation forever would create
 its own risks. Start by deciding which questions each role may answer.
 
+Start with the [field inventory and six data flows](privacy.md) and complete the [deployment worksheets](privacy-review.md).
+
 ## Questions to take into a pilot review
 
 | Concern | What the pilot can contribute | What the organization still owns |

@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
+  "additionalProperties": false,
   "required": ["replicaCount"],
   "definitions": {
     "identifier": {
@@ -9,7 +10,50 @@
     }
   },
   "properties": {
+    "enterprise": { "type": "boolean" },
+    "serviceMode": { "enum": ["combined", "operations", "reports"] },
+    "verificationKey": { "type": "string", "pattern": "^([a-f0-9]{64})?$" },
     "replicaCount": { "type": "integer", "enum": [1, 2] },
+    "eventsPerMinute": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+    "image": { "type": "string", "minLength": 1 },
+    "imagePullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "existingSecret": { "type": "string", "minLength": 1 },
+    "federationConfigMap": { "type": "string" },
+    "databaseCaConfigMap": { "type": "string" },
+    "databaseCredentialsSecret": { "type": "string" },
+    "requireDatabaseTLS": { "type": "boolean" },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "type": "object" },
+        "limits": { "type": "object" }
+      }
+    },
+    "mutualTLS": { "type": "boolean" },
+    "restrictEgress": { "type": "boolean" },
+    "egress": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cidr", "port", "protocol"],
+        "properties": {
+          "cidr": { "type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$" },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "protocol": { "enum": ["TCP", "UDP"] }
+        }
+      }
+    },
     "decisionVault": { "type": "boolean" },
     "specialistsOnly": { "type": "boolean" },
     "modelRegistrySecret": {

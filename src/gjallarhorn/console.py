@@ -8,6 +8,7 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from threading import Lock
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from .canary import Canary
 from .client import Client, Rejected
 from .json_input import decode_json
 from .planning import plan_bytes, state_digest
-from .policy import Mode, label
+from .policy import Mode, Policy, label
 
 ASSETS = {
     "/": ("console.html", "text/html"),
@@ -26,6 +27,31 @@ CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
 )
+
+
+def review_settings(state: dict) -> dict | None:
+    if not state["generation"]:
+        return None
+    from dataclasses import replace
+
+    team = Policy.parse(state["policy"].encode())
+    org = (
+        Policy.parse(state["baseline"]["policy"].encode(), deny_only=True)
+        if state.get("baseline")
+        else None
+    )
+    policy = replace(team, baseline=org)
+    return {
+        "limit": policy.command_limit,
+        "reviewers": len(org.reviewer_keys or ()) if org else 0,
+        "minimum": org.minimum if org else None,
+        "receipt": "all"
+        if policy.needs_receipt("review", False)
+        else "elevated"
+        if policy.needs_receipt("deny", True)
+        else "offline",
+        "exceptions": {k: policy.exception_mode(k) for k in ("unclassified", "split_required")},
+    }
 
 
 def dispatch(client: Client, data: dict):
@@ -89,7 +115,7 @@ def dispatch(client: Client, data: dict):
         return client.request("GET", root + "/" + operation)
     if operation == "policy":
         state = client.request("GET", root + "/policy/context")
-        return {**state, "digest": state_digest(state)}
+        return {**state, "digest": state_digest(state), "settings": review_settings(state)}
     if operation == "revision":
         generation = data["generation"]
         if type(generation) is not int or not 1 <= generation < 2**63:
@@ -156,6 +182,9 @@ class Console(ThreadingHTTPServer):
         self.client = client
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.key = secrets.token_urlsafe(24)
+        self.session = secrets.token_urlsafe(32)
+        self.exchange = Lock()
+        self.claimed = False
         self.deadline = time.monotonic() + 900
         self.timeout = 0.5
 
@@ -165,6 +194,9 @@ class Console(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def version_string(self):
+        return "Gjallarhorn"
+
     server: Console
     timeout = 6
 
@@ -203,13 +235,17 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, files(__package__).joinpath(name).read_bytes(), media)
 
     def do_POST(self):
+        login = self.path == "/session"
         keys = self.headers.get_all("X-Console-Session", [])
         if (
             not self._host()
-            or self.path != "/rpc"
+            or self.path not in ("/rpc", "/session")
+            or self.server.claimed == login
             or self.headers.get_all("Origin") != [self.server.origin]
             or len(keys) != 1
-            or not secrets.compare_digest(keys[0].encode(), self.server.key.encode())
+            or not secrets.compare_digest(
+                keys[0].encode(), (self.server.key if login else self.server.session).encode()
+            )
             or time.monotonic() >= self.server.deadline
         ):
             return self._send(403)
@@ -225,13 +261,23 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self._send(400)
         size = int(lengths[0])
-        if size > 5 * 1024 * 1024:
+        if size > (64 if login else 5 * 1024 * 1024):
             return self._send(413)
         try:
             raw = self.rfile.read(size)
             if len(raw) != size or time.monotonic() >= self.server.deadline:
                 return self._send(400)
             data = decode_json(raw)
+            if login:
+                with self.server.exchange:
+                    if (
+                        data != {"op": "login"}
+                        or self.server.claimed
+                        or time.monotonic() >= self.server.deadline
+                    ):
+                        return self._send(403)
+                    self.server.claimed = True
+                return self._send(200, {"session": self.server.session})
             if data["op"] == "close":
                 self.server.deadline = 0
                 return self._send(200, {"closed": True})
@@ -253,7 +299,9 @@ def serve(client: Client, port: int, *, expires: int | None = None):
             if server.deadline <= time.monotonic():
                 raise ValueError("Token expired")
         print(f"Open {server.origin}/", file=sys.stderr, flush=True)
-        print(f"Session code (up to 15 minutes): {server.key}", file=sys.stderr, flush=True)
+        print(
+            f"One-time session code (up to 15 minutes): {server.key}", file=sys.stderr, flush=True
+        )
         try:
             while time.monotonic() < server.deadline:
                 server.handle_request()

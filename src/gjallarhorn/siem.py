@@ -47,15 +47,65 @@ def records(stream, org: str, team: str):
         yield safe
 
 
-def deliver(path: Path, expected: str, org: str, team: str, send) -> int:
+def signals(stream, org, team):
+    from datetime import UTC, datetime
+
+    from .actions import label
+
+    limit = 16 * 1024 * 1024
+    raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Oversized integrity snapshot")
+    rows = decode_json(raw)
+    if not isinstance(rows, list):
+        raise TypeError("Expected integrity snapshot")
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or (row.get("organization"), row.get("team")) != (org, team):
+            raise ValueError("Unexpected integrity scope")
+        device = label(row.get("id"))
+        state = row.get("status")
+        if device in seen or state not in (
+            "intact",
+            "unchecked",
+            "pending",
+            "changed",
+            "broken",
+            "rollback",
+            "mismatch",
+            "missing",
+            "stale",
+        ):
+            raise ValueError("Unexpected integrity record")
+        seen.add(device)
+        at = row.get("last_heartbeat")
+        if state != "missing":
+            if not isinstance(at, str) or (dt := datetime.fromisoformat(at)).tzinfo is None:
+                raise ValueError("Missing server timestamp")
+            at = dt.astimezone(UTC).isoformat()
+        elif at is not None:
+            raise ValueError("Unexpected timestamp")
+        yield {
+            "product": "gjallarhorn",
+            "kind": "integrity",
+            "organization": label(org),
+            "team": label(team),
+            "device": device,
+            "last_heartbeat": at,
+            "status": "unknown" if state in ("missing", "stale") else state,
+        }
+
+
+def deliver(path: Path, expected: str, org: str, team: str, send, *, integrity=False) -> int:
+    parse = signals if integrity else records
     with private_file(path, os.O_RDONLY) as fd, os.fdopen(fd, "rb", closefd=False) as stream:
         initial = os.fstat(fd)
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
             raise ValueError("Wrong export")
         stream.seek(0)
-        count = sum(1 for _ in records(stream, org, team))
+        count = sum(1 for _ in parse(stream, org, team))
         stream.seek(0)
-        for record in records(stream, org, team):
+        for record in parse(stream, org, team):
             if os.fstat(fd).st_ctime_ns != initial.st_ctime_ns:
                 raise ValueError("Export changed")
             send(record)
@@ -78,7 +128,14 @@ def wazuh(path, args):
             if os.write(fd, line) != len(line):
                 raise OSError("Incomplete Wazuh line")
 
-        count = deliver(args.export, args.sha256, args.org, args.team, append)
+        count = deliver(
+            args.export,
+            args.sha256,
+            args.org,
+            args.team,
+            append,
+            integrity=getattr(args, "integrity", False),
+        )
         os.fsync(fd)
         return {"sent": count}
 
@@ -87,14 +144,18 @@ def forward(args):
     if path := getattr(args, "wazuh", None):
         return wazuh(path, args)
 
+    source = "integrity" if getattr(args, "integrity", False) else "audit"
+
     def send(record):
         body = json.dumps(
-            {"sourcetype": "gjallarhorn:audit", "event": record}, separators=(",", ":")
+            {"sourcetype": f"gjallarhorn:{source}", "event": record}, separators=(",", ":")
         ).encode()
         if args.syslog:
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
                 channel.settimeout(3)
-                channel.sendto(b"<134>1 - - gjallarhorn - audit - " + body, str(args.syslog))
+                channel.sendto(
+                    f"<134>1 - - gjallarhorn - {source} - ".encode() + body, str(args.syslog)
+                )
             return
         conn = HTTPSConnection(url.hostname, url.port or 443, context=context, timeout=5)
         try:
@@ -131,4 +192,13 @@ def forward(args):
         token = _credential(args.token_file)
     elif not args.syslog.is_absolute() or args.token_file or args.ca_file:
         raise ValueError("Expected only an absolute Unix socket")
-    return {"sent": deliver(args.export, args.sha256, args.org, args.team, send)}
+    return {
+        "sent": deliver(
+            args.export,
+            args.sha256,
+            args.org,
+            args.team,
+            send,
+            integrity=getattr(args, "integrity", False),
+        )
+    }

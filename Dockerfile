@@ -22,8 +22,8 @@ ENTRYPOINT ["/app/.venv/bin/gjallarhorn"]
 CMD ["control", "--help"]
 
 FROM installed AS demo
-COPY scripts/ ./scripts/
-COPY examples/ ./examples/
+COPY scripts/__init__.py scripts/demo.py scripts/console_demo.py scripts/compose_demo.py ./scripts/
+COPY examples/team-b.toml examples/status.json ./examples/
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "scripts.compose_demo"]
 CMD []
 

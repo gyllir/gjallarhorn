@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Authenticated, device-scoped policy snapshots. Local verification requires no API connection."""
 
+import hashlib
 import json
 import time
 from dataclasses import dataclass, replace
@@ -19,6 +20,18 @@ CONTEXT = b"gjallarhorn:assignment:v1\0"
 
 def encoded(document: dict) -> bytes:
     return json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def receipt_message(scope, path, nonce, body, result) -> bytes:
+    return b"gjallarhorn:upload-receipt:v1\0" + encoded(
+        {
+            "scope": list(scope),
+            "path": path,
+            "nonce": nonce,
+            "request": hashlib.sha256(encoded(body)).hexdigest(),
+            "result": result,
+        }
+    )
 
 
 def issue(private_key: Ed25519PrivateKey, assignment: dict) -> dict:
@@ -50,6 +63,11 @@ class Snapshot:
                     self.baseline_generation == old.baseline_generation
                     and self.baseline_text == old.baseline_text
                 )
+            )
+            and dict(self.policy.memberships).keys() == dict(old.policy.memberships).keys()
+            and all(
+                dict(self.policy.memberships)[name] >= generation
+                for name, generation in old.policy.memberships
             )
             and self.policy.agent == old.policy.agent
             and self.expires >= old.expires
@@ -104,6 +122,18 @@ class Trust:
                 continue
         raise ValueError("Invalid signature")
 
+    def verify_receipt(self, path, nonce, body, envelope):
+        if not isinstance(envelope, dict) or set(envelope) != {"receipt", "signature"}:
+            raise ValueError("Missing signed receipt")
+        result = envelope["receipt"]
+        if not isinstance(result, dict) or not isinstance(envelope["signature"], str):
+            raise TypeError("Invalid signed receipt")
+        scope = self.organization, self.team, self.device
+        self._signer(
+            bytes.fromhex(envelope["signature"]), receipt_message(scope, path, nonce, body, result)
+        )
+        return result
+
     def verify(self, envelope: dict, *, allow_expired: bool = False) -> Snapshot:
         if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}:
             raise ValueError("Invalid envelope")
@@ -118,7 +148,10 @@ class Trust:
             "issued",
             "expires",
         }
-        if not isinstance(p, dict) or set(p) - {"agent"} not in (required, required | {"baseline"}):
+        if not isinstance(p, dict) or set(p) - {"agent", "peers", "assigned_reviewers"} not in (
+            required,
+            required | {"baseline"},
+        ):
             raise ValueError("Invalid payload")
         signer = self._signer(bytes.fromhex(envelope["signature"]), CONTEXT + encoded(p))
         if (p["organization"], p["team"], p["device"]) != (
@@ -135,16 +168,31 @@ class Trust:
         if not allow_expired and now >= p["expires"]:
             raise ValueError("Expired policy")
         team = _parse_layer(p)
+        if "peers" in p:
+            team = with_peers(team, self.team, p["peers"])
         if "agent" in p:
             team = replace(team, agent=Agent.parse(p["agent"]))
         if self.agent and team.agent != self.agent:
             raise ValueError("Unexpected agent assignment")
         if "baseline" not in p:
+            if "assigned_reviewers" in p:
+                raise ValueError("Unscoped reviewers")
             return Snapshot(p["generation"], p["expires"], team, p["policy"], signer)
         layer = p["baseline"]
         if not isinstance(layer, dict) or set(layer) != {"generation", "revision", "policy"}:
             raise ValueError("Invalid organization baseline")
         baseline = _parse_layer(layer, deny_only=True)
+        if baseline.personal_review:
+            assigned = p.get("assigned_reviewers")
+            if (
+                not isinstance(assigned, list)
+                or len(assigned) > 256
+                or any(k not in (baseline.reviewer_keys or ()) for k in assigned)
+            ):
+                raise ValueError("Missing or invalid personal reviewer assignment")
+            baseline = replace(baseline, reviewer_keys=tuple(assigned))
+        elif "assigned_reviewers" in p:
+            raise ValueError("Unexpected reviewer assignment")
         return Snapshot(
             p["generation"],
             p["expires"],
@@ -154,3 +202,16 @@ class Trust:
             layer["generation"],
             layer["policy"],
         )
+
+
+def with_peers(primary: Policy, team: str, peers: dict):
+    from .layers import intersect
+
+    if not isinstance(peers, dict) or not 1 <= len(peers) <= 8 or team in peers:
+        raise ValueError("Invalid peer set")
+    layers = []
+    for name, row in peers.items():
+        if not isinstance(row, dict) or set(row) != {"generation", "revision", "policy"}:
+            raise ValueError("Invalid peer policy")
+        layers.append((name, row["generation"], _parse_layer(row)))
+    return intersect(primary, layers)

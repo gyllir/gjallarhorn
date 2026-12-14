@@ -83,14 +83,22 @@ def record(db, identity, report: Heartbeat):
 
 
 def fleet(db, scope):
+    from ..policy import Policy
+
+    row = db.execute(
+        "SELECT policy FROM baselines WHERE organization=%s ORDER BY generation DESC LIMIT 1",
+        (scope[0],),
+    ).fetchone()
+    settings = Policy.parse(row["policy"].encode(), deny_only=True).installation if row else None
+    minutes = (settings or {}).get("stale_minutes", 10)
     return db.execute(
-        """SELECT p.id, h.position, h.reported_position, h.last_heartbeat,
+        """SELECT p.organization, p.team, p.id, h.position, h.reported_position, h.last_heartbeat,
         CASE WHEN h.last_heartbeat IS NULL THEN 'missing'
-             WHEN h.last_heartbeat < clock_timestamp()-interval '10 minutes' THEN 'stale'
+             WHEN h.last_heartbeat < clock_timestamp()-make_interval(mins => %s) THEN 'stale'
              ELSE h.reported_state END AS status
         FROM principals p LEFT JOIN audit_heads h ON (h.organization,h.team,h.device)=(p.organization,p.team,p.id)
         WHERE p.organization=%s AND p.team=%s AND p.active AND p.kind='device' ORDER BY p.id""",
-        scope,
+        (minutes, *scope),
     ).fetchall()
 
 

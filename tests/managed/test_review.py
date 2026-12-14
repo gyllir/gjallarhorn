@@ -180,3 +180,28 @@ def test_policy_authors_independent_publication(database, server, tmp_path):
     reject(403, author.request, "POST", path, approve)
     peer.request("POST", path, approve)
     assert peer.request("GET", ROOT + "/policy")["generation"] == 1
+
+
+def test_database_requires_matching_independent_vote(database, server, tmp_path):
+    import psycopg
+
+    org = "voteproof"
+    team = Team(database, server, tmp_path, org, "A")
+    other(database, server, org)
+    set_review(database, org, "A", 0, True)
+    row = propose(team.admin)
+    for reviewer, alter in [(None, False), ("lead", False), ("peer", True)]:
+        with pytest.raises(psycopg.errors.CheckViolation), psycopg.connect(database) as db:
+            db.execute(
+                """INSERT INTO revisions(organization,team,generation,revision,policy,author)
+                         SELECT organization,team,1,revision,policy || %s,author
+                         FROM policy_proposals WHERE organization=%s AND id=%s""",
+                (" changed" if alter else "", org, row["id"]),
+            )
+            if reviewer:
+                db.execute(
+                    """INSERT INTO policy_reviews(organization,team,id,reviewer,decision,generation)
+                         VALUES (%s,'A',%s,%s,'approved',1)""",
+                    (org, row["id"], reviewer),
+                )
+    assert team.admin.request("GET", ROOT + "/policy") == {"generation": 0}

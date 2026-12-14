@@ -10,6 +10,10 @@ can override.
 
 [Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Evaluate a pilot](docs/pilot-readiness.md)
 
+**Development build 0.3.0a1** uses database schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
+
+[First pilot day](docs/pilot-day.md) · [Supervised setup skill](docs/install.md#supervised-setup-skill) · [Voluntary trial worksheet](docs/field-trial.md)
+
 ## Why Gjallarhorn?
 
 You ask a coding agent to fix a build. It suggests cleaning the working
@@ -49,12 +53,24 @@ reviewer terminal. Continuing requires typing a fresh code for each step.
 | --- | --- |
 | Explicit allow | The host's own permission checks still apply. |
 | Review or no matching rule | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
-| Team denial | Two confirmations by the same reviewer authorize a single exception. The original denial remains in the audit record. |
+| Team denial | If exceptions are allowed, two confirmations by the same reviewer authorize one attempt. The original denial remains in the audit record. |
+| Incomplete analysis | Block by default. Ask the agent to rewrite the command so every step can be checked. |
+| Over the review limit | Ask for smaller steps. Policy v3 defaults to 256 characters. Each new proposal gets a fresh check. |
 | Organization veto | The hook blocks the action. There is no local exception. |
 
+An unmatched command passed parsing but matched no rule. An **unclassified** command could hide
+an effect the parser missed. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
+let an organization require an explanation and two confirmations with a
+registered security key for the latter. The model cannot lift a veto.
+Teams can tighten requirements. Across multiple teams the strictest
+applicable rule wins.
+
 A missing reviewer leaves confirmation requests blocked. Approval of one
-action does not change policy. Signing twice records a choice. It cannot
-establish comprehension, intent or what the host eventually executed.
+action does not change policy. When policy requires a second factor, successful
+verification bound to that specific approval counts as the reviewer's
+[acceptance of responsibility](docs/accountability.md#accepting-responsibility-for-an-exception).
+Gjallarhorn does not test comprehension. Confirm execution separately
+from host records.
 
 ### How often did the judge get it wrong?
 
@@ -67,9 +83,13 @@ We gave Haiku 5.5 the same [250 synthetic actions twice](docs/evaluation.md#repe
 Its recommendations matched our provisional labels in 225 cases (90%) and
 222 cases (88.8%). Of the 80 critical cases, 74 triggered escalation both
 times and two did so once. With [escalation enabled](docs/guardrails.md#escalate-unknown-actions),
-an unmatched action in guard mode falls back to one signed confirmation
+an unmatched action in guard mode with optional advice falls back to one signed confirmation
 if the judge times out or returns an unusable answer. Without a reviewer,
 all 500 replayed attempts stayed blocked.
+
+These are historical trials. Current policies can require a usable judge
+response and block on failure. The [gateway](docs/model-gateway.md) can
+retry on an approved alternative within the request deadline.
 
 Explanations need separate testing. In a [smaller two-model trial](docs/evaluation.md#complete-command-results),
 an AI reviewer judged that 21 of 22 explanations described the effect
@@ -90,7 +110,9 @@ often people will make a safer decision in your environment.
 **The platform team asks “Which rule should change?”** Recurring requests
 can expose an unclear policy or an unsafe default in a build script.
 [Aggregate reports](docs/audit-learning.md#policy-intelligence) let maintainers
-study patterns without a list of employees. A team can test a proposed
+study patterns without a list of employees. Policy maintainers see signals
+from a completed 30-day period. Each signal requires at least five distinct
+people. The view omits counts and rankings. A team can test a proposed
 rule and [stage it on selected devices](docs/canary.md).
 
 **The incident response team asks “What happened this time?”** Responders
@@ -176,12 +198,25 @@ For a real organization use the [deployment guide](docs/deployment.md).
 
 ## Start here
 
+**Managed hooks require a running central service for initial setup.**
+First [set up PostgreSQL and the Gjallarhorn service](docs/organization-rollout.md#initialize-the-service),
+make the service reachable over trusted HTTPS and publish the signed team
+policy. For human exceptions, publish the organization baseline with
+authorized reviewer keys. Then [enroll each device](docs/organization-rollout.md#prepare-a-device)
+and verify that its first sync succeeds before generating and installing
+the agent’s hook settings. Standalone use requires no central service.
+
+For a separate enterprise pilot, use the [restricted rollout checklist](docs/organization-rollout.md#start-a-restricted-enterprise-pilot).
+The example starts with an empty reviewer list. Publishing an organization
+baseline replaces the previous rules, so preserve existing vetoes.
+
 | Your role | Guide |
 | --- | --- |
 | Individual user | [Install the CLI and try one Claude Code session](docs/install.md) |
 | Managed workstation owner | [Install the managed profile](docs/install.md#install-the-cli), then [sync your team's rules](docs/install.md#managed-device) |
 | Enterprise integrator | [Integration contract](docs/integration.md) and [CycloneDX SBOMs](docs/packages.md#software-bill-of-materials) |
 | Platform operator | [Roll out to an organization](docs/organization-rollout.md) from a private build through device retirement |
+| Directory operator | [Reconcile directory groups and devices](docs/organization-rollout.md#reconcile-directory-groups-and-devices) and [revoke linked access](docs/organization-rollout.md#revoke-every-linked-workstation) |
 | Team admin | [Publish and independently review the first policy](docs/organization-rollout.md#publish-the-first-policy), then [stage an update](docs/canary.md) |
 | Incident responder | [Reconstruct an attempt](docs/audit-learning.md) and [connect Wazuh or Splunk](docs/siem.md) |
 | Agent owner | [Register agents and restrict tool access](docs/agent-identity.md) |
@@ -268,6 +303,12 @@ A current installation report shows that a client reported a snapshot.
 It cannot establish that the hook still runs. Verify registration and
 exercise a harmless test action independently on the endpoint.
 
+[Signed installation checks](docs/guardrails.md#sign-expected-hook-registrations)
+can detect changed files when the hook runs. A missing signal stays
+**unknown**, even after weeks. Correlate the last report with independent
+endpoint inventory in [Wazuh or Splunk](docs/siem.md) before escalating.
+A removed hook cannot report its own absence.
+
 ### 6. What evidence can an auditor or responder obtain?
 
 Trace a request ID to the enrolled device, time, policy revisions, rule or
@@ -287,11 +328,15 @@ configuration or failed audit write can leave a gap.
 Each hook checks its local signed snapshot. Default checks need no API call.
 An optional [model gateway](docs/model-gateway.md) can add a network wait
 for eligible requests. If it is unavailable, the deterministic decision
-stands and a missing model escalation can leave a single confirmation.
+stands. Required advice blocks on failure. Optional advice can leave a
+single confirmation. [Central receipts](docs/organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
+can also make elevated exceptions or all confirmations depend on a live
+connection.
 Existing snapshots expire **one hour after issue**. Until then,
 disconnected devices can miss revocations and emergency changes. After
-expiry, enforcement blocks covered actions. Observation leaves the host
-in control with a valid local configuration. Audit uploads resume on a
+expiry, refresh the snapshot to resume. An unreadable managed policy
+can block even in observation because the hook cannot verify the
+organization's minimum requirements. Audit uploads resume on a
 successful retry. A full or unwritable queue blocks enforcement.
 The [local fleet exercise](docs/performance.md#stage-a-revision-on-a-synthetic-fleet)
 used 1,000 simulated devices. Capacity and recovery for 2,000 real endpoints
@@ -323,7 +368,7 @@ events. Kiro host behavior remains unverified.
 
 Place the executable, configuration and policy in trusted locations outside
 the agent workspace. Start with `mode = "observe"` in a disposable project.
-For a managed client, sync before generating settings.
+For a managed client, complete the [initial setup](#start-here) before generating settings.
 
 ```sh
 gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
@@ -370,10 +415,11 @@ and apply the reviewed digest.
 
 ## Try the managed pilot
 
-With Docker Compose and a local `postgres:16-alpine` image, run the demo
+With Docker Compose, cache the pinned PostgreSQL image and run the demo
 from a checkout.
 
 ```sh
+docker pull postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 uv run --locked --extra server python scripts/demo.py
 ```
 
@@ -422,7 +468,7 @@ For the PostgreSQL tests, follow the
 [Docker prerequisites](docs/managed-pilot.md#run-the-acceptance-test) and
 run `GJALLARHORN_POSTGRES_TEST=1 scripts/check.sh`. The pull request
 workflow runs this variant for both Python versions. The Python 3.14 job
-also runs [two browser exercises](docs/team-console.md) with Chromium,
+also runs [three browser exercises](docs/team-console.md) for team administration, model routing and incident review with Chromium,
 the locked Playwright test dependency and disposable PostgreSQL databases.
 Run them locally with `npm --prefix scripts ci --ignore-scripts` followed
 by `scripts/check-browser.sh`. Node and Playwright are development tools.
@@ -434,11 +480,12 @@ directories and checks the result independently of hook output. No API key
 or live model is needed. See [host checks](docs/action-contract.md#host-checks)
 for the reference version and limitations.
 
+- [Privacy inventory and data flows](docs/privacy.md) · [Privacy review templates](docs/privacy-review.md)
 - [Architecture and data flow](docs/architecture.md)
 - [Action contract and operating modes](docs/action-contract.md)
 - [Two-team acceptance scenario](docs/two-team-pilot.md)
 - [Federated team access](docs/federation.md)
-- [Recovery drill](docs/recovery.md)
+- [Backup profiles, insider risk and recovery drills](docs/recovery.md)
 - [Offline model evaluation](docs/evaluation.md)
 - [Hook latency benchmark](docs/performance.md)
 - [Container and Helm checks](docs/deployment.md)

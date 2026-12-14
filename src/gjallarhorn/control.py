@@ -12,6 +12,7 @@ from uuid import UUID
 
 from .local import Config, private_file, read_limited
 from .policy import Mode, label
+from .server import DEFAULT_EVENTS_PER_MINUTE
 
 
 def _credential(path: Path) -> str:
@@ -47,6 +48,12 @@ def parser():
     root = argparse.ArgumentParser(prog="gjallarhorn control")
     sub = root.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="Apply migrations to GJALLARHORN_DATABASE_URL")
+    switch = sub.add_parser(
+        "switch-database-login", help="Validate and replace local runtime credentials"
+    )
+    switch.add_argument("--current", required=True, type=Path)
+    switch.add_argument("--candidate", required=True, type=Path)
+    switch.add_argument("--require-database-tls", action="store_true")
     learning = sub.add_parser(
         "policy-learning", help="Aggregate action classes across an organization"
     )
@@ -82,6 +89,11 @@ def parser():
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
     for key in ("org", "team", "sha256"):
         siem.add_argument("--" + key, required=True)
+    siem.add_argument(
+        "--integrity",
+        action="store_true",
+        help="Forward an integrity snapshot with device identifiers",
+    )
     siem.add_argument("--export", type=Path, required=True)
     siem.add_argument("--token-file", type=Path)
     siem.add_argument("--ca-file", type=Path)
@@ -222,13 +234,20 @@ def parser():
     gen.add_argument("--key", required=True, type=Path)
     serve = sub.add_parser("serve", help="Serve the API, using IPv4 loopback by default")
     serve.add_argument("--listen", default="127.0.0.1", type=ipaddress.IPv4Address)
+    serve.add_argument("--database-credentials", type=Path)
+    serve.add_argument("--require-database-tls", action="store_true")
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
     serve.add_argument("--specialists-only", action="store_true")
     serve.add_argument("--decision-vault", action="store_true")
-    serve.add_argument("--events-per-minute", type=int, default=0)
+    serve.add_argument("--events-per-minute", type=int, default=DEFAULT_EVENTS_PER_MINUTE)
     serve.add_argument("--client-ca-file", type=Path)
-    serve.add_argument("--key", required=True, type=Path)
+    serve.add_argument(
+        "--service", choices=("combined", "operations", "reports"), default="combined"
+    )
+    keys = serve.add_mutually_exclusive_group(required=True)
+    keys.add_argument("--key", type=Path)
+    keys.add_argument("--verification-key")
     serve.add_argument("--federation", type=Path)
     serve.add_argument(
         "--security-reader",
@@ -253,6 +272,26 @@ def parser():
     bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
+    owner = sub.add_parser(
+        "bind-reviewer", help="Bind an approved reviewer public key to a private subject reference"
+    )
+    owner.add_argument("--org", required=True)
+    owner.add_argument("--subject-file", type=Path, required=True)
+    owner.add_argument("--public-key", required=True)
+    provision = sub.add_parser(
+        "provision", help="Reconcile a complete operator-supplied directory entry"
+    )
+    provision.add_argument("--keycloak-token-file", type=Path)
+    provision.add_argument("--keycloak-ca-file", type=Path)
+    for option in ("federation", "mapping", "entry", "subject-file", "output-dir"):
+        provision.add_argument("--" + option, type=Path, required=True)
+    offboard = sub.add_parser(
+        "offboard", help="Revoke linked devices and optionally federated access"
+    )
+    offboard.add_argument("--org", required=True)
+    offboard.add_argument("--subject-file", type=Path, required=True)
+    offboard.add_argument("--federation", type=Path)
+    offboard.add_argument("--idp-subject-file", type=Path)
     for cmd in ("enroll", "rotate", "revoke"):
         op = sub.add_parser(cmd)
         op.add_argument("--org", required=True)
@@ -261,6 +300,17 @@ def parser():
         if cmd == "rotate":
             op.add_argument("--expected-generation", required=True, type=int)
         if cmd == "enroll":
+            op.add_argument(
+                "--policy-team",
+                action="append",
+                default=[],
+                help="Additional policy only, repeat for each membership",
+            )
+            op.add_argument(
+                "--subject-file",
+                type=Path,
+                help="Private random subject reference, shared across one person’s devices",
+            )
             op.add_argument(
                 "--agent-file", type=Path, help="Immutable agent registration TOML for a new device"
             )
@@ -288,9 +338,20 @@ def parser():
         if cmd == "git-plan":
             op.add_argument("--apply", metavar="PLAN")
             op.add_argument("--proposal", type=UUID)
+    from .hosts import HOSTS
+
+    activate = sub.add_parser(
+        "activate-hooks", help="Sync and create one dedicated managed host settings file"
+    )
+    activate.add_argument("--config", type=Path, required=True)
+    activate.add_argument("--host", choices=("claude", *HOSTS), required=True)
+    activate.add_argument("--output", type=Path, required=True)
+    activate.add_argument(
+        "--tool", choices=("Bash", "Read", "Write", "Edit", "MCP"), action="append"
+    )
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
-    status.add_argument("--url", default="http://127.0.0.1:8765")
+    status.add_argument("--url")
     for cmd in (
         "sync",
         "upload",
@@ -322,7 +383,7 @@ def parser():
         "integrity",
     ):
         op = sub.add_parser(cmd)
-        op.add_argument("--url", default="http://127.0.0.1:8765")
+        op.add_argument("--url")
         op.add_argument("--ca-file", type=Path)
         op.add_argument("--client-cert", type=Path)
         op.add_argument("--client-key", type=Path)
@@ -457,6 +518,12 @@ def operator(args):
     dsn = os.environ.get("GJALLARHORN_DATABASE_URL")
     if not dsn:
         raise ValueError("Missing GJALLARHORN_DATABASE_URL")
+    if args.cmd == "switch-database-login":
+        from .server.database import switch_login
+
+        switch_login(dsn, args.current, args.candidate, args.require_database_tls)
+        print(json.dumps({"switched": True}))
+        return
     if args.cmd in ("archive-hold", "archive-fetch"):
         from .server.vault import manage
 
@@ -588,6 +655,8 @@ def operator(args):
         )
         print(json.dumps(result))
     elif args.cmd == "serve":
+        import logging
+
         import uvicorn
 
         from .server.api import create_app
@@ -600,12 +669,23 @@ def operator(args):
             if not options:
                 raise ValueError("Client authentication requires TLS")
             options.update(ssl_ca_certs=str(args.client_ca_file), ssl_cert_reqs=ssl.CERT_REQUIRED)
-        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+        service_key = (
+            Ed25519PrivateKey.from_private_bytes(bytes.fromhex(_credential(args.key)))
+            if args.key
+            else None
+        )
+        logging.basicConfig(level=logging.WARNING)
+        logging.getLogger("gjallarhorn.access").setLevel(logging.INFO)
+        logging.getLogger("gjallarhorn.routing").setLevel(logging.INFO)
         uvicorn.run(
             create_app(
                 dsn,
-                key,
+                service_key,
                 federation,
+                service=args.service,
+                verification_key=args.verification_key,
+                database_credentials=args.database_credentials,
+                require_database_tls=args.require_database_tls,
                 events_per_minute=args.events_per_minute,
                 decision_vault=args.decision_vault,
                 specialists_only=args.specialists_only,
@@ -615,8 +695,58 @@ def operator(args):
             host=str(args.listen),
             port=args.port,
             access_log=False,
+            server_header=False,
             proxy_headers=False,
             **options,
+        )
+    elif args.cmd == "bind-reviewer":
+        store.bind_reviewer(
+            dsn, args.org, bytes.fromhex(_credential(args.subject_file)), args.public_key
+        )
+    elif args.cmd == "provision":
+        from .json_input import decode_json
+        from .server.directory import Directory, Entry, provision
+
+        if federation is None:
+            raise ValueError("Expected federation")
+        directory = Directory.model_validate(decode_json(read_limited(args.mapping, trusted=True)))
+        entry = Entry.model_validate(decode_json(read_limited(args.entry, trusted=True)))
+        if args.keycloak_token_file:
+            from .server.directory import keycloak_entry
+
+            entry = keycloak_entry(
+                federation,
+                directory,
+                entry,
+                _credential(args.keycloak_token_file),
+                args.keycloak_ca_file,
+            )
+        elif args.keycloak_ca_file:
+            raise ValueError("Missing directory token")
+        print(
+            json.dumps(
+                provision(
+                    dsn,
+                    federation,
+                    directory,
+                    entry,
+                    bytes.fromhex(_credential(args.subject_file)),
+                    lambda name, token: _write(args.output_dir / (name + ".token"), token),
+                )
+            )
+        )
+    elif args.cmd == "offboard":
+        if bool(federation) != bool(args.idp_subject_file) or (
+            federation and args.org != federation.organization
+        ):
+            raise ValueError("Expected matching federation and IdP subject")
+        binding = federation.binding(_credential(args.idp_subject_file)) if federation else None
+        print(
+            json.dumps(
+                store.offboard(
+                    dsn, args.org, bytes.fromhex(_credential(args.subject_file)), binding
+                )
+            )
         )
     elif args.cmd == "revoke":
         store.revoke(dsn, args.org, args.team, args.name)
@@ -634,7 +764,17 @@ def operator(args):
 
                 agent = Agent.parse(tomllib.loads(read_limited(args.agent_file).decode()))
             store.enroll(
-                dsn, args.org, args.team, args.name, args.kind, persist=persist, agent=agent
+                dsn,
+                args.org,
+                args.team,
+                args.name,
+                args.kind,
+                persist=persist,
+                agent=agent,
+                policy_teams=tuple(args.policy_team),
+                subject=bytes.fromhex(_credential(args.subject_file))
+                if args.subject_file
+                else None,
             )
         else:
             store.rotate(dsn, args.org, args.team, args.name, args.expected_generation, persist)
@@ -663,7 +803,12 @@ def remote(args):
     options = {"ca_file": args.ca_file}
     if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
         options.update(client_cert=args.client_cert, client_key=args.client_key)
-    client = Client(args.url, token, **options)
+    url = args.url
+    device = Config.load(args.config) if hasattr(args, "config") else None
+    if device and device.endpoint:
+        url = device.endpoint.verify_url(url)
+        options = device.endpoint.options(options)
+    client = Client(url if url is not None else "http://127.0.0.1:8765", token, **options)
     if args.cmd in ("git-plan", "git-drift"):
         from .git_policy import managed
 
@@ -676,13 +821,16 @@ def remote(args):
     if args.cmd == "archive-sync":
         from .evidence import flush
 
-        return flush(client, Config.load(args.config), args.limit)
+        assert device
+        return flush(client, device, args.limit)
     if args.cmd == "archive-upload":
         from .evidence import deposit
 
-        return deposit(client, Config.load(args.config), args.request_id, args.challenge)
+        assert device
+        return deposit(client, device, args.request_id, args.challenge)
     if args.cmd in ("sync", "refresh"):
-        config = Config.load(args.config)
+        assert device
+        config = device
 
         def deliver():
             if not config.audit.exists():
@@ -724,9 +872,8 @@ def remote(args):
                     result["integrity"] = heartbeat(client, config, args.config)
         return result
     if args.cmd == "upload":
-        return {
-            "acknowledged": upload(client, Config.load(args.config), batch_size=args.batch_size)
-        }
+        assert device
+        return {"acknowledged": upload(client, device, batch_size=args.batch_size)}
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
@@ -815,6 +962,11 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, Rejected
 
+        if args.cmd == "activate-hooks":
+            from .activation import activate
+
+            print(json.dumps(activate(args)))
+            return 0
         if args.cmd == "model-assess":
             from .model_assess import assess
 

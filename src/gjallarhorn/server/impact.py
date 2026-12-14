@@ -122,9 +122,17 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
         return (
             {
                 "classes": dict(policy.class_rules),
+                "receipt_mode": policy.receipt_mode,
+                "exceptions": dict(policy.exceptions),
+                "confirmation": dict(policy.confirmation),
+                "factors": dict(policy.factors),
                 "minimum_mode": policy.minimum,
+                "max_command_chars": policy.max_command_chars,
+                "minimum_client_version": policy.minimum_client_version,
                 "command_judge": asdict(policy.command_judge) if policy.command_judge else None,
                 "reviewer_keys": policy.reviewer_keys,
+                "personal_review": policy.personal_review,
+                "installation": policy.installation,
             }
             if policy
             else None

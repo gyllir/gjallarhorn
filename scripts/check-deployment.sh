@@ -20,10 +20,15 @@ for variant in default federated replicated; do
         options=(--set federationConfigMap=pilot-federation --set databaseCaConfigMap=pilot-database-ca --set 'imagePullSecrets[0].name=registry')
     fi
     if [[ "$variant" == replicated ]]; then
-        options+=(--set decisionVault=true --set specialistsOnly=true --set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
+        options+=(--set databaseCredentialsSecret=rotating-login --set mutualTLS=true --set restrictEgress=true --set-json 'egress=[{"cidr":"192.0.2.1/32","protocol":"TCP","port":5432}]' --set decisionVault=true --set specialistsOnly=true --set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
     fi
     rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
     if [[ "$variant" == replicated ]]; then
+        grep -q -- '--require-database-tls' <<< "$rendered"
+        grep -q -- '/database-credentials/credentials.json' <<< "$rendered"
+        grep -q -- '--client-ca-file' <<< "$rendered"
+        grep -q -- 'probe-ca.pem' <<< "$rendered"
+        grep -q -- '192.0.2.1/32' <<< "$rendered"
         grep -q -- '--specialists-only' <<< "$rendered"
         grep -q -- '--decision-vault' <<< "$rendered"
         grep -q -- '--security-reader' <<< "$rendered"
@@ -43,6 +48,24 @@ for variant in default federated replicated; do
     fi
     kubeconform -strict -summary -kubernetes-version 1.35.0 <<< "$rendered"
 done
+public_hex=$(printf 'a%.0s' {1..64})
+for mode in operations reports; do
+    options=(--set enterprise=true --set "serviceMode=$mode")
+    if [[ "$mode" == reports ]]; then options+=(--set-string "verificationKey=$public_hex"); fi
+    rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
+    grep -q -- '--require-database-tls' <<< "$rendered"
+    grep -q -- '--specialists-only' <<< "$rendered"
+    if [[ "$mode" == reports ]]; then
+        grep -q -- '--verification-key' <<< "$rendered"
+        if grep -q 'signer.key' <<< "$rendered"; then exit 1; fi
+    else
+        grep -q '/keys/signer.key' <<< "$rendered"
+    fi
+    kubeconform -strict -summary -kubernetes-version 1.35.0 <<< "$rendered"
+done
+for invalid in enterprise=true serviceMode=reports "serviceMode=reports,verificationKey=$public_hex,decisionVault=true"; do
+    if "$helm_bin" template pilot "$chart" --set "$invalid" >/dev/null 2>&1; then exit 1; fi
+done
 for count in 0 1.5 3; do
     if "$helm_bin" template pilot "$chart" --set-json "replicaCount=$count" >/dev/null 2>&1; then
         echo "Unexpected replica count accepted: $count" >&2
@@ -50,6 +73,9 @@ for count in 0 1.5 3; do
     fi
 done
 for invalid in \
+    'mutualTLS="false"' 'egress=[{"cidr":"192.0.2.1/32","protocol":"TCP","port":5432}]' \
+    'eventsPerMinute=-1' 'eventsPerMinute=1000001' 'eventsPerMinute="600"' \
+    'specialistOnly=true' 'resources.limts={"cpu":"1"}' 'imagePullSecrets=[{"name":"registry","extra":true}]' \
     'securityReaders=[{"organization":"pilot","team":"Security"}]' \
     'securityReaders=[{"organization":"pilot","team":"*","id":"lead"}]' \
     'securityReaders=[{"organization":"pilot","team":"Security","id":"lead","admin":true}]' \
@@ -67,5 +93,5 @@ if [[ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" != unix:
 fi
 docker build --builder default --tag gjallarhorn:pilot-local .
 uv sync --locked --extra server
-GJALLARHORN_POSTGRES_TEST=1 GJALLARHORN_IMAGE_TEST=1 \
+HELM_BIN="$helm_bin" GJALLARHORN_POSTGRES_TEST=1 GJALLARHORN_IMAGE_TEST=1 \
     "${UV_PROJECT_ENVIRONMENT:-.venv}/bin/pytest" -q tests/managed/test_image.py::test_read_only_server_image

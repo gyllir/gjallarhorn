@@ -28,9 +28,8 @@ workstation's mode. Local administrators and the API operator remain trusted.
 | Team author and reviewer | Managed CLI, API origin, CA and distinct admin grants | Each person's own credential |
 | Device owner | Managed CLI, API origin, CA, signing public key and team configuration | One device token and its local state |
 
-Use Linux, Git, Python 3.13 or 3.14 and uv. Operators with private
-repository access can start with
-`git clone --branch pilot/shell-policy --single-branch https://github.com/gyllir/gjallarhorn.git`.
+Use Linux, Git, Python 3.13 or 3.14 and uv. Operators can start with
+`git clone https://github.com/gyllir/gjallarhorn.git`.
 Change into `gjallarhorn`, check out the reviewed commit and compare
 `git rev-parse HEAD` with that full commit ID before building.
 The optional [disposable demo](team-console.md#try-the-whole-flow)
@@ -40,7 +39,10 @@ uses Docker Compose and needs no organization credentials.
 git rev-parse HEAD
 uv sync --locked --extra server
 package=$(.venv/bin/python scripts/package.py)
-(cd "$package" && sha256sum --check SHA256SUMS && sha256sum SHA256SUMS)
+approved_commit=$(git rev-parse HEAD)
+approved_manifest_sha256=$(sha256sum "$package/SHA256SUMS" | cut -d" " -f1)
+python3 -I scripts/verify_package.py --package "$package" --commit "$approved_commit" \
+  --manifest-sha256 "$approved_manifest_sha256"
 ```
 
 Distribute the intact [package](packages.md) through an approved internal
@@ -208,6 +210,9 @@ organization = "pilot"
 team = "B"
 device = "$device"
 public_key = "$(cat "$state/signer.pub")"
+[managed.endpoint]
+url = "${api:?Set the verified HTTPS origin first}"
+ca_file = "ca.pem"
 TOML
 ```
 
@@ -237,7 +242,7 @@ There is no background client by default. Schedule the tested
 `control refresh` command about every two minutes. It installs the signed
 policy first, then uploads up to 100 queued events. On a Linux workstation
 with a systemd user manager, use the example below from a fresh device
-account. Set `api` to the same trusted origin used for sync. Check existing
+account with the endpoint configured above. Check existing
 units before installation. For managed fleets deploy equivalent files
 through your endpoint management system.
 
@@ -252,7 +257,7 @@ Type=oneshot
 UMask=0077
 NoNewPrivileges=yes
 TimeoutStartSec=90
-ExecStart=%h/.local/share/gjallarhorn/venv/bin/gjallarhorn control refresh --url $api --ca-file %h/.config/gjallarhorn/ca.pem --config %h/.config/gjallarhorn/device.toml --token-file %h/.config/gjallarhorn/device.token
+ExecStart=%h/.local/share/gjallarhorn/venv/bin/gjallarhorn control refresh --config %h/.config/gjallarhorn/device.toml --token-file %h/.config/gjallarhorn/device.token
 UNIT
 cat > "$units/gjallarhorn-refresh.timer" <<'UNIT'
 [Unit]
@@ -326,3 +331,231 @@ until expiry.
 Check `team_control devices` for `revoked`. Follow the separate procedures
 for [token rotation](managed-pilot.md#replace-a-local-credential) and
 [device transfers](managed-pilot.md#move-a-device-between-teams).
+
+## Require a minimum client version
+
+Set `minimum_client_version = "0.3.0a1"` at the top level of a version 3
+organization policy. Use three numeric components with an optional
+`aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
+software distribution channel before activating the requirement.
+The API returns HTTP 426 on assignment requests from clients reporting an
+older or missing version. Audit delivery remains available. A client
+loading an assignment with a higher required version blocks locally.
+Earlier cached assignments are independent until refresh or expiry.
+The version header is self-reported. Verify installed software independently
+with endpoint management.
+
+## Require central evidence before returning a confirmation
+
+For enterprise enrollment set `receipt_mode = "elevated"` at the top
+level of the version 3 organization baseline. Teams can require a stricter
+mode. Existing installations default to `offline` to preserve their delivery
+schedule. Add `token_file = "/absolute/private/device.token"` to the
+[managed endpoint](install.md) and regenerate host settings to allow for
+the extra network operation. Use the same private token as refresh.
+
+| Mode | Wait for a signed receipt |
+|---|---|
+| `offline` | Queue locally and deliver through normal refresh |
+| `elevated` | Before returning a confirmed denial exception or a FIDO2 review |
+| `all` | Before returning any confirmed action |
+
+Use guard or enforce mode. A signed receipt binds the request bytes,
+device, endpoint and a fresh nonce. A missing credential, network error,
+wrong signature or intervening policy change prevents release. The hook
+never releases an action later when queued delivery succeeds. Retry with
+a new request after restoring connectivity. With chained delivery an
+earlier unsent record can prevent immediate acknowledgement. Refresh to
+drain the queue first.
+
+An event marked `receipt_required` records the intended policy response
+before delivery. Its `continue` value indicates a confirmed decision
+conditional on receipt. The hook can still return a block if the reply
+is lost. Only independent host evidence can establish what actually ran.
+
+### Revoke every linked workstation
+
+Provision one stable random 32-byte value per person within an organization.
+Keep its 64 hexadecimal characters in a private file on the provisioning
+host. Use the same control-plane reference for each of the person's devices
+with `control enroll --kind device --subject-file "$ref"`. Use unique device
+names and separate token files. Keep the reference off workstations.
+It also supports distinct-person counting for aggregate reports.
+
+On departure disable sign-in at the IdP, stop pending provisioning, and run
+the operator command with the original reference. Include both optional
+federation arguments to terminate the associated federated grants as well.
+The IdP file holds the exact subject string for the configured issuer.
+Check the mapping in the source directory before submitting it.
+
+```sh
+gjallarhorn control offboard --org pilot --subject-file "$ref" \
+  --federation "$federation_config" --idp-subject-file "$idp_sub"
+```
+
+The transaction deactivates linked devices across teams, their registered
+descendants and the supplied federated identity. It blocks future enrollment
+with the same reference and rebinding the supplied IdP subject, including
+delayed requests. Repeating the operation returns zero additional revocations.
+Treat it as permanent. For a transfer revoke only the old team grants and
+deploy a new assignment. The output is a count. Verify the expected devices
+in inventory. Unlinked devices, unrelated local accounts and reviewer keys
+need separate revocation. Prior events survive. Already issued offline
+snapshots can remain usable until expiry. Use endpoint management to cut
+access immediately and preserve any undelivered evidence.
+
+### Apply more than one team's rules
+
+An enrollment has one home team for uploads and model accounting. Have the
+provisioner resolve **all** additional policy memberships from an approved
+directory mapping and pass one `--policy-team` per additional team. A device
+receives their full policy documents. Only use this for people authorized to
+see those policies. No directory discovery or extra reporting rights are
+implied. Reject incomplete mappings in the provisioning workflow.
+
+```sh
+gjallarhorn control enroll --org pilot --team A --name laptop42 --kind device \
+  --policy-team B --policy-team C --subject-file "$ref" --output "$token"
+```
+
+All teams must use v3 with identical Judge settings. Use guard or enforce.
+The signed assignment covers up to eight additional teams. Each contributes
+its most recent generally available policy. Canary cohorts apply within the
+home team only. Missing or incompatible policies prevent a new assignment.
+Verify the first sync before enabling hooks. Existing assignments can remain
+valid until expiry.
+
+Allow requires agreement from every team. An implicit review still counts.
+Organization vetoes remain binding. The most restrictive confirmation,
+receipt, exception and length settings apply. The event records additional
+generations in sorted team order. Peer rule references use an opaque digest
+of team, revision and rule ID. Historical checks use the original generation
+even after a new policy is published. The fleet installation report currently
+tracks home team and baseline generations only. To change membership revoke
+the previous credential and provision a fresh device ID and snapshot location.
+Do not leave a second, less restrictive enrollment active.
+
+### Reconcile directory groups and devices
+
+Use this alternative to manual enrollment on a trusted provisioning host.
+The enterprise's login or directory automation verifies identity, group
+membership and device ownership and delivers a **complete** snapshot per
+person. Never accept these files from workstations. This CLI has operator
+authority. Its input is a trusted export, not a self-service login. Keep
+the federation configuration, keys, input, output and parent directories
+private. Use opaque asset IDs and group aliases. Keep stdout private too.
+
+Create the organization, teams and policies first. Example mapping file
+for the organization configured in the federation file is shown below.
+
+```json
+{"organization":"pilot","groups":{
+  "developers":{"team":"A","role":"device"},
+  "operations":{"team":"B","role":"device"},
+  "reporting":{"team":"B","role":"reader"}
+}}
+```
+
+Send only relevant groups. The subject is the issuer's exact OIDC subject.
+Give the operator the same private random reference used for offboarding.
+
+```json
+{"organization":"pilot","subject":"example-oidc-subject","generation":1,
+ "groups":["developers","operations","reporting"],"devices":["asset42","asset57"]}
+```
+
+```sh
+umask 077
+mkdir -p "$state/issued"
+gjallarhorn control provision --federation "$state/federation.toml" \
+  --mapping "$state/mapping.json" --entry "$state/entry.json" \
+  --subject-file "$ref" --output-dir "$state/issued"
+```
+
+- A device membership gives each asset an opaque ID and its own
+  `<id>.token` file. The first team in ASCII sort order is home. Other
+  device groups contribute [additional policies](#apply-more-than-one-teams-rules).
+  A role group grants an existing federated role. Only one kind of human
+  role per person is accepted. Token scopes still apply.
+- Increment the generation on every change, including mapping changes.
+  Replaying an identical desired state preserves active credentials.
+  Stale or conflicting generations, unknown groups and conflicting human
+  roles abort the transaction. **Existing rights survive failed imports.**
+  Alert on failures. Use offboarding for urgent revocation.
+- Ship each new credential only to the corresponding managed user and
+  asset. Use the returned team and ID in the managed configuration.
+  [Sync and verify](install.md#check-the-installation) the signed
+  assignment before registering hooks. Never distribute the output directory.
+  Tokens are written before commit. Only distribute files named by a
+  successful result. Clean up orphaned files after a failure.
+- Keep the complete device list when a laptop is offline. Omitted devices
+  and roles are revoked. Changed team sets require fresh credentials.
+  Existing local policy can survive until its expiry. Empty groups remove
+  all directory grants. Use `control offboard` for permanent departure.
+  With directory state present it also finds the federated binding from
+  the private subject reference. Legacy grants must be retired before
+  switching to directory ownership. Do not mix the two provisioning paths.
+
+## Start a restricted enterprise pilot
+
+Use a dedicated organization. The [example baseline](../examples/enterprise-baseline.toml)
+is a complete replacement with no site-specific vetoes. Carry forward
+every required prohibition. Applying it unchanged to an existing fleet
+would remove those rules and disable observation. Helm settings do not
+publish policy.
+
+1. Prepare [separate services](deployment.md#split-deployments-in-kubernetes)
+   and the matching database grants. Restrict each team reporting process
+   with the [row policy](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+   Test both authorized and denied reads before connecting workstations.
+2. Publish v3 team rules. Start clients in guard or enforce with a pinned
+   endpoint and private token file. Add the lowest tested client version
+   and the organization's [installation signer](guardrails.md#require-a-managed-installation)
+   to a private copy of the example. Place top-level keys before any table.
+3. Review the impact with `control baseline-plan` and publish through
+   the organization's approval path. Initially the reviewer list is empty.
+   Only permitted actions should continue. Verify a known allowed action,
+   an unmatched action, an oversized command and an organization veto.
+4. [Bind individual keys](guardrails.md#bind-confirmation-keys-to-individual-accounts)
+   and [register security keys](guardrails.md#require-a-verified-security-key-for-exceptions).
+   Add approved public keys and their factor mappings in a fresh revision.
+   Repeat impact review and sync. Check an ordinary review and a team
+   denial separately. A denial exception requires both confirmations,
+   the registered factor and a signed central receipt. Test loss of
+   connectivity before considering wider distribution.
+
+Record the tested host, client build, policy revisions and outcomes.
+Keep native permission controls enabled throughout the pilot.
+
+## Refresh direct Keycloak memberships
+
+For a root-path Keycloak realm with stable UUID subjects the provisioning
+host can read direct group IDs from the [Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+Use the same trusted mapping and per-person entry as above. Replace group
+aliases in the mapping with immutable group IDs. Set the entry's groups
+to an empty list. Keep the approved device list and an increasing
+generation in the operator inventory. Check the mapping against the
+realm before enabling removal. Only mapped IDs participate.
+
+```sh
+gjallarhorn control provision --federation "$federation" --mapping "$mapping" \
+  --entry "$entry" --subject-file "$ref" --output-dir "$private_handoff" \
+  --keycloak-token-file "$read_only_token" --keycloak-ca-file "$issuer_ca"
+```
+
+Invoke this command from the existing scheduler or directory event job,
+including on membership changes. Issue a short-lived, read-only directory
+token for this job. Never deploy it to clients. The provisioner reads
+account state and two matching paginated membership lists, up to 1,024
+direct memberships. A disabled account supplies an empty set. A changed
+page, missing account, unavailable server or failed check stops the update.
+Alert on failed refreshes. Existing grants can persist until explicit
+revocation. Use offboarding for deleted accounts and urgent removal.
+This is a point-in-time comparison, without transaction isolation at the
+directory. Reconcile again after a concurrent directory change.
+
+For the [Keycloak 26.8.2 Admin REST API](https://www.keycloak.org/docs/26.8.2/upgrading/)
+assign the built-in `kc-admin-api` client scope and check the realm
+Admin API audience, in addition to the required read grants. The isolated
+realm fixture declares this scope explicitly because it imports its own
+scope list. Do not copy fixture credentials or broaden a user login client.

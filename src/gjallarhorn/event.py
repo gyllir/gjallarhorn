@@ -45,6 +45,10 @@ class Confirmation(BaseModel):
     signature: str = Field(pattern="^[0-9a-f]{128}$")
 
 
+class VerifiedConfirmation(Confirmation):
+    factor: str = Field(pattern="^[0-9a-f]{156,288}$")
+
+
 class NoAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     outcome: Literal["unavailable"]
@@ -86,6 +90,9 @@ class Event(BaseModel):
         "mcp.call",
         "unknown",
     ]
+    peer_generations: list[int] | None = Field(default=None, min_length=1, max_length=8)
+    length_band: Literal["short", "medium", "long", "over"] | None = None
+    receipt_required: bool | None = None
     advice: Advice | Unavailable | None = None
     denial_explanation: (
         Literal[
@@ -104,7 +111,7 @@ class Event(BaseModel):
     action_class: str | None = None
     incident: str | None = None
     chain: Link | None = None
-    confirmation: Confirmation | NoAnswer | None = None
+    confirmation: VerifiedConfirmation | Confirmation | NoAnswer | None = None
     mode: Literal["observe", "enforce", "delegate", "guard", "advise"]
     revision: Identifier | None
     baseline_revision: Identifier | None = None
@@ -117,8 +124,12 @@ class Event(BaseModel):
         "organization_class",
         "review_rule",
         "agent_scope",
+        "unclassified",
+        "split_required",
         "personal_deny",
         "minimum_mode",
+        "judge_required",
+        "upgrade_required",
         "no_match",
         "judge_review",
         "judge_escalation",
@@ -131,6 +142,8 @@ class Event(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.length_band is not None and self.kind != "shell.exec":
+            raise ValueError("Unexpected length band")
         if (
             self.source != "action_json"
             and self.source not in DYNAMIC
@@ -174,6 +187,8 @@ class Event(BaseModel):
                 "class_rule",
                 "organization_class",
                 "personal_deny",
+                "split_required",
+                "unclassified",
             )
         ):
             raise ValueError("Unexpected denial explanation")
@@ -210,6 +225,12 @@ class Event(BaseModel):
         if unsupported and self.verdict != "error":
             raise ValueError("Expected unsupported mode error")
         expected = Decision(Verdict(self.verdict), self.reason).response(Mode(self.mode))
+        if self.receipt_required is not None and (
+            not self.receipt_required
+            or self.verdict not in ("deny", "review")
+            or self.mode not in ("guard", "enforce")
+        ):
+            raise ValueError("Unexpected receipt requirement")
         if self.confirmation is not None:
             c = self.confirmation
             if (
@@ -226,6 +247,8 @@ class Event(BaseModel):
                     "personal_deny",
                     "judge_review",
                     "judge_escalation",
+                    "split_required",
+                    "unclassified",
                 )
             ):
                 raise ValueError("Unexpected confirmation")
@@ -234,6 +257,11 @@ class Event(BaseModel):
 
                 verify_receipt(self.model_dump())
             if c.outcome == "confirmed":
+                if self.reason in ("split_required", "unclassified") and (
+                    not isinstance(c, VerifiedConfirmation)
+                    or self.denial_explanation in (None, "disabled")
+                ):
+                    raise ValueError("Missing elevated review")
                 if c.count != (2 if self.verdict == "deny" else 1):
                     raise ValueError("Missing confirmation")
                 expected = Response.CONTINUE
@@ -245,7 +273,15 @@ class Event(BaseModel):
             raise ValueError("Missing team revision")
         if judged:
             return self
-        if self.reason == "agent_scope":
+        if self.reason in ("unclassified", "split_required"):
+            if (
+                self.kind != "shell.exec"
+                or self.verdict != "deny"
+                or self.rule_id
+                or not self.revision
+            ):
+                raise ValueError("Invalid unclassified action")
+        elif self.reason == "agent_scope":
             if (
                 self.verdict != "deny"
                 or self.rule_id
@@ -260,7 +296,7 @@ class Event(BaseModel):
             if self.verdict != "deny" or not self.baseline_revision or not self.rule_id:
                 raise ValueError("Invalid organization denial")
         elif self.verdict == "error":
-            if (self.reason == "engine_failure") != (self.revision is not None):
+            if (self.reason in ("engine_failure", "judge_required")) != (self.revision is not None):
                 raise ValueError("Inconsistent failure stage")
             if (
                 self.reason
@@ -270,6 +306,8 @@ class Event(BaseModel):
                     "invalid_event",
                     "unsupported_mode",
                     "minimum_mode",
+                    "judge_required",
+                    "upgrade_required",
                 )
                 or self.rule_id is not None
             ):

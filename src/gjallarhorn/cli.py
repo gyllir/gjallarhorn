@@ -35,12 +35,22 @@ def main() -> int:
     )
     manifest.add_argument("--output", type=Path, required=True)
     manifest.add_argument("--file", type=Path, action="append", required=True)
+    signing = sub.add_parser("sign-installation", help="Sign reviewed installation pins offline")
+    for item in ("input", "output", "key"):
+        signing.add_argument("--" + item, type=Path, required=True)
+    signing.add_argument("--registration", type=Path, action="append", required=True)
     recovery = sub.add_parser(
         "restore-settings", help="Restore a private settings file matching a trusted manifest"
     )
+    recovery.add_argument("--signer")
     for item in ("manifest", "target", "source"):
         recovery.add_argument("--" + item, type=Path, required=True)
+    registration = sub.add_parser(
+        "register-factor", help="Register a local FIDO2 review credential"
+    )
+    registration.add_argument("--output", type=Path, required=True)
     reviewer = sub.add_parser("reviewer", help="Listen for one-shot action confirmations")
+    reviewer.add_argument("--factor", type=Path)
     reviewer.add_argument("--socket", type=Path, required=True)
     reviewer.add_argument("--key", type=Path, required=True)
     reviewer.add_argument(
@@ -95,13 +105,25 @@ def main() -> int:
     hook.add_argument("--tool", choices=tools, default="Bash")
     sub.add_parser("validate").add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "sign-installation":
+        from .integrity import sign_installation
+
+        try:
+            sign_installation(args.input, args.output, args.registration, args.key)
+        except (ImportError, ValueError, TypeError, OSError, RecursionError):
+            return 1
+        return 0
     if args.command == "restore-settings":
         from .integrity import restore
 
         try:
-            print(json.dumps({"restored": restore(args.manifest, args.target, args.source)}))
+            print(
+                json.dumps(
+                    {"restored": restore(args.manifest, args.target, args.source, args.signer)}
+                )
+            )
             return 0
-        except (OSError, ValueError, TypeError, RecursionError):
+        except (ImportError, OSError, ValueError, TypeError, RecursionError):
             return 1
     if args.command == "judge-stats":
         from .judge_state import stats
@@ -122,11 +144,23 @@ def main() -> int:
         except (ValueError, OSError):
             return 1
         return 0
+    if args.command == "register-factor":
+        try:
+            from .factor import register
+
+            print(register(args.output))
+        except Exception:  # noqa: BLE001 - device errors may contain local details
+            print(
+                "FIDO2 registration unavailable. Check the key, terminal and output path.",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
     if args.command == "reviewer":
         try:
             from .confirmation import serve
 
-            serve(args.socket, args.key, browser_view=args.browser_view)
+            serve(args.socket, args.key, browser_view=args.browser_view, credential=args.factor)
         except KeyboardInterrupt:
             return 0
         except (ImportError, ValueError, OSError, EOFError):
@@ -172,32 +206,16 @@ def main() -> int:
         try:
             config = Config.load(args.config)
             policy = config.load_policy()
-            timeout = 5 + (config.reviewer.timeout if config.reviewer else 0)
-            if config.judge and config.judge.explain:
-                timeout += (config.judge.timeout_ms + 999) // 1000
-            if args.command == "host-settings":
-                print(
-                    json.dumps(
-                        hosts.settings(
-                            args.host,
-                            Path(sys.argv[0]).absolute(),
-                            args.config,
-                            config.mode,
-                            timeout,
-                        ),
-                        indent=2,
-                    )
-                )
-                return 0
-            if args.command == "claude-settings":
-                fragment = claude.hook_settings(
-                    Path(sys.argv[0]).absolute(),
+            if args.command != "validate":
+                from .activation import fragment
+
+                settings_doc = fragment(
+                    config,
                     args.config,
-                    config.mode,
-                    tools=tuple(args.tool or ["Bash"]),
-                    timeout=timeout,
+                    getattr(args, "host", "claude"),
+                    getattr(args, "tool", None),
                 )
-                print(json.dumps(fragment, indent=2))
+                print(json.dumps(settings_doc, indent=2))
                 return 0
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid config or policy", file=sys.stderr)

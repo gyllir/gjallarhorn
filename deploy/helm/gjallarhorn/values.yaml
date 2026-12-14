@@ -1,5 +1,13 @@
+# Deploy separate Helm releases and database logins for operations and reports.
+serviceMode: combined
+# Only reports accepts the public verification key (64 lowercase hex characters).
+verificationKey: ""
+# Enterprise requires split services and enables DB TLS and specialist duties.
+enterprise: false
 # Two replicas require compatible API builds, a common signer and two eligible nodes.
 replicaCount: 1
+# Newly accepted receipts per device per minute. Zero disables the limit.
+eventsPerMinute: 600
 # Supply a private registry image by digest for an actual pilot.
 image: gjallarhorn:pilot-local
 imagePullPolicy: Never
@@ -9,6 +17,9 @@ existingSecret: gjallarhorn-runtime
 federationConfigMap: ""
 # Optional ConfigMap with ca.pem for PostgreSQL sslmode=verify-full.
 databaseCaConfigMap: ""
+# Optional projected Secret with credentials.json. Requires verified database TLS.
+databaseCredentialsSecret: ""
+requireDatabaseTLS: false
 # Optional existing Secret containing models.toml and named inference credentials.
 modelRegistrySecret: ""
 # Optional active human memberships for aggregate organization reports.
@@ -24,3 +35,8 @@ resources:
   limits:
     cpu: "1"
     memory: 512Mi
+# The existing Secret must also contain client-ca.pem, probe-ca.pem, probe.crt and probe.key.
+mutualTLS: false
+# Explicitly allow DNS, database and model destinations before enabling isolation.
+restrictEgress: false
+egress: []

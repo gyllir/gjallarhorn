@@ -350,35 +350,13 @@ def sensitive(path: str) -> set[str]:
     return result
 
 
-_GLOBAL_VALUES = {
-    "git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace"},
-    "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig"},
-    "docker": {"--context", "-c", "--config", "--host", "-H"},
-}
-
-
-def _operation(tool: str, args: list[str]) -> list[str]:
-    """Locate a subcommand after common global options, for restrictive hints only."""
-    index = 0
-    values = _GLOBAL_VALUES[tool]
-    while index < len(args) and args[index].startswith("-"):
-        index += 2 if args[index] in values else 1
-    return args[index:]
-
-
 def detect(words: list[str]) -> list[str]:
-    while len(words) > 1 and words[0].rsplit("/", 1)[-1] in {
-        "sudo",
-        "env",
-        "command",
-        "time",
-        "nice",
-    }:
-        words = words[1:]
-        while words and (words[0].startswith("-") or "=" in words[0]):
-            words = words[1:]
-    if not words:
+    from .literal_tools import restrictive
+
+    normalized = restrictive(words)
+    if not normalized:
         return []
+    words = normalized
     tool = words[0].rsplit("/", 1)[-1]
     args = words[1:]
     flags = set(args)
@@ -403,10 +381,6 @@ def detect(words: list[str]) -> list[str]:
         }.items():
             if any(w.split("/")[0] in aliases for w in args):
                 result.append(cls)
-    if tool in _GLOBAL_VALUES:
-        args = _operation(tool, args)
-        verb = args[0] if args else ""
-        flags = set(args)
     if tool == "helm" and verb in {"uninstall", "delete"}:
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
@@ -549,7 +523,49 @@ def describe(action: Action, preferred: str | None = None, language: str = "en")
     if not preferred and name == "git.inspect" and "shell.chain" in names:
         # A leading read must not hide a later mutation in the static fallback.
         name = next((item for item in names if item != "git.inspect"), "shell.chain")
-    return category_text(name, language)
+    result = category_text(name, language)
+    if isinstance(action, Bash):
+        from .shell import parse
+
+        chain = parse(action.command)
+        if chain and len(chain.steps) > 1:
+            ranked = []
+            for number, step in enumerate(chain.steps, 1):
+                flags = categories(Bash(step))
+                category = preferred if preferred in flags else flags[0]
+                text = category_text(category, language)
+                priority = (
+                    0
+                    if category == preferred
+                    else 1
+                    if category
+                    in {
+                        "disk.write",
+                        "file.remove",
+                        "file.system",
+                        "file.secret",
+                        "git.discard",
+                        "git.force",
+                        "firewall.clear",
+                        "database.drop",
+                        "database.truncate",
+                        "cluster.namespace",
+                        "cluster.volume",
+                        "network.execute",
+                    }
+                    else 3
+                    if category in {"git.inspect", "shell.exec"}
+                    else 2
+                )
+                ranked.append(
+                    (
+                        priority,
+                        number,
+                        {"number": number, "action": text["action"], "risk": text["risk"]},
+                    )
+                )
+            result["steps"] = [step for _, _, step in sorted(ranked)]
+    return result
 
 
 def category_text(name: str, language: str) -> dict:

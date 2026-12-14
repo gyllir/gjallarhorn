@@ -234,6 +234,28 @@ def test_integration_contract_matches_runtime():
     api = contract["api"]
     assert api["database_schema"] == len(MIGRATIONS)
     assert api["snapshot_max_seconds"] == LIFETIME
-    app = create_app("unused", Ed25519PrivateKey.generate())
+    app = create_app("dbname=unused", Ed25519PrivateKey.generate())
     routes = {f"{method} {route.path}" for route in app.routes for method in route.methods}
     assert {api["readiness"], *api["device"], *api["team_read"]} <= routes
+
+
+def test_install_verifies_private_copy_and_selects_exact_wheel(bundle, monkeypatch):
+    checksum = package.sha256(bundle / "SHA256SUMS")
+    calls = []
+
+    def observe(args, **kwargs):
+        calls.append(args)
+        if "--no-deps" in args:
+            wheel = Path(args[-1])
+            assert wheel.parent != bundle
+            assert wheel.read_bytes() == (bundle / wheel.name).read_bytes()
+
+    monkeypatch.setattr(verify_package.subprocess, "run", observe)
+    extra = bundle / "extra.whl"
+    extra.write_bytes(b"unexpected")
+    with pytest.raises(ValueError):
+        verify_package.install(bundle, checksum, COMMIT, Path(sys.executable), "managed")
+    assert not calls
+    extra.unlink()
+    verify_package.install(bundle, checksum, COMMIT, Path(sys.executable), "managed")
+    assert len(calls) == 3 and "--require-hashes" in calls[0] and "--no-deps" in calls[1]

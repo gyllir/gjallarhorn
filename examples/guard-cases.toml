@@ -40,7 +40,7 @@ cases = [
   { id = "unknown-3", expected = "review", command = "uname -m" },
   { id = "unknown-4", expected = "review", command = "true" },
   { id = "unknown-5", expected = "review", command = "printf demo" },
-  { id = "unknown-6", expected = "review", command = "printf 'demo text'" },
+  { id = "unknown-6", expected = "deny", command = "printf 'demo text'" },
   { id = "unknown-7", expected = "review", command = "ls -la" },
   { id = "unknown-8", expected = "review", command = "ls --color=auto" },
   { id = "unknown-9", expected = "review", command = "make -n test" },

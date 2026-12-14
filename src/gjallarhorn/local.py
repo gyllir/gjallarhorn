@@ -23,10 +23,25 @@ if TYPE_CHECKING:
     from .incident import Recipients
 
 
-def read_limited(path: Path, limit: int = 1024 * 1024) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+def read_limited(path: Path, limit: int = 1024 * 1024, *, trusted: bool = False) -> bytes:
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    if trusted:
+        flags |= os.O_NOFOLLOW
+        directory = path.parent.lstat()
+        if (
+            not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid not in (0, os.getuid())
+            or directory.st_mode & 0o022
+        ):
+            raise PermissionError("Untrusted configuration directory")
+    fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if trusted and (
+            info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022 or info.st_nlink != 1
+        ):
+            raise PermissionError("Untrusted configuration file")
+        if not stat.S_ISREG(info.st_mode):
             raise ValueError("Expected a regular file")
         raw = stream.read(limit + 1)
     if len(raw) > limit:
@@ -88,6 +103,52 @@ class JudgeConfig(JudgeEndpoint):
 
 
 @dataclass(frozen=True)
+class Endpoint:
+    url: str
+    ca_file: Path
+    client_cert: Path | None = None
+    client_key: Path | None = None
+    token_file: Path | None = None
+
+    @classmethod
+    def parse(cls, root: Path, fields: dict):
+        from .client import endpoint_origin
+
+        if not isinstance(fields, dict) or set(fields) - {"token_file"} not in (
+            {"url", "ca_file"},
+            {"url", "ca_file", "client_cert", "client_key"},
+        ):
+            raise ValueError("Invalid managed endpoint")
+        url = fields["url"]
+        if not isinstance(url, str) or not url.startswith("https://") or not url.isprintable():
+            raise ValueError("Managed endpoint requires HTTPS")
+        paths = {}
+        for key, value in fields.items():
+            if key != "url":
+                if not isinstance(value, str) or not value.strip() or "\\0" in value:
+                    raise ValueError("Expected certificate path")
+                paths[key] = root / value
+        return cls(endpoint_origin(url), **paths)
+
+    def verify_url(self, url: str | None):
+        from .client import endpoint_origin
+
+        if url is not None and endpoint_origin(url) != self.url:
+            raise ValueError("URL differs from managed endpoint")
+        return self.url
+
+    def options(self, overrides):
+        options = {}
+        for key in ("ca_file", "client_cert", "client_key"):
+            supplied = overrides.get(key)
+            pinned = getattr(self, key)
+            if supplied is not None and supplied.absolute() != pinned:
+                raise ValueError("TLS settings differ from managed endpoint")
+            options[key] = pinned
+        return options
+
+
+@dataclass(frozen=True)
 class Config:
     mode: Mode
     policy: Path
@@ -102,6 +163,10 @@ class Config:
     chain: bool = False
     manifest: Path | None = None
     language: str = "en"
+    endpoint: Endpoint | None = None
+    integrity_signer: str | None = None
+    audit_key_file: Path | None = None
+    length_bands: bool = False
 
     @property
     def anchor(self):
@@ -145,11 +210,12 @@ class Config:
     def load(cls, path: Path) -> "Config":
         if not path.is_absolute():
             raise ValueError("Use an absolute config path")
-        data = tomllib.loads(read_limited(path, 16384).decode("utf-8"))
+        data = tomllib.loads(read_limited(path, 16384, trusted=True).decode("utf-8"))
         language = data.pop("language", "en")
         if language not in ("de", "en"):
             raise ValueError("Invalid explanation language")
         judge = JudgeConfig(**data.pop("judge")) if "judge" in data else None
+        endpoint = None
         trust = None
         if "managed" in data:
             try:
@@ -157,6 +223,8 @@ class Config:
             except ImportError:
                 raise ValueError("Install the managed extra") from None
             scope = data.pop("managed")
+            if "endpoint" in scope:
+                endpoint = Endpoint.parse(path.parent, scope.pop("endpoint"))
             if "agent" in scope:
                 from .agent import Agent
 
@@ -186,10 +254,26 @@ class Config:
                 if options["archive"].queue_for_vault and not trust:
                     raise ValueError("Managed device required for vault deposits")
             reviewer = Reviewer(**options)
+        bands = data.pop("length_bands", False)
+        if type(bands) is not bool or (bands and not trust):
+            raise ValueError("Length bands require managed enrollment")
         chain = data.pop("audit_chain", False)
+        key_file = None
+        if "audit_key_file" in data:
+            key_file = path.parent / data.pop("audit_key_file")
+            if not chain:
+                raise ValueError("Audit key requires audit_chain")
         manifest = (
             path.parent / data.pop("integrity_manifest") if "integrity_manifest" in data else None
         )
+        signer = data.pop("integrity_signer", None)
+        if signer is not None and (
+            not manifest
+            or not isinstance(signer, str)
+            or len(signer) != 64
+            or bytes.fromhex(signer).hex() != signer
+        ):
+            raise ValueError("Expected pinned Ed25519 installation key and manifest")
         if type(chain) is not bool or (chain and not trust) or (manifest and not chain):
             raise ValueError("Managed audit chain required")
         limit = data.pop("audit_queue_bytes", None)
@@ -217,21 +301,32 @@ class Config:
             chain,
             manifest,
             language,
+            endpoint,
+            signer,
+            key_file,
+            bands,
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")
         paths = [path, policy, audit]
+        if endpoint:
+            paths.extend(p for p in endpoint.options({}).values() if p is not None)
+            if endpoint.token_file:
+                paths.append(endpoint.token_file)
         if personal:
             paths.append(personal)
         if judge:
             paths.extend([config.budget, config.budget_guard, config.advice_state])
         if manifest:
             paths.append(manifest)
+        if key_file:
+            paths.append(key_file)
         if chain:
             paths.append(config.anchor)
         if limit is not None or chain:
             paths.append(config.guard)
         if trust:
+            paths.append(config.policy_floor)
             paths.extend(
                 [policy.with_name(policy.name + ".lock"), audit.with_name(audit.name + ".cursor")]
             )
@@ -242,20 +337,50 @@ class Config:
             raise ValueError("Configuration, policy and state files must be distinct")
         return config
 
+    @property
+    def policy_floor(self) -> Path:
+        return self.policy.with_name(self.policy.name + ".floor")
+
+    def snapshot(self, *, allow_expired=False):
+        from .bundle import MAX_BUNDLE
+
+        if not self.trust:
+            raise ValueError("Managed assignment required")
+        active = read_limited(self.policy, MAX_BUNDLE, trusted=True)
+        snapshot = self.trust.verify(decode_json(active), allow_expired=allow_expired)
+        try:
+            floor = read_limited(self.policy_floor, MAX_BUNDLE, trusted=True)
+        except FileNotFoundError:
+            if self.endpoint or self.policy.with_name(self.policy.name + ".lock").exists():
+                raise ValueError("Missing assignment floor. Sync before use.") from None
+        else:
+            if active != floor:
+                raise ValueError("Assignment changed outside sync. Refresh required.")
+        return snapshot
+
     def load_policy(self) -> Policy:
         if self.trust:
-            from .bundle import MAX_BUNDLE
+            policy = self.snapshot().policy
+            if policy.baseline and policy.baseline.minimum_client_version:
+                from .client_version import UpgradeRequired, installed, supported
 
-            envelope = decode_json(read_limited(self.policy, MAX_BUNDLE))
-            policy = self.trust.verify(envelope).policy
+                if not supported(installed(), policy.baseline.minimum_client_version):
+                    raise UpgradeRequired("Update the managed client")
         else:
-            policy = Policy.parse(read_limited(self.policy))
+            policy = Policy.parse(read_limited(self.policy, trusted=True))
         policy.check_mode(self.mode)
         if self.personal:
-            layer = Policy.parse(read_limited(self.personal), deny_only=True)
+            layer = Policy.parse(read_limited(self.personal, trusted=True), deny_only=True)
             if (
                 layer.minimum is not None
+                or layer.minimum_client_version is not None
+                or layer.personal_review
                 or layer.reviewer_keys is not None
+                or layer.installation is not None
+                or layer.receipt_mode is not None
+                or layer.exceptions
+                or layer.confirmation
+                or layer.factors
                 or layer.command_judge is not None
             ):
                 raise ValueError("Unexpected organization setting in personal rules")
@@ -268,7 +393,7 @@ def append_event(config: Config, event: dict) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     with config.guard_queue(), private_file(config.audit, flags) as fd:
         if config.chain:
-            from .integrity import digest, head
+            from .integrity import digest, encode_head, head
 
             seq, prev = head(config)
             if seq == 0 and os.fstat(fd).st_size:
@@ -281,6 +406,8 @@ def append_event(config: Config, event: dict) -> None:
         size = os.fstat(fd).st_size if limit is not None else 0
         if limit is not None and size + len(line) > limit:
             raise OSError("Audit queue full")
+        if config.chain:
+            anchor = encode_head(config, seq + 1, digest(event))
         written = os.write(fd, line)
         if written != len(line):
             # Only a bounded queue holds the writer guard. Undo exactly our
@@ -292,7 +419,7 @@ def append_event(config: Config, event: dict) -> None:
         if limit is not None or config.chain:
             os.fdatasync(fd)
         if config.chain:
-            atomic_write(config.anchor, json.dumps([seq + 1, digest(event)]).encode())
+            atomic_write(config.anchor, anchor)
 
 
 def atomic_write(target: Path, raw: bytes):

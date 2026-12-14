@@ -84,23 +84,34 @@ actual target environment and review [wheel notices](#inspect-wheel-notices).
 
 ## Verify and install
 
-Use the [integration procedure](integration.md#accept-a-package) to check
-the trusted manifest digest and expected commit before installation.
-From the selected directory, verify the checksums. For a server review use
-an empty virtual environment and the matching requirements file. Use
-`managed.requirements.txt` instead for a managed client, or omit the
-requirements step for standalone use.
+For private builds, obtain the approved full commit ID and SHA256SUMS
+digest independently as described in [package intake](integration.md#accept-a-package).
+Local builds are unsigned. For new releases built by
+[the release workflow](../.github/workflows/package.yml), use its Actions
+artifact containing the package directory and detached Sigstore bundle.
+Download and retain both before the artifact expires. Earlier releases
+lack these attestations.
+
+An operator can prepare an offline verifier by running
+`gh attestation trusted-root > trusted_root.jsonl` on a trusted connected
+machine and transferring the current roots independently. Set `tag` and
+`approved_commit` from the approved release record. From the extracted
+artifact directory, run the following in Bash with GitHub CLI installed.
 
 ```sh
-sha256sum --check SHA256SUMS
-uv venv --python 3.14 "$HOME/.local/share/gjallarhorn-review"
-uv pip install --python "$HOME/.local/share/gjallarhorn-review/bin/python" --require-hashes -r server.requirements.txt
-uv pip install --python "$HOME/.local/share/gjallarhorn-review/bin/python" --no-deps ./*.whl
-"$HOME/.local/share/gjallarhorn-review/bin/gjallarhorn" control --help
+set -euo pipefail
+package="$PWD/package"
+gh attestation verify "$package/SHA256SUMS" --repo gyllir/gjallarhorn \
+  --signer-workflow gyllir/gjallarhorn/.github/workflows/package.yml \
+  --source-ref "refs/tags/${tag:?}" --source-digest "${approved_commit:?}" \
+  --bundle manifest.sigstore.json --custom-trusted-root /trusted/trusted_root.jsonl
+approved_manifest_sha256=$(sha256sum "$package/SHA256SUMS" | cut -d" " -f1)
 ```
 
-The checksums detect accidental changes. They are unsigned. Confirm the
-commit and package digests through a trusted channel before installation.
+With either source of trust use the [verified installer](install.md#install-the-cli)
+from a trusted checkout. It rejects unexpected files and verifies a private
+copy before installing the one approved wheel. For a server review use
+`profile=server`. Keep the bundle and verifier outside the package directory.
 
 ## Inspect wheel notices
 

@@ -1,5 +1,15 @@
 {{- $image := required "Supply image" .Values.image -}}
 {{- $secret := required "Supply existingSecret" .Values.existingSecret -}}
+{{- $reports := eq .Values.serviceMode "reports" -}}
+{{- if and .Values.enterprise (eq .Values.serviceMode "combined") -}}
+{{- fail "Enterprise requires operations or reports as serviceMode" -}}
+{{- end -}}
+{{- if and $reports (or .Values.modelRegistrySecret .Values.decisionVault (not .Values.verificationKey)) -}}
+{{- fail "Reports require verificationKey and cannot accept a model registry or vault deposits" -}}
+{{- end -}}
+{{- if and (not $reports) .Values.verificationKey -}}
+{{- fail "Only reports accepts verificationKey" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -68,7 +78,10 @@ spec:
                   for name in os.listdir("/models-in"):
                       if not name.startswith("."):
                           shutil.copyfile("/models-in/" + name, "/keys/models/" + name)
-              for name in ("signer.key", "tls.key", "tls.crt"):
+              files = [{{ if not $reports }}"signer.key", {{ end }}"tls.key", "tls.crt"]
+              if os.path.isfile("/input/client-ca.pem"):
+                  files.extend(["client-ca.pem", "probe-ca.pem", "probe.crt", "probe.key"])
+              for name in files:
                   shutil.copyfile("/input/" + name, "/keys/" + name)
           volumeMounts:
             {{- if .Values.modelRegistrySecret }}
@@ -92,15 +105,28 @@ spec:
           args:
             - control
             - serve
+            - --events-per-minute
+            - {{ .Values.eventsPerMinute | int | quote }}
             - --listen
             - "0.0.0.0"
+            - --service
+            - {{ .Values.serviceMode | quote }}
+            {{- if $reports }}
+            - --verification-key
+            - {{ .Values.verificationKey | quote }}
+            {{- else }}
             - --key
             - /keys/signer.key
+            {{- end }}
             - --tls-key
             - /keys/tls.key
             - --tls-cert
             - /keys/tls.crt
-            {{- if .Values.specialistsOnly }}
+            {{- if .Values.mutualTLS }}
+            - --client-ca-file
+            - /keys/client-ca.pem
+            {{- end }}
+            {{- if or .Values.enterprise .Values.specialistsOnly }}
             - --specialists-only
             {{- end }}
             {{- if .Values.decisionVault }}
@@ -120,6 +146,13 @@ spec:
             - --federation
             - /federation/federation.toml
             {{- end }}
+            {{- if or .Values.enterprise .Values.databaseCredentialsSecret .Values.requireDatabaseTLS }}
+            - --require-database-tls
+            {{- end }}
+            {{- if .Values.databaseCredentialsSecret }}
+            - --database-credentials
+            - /database-credentials/credentials.json
+            {{- end }}
           env:
             - name: GJALLARHORN_DATABASE_URL
               valueFrom:
@@ -130,10 +163,25 @@ spec:
             - name: https
               containerPort: 8765
           readinessProbe:
+            {{- if .Values.mutualTLS }}
+            exec:
+              command:
+                - python
+                - -I
+                - -c
+                - |
+                  import http.client, ssl
+                  ctx = ssl.create_default_context(cafile="/keys/probe-ca.pem")
+                  ctx.load_cert_chain("/keys/probe.crt", "/keys/probe.key")
+                  conn = http.client.HTTPSConnection("127.0.0.1", 8765, context=ctx, timeout=4)
+                  conn.request("GET", "/health/ready")
+                  raise SystemExit(0 if conn.getresponse().status == 200 else 1)
+            {{- else }}
             httpGet:
               scheme: HTTPS
               path: /health/ready
               port: https
+            {{- end }}
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
@@ -144,6 +192,11 @@ spec:
             - name: keys
               mountPath: /keys
               readOnly: true
+            {{- if .Values.databaseCredentialsSecret }}
+            - name: database-credentials
+              mountPath: /database-credentials
+              readOnly: true
+            {{- end }}
             {{- if .Values.databaseCaConfigMap }}
             - name: database-ca
               mountPath: /database-ca
@@ -172,9 +225,25 @@ spec:
             secretName: {{ $secret | quote }}
             defaultMode: 0440
             items:
+              {{- if not $reports }}
               - {key: signer.key, path: signer.key}
+              {{- end }}
               - {key: tls.key, path: tls.key}
               - {key: tls.crt, path: tls.crt}
+              {{- if .Values.mutualTLS }}
+              - {key: client-ca.pem, path: client-ca.pem}
+              - {key: probe-ca.pem, path: probe-ca.pem}
+              - {key: probe.crt, path: probe.crt}
+              - {key: probe.key, path: probe.key}
+              {{- end }}
+        {{- if .Values.databaseCredentialsSecret }}
+        - name: database-credentials
+          secret:
+            secretName: {{ .Values.databaseCredentialsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: credentials.json, path: credentials.json}
+        {{- end }}
         {{- if .Values.databaseCaConfigMap }}
         - name: database-ca
           configMap:

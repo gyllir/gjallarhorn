@@ -47,11 +47,11 @@ Share only the reviewed JSON report with maintainers.
 gjallarhorn control policy-learning --org pilot
 ```
 
-For example, three different enrollments could produce this result.
+For example, five distinct people could produce this result.
 
 ```json
 {
-  "minimum_devices_per_group": 3,
+  "minimum_people_per_group": 5,
   "groups": [
     {"action_class": "git.status.s", "verdict": "review", "response": "block", "attempts": 17}
   ]
@@ -64,10 +64,29 @@ verdict and response. Older rows without a class and retired rows drop
 out. A class like `git.status.other` groups multiple spellings. Unrecognized
 programs share `shell.other`. No argument values enter the report.
 
-Each group needs three distinct (team, device) pairs. This pilot threshold
-reduces exposure of rare attempts. It cannot guarantee anonymity. A transfer
-can count twice and comparing successive reports may expose changes.
-Restrict circulation and cadence. Small groups still have individual receipts.
+Each group needs at least five distinct people. Provision a private
+random 32-byte value per person in your identity system. Use the same
+value for all their devices and memberships in this organization. Supply
+a private file containing its 64 hexadecimal digits to
+`control enroll --subject-file "$reference"` for each personal device.
+Never use a name, email, employee number or guessable hash. The service
+stores an organization-scoped digest. Reports exclude unmapped devices.
+Keep shared accounts unbound. The provisioning authority is responsible
+for uniqueness and for keeping the mapping outside the platform team.
+
+An operator can raise the minimum in PostgreSQL. For example, to require
+ten people in the pilot organization, apply the following as the owner.
+
+```sql
+INSERT INTO report_thresholds (organization, minimum) VALUES ('pilot', 10)
+ON CONFLICT (organization) DO UPDATE SET minimum = EXCLUDED.minimum;
+```
+
+The minimum applies to learning reports and proposed drafts. Restricted
+operational receipt views are separate. A person using several devices
+counts once toward the minimum. Attempts can still include repeated
+actions. This reduces exposure of rare attempts. Comparing successive
+reports may reveal changes. Restrict circulation and cadence.
 
 For the example above, reproduce the request with synthetic inputs. Include
 nearby actions that must remain blocked. Have another reviewer label the
@@ -83,7 +102,7 @@ gjallarhorn control policy-learning --org pilot --suggest
 ```
 
 The operator gets a proposal only for unanimous explicit signed responses
-from at least three distinct team and device pairs among retained records.
+from at least five distinct people among retained records.
 Declines and confirmations count. Timeouts, observation, model scores and
 personal denials do not vote. A class rule uses the matching class as
 its grouping key. A known literal can nominate an argv rule. A broad
@@ -235,7 +254,7 @@ Open the file locally. Choose a new path for each export. This command
 does not overwrite a file. The report covers the current UTC date and
 the preceding six dates by server receipt time. It excludes observe,
 Kiro replay and allow verdicts. Only class, verdict and response groups
-with at least three distinct team/device pairs contribute to the report.
+with at least five distinct people contribute to the report.
 The same minimum applies again to each day/response, class/answer and
 model escalation group. A dash or empty section can indicate suppression.
 The report omits identities and raw actions. Restrict its circulation
@@ -249,6 +268,21 @@ unusable results. They cover recorded advice, including observation.
 They cannot establish explanation quality or whether an action executed.
 
 ## Policy intelligence
+
+The policy role and services running with `--specialists-only` use the
+last completed non-overlapping 30-day interval, anchored at 2026-01-01
+00:00 UTC. Only action signals meeting the distinct-person threshold
+are shown, alphabetically. The response omits counts, rankings,
+unanimity flags, drafts and overlapping team, rule and model breakdowns.
+Organization signals pool all teams. The API provides no arbitrary date
+filters for this view. A new review in the current period cannot change
+the previous period's signals.
+
+This reduces opportunities to subtract live totals. It is not a formal
+anonymity guarantee. External knowledge, receipt retirement and threshold
+changes can affect interpretation. Restrict operator exports and broad
+pilot administrator credentials separately. The following richer views
+are for trusted operators and pilot administrators.
 
 In the console, select a team as an administrator and open **Intelligence**.
 The read-only API is `GET /v1/teams/{team}/intelligence`. For an organization
@@ -264,14 +298,13 @@ names for qualifying groups. Restrict access to security maintainers. The
 existing seven-day dashboard omits team names.
 
 Each view covers the last 720 hours by receipt time, excluding observation,
-Kiro replay and allow verdicts. Each row needs three distinct team/device
-pairs. The largest 100 qualifying groups per table are shown. Groups are
+Kiro replay and allow verdicts. Each row needs five distinct people. The largest 100 qualifying groups per table are shown. Groups are
 suppressed independently, so avoid deriving totals or rates across tables.
 A confirmation can represent an intentional exception. An unavailable
 reviewer or missing answer contributes no human vote. Repeated attempts
 can come from one person. Advice comparisons do not measure accuracy.
 
-**Test scope** appears only for a known literal with at least three devices
+**Test scope** appears only for a known literal with at least five distinct people
 where every relevant receipt is a confirmed, unmatched review. The check
 includes rows too small to display. One decline, unanswered attempt, explicit
 rule match, escalation or error in that class prevents a draft. The older
@@ -300,3 +333,24 @@ determines the organization. The separate grant allows suppressed team
 evidence and organization counts only. It adds no access to individual
 traces, findings, model settings or policy changes. The model demo
 includes this view for the Security lead.
+
+## Estimate the effect of a command limit
+
+After reviewing employee information and retention, operators may add
+`length_bands = true` at the top of a managed device configuration.
+Update servers, readers and clients first. Re-sign installation settings
+after the change. The default omits this field entirely. Each eligible
+shell event gains one size category measured before normalization, up to
+256 characters, 257–512, 513–1,024 or above 1,024. Authorized event
+readers can see the category alongside other metadata. Neither the
+exact length nor command text is added by this feature.
+
+On the specialist organization intelligence view, the console shows
+rounded percentages above each proposed limit for the last completed
+30-day period. Only visible records from participating devices with
+subject mappings count. Synthetic Kiro replays are excluded. Suppress
+the whole distribution when any populated band has fewer than the
+minimum distinct people. There is no team breakdown. These observations
+cannot predict which other rules would apply, or whether the agent
+successfully split the original command. Requests have independent IDs.
+Do not infer success by pairing events by device or time.

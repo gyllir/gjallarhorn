@@ -7,7 +7,15 @@ import psycopg
 from ..action_class import CLASSES
 from ..policy import label
 
-MIN_DEVICES = 3
+
+def _minimum(db, org):
+    from psycopg.rows import tuple_row
+
+    with db.cursor(row_factory=tuple_row) as cursor:
+        row = cursor.execute(
+            "SELECT minimum FROM report_thresholds WHERE organization=%s", (org,)
+        ).fetchone()
+        return row[0] if row else 5
 
 
 def report(dsn: str, org: str) -> dict:
@@ -15,13 +23,14 @@ def report(dsn: str, org: str) -> dict:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         if not db.execute("SELECT 1 FROM organizations WHERE id=%s", (label(org),)).fetchone():
             raise ValueError("Unknown organization")
+        minimum = _minimum(db, org)
         rows = db.execute(
             """SELECT event->>'action_class',event->>'verdict',event->>'response',count(*)
-            FROM audit_events
+            FROM audit_events JOIN report_subjects USING(organization,team,device)
             WHERE organization=%s AND event->>'verdict' IN ('deny','review','error')
-            GROUP BY 1,2,3 HAVING count(DISTINCT (team,device)) >= %s
+            GROUP BY 1,2,3 HAVING count(DISTINCT subject) >= %s
             ORDER BY count(*) DESC,1,2,3""",
-            (org, MIN_DEVICES),
+            (org, minimum),
         )
         known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
         groups = [
@@ -29,7 +38,7 @@ def report(dsn: str, org: str) -> dict:
             for name, verdict, response, count in rows
             if name in known and response in ("block", "continue")
         ]
-    return {"minimum_devices_per_group": MIN_DEVICES, "groups": groups}
+    return {"minimum_people_per_group": minimum, "groups": groups}
 
 
 def proposals(dsn: str, org: str) -> dict:
@@ -43,18 +52,19 @@ def proposals(dsn: str, org: str) -> dict:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         if not db.execute("SELECT 1 FROM organizations WHERE id=%s", (label(org),)).fetchone():
             raise ValueError("Unknown organization")
+        minimum = _minimum(db, org)
         rows = db.execute(
             """WITH votes AS (
-            SELECT team,device,CASE WHEN event->>'reason'='class_rule' THEN event->>'rule_id'
+            SELECT subject,CASE WHEN event->>'reason'='class_rule' THEN event->>'rule_id'
             ELSE event->>'action_class' END AS class,event->'confirmation'->>'outcome' AS answer
-            FROM audit_events WHERE organization=%s AND event->>'verdict' IN ('review','deny')
+            FROM audit_events JOIN report_subjects USING(organization,team,device) WHERE organization=%s AND event->>'verdict' IN ('review','deny')
             AND event->>'reason' IN ('no_match','judge_review','judge_escalation','review_rule','class_rule','matched')
             AND event->'confirmation'->>'outcome' IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes
-        GROUP BY class HAVING count(DISTINCT (team,device)) >= %s AND min(answer)=max(answer)
+        GROUP BY class HAVING count(DISTINCT subject) >= %s AND min(answer)=max(answer)
         ORDER BY class""",
-            (org, MIN_DEVICES),
+            (org, minimum),
         )
         for name, answer, count in rows:
             if name in names:
@@ -78,7 +88,7 @@ def proposals(dsn: str, org: str) -> dict:
                 }
             )
     return {
-        "minimum_devices_per_group": MIN_DEVICES,
+        "minimum_people_per_group": minimum,
         "requires_review": True,
         "proposals": candidates,
     }
@@ -93,13 +103,14 @@ def overview(dsn: str, org: str) -> dict:
         ).fetchone()
         if not row:
             raise ValueError("Unknown organization")
+        minimum = _minimum(db, org)
         rows = db.execute(
             """WITH recent AS (
-            SELECT (received_at AT TIME ZONE 'UTC')::date AS day,team,device,
+            SELECT (received_at AT TIME ZONE 'UTC')::date AS day,subject,
                 event->>'action_class' AS class,event->>'verdict' AS verdict,
                 event->>'response' AS response,event->'confirmation'->>'outcome' AS answer,
                 event->>'reason' AS reason
-            FROM audit_events WHERE organization=%s
+            FROM audit_events JOIN report_subjects USING(organization,team,device) WHERE organization=%s
             AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '144 hours'
             AND received_at <= transaction_timestamp()
             AND event->>'source'<>'kiro_replay'
@@ -108,15 +119,15 @@ def overview(dsn: str, org: str) -> dict:
             ), visible AS (
                 SELECT class,verdict,response FROM recent
                 GROUP BY class,verdict,response
-                HAVING count(DISTINCT (team,device)) >= %s
+                HAVING count(DISTINCT subject) >= %s
             )
             SELECT day,class,verdict,response,answer,reason='judge_escalation' AS escalated,
                    count(*) AS attempts
             FROM recent JOIN visible USING(class,verdict,response)
             GROUP BY GROUPING SETS ((day,response),(class,verdict,response),(class,answer),(reason='judge_escalation'))
-            HAVING count(DISTINCT (team,device)) >= %s
+            HAVING count(DISTINCT subject) >= %s
             ORDER BY day DESC NULLS LAST,attempts DESC,class,verdict,response,answer""",
-            (org, MIN_DEVICES, MIN_DEVICES),
+            (org, minimum, minimum),
         )
         known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
         decisions = []
@@ -142,7 +153,7 @@ def overview(dsn: str, org: str) -> dict:
             "decisions": decisions,
             "answers": answers,
             "escalations": escalations,
-            "minimum": MIN_DEVICES,
+            "minimum": minimum,
         }
 
 
@@ -197,19 +208,20 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
     ).fetchone()
     if not stamp:
         raise ValueError("Unknown organization")
+    minimum = _minimum(db, org)
     rows = db.execute(
         """WITH recent AS (
-            SELECT team,device,event->>'action_class' AS class,event->>'verdict' AS verdict,
+            SELECT team,subject,event->>'action_class' AS class,event->>'verdict' AS verdict,
                    event->>'reason' AS reason,event->'confirmation'->>'outcome' AS answer,
                    event->>'revision' AS revision,event->>'rule_id' AS rule,
                    event->'advice'->>'verdict' AS advice
-            FROM audit_events
+            FROM audit_events JOIN report_subjects USING(organization,team,device)
             WHERE organization=%s AND (%s::text IS NULL OR team=%s)
               AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
               AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
               AND event->>'verdict' IN ('review','deny','error')
         ), cells AS (
-            SELECT r.team,r.device,c.*
+            SELECT r.team,r.subject,c.*
             FROM recent r CROSS JOIN LATERAL (VALUES
                 ('actions',class,verdict,reason,coalesce(answer,'unanswered')),
                 ('rules',rule,revision,reason,verdict),
@@ -225,12 +237,12 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
         ), visible AS (
             SELECT section,name,detail,basis,outcome,count(*) AS attempts
             FROM cells GROUP BY section,name,detail,basis,outcome
-            HAVING count(DISTINCT (team,device)) >= %s
+            HAVING count(DISTINCT subject) >= %s
         ), ranked AS (
             SELECT *,row_number() OVER (PARTITION BY section ORDER BY attempts DESC,name,detail,basis,outcome) AS pos
             FROM visible
         ) SELECT * FROM ranked WHERE pos<=101 ORDER BY section,pos""",
-        (org, team, team, team is None, team is None, MIN_DEVICES),
+        (org, team, team, team is None, team is None, minimum),
     ).fetchall()
     known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
     buckets: dict[str, list[dict]] = {k: [] for k in ("actions", "rules", "teams", "judge")}
@@ -246,23 +258,23 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
     # Check unanimity before suppression. One dissent, denial or missing answer
     # must prevent a draft even when that cell is too small to display.
     votes = db.execute(
-        """SELECT event->>'action_class' AS name,count(*) AS attempts FROM audit_events
+        """SELECT event->>'action_class' AS name,count(*) AS attempts FROM audit_events JOIN report_subjects USING(organization,team,device)
         WHERE organization=%s AND (%s::text IS NULL OR team=%s)
         AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
         AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
         AND event->>'verdict' IN ('review','deny','error')
-        GROUP BY 1 HAVING count(DISTINCT (team,device)) >= %s
+        GROUP BY 1 HAVING count(DISTINCT subject) >= %s
         AND bool_and(coalesce(event->>'verdict'='review' AND event->>'reason' IN ('no_match','judge_review')
             AND event->'confirmation'->>'outcome'='confirmed',false))
         ORDER BY attempts DESC,name""",
-        (org, team, team, MIN_DEVICES),
+        (org, team, team, minimum),
     ).fetchall()
     commands = {v: k for k, v in LITERALS.items()}
     drafts = [dict(row, command=commands[row["name"]]) for row in votes if row["name"] in commands]
     return {
         "as_of": stamp["stamp"].isoformat(),
         "days": 30,
-        "minimum": MIN_DEVICES,
+        "minimum": minimum,
         "truncated": truncated,
         "drafts": drafts,
         **buckets,
@@ -275,3 +287,67 @@ def organization_intelligence(dsn: str, org: str) -> dict:
     with psycopg.connect(dsn, row_factory=dict_row) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         return intelligence(db, org)
+
+
+def closed_signals(db, org: str, team: str | None = None) -> dict:
+    """Fixed disjoint windows and a single population threshold per signal."""
+    end = db.execute(
+        """SELECT date_bin(interval '720 hours',transaction_timestamp(),
+                        timestamptz '2026-01-01 00:00:00+00') AS boundary
+                        FROM organizations WHERE id=%s""",
+        (label(org),),
+    ).fetchone()
+    if not end:
+        raise ValueError("Unknown organization")
+    stamp = end["boundary"]
+    minimum = _minimum(db, org)
+    rows = db.execute(
+        """SELECT event->>'action_class' AS name,event->>'verdict' AS detail,
+          event->>'reason' AS basis,coalesce(event->'confirmation'->>'outcome','unanswered') AS outcome
+        FROM audit_events JOIN report_subjects USING(organization,team,device)
+        WHERE organization=%s AND (%s::text IS NULL OR team=%s)
+          AND received_at >= %s::timestamptz - interval '720 hours' AND received_at < %s
+          AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+          AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
+        GROUP BY 1,2,3,4 HAVING count(DISTINCT subject)>=%s
+        ORDER BY 1,2,3,4 LIMIT 101""",
+        (org, team, team, stamp, stamp, minimum),
+    ).fetchall()
+    known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
+    sizes = length_estimates(db, org, stamp, minimum) if team is None else []
+    return {
+        "length_estimates": sizes,
+        "as_of": stamp.isoformat(),
+        "days": 30,
+        "minimum": minimum,
+        "closed": True,
+        "actions": [r for r in rows[:100] if r["name"] in known],
+        "teams": [],
+        "rules": [],
+        "judge": [],
+        "drafts": [],
+        "truncated": ["actions"] if len(rows) > 100 else [],
+    }
+
+
+def length_estimates(db, org, end, minimum):
+    """One closed org window. Suppress every estimate if any populated cell is small."""
+    rows = db.execute(
+        """SELECT event->>'length_band' AS band, count(*) AS attempts,
+          count(DISTINCT subject) AS people
+        FROM audit_events JOIN report_subjects USING(organization,team,device)
+        WHERE organization=%s AND event->>'kind'='shell.exec'
+          AND event->>'source'<>'kiro_replay' AND event->>'length_band' IS NOT NULL
+          AND received_at >= %s::timestamptz - interval '720 hours' AND received_at < %s
+        GROUP BY 1""",
+        (org, end, end),
+    ).fetchall()
+    if not rows or any(row["people"] < minimum for row in rows):
+        return []
+    bins = {r["band"]: r["attempts"] for r in rows}
+    total = sum(bins.values())
+    result = []
+    for limit, band in ((256, "short"), (512, "medium"), (1024, "long")):
+        bins.pop(band, None)
+        result.append({"limit": limit, "above_percent": round(100 * sum(bins.values()) / total)})
+    return result

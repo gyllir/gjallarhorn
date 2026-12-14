@@ -27,8 +27,8 @@ def test_intelligence_visibility_and_dissent(database, server, tmp_path):
     report = team.admin.request("GET", route)
     assert len(report["rules"]) == 2 and len(report["actions"]) == 3
     assert report["teams"] == []
-    assert all(x["attempts"] == 3 for x in report["actions"])
-    assert report["drafts"] == [{"name": "git.status.s", "command": "git status -s", "attempts": 3}]
+    assert all(x["attempts"] == 5 for x in report["actions"])
+    assert report["drafts"] == [{"name": "git.status.s", "command": "git status -s", "attempts": 5}]
     assert not any(
         key in json.dumps(report) for key in ["pilot-", "request_id", "signature", "public_key"]
     )
@@ -37,7 +37,7 @@ def test_intelligence_visibility_and_dissent(database, server, tmp_path):
     assert org["rules"] == []
     with psycopg.connect(database) as db:
         # Inject one dissent into the aggregate fixture. Receipt validation is
-        # exercised separately by the three real hook uploads above.
+        # exercised separately by the five real hook uploads above.
         db.execute("""INSERT INTO audit_events (organization,team,device,request_id,event)
           SELECT organization,team,device,gen_random_uuid(),
               jsonb_set(event,'{confirmation,outcome}','"declined"')
@@ -74,3 +74,68 @@ def test_organization_reporting_grant(database, tmp_path):
             reject(403, analyst.request, "GET", path)
         revoke(database, "demo", "Security", "analyst")
         reject(401, analyst.request, "GET", route)
+
+
+def test_closed_reports_have_no_differencing_totals(database, server, tmp_path):
+    from datetime import datetime, timedelta
+
+    team = Team("Closed", database, server, tmp_path)
+    seed_reviews(team, database)
+    client = Client(server[0], enroll(database, "demo", "Closed", "editor", "policy"))
+    route = team.base + "/intelligence"
+    before = client.request("GET", route)
+    assert before["closed"] and not before["actions"]
+    boundary = datetime.fromisoformat(before["as_of"])
+    with psycopg.connect(database) as db:
+        db.execute(
+            """UPDATE audit_events SET received_at=%s WHERE organization='demo' AND team='Closed'""",
+            (boundary - timedelta(hours=1),),
+        )
+    released = client.request("GET", route)
+    assert released["actions"]
+    assert all(set(r) == {"name", "detail", "basis", "outcome"} for r in released["actions"])
+    assert not any(released[k] for k in ("teams", "rules", "judge", "drafts"))
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
+        SELECT organization,team,device,gen_random_uuid(),event,%s
+        FROM audit_events WHERE team='Closed' LIMIT 1""",
+            (boundary,),
+        )
+    assert client.request("GET", route) == released
+
+
+def test_length_report_suppresses_the_entire_distribution(database, server, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.client import upload
+    from gjallarhorn.server.learning import length_estimates
+
+    from .support import Team as Workspace
+    from .support import publish
+    from .test_guardrails import POLICY, evaluate
+
+    end = datetime.now(UTC) + timedelta(days=1)
+
+    def estimates():
+        with psycopg.connect(database, row_factory=dict_row) as db:
+            return length_estimates(db, "sizes", end, 5)
+
+    for i in range(5):
+        org = Workspace(database, server, tmp_path, "sizes", f"T{i}", subject=bytes([i + 1]) * 32)
+        publish(org.admin, org.name, POLICY)
+        org.sync()
+        evaluate(org, "pwd")
+        assert "length_band" not in json.loads(org.config.audit.read_bytes())
+        org.path.write_text("length_bands=true\n" + org.path.read_text())
+        for size in (256, 257, 512, 513, 1024):
+            evaluate(org, "pwd".ljust(size))
+        assert upload(org.device, org.config) == 6
+        if i < 4:
+            assert not estimates()
+    assert [r["above_percent"] for r in estimates()] == [80, 40, 0]
+    evaluate(org, "pwd".ljust(1025))
+    upload(org.device, org.config)
+    assert not estimates()

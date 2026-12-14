@@ -31,7 +31,7 @@ sequenceDiagram
 
 ## Run the acceptance test
 
-Use a local Docker daemon and a locally available `postgres:16-alpine`
+Use a local Docker daemon and a locally available [pinned PostgreSQL](../README.md#try-the-managed-pilot)
 image. Pull the image first if needed. The test starts its own disposable
 database on an ephemeral loopback port and removes the container afterward.
 It does not use a configured database URL.
@@ -698,10 +698,17 @@ fails if it differs. The API runtime login cannot perform this update.
 
 **Applying a plan permanently removes the selected event contents from
 the active database.** Event lists and metrics exclude retired payloads.
-A receipt retains organization, team, device, request ID, receipt time and
-a SHA-256 digest for deduplication. Replaying a matching event acknowledges
-delivery without restoring its contents. Reusing an ID with different
-content returns 409. Receipt rows continue to consume storage.
+A receipt retains organization, team, device, request ID and receipt time.
+Schema 26 drops legacy content hashes, including those for previously
+retired events. The server cannot verify equality after deletion. **All
+replays of retired IDs return 409**, including identical requests. Receipt
+rows still occupy space and can identify devices.
+
+Before retirement, drain pending queues with incremental refresh and verify
+the export. Keep the cutoff older than any expected retry window. A full
+replay of a local log containing retired IDs will stop. Preserve the log,
+reconcile affected IDs against the pre-retirement export and separate
+already delivered records before resuming. Never change IDs just to retry.
 
 Manage access to these receipts separately. This operation does not
 remove data from local logs, exported reports, database backups, replay
@@ -750,3 +757,90 @@ do not limit the number of simultaneous connections.
   for host failure modes and the limits of action matching.
 
 See the [PostgreSQL recovery drill](recovery.md) for a tested restore into a fresh database and reconciliation of later changes.
+
+## Signed upload acknowledgements
+
+Upgrade the API before the device CLI. Every new audit upload, batch and
+decision deposit asks for a signed acknowledgement using a fresh
+`X-Gjallarhorn-Nonce` header. Preserve that header through reverse proxies.
+The device checks its configured policy signing keys, scope, request path,
+nonce, canonical payload digest and returned identifiers or archive digest.
+Unsigned responses from older servers leave the local queue pending.
+Legacy callers without the header receive the previous response format.
+A receipt attests to API acceptance. It cannot prove host execution or
+guarantee that the database retains the record indefinitely.
+
+## Split audit access across services
+
+For a small installation use the same schema with two dedicated logins.
+The original combined service remains available for an existing pilot.
+For a split installation the service manager runs two isolated processes.
+Keep their database credentials, secret mounts and service identities
+separate. Only the operations instance receives the private signing key.
+
+Provision two **fresh**, unprivileged PostgreSQL logins. As owner in the
+dedicated database, after migration, run the following while the services
+are stopped. Repeat both grant files in order after upgrades. Apply the
+optional archive ingest grants only to the operations login.
+
+```sh
+psql -X -v runtime_role=gj_ops -v reports_role=gj_reports \
+  -f examples/runtime-grants.sql -f examples/split-grants.sql
+```
+
+| Instance | Additional serve arguments | Access |
+| --- | --- | --- |
+| Operations | `--service operations --key /private/signer.key` | Policy and device operations, model routing, signed event ingestion. The login can append events and compare individual retries and vault challenges. It cannot select audit rows. |
+| Reports | `--service reports --verification-key "$public_hex" --port 8766` | Read audit history and reports. Append incident updates under the existing responder checks. No policy publication, audit inserts, provider credentials or private signer. |
+
+Set the corresponding database URL separately in each service. Keep the
+same identity provider and access settings. For enterprise deployments
+use `--require-database-tls` on both and distinct rotating credentials.
+Each checks core audit privileges on every connection and refuses overbroad
+owner access. Still review inherited grants and database object ownership.
+
+Route the following team resources and their descendants to reports under
+`/v1/teams/{team}/` using exact path segment matches. Send all other paths
+to operations. Readiness and memberships exist on both instances.
+
+```text
+organization-intelligence   intelligence   findings   metrics   report
+events                      audit          incident
+```
+
+The reports login is trusted across teams unless further restricted.
+Each API still authenticates requests and checks team membership.
+The operations login can ask whether a supplied payload matches a known ID.
+Protect it from untrusted direct SQL clients. Keep the function owner and
+migration credentials out of both runtimes. After a restore verify that
+the operation login cannot select event rows and the reports login cannot
+publish or insert events.
+
+### Restrict a reporting process to one team
+
+In a dedicated split database, PostgreSQL 16 row policies can restrict
+direct SQL access by reporting login. Enroll the teams first. Give each
+reporting service a fresh dedicated login with no role memberships,
+ownership, superuser or row-security bypass rights. Apply split grants
+then the scope script as database owner during maintenance.
+
+```sh
+psql -X -v runtime_role=gj_ops -v reports_role=gj_reports_a \
+  -v organization=pilot -v team=A \
+  -f examples/split-grants.sql -f examples/team-reports.sql
+```
+
+Repeat for each reporting login and each rotation replacement. Use a
+dedicated database without other row policies. The script grants the
+named operations login cross-team access within its existing SQL grants.
+Its assignments must contain every applicable team's rules. Reports see
+one team's rows and the corresponding organization defaults. Other
+non-owner readers without policies can lose access, including existing
+export jobs. Review and test their grants before rollout. Keep backup and
+migration credentials separate. The application never sets a SQL team
+variable. Configure trusted routing to the correct reporting process.
+Avoid an organization-wide dashboard on a scoped reporting instance.
+Membership discovery on operations remains subject to API authorization.
+Test as the actual login after every migration, including an unfiltered
+query on audit events. Owners and privileged database administrators
+remain trusted. Row policies cannot assure confidentiality against them.

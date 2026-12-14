@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -14,7 +15,8 @@ from .support import EXAMPLES, docker
 
 
 @pytest.mark.skipif(os.getenv("GJALLARHORN_IMAGE_TEST") != "1", reason="Requires local pilot image")
-def test_read_only_server_image(postgres, tmp_path, tls_files):
+@pytest.mark.parametrize("mutual", [False, True])
+def test_read_only_server_image(postgres, tmp_path, tls_files, mutual):
     from textwrap import dedent
 
     from psycopg.conninfo import make_conninfo
@@ -26,19 +28,44 @@ def test_read_only_server_image(postgres, tmp_path, tls_files):
     inputs.chmod(0o755)
     signer = Ed25519PrivateKey.generate()
     # The disposable parent directory is private. Simulate a pod's projected files.
-    for name, value in {
+    files = {
         "signer.key": signer.private_bytes_raw().hex().encode(),
         "tls.crt": cert.read_bytes(),
         "tls.key": key.read_bytes(),
         "ca.pem": root.read_bytes(),
-        "reader.token": enroll(dsn, "image", "A", "viewer", "reader").encode(),
-    }.items():
+        "reader.token": enroll(
+            dsn, "image", "A", ("mutual" if mutual else "viewer"), "reader"
+        ).encode(),
+    }
+    if mutual:
+        files.update(
+            {
+                "client-ca.pem": root.read_bytes(),
+                "probe-ca.pem": root.read_bytes(),
+                "probe.crt": cert.read_bytes(),
+                "probe.key": key.read_bytes(),
+            }
+        )
+    for name, value in files.items():
         item = inputs / name
         item.write_bytes(value)
         item.chmod(0o444)
     # Share only the disposable PostgreSQL container's network namespace.
     # No host-facing port is added for the API.
-    template = (EXAMPLES.parent / "deploy/helm/gjallarhorn/templates/deployment.yaml").read_text()
+    template = subprocess.check_output(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            "pilot",
+            EXAMPLES.parent / "deploy/helm/gjallarhorn",
+            "--show-only",
+            "templates/deployment.yaml",
+            "--set",
+            f"mutualTLS={str(mutual).lower()}",
+        ],
+        text=True,
+        timeout=20,
+    )
     stage = dedent(template.split("            - |\n", 1)[1].split("          volumeMounts:", 1)[0])
     bootstrap = (
         stage
@@ -49,6 +76,10 @@ os.execvp("gjallarhorn",["gjallarhorn","control","serve","--key","/keys/signer.k
     "--tls-key","/keys/tls.key","--tls-cert","/keys/tls.crt"])
 """
     )
+    if mutual:
+        bootstrap = bootstrap.replace(
+            '"/keys/tls.crt"]', '"/keys/tls.crt","--client-ca-file","/keys/client-ca.pem"]'
+        )
     container = docker(
         "run",
         "--detach",
@@ -85,8 +116,20 @@ for _ in range(50):
     except OSError:
         time.sleep(0.1)
 """
+        if mutual:
+            verify = verify.replace(
+                "for _ in range(50):",
+                'ctx.load_cert_chain("/keys/probe.crt","/keys/probe.key")\nfor _ in range(50):',
+            )
         result = docker("exec", container, "python", "-I", "-c", verify)
         assert json.loads(result) == {"ready": True}
+        if mutual:
+            probe = dedent(
+                template.split("                - |\n", 1)[1].split(
+                    "            periodSeconds:", 1
+                )[0]
+            )
+            docker("exec", container, "python", "-I", "-c", probe)
         report = docker(
             "exec",
             container,
@@ -99,6 +142,11 @@ for _ in range(50):
             "/input/ca.pem",
             "--token-file",
             "/keys/reader.token",
+            *(
+                ["--client-cert", "/keys/probe.crt", "--client-key", "/keys/probe.key"]
+                if mutual
+                else []
+            ),
             "--team",
             "A",
         )

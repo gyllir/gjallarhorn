@@ -86,6 +86,15 @@ class Reviewer:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
             bytes.fromhex(result["signature"]), statement(digest, event, outcome, count)
         )
+        factor = result.get("factor")
+        if outcome == "confirmed" and details.get("security_key"):
+            verify_factor(
+                event,
+                {**result, "reviewer": self.public_key, "challenge": digest.hex()},
+                details["security_key"],
+            )
+        elif "factor" in result:
+            raise ValueError("Unexpected second factor")
         if self.archive:
             self.archive.store(decode_json(raw), result, self.public_key)
             if time.monotonic() >= deadline:
@@ -94,6 +103,7 @@ class Reviewer:
             "outcome": outcome,
             "count": count if outcome == "confirmed" else 0,
             "reviewer": self.public_key,
+            **({"factor": factor} if factor else {}),
             "challenge": digest.hex(),
             "signature": result["signature"],
         }
@@ -144,10 +154,33 @@ def statement(digest: bytes, event: dict, outcome: str, count: int) -> bytes:
     return DOMAIN + digest + encoded({"event": fields, "outcome": outcome, "steps": count})
 
 
+def verify_factor(event: dict, proof: dict, pin: str):
+    from .factor import verify
+
+    if proof.get("outcome") != "confirmed" or not isinstance(proof.get("factor"), str):
+        raise ValueError("Missing security key proof")
+    message = statement(
+        bytes.fromhex(proof["challenge"]),
+        event,
+        "confirmed",
+        2 if event["verdict"] == "deny" else 1,
+    )
+    if pin.startswith("ff"):
+        from . import stepup
+
+        stepup.verify(
+            pin, proof["factor"], proof["reviewer"], message + bytes.fromhex(proof["signature"])
+        )
+    else:
+        verify(proof["factor"], message + bytes.fromhex(proof["signature"]), pin)
+
+
 def verify_receipt(event: dict):
     from cryptography.exceptions import InvalidSignature
 
     proof = event["confirmation"]
+    if "factor" in proof:
+        verify_factor(event, proof, proof["factor"][:66])
     public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(proof["reviewer"]))
     try:
         public.verify(
@@ -163,8 +196,81 @@ def verify_receipt(event: dict):
         raise ValueError("Invalid confirmation") from None
 
 
-def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = None) -> dict:
+def _validate_request(raw: bytes) -> dict:
+    from .action_class import classify
+    from .actions import McpCall, parse_action
+    from .catalog import describe
+    from .event import Event
+
     challenge = decode_json(raw)
+    required = {"event", "action", "details", "count", "nonce", "expires"}
+    if (
+        not isinstance(challenge, dict)
+        or set(challenge) not in (required, required | {"record"})
+        or encoded(challenge) != raw
+        or not isinstance(challenge["nonce"], str)
+        or len(challenge["nonce"]) != 64
+        or bytes.fromhex(challenge["nonce"]).hex() != challenge["nonce"]
+        or not isinstance(challenge["details"], dict)
+        or not isinstance(challenge["action"], dict)
+        or not isinstance(challenge["event"], dict)
+    ):
+        raise ValueError("Invalid challenge")
+    if "record" in challenge and challenge["record"] != {"version": 1, "uid": os.getuid()}:
+        raise ValueError("Invalid archive context")
+    event = challenge["event"]
+    scope = {"organization", "team", "device"}
+    local = dict.fromkeys(scope, "local") if scope.isdisjoint(event) else {}
+    parsed = Event.model_validate({**local, **event})
+    if (
+        parsed.reason
+        not in {
+            "matched",
+            "review_rule",
+            "class_rule",
+            "personal_deny",
+            "judge_review",
+            "judge_escalation",
+            "unclassified",
+            "split_required",
+            "no_match",
+        }
+        or parsed.mode not in {"guard", "advise", "enforce"}
+        or parsed.response != "block"
+        or parsed.source == "kiro_replay"
+        or not {"confirmation", "incident", "chain"}.isdisjoint(event)
+    ):
+        raise ValueError("Ineligible decision")
+    fields = challenge["action"].copy()
+    if parsed.kind == "shell.exec" and fields.get("cwd") is None:
+        fields.pop("cwd", None)
+    if parsed.kind == McpCall.kind:
+        fields["arguments"] = decode_json(fields.pop("arguments_json").encode())
+    action = parse_action({**fields, "kind": parsed.kind})
+    if (
+        encoded(asdict(action)) != encoded(challenge["action"])
+        or classify(action) != parsed.action_class
+    ):
+        raise ValueError("Action mismatch")
+    details = challenge["details"]
+    preferred = parsed.rule_id if parsed.reason == "class_rule" else None
+    expected = describe(action, preferred, details.get("language", "en"))
+    if details.get("steps") != expected.get("steps") or any(
+        details.get(k) != v for k, v in expected.items()
+    ):
+        raise ValueError("Explanation mismatch")
+    return challenge
+
+
+def respond(
+    raw: bytes,
+    key: Ed25519PrivateKey,
+    prompt,
+    *,
+    view: Path | None = None,
+    credential: Path | None = None,
+) -> dict:
+    challenge = _validate_request(raw)
     count = challenge["count"]
     expires = challenge["expires"]
     if (
@@ -181,16 +287,50 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
     de = details.get("language") == "de"
     event = challenge["event"]
     print("\nGjallarhorn · " + ("Freigabe prüfen" if de else "Review request"), file=sys.stderr)
-    print(json.dumps(challenge["action"], ensure_ascii=True, indent=2), file=sys.stderr)
-    print(json.dumps(event, ensure_ascii=True, separators=(", ", ": ")), file=sys.stderr)
     text = explain_text(details)
     if not text.replace("\n", " ").isprintable():
         raise ValueError("Invalid terminal text")
     print(text, file=sys.stderr)
+    print(json.dumps(challenge["action"], ensure_ascii=True, indent=2), file=sys.stderr)
+    print(json.dumps(event, ensure_ascii=True, separators=(", ", ": ")), file=sys.stderr)
     verdict = challenge["event"]["verdict"]
     if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
         raise ValueError("Invalid confirmation count")
-    if event.get("reason") == "judge_escalation":
+    if event.get("reason") in ("unclassified", "split_required"):
+        if not details.get("security_key") or bool(details.get("model")) != (
+            event.get("denial_explanation") == "available"
+        ):
+            raise ValueError("Incomplete exceptional review")
+        if event["reason"] == "unclassified":
+            summary = (
+                "Der Befehl konnte nicht vollständig geprüft werden."
+                if de
+                else "This command could not be fully analyzed."
+            )
+        else:
+            summary = (
+                "Der Befehl ist länger als erlaubt."
+                if de
+                else "This command exceeds the review limit."
+            )
+        if not details.get("model"):
+            summary += (
+                " Es liegt keine verwertbare KI-Bewertung vor. Die Folgen sind ungewiss. Du entscheidest ohne diese Unterstützung und auf eigene Verantwortung."
+                if de
+                else " No usable AI assessment is available. The consequences are uncertain. You are proceeding without that assistance and at your own risk."
+            )
+        else:
+            summary += (
+                " Die KI kann sich irren. Prüfe die Folgen selbst."
+                if de
+                else " The model may be wrong. Check the consequences yourself."
+            )
+        summary += (
+            " Trotzdem einmalig ausführen? Zweimal bestätigen."
+            if de
+            else " Proceed once anyway? Confirm twice."
+        )
+    elif event.get("reason") == "judge_escalation":
         summary = (
             "Keine passende Regel. Die KI schätzt das Risiko als hoch ein. Zwei Bestätigungen erforderlich."
             if de
@@ -220,6 +360,14 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
         summary = (
             "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
         )
+    pin = details.get("security_key")
+    if pin:
+        if not isinstance(pin, str) or len(pin) != 66 or not credential:
+            raise ValueError("Security key unavailable")
+        if pin.startswith("ff"):
+            summary += " Erneute MFA erforderlich." if de else " Fresh MFA required."
+        else:
+            summary += " FIDO2 erforderlich." if de else " FIDO2 required."
     print(summary, file=sys.stderr, flush=True)
     steps: list[dict] = []
     display = {"explanation": text, "summary": summary, "browser_preview": view is not None}
@@ -244,6 +392,25 @@ def respond(raw: bytes, key: Ed25519PrivateKey, prompt, *, view: Path | None = N
         statement(hashlib.sha256(raw).digest(), challenge["event"], outcome, count)
     )
     reply = {"outcome": outcome, "signature": signature.hex()}
+    if outcome == "confirmed" and pin and credential:
+        from .factor import sign
+
+        try:
+            message = statement(hashlib.sha256(raw).digest(), event, outcome, count)
+            if pin.startswith("ff"):
+                from . import stepup
+
+                reply["factor"] = stepup.approve(
+                    credential,
+                    key.public_key().public_bytes_raw().hex(),
+                    message + signature,
+                    pin,
+                    expires,
+                )
+            else:
+                reply["factor"] = sign(credential, message + signature, pin, expires)
+        except Exception:  # noqa: BLE001 - device errors cannot authorize a request
+            raise ValueError("Security key verification unavailable") from None
     if record:
         return {**reply, "display": display, "steps": steps}
     return reply
@@ -287,7 +454,9 @@ def private_directory(path: Path):
         raise ValueError("Use a private runtime directory")
 
 
-def serve(path: Path, key_file: Path, *, browser_view: bool = False):
+def serve(
+    path: Path, key_file: Path, *, browser_view: bool = False, credential: Path | None = None
+):
     if not sys.stdin.isatty() or not sys.stderr.isatty() or not sys.stdout.isatty():
         raise ValueError("A trusted interactive terminal is required")
     private_directory(path)
@@ -303,9 +472,24 @@ def serve(path: Path, key_file: Path, *, browser_view: bool = False):
                     try:
                         authenticate(connection, key)
                         raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
-                        reply = respond(raw, key, None, view=path.parent if browser_view else None)
+                        reply = respond(
+                            raw,
+                            key,
+                            None,
+                            credential=credential,
+                            view=path.parent if browser_view else None,
+                        )
                         connection.sendall(encoded(reply))
-                    except (TimeoutError, KeyError, ValueError, OSError, TypeError, RecursionError):
+                    except (
+                        KeyError,
+                        ValueError,
+                        OSError,
+                        TypeError,
+                        RecursionError,
+                        AttributeError,
+                        IndexError,
+                        OverflowError,
+                    ):
                         print("Expired or invalid request", file=sys.stderr)
         finally:
             path.unlink(missing_ok=True)

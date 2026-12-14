@@ -31,8 +31,7 @@ from scripts.demo import ROOT, Team, database, running_server
 from scripts.model_demo import seed_reviews
 
 
-def incident(team, root, dsn, report_path):
-    reviewer = Ed25519PrivateKey.generate()
+def incident(team, root, dsn, report_path, reviewer):
     first, second, signer = (
         X25519PrivateKey.generate(),
         X25519PrivateKey.generate(),
@@ -247,13 +246,14 @@ def main():
         key = Ed25519PrivateKey.generate()
         with running_server(dsn, key) as bootstrap:
             team = Team("Payments", dsn, bootstrap, root)
-            seed_reviews(team, dsn)
+            reviewer = Ed25519PrivateKey.generate()
+            seed_reviews(team, dsn, additional_keys=(reviewer,))
             set_review(dsn, "demo", team.name, 0, True)
         server = stack.enter_context(
             running_server(dsn, key, decision_vault=True, specialists_only=True)
         )
         team.device = Client(server[0], team.device.token)
-        request_id = incident(team, root, dsn, args.report or root / "report.html")
+        request_id = incident(team, root, dsn, args.report or root / "report.html", reviewer)
         sessions = {}
         for name, kind in (("platform", "policy"), ("csirt", "responder")):
             client = Client(server[0], enroll(dsn, "demo", team.name, name, kind))

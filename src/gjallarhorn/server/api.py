@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: MPL-2.0
 """Small team-scoped pilot API. Every role and scope comes from the credential."""
 
+import hashlib
+import hmac
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
@@ -20,8 +23,9 @@ from ..actions import label
 from ..agent import Agent
 from ..bundle import LIFETIME, issue
 from ..event import Event, Identifier
-from . import canary, findings, gateway, integrity, learning, reporting
+from . import DEFAULT_EVENTS_PER_MINUTE, canary, findings, gateway, integrity, learning, reporting
 from .audit import validate_event
+from .database import configure, connect_string
 from .federation import MAX_TOKEN, Federation
 from .providers import Registry
 from .publication import (
@@ -34,7 +38,8 @@ from .publication import (
     resolve,
     submit,
 )
-from .requests import json_body
+from .requests import AccessLog
+from .requests import json_body as validated_body
 from .store import digest, registration, schema_current
 
 
@@ -54,15 +59,20 @@ class Installed(BaseModel):
 
 def create_app(
     dsn: str,
-    signing_key: Ed25519PrivateKey,
+    signing_key: Ed25519PrivateKey | None,
     federation: Federation | None = None,
     *,
+    service: str = "combined",
+    verification_key: str | None = None,
+    database_credentials: Path | None = None,
+    require_database_tls: bool = False,
     decision_vault: bool = False,
     specialists_only: bool = False,
-    events_per_minute: int = 0,
+    events_per_minute: int = DEFAULT_EVENTS_PER_MINUTE,
     models: Registry | None = None,
     security_readers: tuple[tuple[str, str, str], ...] = (),
 ) -> FastAPI:
+    dsn = configure(dsn, database_credentials, require_database_tls)
     if type(events_per_minute) is not int or not 0 <= events_per_minute <= 1000000:
         raise ValueError("Invalid receipt rate")
     if type(specialists_only) is not bool or type(decision_vault) is not bool:
@@ -79,8 +89,23 @@ def create_app(
             and (row["organization"], row["team"], row["id"]) in central
         )
 
-    public_key = signing_key.public_key().public_bytes_raw().hex()
+    if service == "reports":
+        if (
+            signing_key
+            or decision_vault
+            or models
+            or not verification_key
+            or len(verification_key) != 64
+            or bytes.fromhex(verification_key).hex() != verification_key
+        ):
+            raise ValueError("Reports require only the public verification key")
+        public_key = verification_key
+    elif service in ("combined", "operations") and signing_key and verification_key is None:
+        public_key = signing_key.public_key().public_bytes_raw().hex()
+    else:
+        raise ValueError("Invalid service or signing key")
     app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(AccessLog)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request: Request, exc: RequestValidationError):
@@ -90,8 +115,12 @@ def create_app(
     def database(request: Request):
         unavailable = HTTPException(503, "Service unavailable")
         try:
+            current_dsn = connect_string(dsn, database_credentials)
+        except (ValueError, OSError, TypeError, RecursionError, psycopg.Error):
+            raise unavailable from None
+        try:
             with psycopg.connect(
-                dsn,
+                current_dsn,
                 row_factory=dict_row,
                 connect_timeout=3,
                 options="-c statement_timeout=3000 -c lock_timeout=1500",
@@ -102,6 +131,21 @@ def create_app(
                     db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 if not schema_current(db):
                     raise unavailable
+                if service != "combined":
+                    rights = db.execute("""SELECT has_any_column_privilege('public.audit_events','SELECT') AS reading,
+                        has_any_column_privilege('public.audit_events','INSERT') AS writing,
+                        has_any_column_privilege('public.audit_events','UPDATE,REFERENCES') AS editing,
+                        has_table_privilege('public.audit_events','DELETE,TRUNCATE') AS deleting,
+                        has_any_column_privilege('public.revisions','INSERT,UPDATE') AS publishing""").fetchone()
+                    if (
+                        not rights
+                        or rights["editing"]
+                        or rights["deleting"]
+                        or rights["reading"] != (service == "reports")
+                        or rights["writing"] != (service == "operations")
+                        or (service == "reports" and rights["publishing"])
+                    ):
+                        raise unavailable
                 yield db
         except psycopg.Error:
             # Connection strings and SQL parameters must stay out of HTTP errors.
@@ -195,6 +239,9 @@ def create_app(
 
     authenticated = Depends(identity, scope="function")
 
+    def json_body(model, limit):
+        return validated_body(model, limit, authenticated)
+
     def check(principal, team, *roles):
         if principal["kind"] not in roles or team != principal["team"]:
             raise HTTPException(403, "Forbidden")
@@ -205,11 +252,16 @@ def create_app(
         org, _ = check(principal, team, "reader", "admin", "policy")
         if not security_reader(principal):
             raise HTTPException(403, "Organization reporting grant required")
+        if specialists_only or principal["kind"] == "policy":
+            return learning.closed_signals(db, org)
         return learning.intelligence(db, org)
 
     @app.get("/v1/teams/{team}/intelligence")
     def intelligence(team: str, principal=authenticated, db=connection):
-        return learning.intelligence(db, *check(principal, team, "admin", "policy"))
+        scope = check(principal, team, "admin", "policy")
+        if specialists_only or principal["kind"] == "policy":
+            return learning.closed_signals(db, *scope)
+        return learning.intelligence(db, *scope)
 
     @app.get("/v1/teams/{team}/findings")
     def cases(
@@ -260,6 +312,28 @@ def create_app(
             body,
             specialists_only=specialists_only,
         )
+
+    def delegated(team: str, request: Request):
+        values = request.headers.getlist("authorization")
+        scheme, _, key = values[0].partition(" ") if len(values) == 1 else ("", "", "")
+        expected = models.budget_delegates.get(team) if models else None
+        if (
+            not expected
+            or scheme.lower() != "bearer"
+            or not 32 <= len(key) <= MAX_TOKEN
+            or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), expected)
+        ):
+            raise HTTPException(401, "Invalid budget credential")
+        return models
+
+    delegate = Depends(delegated)
+    grant_body = Depends(validated_body(gateway.budget.Grant, 2048, delegate))
+
+    @app.post("/v1/teams/{team}/budget-grants")
+    def grant_budget(
+        team: str, body: gateway.budget.Grant = grant_body, registry=delegate, db=connection
+    ):
+        return gateway.grant(db, registry, team, body)
 
     def model_access(team, principal):
         check(principal, team, "admin", "models")
@@ -317,7 +391,14 @@ def create_app(
         check(principal, principal["team"], "device")
         if not models or models.organization != principal["organization"]:
             raise HTTPException(403, "Judge not enabled")
-        return gateway.run(db, models, principal, body, background=background, dsn=dsn)
+        return gateway.run(
+            db,
+            models,
+            principal,
+            body,
+            background=background,
+            dsn=lambda: connect_string(dsn, database_credentials),
+        )
 
     finish_body = Depends(json_body(canary.Finish, 4096))
 
@@ -501,13 +582,39 @@ def create_app(
         }
 
     @app.get("/v1/assignment")
-    def assignment(principal=authenticated, db=connection):
+    def assignment(request: Request, principal=authenticated, db=connection):
         scope = check(principal, principal["team"], "device")
         row = current(db, scope, principal["id"])
         if not row["generation"]:
             raise HTTPException(404, "No policy assigned")
+        if row.get("baseline"):
+            from ..client_version import supported
+            from ..policy import Policy
+
+            baseline = Policy.parse(row["baseline"]["policy"].encode(), deny_only=True)
+            if baseline.personal_review:
+                from .store import assigned_reviewers
+
+                row = dict(
+                    row,
+                    assigned_reviewers=assigned_reviewers(
+                        db, scope, principal["id"], baseline.reviewer_keys
+                    ),
+                )
+            releases = request.headers.getlist("X-Gjallarhorn-Version")
+            if baseline.minimum_client_version and (
+                len(releases) != 1 or not supported(releases[0], baseline.minimum_client_version)
+            ):
+                raise HTTPException(426, "Client upgrade required")
+        from .memberships import active
+
+        peers = active(db, scope, principal["id"], row)
+        if peers:
+            row = dict(row, peers=peers)
         if agent := registration(db, scope, principal["id"]):
             row = dict(row, agent=agent)
+        if not signing_key:
+            raise HTTPException(503, "Missing signer")
         return issue(
             signing_key,
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
@@ -537,21 +644,15 @@ def create_app(
                 raise HTTPException(422, "Invalid agent scope")
         validate_event(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
-        payload = event.model_dump()
-        for name in (
-            "action_class",
-            "incident",
-            "confirmation",
-            "chain",
-            "judge_delay",
-            "denial_explanation",
-        ):
-            if payload[name] is None:
-                payload.pop(name)
-        if event.advice is None:
-            payload.pop("advice")
-        if event.baseline_revision is None:
-            payload.pop("baseline_revision")  # Keep pre-migration receipts idempotent.
+        # Required nullable fields are part of the signed record. Never add
+        # absent optional fields to a chain or a retry from an older client.
+        payload = event.model_dump(
+            exclude={
+                name
+                for name, field in Event.model_fields.items()
+                if not field.is_required() and getattr(event, name) is None
+            }
+        )
         result = db.execute(
             """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
                VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
@@ -563,15 +664,36 @@ def create_app(
             integrity.advance(db, key[:3], payload)
         else:
             previous = db.execute(
-                """SELECT CASE WHEN event IS NULL
-                             THEN receipt_hash=sha256(convert_to(%s::jsonb::text,'UTF8'))
-                             ELSE event=%s END AS identical
-                   FROM audit_events WHERE organization=%s AND team=%s AND device=%s AND request_id=%s""",
-                (Jsonb(payload), Jsonb(payload), *key),
+                "SELECT public.receipt_matches(%s,%s,%s,%s,%s) AS identical",
+                (*key, Jsonb(payload)),
             ).fetchone()
             if not previous or not previous["identical"]:
                 raise HTTPException(409, "Request ID already used")
         return event.request_id
+
+    def acknowledge(request, principal, body, result):
+        from ..bundle import receipt_message
+
+        nonces = request.headers.getlist("X-Gjallarhorn-Nonce")
+        if not nonces:
+            return result  # Existing clients receive the original response shape.
+        if (
+            len(nonces) != 1
+            or len(nonces[0]) != 64
+            or any(c not in "0123456789abcdef" for c in nonces[0])
+        ):
+            raise HTTPException(422, "Invalid receipt nonce")
+        scope = principal["organization"], principal["team"], principal["id"]
+        message = receipt_message(
+            scope,
+            request.url.path,
+            nonces[0],
+            body.model_dump(mode="json", exclude_unset=True),
+            result,
+        )
+        if not signing_key:
+            raise HTTPException(503, "Missing signer")
+        return {"receipt": result, "signature": signing_key.sign(message).hex()}
 
     if decision_vault:
         from .vault import Deposit, accept
@@ -580,19 +702,30 @@ def create_app(
 
         @app.post("/v1/decisions/{request_id}")
         def store_decision(
-            request_id: UUID, body: Deposit = envelope, principal=authenticated, db=connection
+            request: Request,
+            request_id: UUID,
+            body: Deposit = envelope,
+            principal=authenticated,
+            db=connection,
         ):
             check(principal, principal["team"], "device")
-            return accept(db, principal, request_id, body)
+            return acknowledge(request, principal, body, accept(db, principal, request_id, body))
 
     @app.post("/v1/events")
-    def record(event: Event = event_body, principal=authenticated, db=connection):
-        return {"request_id": persist(event, principal, db)}
+    def record(request: Request, event: Event = event_body, principal=authenticated, db=connection):
+        return acknowledge(request, principal, event, {"request_id": persist(event, principal, db)})
 
     @app.post("/v1/events/batch")
-    def batch(body: EventBatch = batch_body, principal=authenticated, db=connection):
+    def batch(
+        request: Request, body: EventBatch = batch_body, principal=authenticated, db=connection
+    ):
         # The request owns a single transaction. Any rejected item aborts the group.
-        return {"request_ids": [persist(event, principal, db) for event in body.events]}
+        return acknowledge(
+            request,
+            principal,
+            body,
+            {"request_ids": [persist(event, principal, db) for event in body.events]},
+        )
 
     @app.get("/v1/teams/{team}/events")
     def events(team: str, principal=authenticated, db=connection):
@@ -667,4 +800,25 @@ def create_app(
         reporting.attach_guidance(db, scope, [found])
         return found
 
+    if service != "combined":
+        reports = {
+            "organization_intelligence",
+            "intelligence",
+            "cases",
+            "case_history",
+            "change_case",
+            "metrics",
+            "team_report",
+            "events",
+            "audit_page",
+            "incident_lookup",
+            "trace",
+        }
+        common = {"ready", "list_teams"}
+        app.router.routes[:] = [
+            r
+            for r in app.router.routes
+            if getattr(r, "name", "") in common
+            or (getattr(r, "name", "") in reports) == (service == "reports")
+        ]
     return app

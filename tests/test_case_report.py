@@ -62,7 +62,7 @@ def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path):
     scope = {"organization": "sample", "team": "A", "device": "pilot"}
     archive = SimpleNamespace(directory=tmp_path, queue_for_vault=True)
     config = SimpleNamespace(
-        trust=SimpleNamespace(**scope), reviewer=SimpleNamespace(archive=archive)
+        endpoint=None, trust=SimpleNamespace(**scope), reviewer=SimpleNamespace(archive=archive)
     )
     digest = hashlib.sha256(b"example").hexdigest()
 
@@ -91,7 +91,7 @@ def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path):
         calls.append(body["challenge"])
         return {"sha256": digest if len(calls) > 1 else "wrong"}
 
-    client = SimpleNamespace(request=request)
+    client = SimpleNamespace(receipt=request)
     assert flush(client, config, 1) == {"sent": 0, "failed": 1, "pending": 2}
     assert not calls
     assert flush(client, config, 1) == {"sent": 0, "failed": 1, "pending": 2}

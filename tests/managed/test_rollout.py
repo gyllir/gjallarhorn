@@ -276,3 +276,22 @@ def test_dashboard_has_one_snapshot_during_publication(database, server, tmp_pat
     assert latest["history"][0]["revision"] == "B1"
     assert latest["devices"][0]["status"] == "behind"
     assert latest["metrics"]["devices"]["behind"] == 1
+
+
+def test_authentication_precedes_event_decoding(server, monkeypatch):
+    from gjallarhorn.server import requests
+
+    def unexpected(_):
+        raise AssertionError("Decoded an unauthenticated body")
+
+    monkeypatch.setattr(requests, "decode_json", unexpected)
+    client = Client(server[0], "invalid")
+    reject(401, client.request, "POST", "/v1/events", {})
+    reject(413, client.request, "POST", "/v1/events", {"body": "x" * 5000})
+
+
+def test_access_failure_logs_only_route_and_outcome(server, caplog):
+    client = Client(server[0], "sensitive-private-credential")
+    reject(401, client.request, "GET", "/v1/teams/sensitive-team/integrity")
+    messages = [r.getMessage() for r in caplog.records if r.name == "gjallarhorn.access"]
+    assert messages == ["http event=authentication_failed method=GET route=fleet status=401"]

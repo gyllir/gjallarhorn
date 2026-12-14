@@ -561,7 +561,10 @@ def test_signed_full_command_two_steps(tmp_path, monkeypatch, answers):
 
     monkeypatch.setattr("gjallarhorn.judge._call", high)
     with interactive(tmp_path, "git status -s", answers) as (reviewer, steps):
-        cfg = configure(tmp_path, 8080, "fake")
+        import tomllib
+
+        pub = tomllib.loads(reviewer.read_text())["reviewer"]["public_key"]
+        cfg = configure(tmp_path, 8080, "fake", reviewers=(pub,))
         cfg.write_text(
             cfg.read_text().replace('language="de"', 'language="en"')
             + "\n[reviewer]"
@@ -757,7 +760,10 @@ def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, s
 
     monkeypatch.setattr("gjallarhorn.judge._call", lambda *args: {"status": status})
     with interactive(tmp_path, "git status -s", [accept]) as (reviewer, steps):
-        cfg = configure(tmp_path, 8080, "fake")
+        import tomllib
+
+        pub = tomllib.loads(reviewer.read_text())["reviewer"]["public_key"]
+        cfg = configure(tmp_path, 8080, "fake", reviewers=(pub,))
         cfg.write_text(
             cfg.read_text().replace('language="de"', 'language="en"')
             + "\n[reviewer]"
@@ -770,3 +776,146 @@ def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, s
     event = json.loads((tmp_path / "events").read_text())
     assert event["advice"]["status"] == status
     assert event["verdict"] == "review"
+
+
+@pytest.mark.parametrize("mode", ["advise", "guard", "enforce"])
+def test_partial_analysis_is_not_a_reviewable_miss(tmp_path, mode):
+    path = config(tmp_path, mode)
+    result = attempt(path, 'pwd && echo "$HOME"')
+    assert result["reason"] == "unclassified"
+    assert result["response"] == "block"
+    assert attempt(path, "whoami")["reason"] == "no_match"
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n"])
+def test_patch_collects_all_paths(separator):
+    from gjallarhorn.hosts import decode
+
+    patch = separator.join(
+        [
+            "*** Begin Patch",
+            "*** Add File: a",
+            "+text",
+            "*** Delete File: b",
+            "*** Update File: c",
+            "*** Move to: d",
+            "@@",
+            "-old",
+            "+new",
+            "*** End Patch",
+        ]
+    )
+    action = decode("codex", host_event("apply_patch", {"command": patch}))
+    assert action.paths == ("/work/a", "/work/b", "/work/c", "/work/d")
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "  *** Delete File: b",
+        "\t*** Delete File: b",
+        "*** Move to: b",
+        "*** Delete File: b\u2028*** Delete File: c",
+        "*** Delete File: b\r*** Delete File: c",
+    ],
+)
+def test_ambiguous_patch_is_rejected_before_review(tmp_path, header):
+    patch = f"*** Begin Patch\n*** Update File: a\n@@\n-old\n+new\n{header}\n*** End Patch"
+    raw = host_event("apply_patch", {"command": patch})
+    result = assess(config(tmp_path, "advise"), raw, source="codex")
+    assert result["reason"] == "invalid_event"
+    assert result["response"] == "block"
+
+
+@pytest.mark.parametrize("filename", ["device.toml", "policy.toml"])
+@pytest.mark.parametrize("unsafe", ["writable", "hardlink", "symlink", "directory"])
+def test_policy_inputs_require_controlled_files(tmp_path, filename, unsafe):
+    path = config(tmp_path)
+    target = tmp_path / filename
+    assert attempt(path, "pwd")["response"] == "continue"
+    if unsafe == "writable":
+        target.chmod(0o666)
+    elif unsafe == "hardlink":
+        (tmp_path / "alias").hardlink_to(target)
+    elif unsafe == "symlink":
+        target.symlink_to(target.rename(tmp_path / "actual"))
+    else:
+        tmp_path.chmod(0o777)
+    assert attempt(path, "pwd")["response"] == "block"
+
+
+def test_length_is_measured_before_normalization_and_team_can_only_tighten(tmp_path):
+    from gjallarhorn.hook import format_reason
+
+    path = config(tmp_path, "advise")
+    assert attempt(path, "pwd".ljust(256))["verdict"] == "allow"
+    result = attempt(path, "pwd".ljust(257))
+    assert result["reason"] == "split_required" and result["response"] == "block"
+    assert "smaller" in format_reason(result)
+    team = Policy.parse(
+        POLICY.replace("version = 3", "version = 3\nmax_command_chars=512").encode()
+    )
+    assert team.evaluate(Bash("pwd".ljust(257))).reason == "split_required"
+    org = Policy.parse(
+        b'version=3\nrevision="org"\nmax_command_chars=1024\nrules=[]', deny_only=True
+    )
+    paired = replace(team, baseline=org)
+    assert paired.evaluate(Bash("pwd".ljust(512))).reason == "matched"
+    assert paired.evaluate(Bash("pwd".ljust(513))).reason == "split_required"
+
+
+def test_action_summary_lists_risky_step_first_and_omits_arguments(tmp_path):
+    result = attempt(config(tmp_path), "pwd; git status; git clean -fd")
+    steps = result["explanation"]["steps"]
+    assert steps[0]["number"] == 3
+    assert {s["number"] for s in steps} == {1, 2, 3}
+    assert "-fd" not in json.dumps(steps)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "sudo -u deploy -- ",
+        "env -u TEMP ",
+        "nice -n 10 ",
+        "command -p ",
+        "/usr/bin/",
+        "sudo -n env -i ",
+    ],
+)
+def test_wrapped_steps_only_extend_restrictions(prefix):
+    policy = Policy.parse(POLICY.encode())
+    assert policy.evaluate(Bash(prefix + "git clean -fd")).verdict == "deny"
+    assert policy.evaluate(Bash(prefix + "git status")).reason == "review_rule"
+    assert policy.evaluate(Bash(prefix + "pwd")).verdict != "allow"
+    assert policy.evaluate(Bash("pwd && " + prefix + "kubectl delete ns demo")).verdict == "deny"
+
+
+def test_ambiguous_options_never_enter_ordinary_review():
+    policy = Policy.parse(POLICY.encode())
+    for command in [
+        "sudo --unknown option pwd",
+        "env -S something",
+        "git --unknown value status",
+        "nice -n",
+    ]:
+        assert policy.evaluate(Bash(command)).reason == "unclassified"
+    assert policy.evaluate(Bash("git -C /work clean -fd")).verdict == "deny"
+
+
+def test_confirmation_limits_cannot_be_relaxed():
+    from gjallarhorn.policy import MinimumError, Mode
+
+    team = Policy.parse((POLICY + '\n[confirmation]\ndeny="standard"').encode())
+    org = Policy.parse(
+        b'version=3\nrevision="strict"\nrules=[]\n[confirmation]\ndeny="block"\nreview="fido2"',
+        deny_only=True,
+    )
+    policy = replace(team, baseline=org)
+    with pytest.raises(MinimumError):
+        policy.check_mode(Mode.ADVISE)
+    for verdict in ("deny", "review"):
+        with pytest.raises(ValueError):
+            policy.verification(verdict, "unregistered")
+    with pytest.raises(ValueError):
+        Policy.parse((POLICY + '\n[confirmation]\ndeny="allow"').encode())

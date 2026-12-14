@@ -36,6 +36,9 @@ def validate_event(db, scope, event: Event) -> None:
     ).fetchone()
     if not row:
         raise HTTPException(422, "Unknown revision")
+    from .memberships import historical
+
+    team = historical(db, scope, event, Policy.parse(row["policy"].encode()))
     layer = None
     if event.baseline_revision:
         layer = db.execute(
@@ -45,14 +48,55 @@ def validate_event(db, scope, event: Event) -> None:
         if not layer:
             raise HTTPException(422, "Unknown baseline revision")
     baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
-    if baseline and event.confirmation and event.confirmation.outcome != "unavailable":
-        keys = baseline.reviewer_keys
-        if keys is not None and event.confirmation.reviewer not in keys:
+    if event.confirmation and event.confirmation.outcome != "unavailable":
+        reviewer = event.confirmation.reviewer
+        if not baseline or reviewer not in (baseline.reviewer_keys or ()):
             raise HTTPException(422, "Unauthorized reviewer")
+        # A device cannot establish current authority by citing an old grant.
+        current = db.execute(
+            "SELECT policy FROM baselines WHERE organization=%s ORDER BY generation DESC LIMIT 1",
+            (scope[0],),
+        ).fetchone()
+        latest = Policy.parse(current["policy"].encode(), deny_only=True) if current else None
+        if not latest or reviewer not in (latest.reviewer_keys or ()):
+            raise HTTPException(422, "Unauthorized reviewer")
+        if baseline.personal_review or latest.personal_review:
+            from .store import assigned_reviewers
+
+            if reviewer not in assigned_reviewers(db, scope, event.device, [reviewer]):
+                raise HTTPException(422, "Reviewer not assigned")
+        if event.confirmation.outcome == "confirmed":
+            factor = getattr(event.confirmation, "factor", None)
+            try:
+                if (
+                    replace(team, baseline=baseline).needs_receipt(event.verdict, bool(factor))
+                    and not event.receipt_required
+                ):
+                    raise ValueError("Missing receipt requirement")
+                for layer in (baseline, latest):
+                    pin = replace(team, baseline=layer).verification(
+                        event.verdict,
+                        reviewer,
+                        event.reason,
+                        event.denial_explanation,
+                        rule_id=event.rule_id,
+                    )
+                    if pin and (not factor or factor[:66] != pin):
+                        raise ValueError("Verification required")
+                    if factor and dict(layer.factors).get(reviewer) != factor[:66]:
+                        raise ValueError("Untrusted verification key")
+            except ValueError:
+                raise HTTPException(422, "Unapproved exception") from None
     if event.rule_id or event.advice or event.denial_explanation or event.reason == "no_match":
-        team = Policy.parse(row["policy"].encode())
         if event.reason in ("judge_review", "judge_escalation", "no_match"):
             enabled = bool(team.judge and team.judge.escalate and event.source != "kiro_replay")
+            if (
+                team.judge
+                and team.judge.required
+                and event.advice
+                and event.advice.status == "disabled"
+            ):
+                raise HTTPException(422, "Required judge disabled")
             if enabled != (event.reason != "no_match"):
                 raise HTTPException(422, "Unexpected judge routing")
         if event.denial_explanation and (not team.judge or team.judge.share == "shape"):

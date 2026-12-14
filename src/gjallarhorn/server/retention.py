@@ -104,7 +104,7 @@ def retire(
                     raise RuntimeError("Archive retirement changed")
             result = db.execute(
                 f"""UPDATE audit_events
-                         SET receipt_hash=sha256(convert_to(event::text,'UTF8')),event=NULL
+                         SET event=NULL
                          WHERE {eligible}""",
                 params,
             )

@@ -5,6 +5,7 @@
 import fcntl
 import hashlib
 import os
+import secrets
 import ssl
 import time
 from http.client import HTTPConnection, HTTPSConnection
@@ -26,7 +27,36 @@ class CachedSnapshotError(ValueError):
 class Rejected(Exception):
     def __init__(self, status: int):
         self.status = status
-        super().__init__(f"Server returned HTTP {status}")
+        super().__init__(
+            "Client upgrade required (HTTP 426). Contact your software distributor."
+            if status == 426
+            else f"Server returned HTTP {status}"
+        )
+
+
+def endpoint_origin(url: str) -> str:
+    if not url.isascii() or not url.isprintable() or " " in url or "\\" in url:
+        raise ValueError("Invalid origin")
+    parsed = urlsplit(url)
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Expected server origin")
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname == "127.0.0.1"
+    ):
+        raise ValueError("Expected HTTPS or IPv4 loopback")
+    port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+    if not port:
+        raise ValueError("Invalid server port")
+    host = parsed.hostname
+    authority = f"[{host}]" if ":" in host else host
+    return f"{parsed.scheme}://{authority}:{port}"
 
 
 class Client:
@@ -39,16 +69,11 @@ class Client:
         client_cert: Path | None = None,
         client_key: Path | None = None,
     ):
-        parsed = urlsplit(url)
-        if (
-            not parsed.hostname
-            or parsed.username is not None
-            or parsed.password
-            or parsed.path not in ("", "/")
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ValueError("Expected server origin")
+        self.origin = endpoint_origin(url)
+        parsed = urlsplit(self.origin)
+        assert parsed.hostname and parsed.port
+        self.host, self.port = parsed.hostname, parsed.port
+        self.tls_files = (ca_file, client_cert, client_key)
         self.context: ssl.SSLContext | None
         if parsed.scheme == "https":
             self.context = ssl.create_default_context(cafile=ca_file)
@@ -61,15 +86,16 @@ class Client:
                 raise ValueError("Client certificates require HTTPS and both files")
             with private_file(client_key, os.O_RDONLY) as fd:
                 self.context.load_cert_chain(client_cert, f"/proc/self/fd/{fd}", password=b"")
-        self.host = parsed.hostname
-        self.port = parsed.port if parsed.port is not None else (443 if self.context else 80)
-        if self.port == 0:
-            raise ValueError("Invalid server port")
-        authority = f"[{self.host}]" if ":" in self.host else self.host
-        self.origin = f"{parsed.scheme}://{authority}:{self.port}"
         self.token = token
 
-    def request(self, method: str, path: str, body: dict | None = None):
+    def receipt(self, trust, path, body):
+        nonce = secrets.token_hex(32)
+        envelope = self.request("POST", path, body, nonce=nonce)
+        return trust.verify_receipt(path, nonce, body, envelope)
+
+    def request(
+        self, method: str, path: str, body: dict | None = None, *, nonce: str | None = None
+    ):
         timeout = 15 if path.endswith("/models/evaluate") else 5
         conn: HTTPConnection
         if self.context is None:
@@ -78,6 +104,12 @@ class Client:
             conn = HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
         try:
             headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+            if path == "/v1/assignment":
+                from .client_version import installed
+
+                headers["X-Gjallarhorn-Version"] = installed()
+            if nonce:
+                headers["X-Gjallarhorn-Nonce"] = nonce
             conn.request(
                 method, path, body=encoded(body) if body is not None else None, headers=headers
             )
@@ -91,7 +123,16 @@ class Client:
         finally:
             conn.close()
 
+    def check_endpoint(self, config: Config):
+        endpoint = config.endpoint
+        if endpoint and (
+            self.origin != endpoint.url
+            or self.tls_files != (endpoint.ca_file, endpoint.client_cert, endpoint.client_key)
+        ):
+            raise ValueError("Untrusted device endpoint")
+
     def sync(self, config: Config):
+        self.check_endpoint(config)
         if not config.trust:
             raise ValueError("Expected managed configuration")
         envelope = self.request("GET", "/v1/assignment")
@@ -117,16 +158,21 @@ def activate(config: Config, envelope: dict):
     with private_file(target.with_name(target.name + ".lock"), os.O_CREAT | os.O_RDWR) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         new = trust.verify(envelope)
-        try:
-            previous = read_limited(target, MAX_BUNDLE)
-            old = trust.verify(decode_json(previous), allow_expired=True)
-        except FileNotFoundError:
-            old = None
-        except (ValueError, TypeError, OSError, RecursionError, OverflowError) as exc:
-            raise CachedSnapshotError(target) from exc
-        if old is not None and not new.supersedes(old, trust.next_public_key):
-            raise ValueError("Stale or conflicting snapshot")
-        atomic_write(target, encoded(envelope))
+        for cached in (target, config.policy_floor):
+            try:
+                previous = read_limited(cached, MAX_BUNDLE, trusted=True)
+                old = trust.verify(decode_json(previous), allow_expired=True)
+            except FileNotFoundError:
+                continue
+            except (ValueError, TypeError, OSError, RecursionError, OverflowError) as exc:
+                raise CachedSnapshotError(cached) from exc
+            if not new.supersedes(old, trust.next_public_key):
+                raise ValueError("Stale or conflicting snapshot")
+        # A crash between replacements leaves mismatching files. Hooks refuse
+        # them and the next sync must meet both independently verified floors.
+        payload = encoded(envelope)
+        atomic_write(config.policy_floor, payload)
+        atomic_write(target, payload)
         return new
 
 
@@ -146,15 +192,26 @@ def _event(config: Config, line: bytes):
     return event
 
 
-def _send(client: Client, events: list[dict]):
+def _send(client: Client, trust, events: list[dict]):
     if len(events) == 1:
-        receipt = client.request("POST", "/v1/events", events[0])
+        receipt = client.receipt(trust, "/v1/events", events[0])
         confirmed = receipt.get("request_id") == events[0]["request_id"]
     else:
-        receipt = client.request("POST", "/v1/events/batch", {"events": events})
+        receipt = client.receipt(trust, "/v1/events/batch", {"events": events})
         confirmed = receipt.get("request_ids") == [item["request_id"] for item in events]
     if not confirmed:
         raise ValueError("Invalid receipt")
+
+
+def acknowledge_decision(config: Config, event: dict) -> None:
+    from .control import _credential
+
+    endpoint = config.endpoint
+    if not config.trust or not endpoint or not endpoint.token_file:
+        raise ValueError("Missing online enrollment")
+    client = Client(endpoint.url, _credential(endpoint.token_file), **endpoint.options({}))
+    client.check_endpoint(config)
+    _send(client, config.trust, [event])
 
 
 def _cursor(stream, origin: str) -> dict:
@@ -218,6 +275,8 @@ def upload(
     """Full replay or one bounded refresh. The API accepts identical retries."""
     if not config.trust:
         raise ValueError("Expected managed configuration")
+    if config.endpoint:
+        client.check_endpoint(config)
     if type(batch_size) is not int or not 1 <= batch_size <= 10:
         raise ValueError("Invalid upload batch size")
     if config.chain:
@@ -239,7 +298,7 @@ def upload(
             size = min(100 - count, batch_size) if incremental else batch_size
             while stream.tell() < end and len(events) < size:
                 events.append(_event(config, stream.readline(4097)).model_dump(exclude_unset=True))
-            _send(client, events)
+            _send(client, config.trust, events)
             count += len(events)
             if incremental:
                 atomic_write(cursor, encoded(_cursor(stream, client.origin)))
@@ -287,15 +346,16 @@ def _queue_status(config: Config, origin: str) -> dict:
         return dict(info, status="invalid")
 
 
-def status(config: Config, url: str) -> dict:
+def status(config: Config, url: str | None) -> dict:
     """Inspect only local files. The URL selects the expected receipt cursor."""
     trust = config.trust
     if not trust:
         raise ValueError("Expected managed configuration")
-    origin = Client(url, "").origin
+    if config.endpoint:
+        url = config.endpoint.verify_url(url)
+    origin = endpoint_origin(url if url is not None else "http://127.0.0.1:8765")
     try:
-        envelope = decode_json(read_limited(config.policy, MAX_BUNDLE))
-        snapshot = trust.verify(envelope, allow_expired=True)
+        snapshot = config.snapshot(allow_expired=True)
         remaining = max(0, snapshot.expires - int(time.time()))
         policy = {
             "status": "valid" if remaining else "expired",

@@ -1,0 +1,121 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
+"""Keep the configured database destination separate from rotating credentials."""
+
+import os
+import stat
+from pathlib import Path
+
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from ..json_input import decode_json
+
+
+def configure(dsn: str, credentials: Path | None, require_tls: bool):
+    params = conninfo_to_dict(dsn)
+    if require_tls:
+        host = params.get("host", "")
+        if (
+            not isinstance(host, str)
+            or not host
+            or any(c in host for c in ",/@")
+            or params.get("sslmode") != "verify-full"
+            or "service" in params
+        ):
+            raise ValueError("Expected one explicit TLS database host with verify-full")
+        dsn = make_conninfo(dsn, gssencmode="disable")
+    if credentials is not None and (
+        not credentials.is_absolute()
+        or any(key in params for key in ("password", "passfile", "service"))
+    ):
+        raise ValueError("Use a password-free DSN and an absolute credential path")
+    return dsn
+
+
+def connect_string(base: str, credentials: Path | None):
+    if credentials is None:
+        return base
+    # Kubernetes projects each Secret version through a directory symlink.
+    # The entire mount and its parents must be under administrator control.
+    with credentials.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_mode & 0o027
+            or info.st_uid not in (0, os.geteuid())
+        ):
+            raise ValueError("Unsafe credential file")
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        raise ValueError("Oversized credential")
+    return _pair(base, raw)
+
+
+def _pair(base, raw):
+    data = decode_json(raw)
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"user", "password"}
+        or any(
+            not isinstance(value, str) or not value or "\x00" in value for value in data.values()
+        )
+    ):
+        raise ValueError("Invalid database credentials")
+    return make_conninfo(base, user=data["user"], password=data["password"])
+
+
+def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
+    """Preflight both dedicated logins, then atomically replace a private local file."""
+    import fcntl
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from ..local import atomic_write, private_file, read_limited
+    from .store import schema_current
+
+    params = conninfo_to_dict(dsn)
+    host = params.get("host", "")
+    if not params.get("dbname") or not isinstance(host, str) or not host:
+        raise ValueError("Expected explicit database name and host")
+    base = configure(
+        dsn, current, require_tls or (host not in ("127.0.0.1", "::1") and not host.startswith("/"))
+    )
+    if current == candidate:
+        raise ValueError("Provide separate files")
+
+    def check(raw):
+        with psycopg.connect(
+            _pair(base, raw),
+            connect_timeout=3,
+            row_factory=dict_row,
+            options="-c statement_timeout=3000 -c default_transaction_read_only=on",
+        ) as db:
+            if not schema_current(db):
+                raise ValueError("Run migrations first")
+            role = db.execute("""SELECT current_user AS login,
+                rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication AS elevated
+                FROM pg_roles WHERE rolname=current_user""").fetchone()
+            if not role or role["elevated"] or role["login"] != decode_json(raw)["user"]:
+                raise ValueError("Expected unprivileged service login")
+            if db.execute(
+                "SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace AND relrowsecurity LIMIT 1"
+            ).fetchone():
+                raise ValueError("Use scoped credential rotation for row policies")
+            db.execute("SELECT id FROM public.principals LIMIT 0")
+            return db.execute("""SELECT c.relname,v.privilege,has_table_privilege(c.oid,v.privilege) AS allowed
+                 FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) AS v(privilege)
+                 WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','v')
+                 ORDER BY 1,2""").fetchall()
+
+    with private_file(current, os.O_RDONLY) as fd, private_file(candidate, os.O_RDONLY) as new:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        old = read_limited(current, 16384, trusted=True)
+        raw = os.read(new, 16385)
+        if len(raw) > 16384 or check(old) != check(raw):
+            raise ValueError("Database privileges differ")
+        if not os.path.samestat(os.fstat(fd), current.lstat()) or old != read_limited(
+            current, 16384, trusted=True
+        ):
+            raise ValueError("Credentials changed during rotation")
+        atomic_write(current, raw)

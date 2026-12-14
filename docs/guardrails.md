@@ -87,10 +87,12 @@ rules = []
 "cluster.namespace" = "deny"
 ```
 
-An empty reviewer list disables exceptions. Populate it with authorized
-Ed25519 public keys as lowercase hex. Omitting it trusts the device's
-configured key. The server verifies each signed outcome against its
-receipt and any pinned keys in the referenced historical baseline. The
+For managed devices a missing baseline or an omitted or empty reviewer list disables exceptions. Populate it with authorized
+Ed25519 public keys as lowercase hex. Standalone clients use their locally configured key. The server checks signed
+outcomes against both the referenced and current organization key lists.
+Before rotating a key, drain pending receipts while both keys are trusted.
+Revocation rejects late uploads signed with that key, which can stall the queue.
+Preserve those local records for investigation. The
 private action is committed by a digest. A device can misreport facts or
 omit events. A receipt proves neither execution nor physical presence.
 
@@ -189,7 +191,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 20 and
+Upgrade operators, database, API replicas and readers to schema 31 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -203,6 +205,21 @@ gjallarhorn control refresh --url "$api" --config "$config" --token-file "$devic
 gjallarhorn control integrity --url "$api" --team "$team" --token-file "$reader_token"
 ```
 
+For offline protection on a fresh chain, set `audit_key_file` alongside
+`audit_chain` before signing the configuration. Generate a unique 32-byte
+random binary secret per enrollment in a separate private directory.
+The hook account must own the file with mode 0600. Keep it outside the
+queue and its backups. Never reuse the API token or a reviewer key.
+
+HMAC-SHA256 binds the local head to the enrollment, sequence and final
+record digest. Changing a queued record and recomputing the hashes fails
+verification without the secret. An existing unsigned head cannot be
+upgraded in place. Drain and reconcile the old enrollment before starting
+a fresh one with a new key. Restoring a complete older copy or deleting
+all local state may still hide an unreported tail. A process with access
+to the key can forge a local head. Use [central receipts](organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
+for decisions that must reach independent storage before release.
+
 Schedule refresh independently of the hook, more often than every ten
 minutes. Review the Devices table. Each receipt links to the previous
 digest. The service checks sequence and digest in the transaction that
@@ -214,7 +231,7 @@ Retries of identical receipts are idempotent. Inspect the following states.
 | intact | Confirm host coverage periodically with an independent test. |
 | unchecked | No settings check was reported. Verify the manifest configuration. |
 | pending | Drain the queue and check again. Investigate persistent lag. |
-| missing or stale | Check enrollment, independent scheduler and connectivity. Stale means over ten minutes. |
+| missing or stale | Check enrollment, independent scheduler and connectivity. The default stale threshold is ten minutes. |
 | changed | Investigate pins and settings. Preserve evidence before recovery. |
 | broken, rollback or mismatch | Isolate the client. Preserve queue, cursor, head and server receipts. Reconcile before re-enrollment. |
 
@@ -239,7 +256,8 @@ along with the server TLS options. Every TLS connection including probes
 then needs a client certificate. Supply `--client-cert` and `--client-key`
 on API commands. Use private keys. The enrollment bearer still controls
 scope. `--events-per-minute N` limits newly committed events per enrollment
-across replicas. Zero disables the limit. Set it at least as large as the
+across replicas. The CLI and Helm chart default to 600 per minute per device.
+Use `eventsPerMinute` to configure the chart. Zero disables the limit. Set it at least as large as the
 upload batch. A 429 rolls back the batch. Keep request rate limits at
 the gateway as well.
 
@@ -429,3 +447,231 @@ another step or a missing directory cannot match this rule. Denied
 fragments and restrictive classes retain precedence. The hook cannot
 track directory changes inside a command. Review each step before allowing
 a sequence. Upgrade all readers before using this version 3 extension.
+
+Managed observation requires a readable, valid signed assignment. A missing,
+expired or corrupt snapshot blocks even in observation mode because the
+organization minimum cannot be verified. Complete initial sync before hook
+registration and refresh before expiry. Standalone observation is unchanged.
+
+## Command review size
+
+With a version 3 policy the default is 256 Unicode characters, counted
+before whitespace normalization. A version 3 organization baseline can
+set `max_command_chars = 512` at the top level (1–4096). Teams may lower
+the limit. A longer fully parsed command receives `split_required` unless an organization
+veto already applies. The agent must propose separate actions. Each one
+receives a fresh decision. By default there is no exception. Splitting is never automatic.
+
+For recognized chains the review includes numbered local risk descriptions
+and keeps the original command. Priority is a presentation aid based on
+known classes. It cannot determine runtime effects or branch reachability.
+
+### Sign expected hook registrations
+
+For managed installations generate a dedicated Ed25519 key on a protected
+signing host with `gjallarhorn control keygen --key "$installation_key"`.
+Put the printed public key in the top-level `integrity_signer` setting and
+set `integrity_manifest` to the final signed file path before capturing pins.
+Protect both the config and the verification code through endpoint management.
+
+```sh
+gjallarhorn seal-installation --output "$candidate" --file "$config" --file "$settings"
+# Transfer only the candidate list to the signing host and review each pin.
+gjallarhorn sign-installation --input "$candidate" --key "$installation_key" \
+  --registration "$settings" --output "$signed"
+```
+
+Check that the approved settings actually register the expected hook for all
+required tools. Supply each absolute settings path with a separate
+`--registration`. Distribute the signed JSON to the configured path.
+The payload contains the format, registration file paths and a map of absolute
+paths to SHA-256 digests. The hook and refresh check the complete file bytes,
+so even a formatting change requires approval. Recovery with a signed file
+requires `restore-settings --signer "$public_key"` alongside the usual flags.
+An unsigned replacement fails when the public key is pinned.
+
+An endpoint file monitor can watch every path in `payload.files` and compare
+its hash with the approved inventory. For example, generate a Wazuh syscheck
+entry for each path using the site's XML encoder, such as
+`<directories realtime="yes" check_sha256sum="yes">/etc/gjallarhorn/device.toml</directories>`.
+Use a separately trusted copy for that inventory. Never automatically sign
+pins supplied by an endpoint. This check covers changes to approved files.
+It cannot attest that a host invoked a missing hook or ran the verifier.
+
+### Literal tool prefixes
+
+Structured policies also check restrictive matches after removing known
+literal prefixes such as `sudo -u deploy --`, `env -u TEMP` and
+`nice -n 10`, absolute executable directories and selected global Git,
+Docker and Helm options. An allow still needs the actual submitted words
+and any required working directory. Unknown wrapper options and incomplete
+option operands produce an unclassified denial. This bounded vocabulary
+does not resolve executable contents, shell aliases or environment state.
+
+For partial parses of up to 4096 characters the engine also checks
+recoverable literal segments before and after the unknown part for
+organization vetoes. A separator inside a quoted string can cause a
+conservative block. Recovered segments never authorize execution.
+Larger inputs stay blocked even when exceptional review is enabled.
+
+### Require a verified security key for exceptions
+
+Managed and server installations include the FIDO2 library. Run
+`gjallarhorn register-factor --output "$runtime/credential"` in a trusted
+terminal with one CTAP2 authenticator supporting ES256 and user verification.
+Keep the credential handle in a durable private location. Bind the printed
+compressed public key to the reviewer's Ed25519 key through a trusted
+enrollment process. Use a fresh registration per reviewer. The example
+below extends a version 3 organization baseline. Replace both placeholders.
+
+```toml
+version = 3
+revision = "verified1"
+rules = []
+reviewer_keys = ["REVIEWER_PUBLIC_KEY"]
+
+[confirmation]
+review = "standard"
+deny = "fido2"
+
+[factors]
+"REVIEWER_PUBLIC_KEY" = "SECURITY_KEY_PUBLIC_POINT"
+```
+
+Start the reviewer with the additional flag `--factor "$runtime/credential"`.
+Allow enough time for both prompts and verification in the reviewer timeout
+(up to 60 seconds). Regenerate host settings when changing that timeout.
+The local native ceremony uses the reserved relying party
+`gjallarhorn.invalid` without a network request. The key must assert both
+presence and user verification for the challenge and signed answer.
+The client and intake verify the assertion. Drain pending receipts before
+changing authorized factors. A missing key or expired challenge blocks.
+
+Teams can also set `[confirmation]`. The strictest level wins for each
+verdict. `standard` keeps one review step or two steps for denials.
+`mfa` adds a registered native factor or a [federated proof](step-up.md).
+`fido2` requires the native path. `block` disallows an exception.
+Stronger levels require guard or enforce mode. Organization vetoes remain
+binding. Only the organization can assign the public keys.
+
+A local Ed25519 signature alone cannot establish human presence. The extra
+assertion proves use of the registered credential with verification flags.
+It cannot attest to comprehension, the integrity of the displayed text,
+hardware provenance or host execution. Validate enrollment independently
+and test the actual authenticator, HID access and PIN path before rollout.
+Automated tests use signed fixtures without a physical token.
+
+### Exceptional review of incomplete and over-limit commands
+
+The default for both conditions is to block and request separate literal
+steps. A version 3 organization baseline can explicitly open either path.
+A team can narrow the setting. The following example permits an
+exception for an incomplete analysis only with a usable explanation.
+Over-limit commands still have to be split.
+
+```toml
+[exceptions]
+unclassified = "explained"
+split_required = "block"
+```
+
+Set `outage` for a specific condition only if the organization authorizes
+review without usable advice during a failure. The terminal warns that
+the effects are uncertain and proceeding is at the user's own risk. A
+disabled route provides no exception. The original command must be
+eligible for full disclosure to an approved endpoint. This requires
+a matching organization command judge, a signed team request with
+`share = "command"`, local disclosure consent and explanations enabled.
+The exception request itself opts into explaining this denial.
+
+Both paths require guard or enforce mode, two confirmations and the
+registered FIDO2 credential. An ordinary denial configured as `block`
+also prevents this exception. A recognized organization veto wins.
+A command that is both incomplete and over the limit must be rewritten.
+The audit event records the original denial, advice availability and
+confirmation outcome. Only the optional encrypted record captures the
+displayed explanation. Model text cannot establish the actual effect.
+
+### Require a managed installation
+
+The organization can require signed pins in a version 3 baseline. Replace
+the placeholder with the same Ed25519 public key used for the manifest.
+
+```toml
+[installation]
+signer = "<64 lowercase hex characters>"
+on_registration_change = "block"
+stale_minutes = 10
+```
+
+With this section present a missing manifest, wrong signer, invalid
+signature, changed device configuration or changed non-registration file
+blocks the hook. The default `block` also stops a changed or missing
+registration. During deployment `report` lets an invoked hook warn on
+stderr and continue normal policy evaluation for that specific drift.
+The next refresh reports a still-present discrepancy and exits with an
+error. A short-lived discrepancy between refreshes may escape central
+reporting. For independent coverage use endpoint monitoring. Store
+registration files separately from executable code and configuration.
+
+Set the fleet threshold from 1 to 43200 minutes. This changes freshness
+classification only. Schedule refresh through the organization's existing
+scheduler. Stale and missing signals always mean unknown availability.
+The endpoint platform correlates independent online evidence before
+escalation. Enable the Wazuh or Splunk export separately.
+
+### Bind confirmation keys to individual accounts
+
+For a managed workforce set `personal_review = true` at the top of the
+organization's v3 baseline. Keep the approved `reviewer_keys` list.
+Have an authorized operator independently verify the account and public
+key. Use the same private random reference as device provisioning.
+
+```sh
+gjallarhorn control bind-reviewer --org pilot --subject-file "$ref" \
+  --public-key "$reviewer_public_key"
+```
+
+A key can belong to only one person in the organization. Repeating the
+binding is safe. Use a new key when ownership changes. Remove retired keys
+from the baseline and sync. The signed assignment narrows the allowed
+reviewers to the intersection of the owner's keys and the organization
+list. No subject assignment means no human exception. The API checks
+ownership again for the device when accepting confirmation evidence,
+including delayed uploads when either applicable baseline requires it.
+Plan the transition around pending queues. The account mapping remains
+operator-controlled. A shared account must never receive a personal
+reference. Key ownership alone cannot prove presence or understanding.
+For higher assurance require user verification on a separate authenticator.
+
+### Tighten individual team rules
+
+A version 3 review or deny rule can set its own stronger requirement.
+
+```toml
+[[rules]]
+id = "review-context"
+effect = "review"
+argv = ["pwd"]
+confirmation = "fido2"
+```
+
+Use `block` to prohibit exceptions. Omit the field for normal inheritance.
+The hook checks overlapping literal rules across all assigned teams,
+including each recognized step in a chain. A weaker first match cannot
+cancel another matching rule's restriction. For exceptional review of a
+partially analyzed or oversized action the strictest individual requirement
+in the assignment applies. Use guard or enforce. Review the settings
+comparison even if a simulation shows the same verdict for both revisions.
+The server can verify the cited rule independently. It cannot reconstruct
+every overlapping match from a minimized event without the action.
+
+### Size a reviewer directory
+
+A v3 organization baseline accepts up to 4,096 reviewer public keys.
+One personal assignment remains limited to 256 authorized keys. The
+complete signed baseline still travels to every device, so the public
+keys can be correlated across devices. Keep the identity register private.
+Check the 1 MiB policy limit with actual factor mappings and rules before
+distribution. Upgrade older clients with the former 256-key organization
+limit before publishing a larger directory.

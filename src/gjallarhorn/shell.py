@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from .actions import Bash
+from .literal_tools import restrictive
 
 _WORD = re.compile(r"[A-Za-z0-9_./:@+,=-]+")
 _OPERATOR = re.compile(r"(&&|\|\||\||;)")
@@ -42,6 +43,14 @@ class Chain:
         return " ".join(words)
 
     def fragments(self):
+        yield from self._literal_fragments()
+        normalized = tuple(
+            " ".join(restrictive(step.split()) or step.split()) for step in self.steps
+        )
+        if normalized != self.steps:
+            yield from Chain(normalized, self.operators)._literal_fragments()
+
+    def _literal_fragments(self):
         for size in range(len(self.steps), 0, -1):
             for start in range(len(self.steps) - size + 1):
                 yield Bash(self.render(start, start + size))
@@ -69,6 +78,16 @@ def parse(command: str) -> Chain | None:
             return None
         steps.append(" ".join(words))
     return Chain(tuple(steps), tuple(parts[1::2]))
+
+
+def literal_prefix(command: str) -> Chain | None:
+    """Recover complete initial steps for vetoes only, never for approval."""
+    end = 0
+    for i, match in enumerate(_OPERATOR.finditer(command)):
+        if i >= 8 or match.start() > 4096 or parse(command[: match.start()]) is None:
+            break
+        end = match.start()
+    return parse(command[:end]) if end else None
 
 
 def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
@@ -99,3 +118,37 @@ def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     if len(command) > 4096:
         raise ValueError("Unsupported command")
     return Bash(command, cwd)
+
+
+def veto_windows(command: str):
+    """Recover bounded candidate windows for vetoes only. Never infer execution."""
+    import shlex
+
+    if len(command) > 4096:
+        if prefix := literal_prefix(command):
+            yield prefix
+        return
+    # Preserve complete segments even if another segment cannot be tokenized.
+    # An apparent separator inside a quoted value may overblock. It cannot grant.
+    parts = _OPERATOR.split(command)
+    steps: list[str] = []
+    operators: list[str] = []
+    for i, part in enumerate(parts[::2]):
+        try:
+            words = shlex.split(part, comments=False, posix=True)
+        except ValueError:
+            words = []
+        if not _valid_step(words):
+            if steps:
+                yield Chain(tuple(steps), tuple(operators))
+            steps, operators = [], []
+            continue
+        if steps:
+            operators.append(parts[2 * i - 1])
+        steps.append(" ".join(words))
+        if len(steps) == 8:
+            yield Chain(tuple(steps), tuple(operators))
+            steps.pop(0)
+            operators.pop(0)
+    if steps:
+        yield Chain(tuple(steps), tuple(operators))

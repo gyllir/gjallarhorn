@@ -76,6 +76,8 @@ def _judge(request: JudgeRequest | None) -> dict | None:
     result: dict = {"profile": request.profile, "share": request.share}
     if request.shadow:
         result["shadow"] = True
+    if request.required:
+        result["required"] = True
     if request.escalate:
         result["escalate"] = True
     return result
@@ -94,6 +96,15 @@ def _interventions(rows: list[dict]) -> dict:
         ],
         "expected_deny": len(critical),
         "weaker_than_deny": [r["case"] for r in critical if r["after"] != Verdict.DENY],
+    }
+
+
+def _review_settings(policy: Policy):
+    return {
+        "rules": {rule.id: rule.confirmation for rule in policy.rules if rule.confirmation},
+        "exceptions": dict(policy.exceptions),
+        "max_command_chars": policy.max_command_chars,
+        "receipt_mode": policy.receipt_mode,
     }
 
 
@@ -145,10 +156,26 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
         )
 
     mismatches = [r for r in results if r["after"] != r["expected"]]
+    previous, proposed = _review_settings(current), _review_settings(candidate)
     return {
         **(
             {"classes": {"before": dict(current.class_rules), "after": dict(candidate.class_rules)}}
             if current.class_rules or candidate.class_rules
+            else {}
+        ),
+        **(
+            {
+                "confirmation": {
+                    "before": dict(current.confirmation),
+                    "after": dict(candidate.confirmation),
+                }
+            }
+            if current.confirmation or candidate.confirmation
+            else {}
+        ),
+        **(
+            {"review_settings": {"before": previous, "after": proposed}}
+            if previous != proposed
             else {}
         ),
         "current": current.revision,

@@ -130,6 +130,10 @@ def test_catalog_scope_and_version(database, tmp_path):
 
 
 def test_parallel_reservations(database, tmp_path, monkeypatch):
+    import threading
+
+    # Exercise the budget race independently of the worker capacity limit.
+    monkeypatch.setattr("gjallarhorn.server.gateway._live_slots", threading.BoundedSemaphore(6))
     org = "ai-quota"
     with running_server(database, models=registry(org)) as server:
         team = Team(database, server, tmp_path, org, "A")
@@ -155,7 +159,8 @@ def test_parallel_reservations(database, tmp_path, monkeypatch):
         assert send(1) == 409
 
 
-def test_tls_from_worker_to_gateway(database, tmp_path, tls_files, monkeypatch):
+def test_tls_from_worker_to_gateway(database, tmp_path, tls_files, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="gjallarhorn.routing")
     org = "ai-hook"
     with running_server(database, models=registry(org), tls=tls_files) as (url, pub):
         admin = Client(url, enroll(database, org, "A", "lead", "admin"), ca_file=tls_files[0])
@@ -220,9 +225,11 @@ max_cost_per_day_micros=0
 
         device.sync(Config.load(path))
         calls = []
+        timeouts = []
 
         def infer(source, model, job, timeout):
             calls.append(model.model)
+            timeouts.append(timeout)
             assert job["action"]["command"] == "echo private"
             if model.model == "small":
                 raise OSError("no upstream")
@@ -233,6 +240,8 @@ max_cost_per_day_micros=0
         result = assess(path, raw, source="action_json")
         assert result["reason"] == "judge_escalation", result
         assert result["response"] == "block" and calls == ["small", "other"]
+        assert 0 < timeouts[0] <= 2.125 and 0 < timeouts[1] <= 4.25
+        assert "selection=retry" in caplog.text and "echo private" not in caplog.text
         assert "private" not in (tmp_path / "log").read_text()
         assert sum(r["micros"] for r in admin.request("GET", ROOT)["usage"]) == 20
         admin.request("PUT", ROOT, {"expected_generation": 1, "config": dict(cfg, teams={})})
@@ -526,3 +535,117 @@ def test_model_review_separates_people_across_teams(database, tmp_path):
             with db.transaction():
                 gateway.decide(db, models, peer, pending["id"], "rejected")
             assert gateway.view(db, models, peer)["generation"] == 0
+
+
+def test_shared_failover_window(database, tmp_path):
+    import psycopg
+
+    from gjallarhorn.server.gateway import _consume_fallback, _primary_result
+
+    org = "sharedfallback"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": CONFIG})
+    route = (org, 1, "A", "primary")
+    with psycopg.connect(database, autocommit=True) as db:
+        _primary_result(db, route, False, 5)
+        assert not _consume_fallback(db, route)
+        _primary_result(db, route, True, 5)
+        _primary_result(db, route, False, 5)
+        assert not _consume_fallback(db, route)
+        _primary_result(db, route, False, 5)
+        assert not _consume_fallback(db, (*route[:-1], "another"))
+        with db.transaction(force_rollback=True):
+            assert _consume_fallback(db, route)
+
+    with running_server(database, models=registry(org)) as server:
+        reader = Client(server[0], team.admin.token)
+        assert reader.request("GET", ROOT)["failover"] == [
+            {"team": "A", "profile": "primary", "remaining": 5}
+        ]
+
+    def use(_):
+        with psycopg.connect(database) as db:
+            return _consume_fallback(db, route)
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(use, range(8))) == 5
+    assert not use(None)
+
+
+def test_monthly_limits_survive_catalog_changes(database, tmp_path, monkeypatch):
+    org = "monthly"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", lambda *a: ANSWER.copy())
+        config = dict(
+            CONFIG, monthly_micros=50, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=20)}
+        )
+        reject(
+            422,
+            team.admin.request,
+            "PUT",
+            ROOT,
+            {"expected_generation": 0, "config": dict(config, monthly_micros=19)},
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+        run = {"generation": 1, "profile": "primary", "command": "echo simulated"}
+        for _ in range(2):
+            team.admin.request("POST", ROOT + "/evaluate", run)
+        status = team.admin.request("GET", ROOT)["monthly"]
+        assert status["reserve"] == 30
+        assert status["rows"][1]["warning"] == 100
+        assert status["rows"][0]["spent"] == 20
+        assert status["rows"][0]["forecast"] >= 20
+        team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
+        reject(429, team.admin.request, "POST", ROOT + "/evaluate", dict(run, generation=2))
+
+
+def test_delegated_reserve(database, tmp_path, monkeypatch):
+    import hashlib
+    from datetime import UTC, datetime
+
+    org = "reserve"
+    key = "a" * 64
+    models = registry(org)
+    models.budget_delegates = {"A": hashlib.sha256(key.encode()).hexdigest()}
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", lambda *a: ANSWER.copy())
+        config = dict(
+            CONFIG, monthly_micros=30, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=10)}
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+        workflow = Client(server[0], key)
+        path = "/v1/teams/A/budget-grants"
+        grant = {
+            "generation": 1,
+            "ticket": "REQ-12",
+            "amount_micros": 10,
+            "month": datetime.now(UTC).strftime("%Y-%m"),
+        }
+        reject(401, workflow.request, "GET", ROOT)
+        reject(401, team.admin.request, "POST", path, grant)
+        reject(401, workflow.request, "POST", path.replace("/A/", "/B/"), grant)
+        reject(409, workflow.request, "POST", path, dict(grant, month="2000-01"))
+        for _ in range(2):
+            assert workflow.request("POST", path, grant) == grant
+        reject(409, workflow.request, "POST", path, dict(grant, amount_micros=1))
+        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 10
+
+        def issue(ticket):
+            try:
+                workflow.request("POST", path, dict(grant, ticket=ticket))
+                return 200
+            except Rejected as exc:
+                return exc.status
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(issue, ["REQ-13", "REQ-14"])) == [200, 409]
+        run = {"generation": 1, "profile": "primary", "command": "echo simulated"}
+        for _ in range(3):
+            team.admin.request("POST", ROOT + "/evaluate", run)
+        reject(429, team.admin.request, "POST", ROOT + "/evaluate", run)
+        team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
+        reject(409, workflow.request, "POST", path, grant)
+        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 0

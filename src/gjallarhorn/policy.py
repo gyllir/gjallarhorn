@@ -4,7 +4,7 @@
 
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from enum import StrEnum
 from functools import cached_property
@@ -98,9 +98,12 @@ class JudgeRequest:
     share: str
     escalate: bool = False
     shadow: bool = False
+    required: bool = False
 
     def __post_init__(self):
         label(self.profile)
+        if type(self.required) is not bool or (self.required and not self.escalate):
+            raise ValueError("Required judge needs escalation")
         if type(self.shadow) is not bool or (self.shadow and self.share != "analysis"):
             raise ValueError("Shadow comparisons require analysis")
         if type(self.escalate) is not bool or (self.escalate and self.share == "shape"):
@@ -115,6 +118,7 @@ class Rule:
     action: Action
     effect: Verdict
     guidance: tuple[tuple[str, str], ...] = ()
+    confirmation: str | None = None
 
 
 def guidance(item: dict) -> tuple[tuple[str, str], ...]:
@@ -156,9 +160,106 @@ class Policy:
     class_rules: tuple[tuple[str, Verdict], ...] = ()
     minimum: Mode | None = None
     personal: "Policy | None" = None
+    personal_review: bool = False
     reviewer_keys: tuple[str, ...] | None = None
     command_judge: JudgeEndpoint | None = None
     agent: Agent | None = None
+    minimum_client_version: str | None = None
+    max_command_chars: int | None = None
+    confirmation: tuple[tuple[str, str], ...] = ()
+    factors: tuple[tuple[str, str], ...] = ()
+
+    exceptions: tuple[tuple[str, str], ...] = ()
+
+    memberships: tuple[tuple[str, int], ...] = ()
+    layers: tuple["Policy", ...] = ()
+    installation: dict | None = None
+    receipt_mode: str | None = None
+
+    @property
+    def command_limit(self) -> int | None:
+        if self.version != 3 and (not self.baseline or self.baseline.version != 3):
+            return None
+        maximum = (self.baseline.max_command_chars if self.baseline else None) or 256
+        return min(maximum, self.max_command_chars or maximum)
+
+    def needs_receipt(self, verdict: str, factor: bool) -> bool:
+        modes = {layer.receipt_mode for layer in (self, self.baseline) if layer}
+        return "all" in modes or ("elevated" in modes and (verdict == "deny" or factor))
+
+    def exception_mode(self, reason: str) -> str:
+        if (
+            not self.baseline
+            or not self.judge
+            or self.judge.share != "command"
+            or not self.baseline.command_judge
+            or self.baseline.command_judge.profile != self.judge.profile
+        ):
+            return "block"
+        options = ("block", "explained", "outage")
+        return min(
+            dict(self.baseline.exceptions).get(reason, "block"),
+            dict(self.exceptions).get(reason, "outage"),
+            key=options.index,
+        )
+
+    def rule_requirements(self, reason, rule_id, action):
+        restricted = [rule for rule in self.rules if rule.confirmation]
+        if not restricted:
+            return []
+        if reason in ("unclassified", "split_required"):
+            return [r.confirmation for r in restricted]
+        candidates = set()
+        if action:
+            candidates.add(action)
+            if isinstance(action, Bash) and (chain := shell.parse(action.command)):
+                candidates.update(chain.fragments())
+        return [
+            r.confirmation
+            for r in restricted
+            if r.action in candidates or (r.id == rule_id and reason in ("matched", "review_rule"))
+        ]
+
+    def verification(
+        self,
+        verdict: str,
+        reviewer: str,
+        reason: str = "",
+        explanation: str | None = None,
+        *,
+        rule_id: str | None = None,
+        action: Action | None = None,
+    ) -> str:
+        """Return a required public key, or an empty string for ordinary review."""
+        levels = [
+            dict(layer.confirmation).get(verdict, "standard")
+            for layer in (self, self.baseline)
+            if layer
+        ]
+        levels.extend(self.rule_requirements(reason, rule_id, action))
+        if reason in ("split_required", "unclassified"):
+            mode = self.exception_mode(reason)
+            outage = explanation in (
+                "timeout",
+                "error",
+                "budget",
+                "circuit_open",
+                "no_text",
+                "uncertain",
+            )
+            if mode == "block" or (
+                explanation != "available" and not (mode == "outage" and outage)
+            ):
+                raise ValueError("No authorized exceptional review")
+            levels.append("fido2")
+        if "block" in levels:
+            raise ValueError("No exception permitted")
+        if "fido2" not in levels and "mfa" not in levels:
+            return ""
+        key = dict(self.baseline.factors).get(reviewer) if self.baseline else None
+        if not key or ("fido2" in levels and key.startswith("ff")):
+            raise ValueError("Security key not enrolled")
+        return key
 
     @classmethod
     def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
@@ -168,9 +269,41 @@ class Policy:
             raise ValueError("Unsupported policy version")
         class_rules = []
         minimum = None
+        personal_review = False
         reviewer_keys = None
+        max_command_chars = None
+        minimum_client_version = None
         command_judge = None
+        installation = None
+        receipt_mode = None
+        exceptions = {}
+        confirmation = {}
+        factors = {}
         if version == 3:
+            if "receipt_mode" in data:
+                receipt_mode = data.pop("receipt_mode")
+                if receipt_mode not in ("offline", "elevated", "all"):
+                    raise ValueError("Invalid central receipt mode")
+            exceptions = data.pop("exceptions", {})
+            if (
+                not isinstance(exceptions, dict)
+                or not set(exceptions) <= {"unclassified", "split_required"}
+                or any(v not in ("block", "explained", "outage") for v in exceptions.values())
+            ):
+                raise ValueError("Invalid exceptional review")
+            confirmation = data.pop("confirmation", {})
+            if (
+                not isinstance(confirmation, dict)
+                or not set(confirmation) <= {"review", "deny"}
+                or any(
+                    v not in ("standard", "mfa", "fido2", "block") for v in confirmation.values()
+                )
+            ):
+                raise ValueError("Invalid confirmation settings")
+            if "max_command_chars" in data:
+                max_command_chars = data.pop("max_command_chars")
+                if type(max_command_chars) is not int or not 1 <= max_command_chars <= 4096:
+                    raise ValueError("Invalid command length limit")
             groups = data.pop("classes", {})
             if not isinstance(groups, dict):
                 raise ValueError("Invalid classes")
@@ -192,11 +325,15 @@ class Policy:
                 ):
                     raise ValueError("Invalid command judge approval")
                 command_judge = JudgeEndpoint(**endpoint)
+            if deny_only and "personal_review" in data:
+                personal_review = data.pop("personal_review")
+                if type(personal_review) is not bool:
+                    raise ValueError("Invalid reviewer assignment setting")
             if deny_only and "reviewer_keys" in data:
                 keys = data.pop("reviewer_keys")
                 if (
                     not isinstance(keys, list)
-                    or len(keys) > 256
+                    or len(keys) > 4096
                     or any(
                         not isinstance(k, str) or len(k) != 64 or bytes.fromhex(k).hex() != k
                         for k in keys
@@ -204,6 +341,53 @@ class Policy:
                 ):
                     raise ValueError("Invalid reviewer keys")
                 reviewer_keys = tuple(keys)
+            if deny_only and "factors" in data:
+                from cryptography.hazmat.primitives.asymmetric import ec
+
+                factors = data.pop("factors")
+                if not isinstance(factors, dict) or not set(factors) <= set(reviewer_keys or ()):
+                    raise ValueError("Unknown reviewer")
+                for point in factors.values():
+                    if (
+                        not isinstance(point, str)
+                        or len(point) != 66
+                        or bytes.fromhex(point).hex() != point
+                    ):
+                        raise ValueError("Invalid verification key")
+                    if point.startswith("ff"):
+                        if not personal_review:
+                            raise ValueError("Federated approvals require personal review")
+                        continue
+                    ec.EllipticCurvePublicKey.from_encoded_point(
+                        ec.SECP256R1(), bytes.fromhex(point)
+                    )
+                native = [v for v in factors.values() if not v.startswith("ff")]
+                if len(set(native)) != len(native):
+                    raise ValueError("Shared verification key")
+            if deny_only and "installation" in data:
+                installation = data.pop("installation")
+                if not isinstance(installation, dict) or set(installation) - {
+                    "signer",
+                    "on_registration_change",
+                    "stale_minutes",
+                }:
+                    raise ValueError("Invalid installation requirements")
+                signer = installation.get("signer")
+                minutes = installation.get("stale_minutes", 10)
+                if (
+                    not isinstance(signer, str)
+                    or not re.fullmatch("[0-9a-f]{64}", signer)
+                    or installation.get("on_registration_change", "block")
+                    not in ("block", "report")
+                    or type(minutes) is not int
+                    or not 1 <= minutes <= 43200
+                ):
+                    raise ValueError("Invalid installation requirements")
+            if deny_only and "minimum_client_version" in data:
+                from .client_version import order
+
+                minimum_client_version = data.pop("minimum_client_version")
+                order(minimum_client_version)
             if deny_only and "minimum_mode" in data:
                 minimum = Mode(data.pop("minimum_mode"))
                 if minimum not in (Mode.GUARD, Mode.ENFORCE):
@@ -212,7 +396,7 @@ class Policy:
         if version >= 2 and not deny_only and "judge" in data:
             options = data.pop("judge")
             required = {"profile", "share"}
-            allowed = required | {"escalate", "shadow"} if version == 3 else required
+            allowed = required | {"escalate", "shadow", "required"} if version == 3 else required
             if not isinstance(options, dict) or not required <= options.keys() <= allowed:
                 raise ValueError("Invalid judge request")
             judge = JudgeRequest(**options)
@@ -235,7 +419,17 @@ class Policy:
             if deny_only and effect is not Verdict.DENY:
                 raise ValueError("Organization policies can only deny")
             info = guidance(item) if version == 3 else ()
-            rules.append(Rule(key, _action(version, item, effect), effect, info))
+            requirement = None
+            if (
+                version == 3
+                and not deny_only
+                and effect is not Verdict.ALLOW
+                and "confirmation" in item
+            ):
+                requirement = item.pop("confirmation")
+                if requirement not in ("mfa", "fido2", "block"):
+                    raise ValueError("Invalid rule confirmation")
+            rules.append(Rule(key, _action(version, item, effect), effect, info, requirement))
         if not rules and not class_rules and not deny_only:
             raise ValueError("Empty policy")
         return cls(
@@ -245,6 +439,14 @@ class Policy:
             judge=judge,
             class_rules=tuple(class_rules),
             minimum=minimum,
+            minimum_client_version=minimum_client_version,
+            max_command_chars=max_command_chars,
+            installation=installation,
+            receipt_mode=receipt_mode,
+            exceptions=tuple(sorted(exceptions.items())),
+            confirmation=tuple(sorted(confirmation.items())),
+            factors=tuple(sorted(factors.items())),
+            personal_review=personal_review,
             reviewer_keys=reviewer_keys,
             command_judge=command_judge,
         )
@@ -278,6 +480,21 @@ class Policy:
         return decision
 
     def check_mode(self, mode: Mode):
+        if mode not in (Mode.GUARD, Mode.ENFORCE) and any(rule.confirmation for rule in self.rules):
+            raise MinimumError("Restricted rules require enforcement")
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):
+            raise MinimumError("Online approvals require enforcement")
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and (
+            self.exceptions or (self.baseline and self.baseline.exceptions)
+        ):
+            raise MinimumError("Exceptional reviews need enforcement")
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and any(
+            level != "standard"
+            for layer in (self, self.baseline)
+            if layer
+            for _, level in layer.confirmation
+        ):
+            raise MinimumError("Confirmation requirements need enforcement")
         if self.agent and mode not in (Mode.ENFORCE, Mode.GUARD):
             raise MinimumError("Registered agents require enforcement")
         minimum = self.baseline.minimum if self.baseline else None
@@ -287,8 +504,34 @@ class Policy:
     def evaluate(self, action: Action) -> Decision:
         if self.agent and action.kind not in self.agent.kinds:
             return Decision(Verdict.DENY, "agent_scope")
-        result = self._evaluate(action)
-        if self.personal and result.reason not in ("organization_deny", "organization_class"):
+        if self.layers:
+            # Evaluate every rule set separately. Even an implicit review
+            # in one team prevents a grant from another team.
+            def severity(choice):
+                if choice.reason in ("organization_deny", "organization_class"):
+                    return 6
+                if choice.reason == "unclassified":
+                    return 5
+                if choice.reason == "split_required":
+                    return 4
+                if choice.verdict is Verdict.DENY:
+                    return 3
+                if choice.reason == "no_match" and self.judge and self.judge.escalate:
+                    return 2
+                return int(choice.verdict is Verdict.REVIEW)
+
+            result = max(
+                (replace(layer, baseline=self.baseline)._evaluate(action) for layer in self.layers),
+                key=severity,
+            )
+        else:
+            result = self._evaluate(action)
+        if self.personal and result.reason not in (
+            "organization_deny",
+            "organization_class",
+            "unclassified",
+            "split_required",
+        ):
             restriction = self.personal._evaluate(action)
             if restriction.verdict is Verdict.DENY:
                 return Decision(Verdict.DENY, "personal_deny", restriction.rule_id)
@@ -302,15 +545,32 @@ class Policy:
             key = Bash(action.command)
             if structured:
                 chain = shell.parse(action.command)
-        classes = (
-            categories(action)
-            if self.class_rules or (self.baseline and self.baseline.class_rules)
+        partial = isinstance(action, Bash) and structured and not chain
+        windows = (
+            tuple(shell.veto_windows(action.command))
+            if isinstance(action, Bash) and partial and self.baseline
             else ()
         )
+        ambiguous = chain and any(shell.restrictive(step.split()) is None for step in chain.steps)
+        classes: set[str] = set()
+        if self.class_rules or (self.baseline and self.baseline.class_rules):
+            classes.update(categories(action))
+        if self.baseline and self.baseline.class_rules:
+            for window in windows:
+                classes.update(categories(Bash(window.render())))
         review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
                 continue
+            if (partial or ambiguous) and layer is self:
+                return Decision(Verdict.DENY, "unclassified")
+            if (
+                layer is self
+                and isinstance(action, Bash)
+                and (limit := self.command_limit) is not None
+                and len(action.command) > limit
+            ):
+                return Decision(Verdict.DENY, "split_required")
             for name, effect in layer.class_rules:
                 if name in classes:
                     if effect is Verdict.DENY:
@@ -321,16 +581,16 @@ class Policy:
                         )
                     if review is None:
                         review = Decision(effect, "class_rule", name)
-            if chain:
+            for candidates in (chain,) if chain else windows:
                 # Structured rules already store canonical words and operators.
                 index = layer._index if layer.version >= 2 else layer._legacy_denials
-                for fragment in chain.fragments():
+                for fragment in candidates.fragments():
                     veto = index.get(fragment)
                     if veto and veto.effect is Verdict.REVIEW:
                         review = Decision(Verdict.REVIEW, "review_rule", veto.id)
                     if veto and veto.effect is Verdict.DENY:
                         return Decision(Verdict.DENY, reason, veto.id)
-            else:
+            if not chain:
                 veto = layer._index.get(key)
                 if veto and veto.effect is Verdict.DENY:
                     return Decision(Verdict.DENY, reason, veto.id)
@@ -338,8 +598,7 @@ class Policy:
         if review:
             return review
         if isinstance(action, Bash) and structured:
-            if not chain:
-                return Decision(Verdict.REVIEW, "no_match")
+            assert chain is not None
             if self.version >= 2:
                 key = Bash(chain.render())
                 if action.cwd is not None:

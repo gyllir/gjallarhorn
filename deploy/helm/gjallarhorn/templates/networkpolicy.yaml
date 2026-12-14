@@ -8,7 +8,26 @@ spec:
   podSelector:
     matchLabels:
       {{- include "gjallarhorn.labels" . | nindent 6 }}
-  policyTypes: [Ingress]
+  policyTypes:
+    - Ingress
+    {{- if .Values.restrictEgress }}
+    - Egress
+  {{- if .Values.egress }}
+  egress:
+    {{- range .Values.egress }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+      ports:
+        - protocol: {{ .protocol }}
+          port: {{ .port }}
+    {{- end }}
+  {{- else }}
+  egress: []
+  {{- end }}
+  {{- else if .Values.egress }}
+  {{- fail "egress rules require restrictEgress=true" }}
+  {{- end }}
   ingress:
     - from:
         - podSelector:

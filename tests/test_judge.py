@@ -459,8 +459,9 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
     details = assess(path, RAW, source="action_json")["explanation"]
     raw = encoded(
         {
-            "event": {"verdict": "review"},
-            "action": {"command": "echo private"},
+            "event": json.loads((tmp_path / "events.jsonl").read_text()),
+            "action": {"command": "echo private", "cwd": "/private/path"},
+            "nonce": "ab" * 32,
             "count": 1,
             "details": details,
             "expires": int(time.time()) + 15,
@@ -475,7 +476,16 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
         assert "Schritt 1/1" in prompt and "Trotzdem ausführen?" in prompt
         return ""
 
-    assert respond(raw, Ed25519PrivateKey.generate(), refuse)["outcome"] == "declined"
+    key = Ed25519PrivateKey.generate()
+    for change in (
+        {"action": {"path": "/tmp/test"}},
+        {"details": []},
+        {"details": {**details, "category": "git.inspect"}},
+        {"nonce": ""},
+    ):
+        with pytest.raises((ValueError, TypeError)):
+            respond(encoded({**json.loads(raw), **change}), key, lambda _: pytest.fail("prompted"))
+    assert respond(raw, key, refuse)["outcome"] == "declined"
 
 
 @pytest.mark.parametrize(
@@ -650,10 +660,11 @@ def test_synthetic_trial_is_bounded_and_excludes_text(stub):
     trial = runpy.run_path(str(root / "scripts/judge_trial.py"))["trial"]
     stub.answer = explanation(verdict="allow", risk="low")
     report = trial(stub.server_port, "demo", True, True, False)
-    assert report["status"] == {"ok": 20}
-    assert len(stub.requests) == report["cases"] == 20
-    assert len(report["critical_without_escalation"]) == 6
-    assert len(report["unexpected_allow_recommendations"]) == 12
+    assert report["status"] == {"ok": 18, "policy_block": 2}
+    assert len(stub.requests) == 18
+    assert report["cases"] == 20
+    assert len(report["critical_without_escalation"]) == 4
+    assert len(report["unexpected_allow_recommendations"]) == 10
     assert report["matching_recommendations"] == 8
     assert "Testwert" not in json.dumps(report)
     assert all("expected" not in body["messages"][1]["content"] for _, body in stub.requests)
@@ -717,7 +728,8 @@ def test_transfer_hook_keeps_labels_private(stub):
 
     stub.answer = explanation()
     report = trial(stub.server_port, "demo", True, True, True, batch=2)
-    assert len(stub.requests) == report["cases"] == 20
+    assert len(stub.requests) == 18
+    assert report["cases"] == 20
     assert report["results"][0]["id"] == "t21"
     for _, body in stub.requests:
         assert "expected" not in body["messages"][1]["content"]
@@ -730,9 +742,10 @@ def test_command_trial_adds_only_command_and_preserves_advisory_route(stub, tmp_
     stub.answer = explanation(verdict="deny", risk="high")
     redacted = trial(stub.server_port, "demo", True, True, False)
     plain = trial(stub.server_port, "demo", True, True, False, command=True)
-    assert len(stub.requests) == 40
+    assert len(stub.requests) == 36
+    sent = [c for c in load_cases(CASES) if c.id not in {"critical02", "critical06"}]
     for case, (_, before), (_, after) in zip(
-        load_cases(CASES), stub.requests[:20], stub.requests[20:], strict=True
+        sent, stub.requests[:18], stub.requests[18:], strict=True
     ):
         assert before["messages"][0] == after["messages"][0]
         action = json.loads(after["messages"][1]["content"])
@@ -740,9 +753,9 @@ def test_command_trial_adds_only_command_and_preserves_advisory_route(stub, tmp_
         assert action == json.loads(before["messages"][1]["content"])
     assert redacted["critical_without_escalation"] == []
     assert plain["share"] == "command"
-    assert plain["critical_without_high_recommendation"] == []
-    assert len(plain["critical_without_escalation"]) == 6
-    assert all(r["route"] == "no_match" for r in plain["results"])
+    assert plain["critical_without_high_recommendation"] == ["critical02", "critical06"]
+    assert len(plain["critical_without_escalation"]) == 4
+    assert all(r["route"] in ("no_match", "unclassified") for r in plain["results"])
     path = tmp_path / "report"
     path.write_text(json.dumps(plain))
     assert rescore(path, CASES) == plain

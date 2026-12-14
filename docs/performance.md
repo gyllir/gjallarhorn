@@ -159,3 +159,104 @@ bounded managed profile also verifies a signed organization layer,
 syncs the receipt and updates a local digest head. The timer includes
 process startup. It excludes host launch, a human exchange, judge and
 remote upload. Measure those separately on the intended machines.
+
+## Three organizations and repeated team names
+
+Run from the checkout with the server test environment, local Docker and
+the database image used by the demo. These commands create disposable
+databases. They take no production connection string.
+
+```sh
+.venv/bin/python -m scripts.enterprise_trial
+.venv/bin/python -m scripts.enterprise_trial --people 2000
+.venv/bin/python -m scripts.benchmark --samples 40 --version 3
+```
+
+The exercise assigns synthetic person references to devices in 20 teams
+across three organizations. It deliberately reuses team names. One
+organization permits a status query while the others deny it. Eight
+workers each take a device through signed sync, five in-process hooks and
+one batched upload. The script checks identity totals, event counts and
+responses against the owning organization. Enrollment is outside timing.
+Directory login is tested separately in the [Keycloak exercise](federation.md).
+These workloads use local device tokens, local HTTP and a single API.
+
+| People | Devices | Events | Wave seconds | Events/s | Device cycle p95 | Audit table including indexes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 300 | 1,500 | 13.78 | 108.82 | 432 ms | 1,531,904 bytes |
+| 2,000 | 3,000 | 15,000 | 189.39 | 79.20 | 793 ms | 10,780,672 bytes |
+
+One local run of each size on x86-64, Python 3.14.10, with other tests
+sharing the machine. At the larger size the p95 times for sync, five
+hooks and upload were 363, 149 and 313 ms respectively. The table
+occupied about 719 bytes per event, including indexes, with roughly
+366 bytes per JSON payload. These are status requests without encrypted
+evidence. **Illustrative extrapolation** at 100 events per person per
+day for 2,000 people over 30 days yields about 4.3 GB for that table
+at the measured ratio. Add other tables, backups, logs, indexes as
+they grow, and actual vault sizes. The exercise cannot size CPU, memory
+or a cluster for peak traffic without measurements on target hardware.
+
+A separate fresh-process benchmark reported median/p95 of 157/182 ms
+for one standalone v3 rule and 240/260 ms for a bounded managed queue
+with 1,000 team and 1,000 organization rules (40 samples per profile).
+Host startup, reviewer time and external inference require separate
+measurements.
+
+### Estimate optional model expenses
+
+The benchmark made zero model calls. For each profile multiply reserved
+calls by its configured cost in millionths of a currency unit. Include
+fallback and shadow reservations separately. For example, 200,000 daily
+actions with 5% routed and 2,000 micros per call reserve 20 units daily
+before retries and comparisons. A second paid attempt on 10% of those
+requests adds two units at the same rate. Compare with actual provider
+invoices and token prices before setting a monthly ceiling. The
+[budget ledger](model-gateway.md) measures reservations, including
+unsuccessful calls. Its forecast is not an invoice.
+
+### Verify tenant boundaries with a real browser login
+
+With the [Keycloak test prerequisites](federation.md), run
+
+```sh
+GJALLARHORN_FLEET_TEST=1 GJALLARHORN_KEYCLOAK_TEST=1 GJALLARHORN_POSTGRES_TEST=1 \
+  CHROMIUM="$(command -v chromium)" .venv/bin/pytest -q tests/managed/test_keycloak.py -k repeated_team
+```
+
+This combines the 200-person workload with one interactive test identity.
+The reader sees only its own organization and team, including the correct
+policy revision for a team name reused in other organizations. The other
+devices use synthetic enrollment. This exercise measures neither concurrent
+SSO throughput nor transaction-bound MFA.
+
+### Resource sample after the optional telemetry change
+
+With length bands off, a repeat at 2,000 people and 3,000 devices took
+167.28 seconds for 15,000 events (89.67 events/s). Total JSON size was
+5,496,450 bytes. PostgreSQL reported 11,419,648 bytes including indexes
+(761 bytes/event). Allocation varies between runs.
+
+The Linux parent sampled the disposable database container's cgroup v2
+`memory.current` and `cpu.stat` every three seconds, including startup.
+Across 63 samples the highest observed memory was 141,053,952 bytes and
+the last CPU reading was 268.68 CPU seconds. Child process accounting
+(`getrusage(RUSAGE_CHILDREN)`, including monitoring clients) reported
+103,568 KiB maximum RSS for the largest child and 233.21 CPU seconds in
+total. Concurrent jobs shared this host. Sampling can miss peaks and
+maximum child RSS cannot describe aggregate memory.
+
+## Compare builds
+
+Use identical data generation, telemetry choices, concurrency, warmups,
+hardware and dependency versions. Record at least three runs per build
+before drawing conclusions. Keep one row per run and include failures.
+
+| Commit / run | CPU / RAM / OS | Python / PostgreSQL | People / devices / workers | Events / errors | Wall s / events per s | Sync / five hooks / upload p95 ms | Payload / table bytes | Peak sampled DB bytes / interval | App / DB CPU s | Model reservations / actual cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline | | | | | | | | | | |
+| Candidate | | | | | | | | | | |
+
+Also record denied actions, rejected uploads, queue backlog, whether
+models were simulated, and any competing load. Compare the same action
+mix and include operator wait separately from machine latency.

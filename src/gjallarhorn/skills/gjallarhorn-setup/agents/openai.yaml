@@ -1,0 +1,6 @@
+interface:
+  display_name: "Gjallarhorn Setup"
+  short_description: "Plan and verify a supervised Gjallarhorn rollout"
+  default_prompt: "Use $gjallarhorn-setup to inspect this installation and preview the changes."
+policy:
+  allow_implicit_invocation: false

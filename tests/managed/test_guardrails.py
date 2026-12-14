@@ -28,18 +28,30 @@ rules=[{id="grey",effect="review",argv=["git","status"]},{id="stop",effect="deny
 """
 
 
+def authorize(database, org, keys):
+    publish_baseline(
+        database,
+        org,
+        f'version=3\nrevision="keys"\nreviewer_keys={json.dumps(keys)}\nrules=[]'.encode(),
+        0,
+    )
+
+
 def evaluate(team, cmd):
     return assess(
         team.path, json.dumps({"kind": "shell.exec", "command": cmd}).encode(), source="action_json"
     )
 
 
-def test_integrity_delivery_and_tamper(database, server, tmp_path):
-    team = Team(database, server, tmp_path, "sequence", "A")
+@pytest.mark.parametrize("bands", [False, True])
+def test_integrity_delivery_and_tamper(database, server, tmp_path, bands):
+    team = Team(database, server, tmp_path, f"sequence{int(bands)}", "A")
     publish(team.admin, "A", POLICY)
     team.path.write_text(
         'audit_chain=true\nintegrity_manifest="manifest"\n' + team.path.read_text()
     )
+    if bands:
+        team.path.write_text("length_bands=true\n" + team.path.read_text())
     settings = team.root / "hooks.json"
     settings.write_text("expected settings")
     config = team.config
@@ -127,11 +139,13 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
         }
 
     monkeypatch.setattr(Reviewer, "ask", ask)
-    for name in ("red", "green", "blue"):
-        team = Team(database, server, tmp_path, org, name)
+    for name in ("red", "green", "yellow", "purple", "blue"):
+        team = Team(database, server, tmp_path, org, name, subject=name.encode().ljust(32))
         team.path.write_text(
             team.path.read_text() + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{pub}"\n'
         )
+        if name == "red":
+            authorize(database, org, [pub])
         publish(team.admin, name, POLICY)
         team.sync()
         assert evaluate(team, "git status")["response"] == "continue"
@@ -207,7 +221,7 @@ def test_splunk_protocol_and_errors(tmp_path, tls_files, monkeypatch):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     requests = []
-    replies = [0, 5, False]
+    replies = [0, 5, False, 0]
 
     class Collector(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -222,7 +236,7 @@ def test_splunk_protocol_and_errors(tmp_path, tls_files, monkeypatch):
             self.end_headers()
             self.wfile.write(json.dumps({"code": replies.pop(0)}).encode())
 
-    def send_one(path, expected, org, team, send):
+    def send_one(path, expected, org, team, send, *, integrity=False):
         send({"reason": "review_rule"})
         return 1
 
@@ -253,6 +267,31 @@ def test_splunk_protocol_and_errors(tmp_path, tls_files, monkeypatch):
             for _ in range(2):
                 with pytest.raises(ValueError):
                     forward(args)
+            monkeypatch.undo()
+            import hashlib
+
+            args.integrity = True
+            args.export = tmp_path / "fleet"
+            args.export.write_text(
+                json.dumps(
+                    [
+                        {
+                            "organization": "pilot",
+                            "team": "test",
+                            "id": "device1",
+                            "last_heartbeat": "2026-01-01T00:00:00Z",
+                            "status": "changed",
+                            "command": "private",
+                        }
+                    ]
+                )
+            )
+            args.export.chmod(0o600)
+            args.sha256 = hashlib.sha256(args.export.read_bytes()).hexdigest()
+            assert forward(args) == {"sent": 1}
+            assert requests[-1][2]["sourcetype"] == "gjallarhorn:integrity"
+            assert requests[-1][2]["event"]["status"] == "changed"
+            assert "private" not in str(requests)
             args.ca_file = None
             with pytest.raises(ssl.SSLError):
                 forward(args)
@@ -293,9 +332,11 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from gjallarhorn.confirmation import Reviewer, statement
+    from gjallarhorn.server.store import bind_reviewer
 
     org = "pinned"
-    team = Team(database, server, tmp_path, org, "A")
+    owner = b"x" * 32
+    team = Team(database, server, tmp_path, org, "A", subject=owner)
     publish(team.admin, "A", POLICY)
     key = Ed25519PrivateKey.generate()
     pub = key.public_key().public_bytes_raw().hex()
@@ -317,6 +358,9 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         }
 
     monkeypatch.setattr(Reviewer, "ask", answer)
+    team.sync()
+    assert evaluate(team, "git status")["response"] == "block"
+    assert upload(team.device, team.config) == 1
     for n, keys in enumerate([[], [pub]]):
         publish_baseline(
             database,
@@ -329,10 +373,30 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         assert evaluate(team, "whoami")["response"] == ("continue" if keys else "block")
         assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
     assert calls == [2, 1]
-    assert upload(team.device, team.config) == 6
+    assert upload(team.device, team.config) == 7
     activity = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]["review_activity"]
     assert activity["confirmed"] == 2 and activity["exceptions"] == 1
-    assert activity["unavailable"] == 2 and activity["declined"] == 0
+    assert activity["unavailable"] == 3 and activity["declined"] == 0
+    assert evaluate(team, "git status")["response"] == "continue"
+    pending = json.loads(team.config.audit.read_text().splitlines()[-1])
+    baseline = f'version=3\nminimum_mode="guard"\nrevision="owners"\npersonal_review=true\nreviewer_keys=["{pub}"]\nrules=[]'.encode()
+    publish_baseline(database, org, baseline, 2)
+    reject(422, team.device.request, "POST", "/v1/events", pending)
+    team.sync()
+    assert evaluate(team, "git status")["response"] == "block"
+    bind_reviewer(database, org, owner, pub)
+    bind_reviewer(database, org, owner, pub)
+    with pytest.raises(ValueError, match="already assigned"):
+        bind_reviewer(database, org, b"y" * 32, pub)
+    team.sync()
+    assert evaluate(team, "git status")["response"] == "continue"
+    assert upload(team.device, team.config) == 10
+    other = Team(database, server, tmp_path, org, "B", subject=b"y" * 32)
+    publish(other.admin, "B", POLICY)
+    assert other.sync().policy.baseline.reviewer_keys == ()
+    assert team.config.snapshot().policy.baseline.reviewer_keys == (pub,)
+    publish_baseline(database, org, b'version=3\nrevision="revoked"\nrules=[]', 3)
+    reject(422, team.device.request, "POST", "/v1/events", pending)
 
 
 def test_historical_rule_guidance(database, server, tmp_path):
@@ -371,13 +435,16 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
     from gjallarhorn.server.store import enroll, set_review
 
     org = "learning-loop"
+    keys = [Ed25519PrivateKey.generate() for _ in range(5)]
     teams = []
-    for name in ("red", "green", "blue"):
-        team = Team(database, server, tmp_path, org, name)
+    for name in ("red", "green", "yellow", "purple", "blue"):
+        team = Team(database, server, tmp_path, org, name, subject=name.encode().ljust(32))
+        if not teams:
+            authorize(database, org, [k.public_key().public_bytes_raw().hex() for k in keys])
         teams.append(team)
         publish(team.admin, name, POLICY)
         team.sync()
-        key = Ed25519PrivateKey.generate()
+        key = keys[len(teams) - 1]
         public = key.public_key().public_bytes_raw().hex()
         team.path.write_text(
             team.path.read_text()
@@ -398,10 +465,10 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
         monkeypatch.setattr(Reviewer, "ask", agree)
         assert evaluate(team, "git status -s")["response"] == "continue"
         assert upload(team.device, team.config) == 1
-        if len(teams) < 3:
+        if len(teams) < 5:
             with pytest.raises(ValueError):
                 scoped_example(database, org, "git.status.s", "/workspace")
-    assert overview(database, org)["answers"] == [("git.status.s", "confirmed", 3)]
+    assert overview(database, org)["answers"] == [("git.status.s", "confirmed", 5)]
     for name, directory in [
         ("shell.other", "/repo"),
         ("git.status.s", "/"),
@@ -410,7 +477,7 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
         with pytest.raises(ValueError):
             scoped_example(database, org, name, directory)
     draft = scoped_example(database, org, "git.status.s", "/workspace")
-    assert draft["requires_review"] and draft["decisions"] == 3
+    assert draft["requires_review"] and draft["decisions"] == 5
     target = teams[0]
     assert target.sync().policy.revision == "guard1"
     peer = Client(server[0], enroll(database, org, "red", "peer", "admin"))
@@ -511,3 +578,471 @@ max_cost_per_day_micros=0
     ]:
         forged = dict(base, request_id=str(uuid4()), denial_explanation=status)
         reject(422, team.device.request, "POST", "/v1/events", forged)
+
+
+@pytest.mark.parametrize(
+    ("release", "ok"),
+    [
+        ("0.1.9", False),
+        ("0.2.0a1", False),
+        ("0.2.0a2", True),
+        ("0.2.0a10", True),
+        ("0.2.0rc1", True),
+        ("0.2.0", True),
+        ("broken", False),
+    ],
+)
+def test_release_order(release, ok):
+    from gjallarhorn.client_version import supported
+
+    assert supported(release, "0.2.0a2") is ok
+
+
+def test_minimum_release_checked_at_sync_and_on_cached_use(database, server, tmp_path, monkeypatch):
+    from gjallarhorn import client_version
+
+    org = "versions"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(
+        team.admin, "A", POLICY.replace("rules=[", 'rules=[{id="pwd",effect="allow",argv=["pwd"]},')
+    )
+    publish_baseline(
+        database, org, b'version=3\nrevision="m1"\nrules=[]\nminimum_client_version="0.2.0a2"', 0
+    )
+    monkeypatch.setattr(client_version, "installed", lambda: "0.2.0a2")
+    team.sync()
+    assert evaluate(team, "pwd")["response"] == "continue"
+    monkeypatch.setattr(client_version, "installed", lambda: "0.2.0a1")
+    reject(426, team.device.request, "GET", "/v1/assignment")
+    result = evaluate(team, "pwd")
+    assert result["reason"] == "upgrade_required" and result["response"] == "block"
+    assert upload(team.device, team.config) == 2
+
+
+def test_operator_wait_is_bounded_and_retry_is_clean(database, server, tmp_path):
+    from gjallarhorn.server.store import lock_baseline
+
+    org = "bounded-writer"
+    Team(database, server, tmp_path, org, "A")
+    policy = b'version=3\nrevision="one"\nrules=[]'
+    with psycopg.connect(database) as holder:
+        holder.execute("SET LOCAL lock_timeout='50ms'")
+        lock_baseline(holder, org, shared=True)
+        assert holder.execute("SHOW lock_timeout").fetchone()[0] == "50ms"
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            publish_baseline(database, org, policy, 0)
+    assert publish_baseline(database, org, policy, 0)["generation"] == 1
+
+
+def test_required_judge_cannot_be_disabled_locally(database, server, tmp_path):
+    team = Team(database, server, tmp_path, "requiredjudge", "A")
+    publish(
+        team.admin,
+        "A",
+        POLICY + '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\nrequired=true\n',
+    )
+    team.sync()
+    result = evaluate(team, "git diff")
+    assert result["reason"] == "judge_required"
+    assert result["response"] == "block"
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    assert upload(team.device, team.config) == 2
+
+
+def test_signed_registration_and_recovery(database, server, tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.integrity import restore, sign_installation
+
+    team = Team(database, server, tmp_path, "signedhooks", "A")
+    publish(team.admin, "A", POLICY)
+    key = Ed25519PrivateKey.generate()
+    signer = key.public_key().public_bytes_raw().hex()
+    keyfile = tmp_path / "signer"
+    keyfile.write_text(key.private_bytes_raw().hex())
+    keyfile.chmod(0o600)
+    team.path.write_text(
+        f'audit_chain=true\nintegrity_manifest="signed"\nintegrity_signer="{signer}"\n'
+        + team.path.read_text()
+    )
+    settings = team.root / "hooks.json"
+    backup = tmp_path / "approved"
+    settings.write_text('{"hook":"approved"}')
+    backup.write_bytes(settings.read_bytes())
+    pins = tmp_path / "pins"
+    seal(pins, [team.path, settings])
+    manifest = team.config.manifest
+    with pytest.raises(ValueError):
+        sign_installation(pins, manifest, [backup], keyfile)
+    sign_installation(pins, manifest, [settings], keyfile)
+    team.sync()
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    settings.unlink()
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    with pytest.raises(ValueError):
+        heartbeat(team.device, team.config, team.path)
+    baseline = f'''version=3
+revision="monitor"
+rules=[]
+[installation]
+signer="{signer}"
+on_registration_change="report"
+stale_minutes=60
+'''
+    publish_baseline(database, "signedhooks", baseline.encode(), 0)
+    team.sync()
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    with pytest.raises(ValueError):
+        heartbeat(team.device, team.config, team.path)
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_heads SET last_heartbeat=now()-interval '30 minutes' WHERE organization='signedhooks'"
+        )
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "changed"
+    team.path.write_text(team.path.read_text() + "\n# drift")
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    team.path.write_text(team.path.read_text().removesuffix("\n# drift"))
+    publish_baseline(
+        database,
+        "signedhooks",
+        baseline.replace("monitor", "protect").replace("report", "block").encode(),
+        1,
+    )
+    team.sync()
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "changed"
+    assert restore(manifest, settings, backup, signer)
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    forged = json.loads(manifest.read_text())
+    forged["payload"]["registrations"] = [str(team.path)]
+    manifest.write_text(json.dumps(forged))
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+    with pytest.raises(ValueError):
+        restore(manifest, settings, backup, signer)
+    manifest.write_bytes(pins.read_bytes())
+    assert evaluate(team, "whoami")["reason"] == "minimum_mode"
+
+
+def test_silent_fleet_is_unknown_in_wazuh(database, server, tmp_path):
+    import hashlib
+
+    team = Team(database, server, tmp_path, "silent", "A")
+    team.device.request(
+        "POST", "/v1/heartbeat", {"number": 0, "digest": "0" * 64, "state": "intact"}
+    )
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_heads SET last_heartbeat=now()-interval '21 days' WHERE organization='silent'"
+        )
+    rows = team.admin.request("GET", "/v1/teams/A/integrity")
+    assert rows[0]["status"] == "stale"
+    src = tmp_path / "status"
+    src.write_text(json.dumps(rows))
+    src.chmod(0o600)
+    args = SimpleNamespace(
+        integrity=True,
+        export=src,
+        sha256=hashlib.sha256(src.read_bytes()).hexdigest(),
+        org="silent",
+        team="A",
+        wazuh=tmp_path / "wazuh",
+        hec=None,
+        token_file=None,
+        ca_file=None,
+        syslog=None,
+    )
+    assert forward(args) == {"sent": 1}
+    data = json.loads(args.wazuh.read_bytes())
+    assert data["status"] == "unknown"
+    assert data["device"] == rows[0]["id"]
+    assert data["last_heartbeat"]
+    assert "incident" not in data and "position" not in data
+    team.device.request(
+        "POST", "/v1/heartbeat", {"number": 0, "digest": "0" * 64, "state": "intact"}
+    )
+    fresh = team.admin.request("GET", "/v1/teams/A/integrity")[0]
+    assert fresh["status"] == "intact" and fresh["last_heartbeat"] != data["last_heartbeat"]
+    args.team = "B"
+    with pytest.raises(ValueError):
+        forward(args)
+
+
+@pytest.mark.parametrize("broker", [False, True])
+def test_required_security_key_review_and_intake(database, server, tmp_path, monkeypatch, broker):
+    import hashlib
+    import tempfile
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from fido2.webauthn import CollectedClientData
+
+    from gjallarhorn import factor, stepup
+    from gjallarhorn.confirmation import authenticate, receive, respond
+    from gjallarhorn.server.store import bind_reviewer
+
+    org = "brokercheck" if broker else "factorcheck"
+    team = Team(database, server, tmp_path, org, "A", subject=b"x" * 32)
+    publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\n')
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+    security_key = ec.generate_private_key(ec.SECP256R1())
+    pin = security_key.public_key().public_bytes(Encoding.X962, PublicFormat.CompressedPoint).hex()
+    signer = Ed25519PrivateKey.generate()
+    if broker:
+        pin = "ff" + signer.public_key().public_bytes_raw().hex()
+    baseline = f'version=3\nrevision="key1"\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
+    baseline += """
+[exceptions]
+unclassified="outage"
+split_required="explained"
+[command_judge]
+profile="demo"
+provider="ollama_chat"
+port=11434
+model="fake"
+"""
+    if broker:
+        baseline = baseline.replace('deny="fido2"', 'deny="mfa"').replace(
+            "version=3", "version=3\npersonal_review=true"
+        )
+        bind_reviewer(database, org, b"x" * 32, pub)
+    publish_baseline(database, org, baseline.encode(), 0)
+    seen = []
+
+    recovered = False
+
+    def failed(config, request, action, revision, *, denied):
+        seen.append(action.command)
+        if recovered:
+            return {"status": "ok", "verdict": "deny", "risk": "high"}
+        return {"status": "timeout"}
+
+    monkeypatch.setattr("gjallarhorn.judge.advise", failed)
+
+    def signed(path, message, expected, expires):
+        assert expected == pin
+        data = CollectedClientData.create(
+            type="webauthn.get", challenge=factor.challenge(message), origin=factor.ORIGIN
+        )
+        auth = hashlib.sha256(factor.RP.encode()).digest() + bytes([5]) + bytes(4)
+        return (
+            pin + auth.hex() + security_key.sign(auth + data.hash, ec.ECDSA(hashes.SHA256())).hex()
+        )
+
+    def approve(path, reviewer, message, expected, expires):
+        assert reviewer == pub and expected == pin
+        if not recovered:
+            raise TimeoutError
+        return (
+            pin
+            + signer.sign(
+                stepup.DOMAIN + bytes.fromhex(pub) + stepup.commitment(pub, message)
+            ).hex()
+        )
+
+    monkeypatch.setattr(stepup, "approve", approve)
+    monkeypatch.setattr(factor, "sign", signed)
+    with tempfile.TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as listener:
+        path = Path(root) / "socket"
+        team.path.write_text(
+            team.path.read_text()
+            + """
+[judge]
+profile="demo"
+provider="ollama_chat"
+port=11434
+model="fake"
+allow_command=true
+explain=true
+explain_denials=true
+timeout_ms=1000
+max_calls_per_day=10
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+            + f'\n[reviewer]\nsocket_path="{path}"\npublic_key="{pub}"\ntimeout=3\n'
+        )
+        team.sync()
+        assert evaluate(team, "git status")["response"] == "block"
+        assert evaluate(team, "whoami")["response"] == "block"
+        assert evaluate(team, "pwd".ljust(257))["response"] == "block"
+        assert evaluate(team, 'echo "test"'.ljust(257))["response"] == "block"
+        listener.bind(str(path))
+        listener.listen()
+        listener.settimeout(4)
+
+        def answer():
+            conn, _ = listener.accept()
+            with conn:
+                authenticate(conn, key)
+                raw = receive(conn, 1024 * 1024, time.monotonic() + 3)
+                reply = respond(
+                    raw, key, lambda text: text.split("Type ")[1][:6], credential=tmp_path / "mock"
+                )
+                conn.sendall(json.dumps(reply).encode())
+
+        if broker:
+            with ThreadPoolExecutor() as pool:
+                worker = pool.submit(answer)
+                result = evaluate(team, "whoami")
+                with pytest.raises(ValueError, match="unavailable"):
+                    worker.result()
+                assert result["response"] == "block"
+            assert (
+                json.loads(team.config.audit.read_text().splitlines()[-1])["denial_explanation"]
+                == "timeout"
+            )
+            recovered = True
+        with ThreadPoolExecutor() as pool:
+            worker = pool.submit(answer)
+            result = evaluate(team, "whoami")
+            worker.result()
+        assert result["response"] == "continue"
+        if broker:
+            assert (
+                json.loads(team.config.audit.read_text().splitlines()[-1])["denial_explanation"]
+                == "no_text"
+            )
+        with ThreadPoolExecutor() as pool:
+            if not broker:
+                worker = pool.submit(answer)
+            result = evaluate(team, 'echo "test"')
+            if not broker:
+                worker.result()
+        assert result["response"] == ("block" if broker else "continue")
+        assert seen[-1] == 'echo "test"'
+        assert result["reason"] == "unclassified"
+    row = json.loads(team.config.audit.read_text().splitlines()[-2 if broker else -1])
+    proof = row["confirmation"].pop("factor")
+    reject(422, team.device.request, "POST", "/v1/events", row)
+    row["confirmation"]["factor"] = proof[:-2] + "abcd"
+    reject(422, team.device.request, "POST", "/v1/events", row)
+    assert upload(team.device, team.config) == (7 if broker else 6)
+
+
+def test_online_release_needs_verified_receipt(database, tls_files, tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.client import Client
+    from gjallarhorn.confirmation import Reviewer, statement
+    from gjallarhorn.server.store import enroll
+    from scripts.demo import running_server
+
+    org = "centralreceipt"
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+
+    def agree(self, event, action, details, count):
+        digest = bytes.fromhex(event["request_id"].replace("-", "") * 2)
+        return {
+            "outcome": "confirmed",
+            "count": count,
+            "reviewer": pub,
+            "challenge": digest.hex(),
+            "signature": key.sign(statement(digest, event, "confirmed", count)).hex(),
+        }
+
+    monkeypatch.setattr(Reviewer, "ask", agree)
+    with running_server(database, tls=tls_files) as (url, signer):
+        admin = Client(url, enroll(database, org, "A", "operator", "admin"), ca_file=tls_files[0])
+        token = enroll(database, org, "A", "client", "device")
+        device = Client(url, token, ca_file=tls_files[0])
+        secret = tmp_path / "token"
+        secret.write_text(token)
+        secret.chmod(0o600)
+        path = tmp_path / "device.toml"
+        path.write_text(f'''mode="guard"
+policy="snapshot"
+audit="events"
+audit_chain=true
+[managed]
+organization="{org}"
+team="A"
+device="client"
+public_key="{signer}"
+[managed.endpoint]
+url="{url}"
+ca_file="{tls_files[0]}"
+token_file="{secret}"
+[reviewer]
+socket_path="/tmp/unused"
+public_key="{pub}"
+''')
+        from gjallarhorn.local import Config
+
+        config = Config.load(path)
+        publish(admin, "A", POLICY)
+
+        def select(n, mode):
+            publish_baseline(
+                database,
+                org,
+                f'version=3\nrevision="r{n}"\nreviewer_keys=["{pub}"]\nreceipt_mode="{mode}"\nrules=[]'.encode(),
+                n,
+            )
+            device.sync(config)
+
+        team = SimpleNamespace(path=path)
+        select(0, "elevated")
+        assert evaluate(team, "whoami")["response"] == "continue"
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 1
+        assert evaluate(team, "git status")["response"] == "continue"
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 1
+        assert upload(device, config, incremental=True) == 2
+        select(1, "all")
+        assert evaluate(team, "git status")["response"] == "continue"
+        original = Client.request
+
+        def tampered(self, *args, **kwargs):
+            result = original(self, *args, **kwargs)
+            if kwargs.get("nonce"):
+                result["signature"] = "0" * 128
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Client, "request", tampered)
+            response = evaluate(team, "git status")
+            assert response["response"] == "block" and response["reason"] == "receipt_unavailable"
+        assert upload(device, config, incremental=True) == 2
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 4
+    assert evaluate(team, "whoami")["response"] == "block"
+
+
+def test_additional_policy_is_not_an_access_grant(database, server, tmp_path):
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import enroll
+
+    from .support import reject
+
+    org = "joint"
+    a = Team(database, server, tmp_path, org, "A")
+    b = Team(database, server, tmp_path, org, "B")
+    allow = 'version=3\nrevision="one"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
+    publish(a.admin, "A", allow)
+    token = enroll(database, org, "A", "joint", "device", policy_teams=("B",))
+    a.device = Client(server[0], token)
+    a.path.write_text(a.path.read_text().replace('device="client"', 'device="joint"'))
+    reject(409, a.sync)
+    publish(b.admin, "B", allow.replace("allow", "deny"))
+    original = a.sync()
+    event = a.invoke("one", "deny", False)
+    assert event["peer_generations"] == [1]
+    assert event["rule_id"].startswith("peer-")
+    reject(403, a.device.request, "GET", "/v1/teams/B/events")
+    reject(422, a.device.request, "POST", "/v1/events", dict(event, peer_generations=None))
+    publish(b.admin, "B", allow.replace("one", "two"), 1)
+    updated = a.sync()
+    assert not original.supersedes(updated, None)
+    a.invoke("one", "allow", True)
+    assert upload(a.device, a.config) == 2
+    publish_baseline(
+        database, org, allow.replace("one", "veto").replace("allow", "deny").encode(), 0
+    )
+    a.sync()
+    assert a.invoke("one", "deny", False)["reason"] == "organization_deny"
+    assert upload(a.device, a.config) == 3

@@ -5,6 +5,65 @@ Run this exercise on disposable infrastructure. Keep the recovered API
 isolated from clients until credentials and policy generations have been
 reconciled. A backup can contain active credentials that were revoked later.
 
+## Decide what the service must survive
+
+The service owner sets the recovery point objective (RPO, maximum data
+loss) and recovery time objective (RTO, time to usable service). These
+are suggested planning targets. Measure both before adopting them.
+
+| Profile | Suggested RPO | Suggested RTO | Backup and rehearsal |
+|---|---|---|---|
+| Home or small office | 24 hours | One working day | Daily encrypted copy, one disconnected copy, quarterly restore to a fresh host |
+| Enterprise | 15 minutes | Four hours | Continuous PostgreSQL log archiving with monitored delay, scheduled base backups, independent immutable copies and monthly isolated restores |
+
+For a local-only installation preserve the configuration, policies, host
+settings and private audit queue together with its head and cursor. Check
+the recovered queue before enabling hooks. For managed devices keep the
+signed assignment and its floor together. If the restored workstation
+might predate revocation, reconcile with central enrollment before use.
+The logical dump exercise below tests application recovery. A site with
+a short RPO must also rehearse recovery from its own base backups and
+archived transaction logs.
+
+### Protect against deletion and insider access
+
+Separate production administration from backup custody. Give the backup
+writer permission to create new recovery points. Keep deletion, retention
+changes and restore authorization in a separate administrative domain.
+Protect a copy from changes by production administrators, including the
+database owner. Periodically verify this boundary with a disposable test
+object. Alert backup custodians if a scheduled copy or log segment fails to
+arrive. Replication alone propagates unwanted changes too.
+
+Back up the signer, trust roots, installation signing material, private
+configuration and the mapping of opaque reporting references separately.
+Keep vault custodians' recovery material under independent custody so that
+no one backup reader obtains both decryption keys. A lost security key
+requires identity verification and a new enrollment. Remove its old public
+binding. If the policy signer may have been exposed, distribute replacement
+trust through independent endpoint management before reconnecting devices.
+Preserve revoked identities, outstanding legal holds, releases, case export
+history and retirement decisions outside the production database. Apply
+the organization's retention schedule to backup copies as well.
+
+### Acceptance record for each drill
+
+Record the backup ID, start and finish in UTC, last independently confirmed
+receipt before the outage, newest recovered receipt, missing ranges, target
+and measured recovery times, approvers and unresolved differences. Exercise
+a revoked device, a recent policy change and a held case on the isolated
+copy. Verify both custody steps with synthetic evidence. Compare the
+`report_thresholds` and `report_subjects` inventory digests before enabling
+learning reports. Keep notifications and external exports disabled during
+the exercise. Clear the isolated copy under the backup retention policy.
+
+If a recovery point is incomplete or a digest differs, preserve both
+inventories and investigate before reopening writes. If the central service
+is unavailable, valid cached assignments retain their existing restrictions.
+An expired assignment cannot be renewed from an older backup alone.
+Local queues can fill. Record gaps explicitly and never count a restored
+confirmation as evidence of host execution.
+
 ## Reproduce the drill
 
 Use the [managed test prerequisites](managed-pilot.md#run-the-acceptance-test).
@@ -22,7 +81,7 @@ missing changes and checks that the original client can sync again.
 
 ## Exercise database loss and TLS rotation
 
-Use the local Docker fixture with a cached `postgres:16-alpine` image
+Use the local Docker fixture with a cached [pinned PostgreSQL](../README.md#try-the-managed-pilot) image
 and the server extra. The [fault tests](../tests/managed/test_recovery_faults.py)
 create a separate database in a disposable container and bind HTTPS to
 loopback. They do not use the operator's database URL.
@@ -61,7 +120,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 20. Older
+replicas and operator writers before migrating to schema 31. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -175,3 +234,74 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    upload`. Matching request IDs are idempotent. Local queues may already
    have removed acknowledged events newer than the backup. Record any
    gap. This logical backup exercise cannot establish zero data loss.
+
+## Interrupted device activation
+
+Refresh each managed client before enabling upgraded hooks. Beside the
+snapshot the client stores a second signed copy with the suffix `.floor`.
+Hooks block if the two files differ after a crash or a partial restore.
+A refresh checks both copies, including expired assignments, before
+replacing them. Reconnect to the trusted service and sync again. Keep
+both copies and the lock file together during backup and retirement.
+This detects a single-file rollback. Someone able to replace all local
+state can restore both files. The central installation report and host
+protection remain necessary for independent rollback detection.
+
+### Database enforcement in schema 31
+
+Schema 26 permanently removes legacy payload fingerprints. Drain active queues
+and review [retirement and retry behavior](managed-pilot.md#retire-older-server-event-payloads)
+before migrating. Rollback requires a pre-upgrade backup.
+
+Run migrations as the dedicated database owner and keep the API on a
+separate non-owner login. PostgreSQL checks policy and model decisions
+against the stored proposal, reviewer and published contents. A team with
+mandatory policy review also needs a matching approved decision at commit.
+The model registry still determines whether direct catalog publication is
+enabled. PostgreSQL cannot authenticate the human behind an application
+principal or check settings held outside the database.
+
+Statement triggers reject changes to existing history by non-owner roles
+even after accidental grants to update, delete or truncate. Run retirement
+as controlled owner maintenance. The owner and privileged administrators
+remain trusted. Protect and independently test backups against mistakes
+and intentional destruction. Existing history is not retroactively verified.
+
+A canary abort may restore its exact precommitted fallback even if review
+requirements changed during the trial. Schema 23 binds fallback creation
+to candidate publication. The rollback must match the stored revision and
+policy bytes and share a transaction and actor with the abort. PostgreSQL
+does not parse policy TOML. The application validates equivalence to the
+stable rules when the trial starts.
+
+## Rehearse the public alpha upgrade
+
+With the published v0.2.0a1 commit available in local Git history, run
+the following in a trusted checkout using the server test environment.
+
+```sh
+GJALLARHORN_ALPHA_TEST=1 GJALLARHORN_POSTGRES_TEST=1 \
+  .venv/bin/pytest -q tests/managed/test_alpha_upgrade.py
+```
+
+The drill runs the pinned alpha source with the current test dependencies
+in a child process. It creates a schema 20 database, publishes an initial
+revision and revokes a device. The current service migrates twice and
+checks read-only access, denial for the revoked credential and a new
+publication. Also rehearse your own packages, PostgreSQL roles, existing
+queues and restore plan before a real cutover.
+
+## Interpreting a local recovery measurement
+
+Run the restore test with `pytest -s` to capture a conservative snapshot
+age (from the start of the dump to loss) and elapsed recovery through
+policy and revocation reconciliation. The test removes its own disposable
+source database after saving its expected state. It checks a surviving
+case hold and deliberately loses two later changes. A previously revoked
+credential can work again until those changes are replayed. Keep the
+restored API isolated throughout that interval.
+
+The timer excludes incident detection, obtaining replacement
+infrastructure, fetching an off-site copy, key recovery, directory
+reconciliation outside this fixture and operator response. Measure those
+stages separately on site before accepting a recovery target.

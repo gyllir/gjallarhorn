@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 20. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 31. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    deployment-controlled location. Set one organization per registry and
@@ -386,3 +386,106 @@ but cannot prove who ran or rated them. Protect the original files and
 review them independently. A passing result never changes a profile or
 authorizes deployment. Ten cases or fewer are a smoke test. Use larger
 independent trials before drawing conclusions about accuracy.
+
+## Worker capacity
+
+Each API process admits four simultaneous live or evaluation requests and
+two separate shadow requests. Saturation returns HTTP 503 for foreground
+work before charging another attempt. Each provider exchange runs in a
+short-lived Python subprocess. Its timeout includes worker startup and
+response reads. Install the server package in the serving interpreter
+and allow child processes in the runtime. Allow for worker memory in the
+container limits. Provider workers run under the API service account.
+
+## Live failover
+
+A failed live exchange immediately switches to the approved fallback, if
+configured. The next request tries the primary again. After two consecutive
+primary failures the next `fallback_requests` live requests use the fallback
+directly (default 5, range 0–1000). A successful primary exchange resets the
+failure count. Valid uncertain assessments remain subject to human review.
+Retries apply to evaluations only. With no fallback or both providers down,
+the hook uses its configured failure behavior. Each attempt still requires
+budget and disclosure authorization. With a fallback the first attempt can
+use at most half the remaining gateway window. Managed clients send their
+configured time limit. The gateway reserves 15% for client and network
+overhead and caps provider processing at 12 seconds. The hook enforces
+its own deadline independently. A slow network or database can still
+prevent an answer from arriving in time. Upgrade the gateway first.
+
+With a live fallback configured the service logs each reserved selection
+as `primary`, `retry` or `window` under `gjallarhorn.routing`. Records
+contain team, catalog generation and profile identifiers. Commands, user
+IDs, tokens and provider responses stay out of these records.
+
+Schema 21 shares counters across replicas by organization, team, catalog
+generation and primary profile. Reapply the runtime grants after migration.
+Requests already in flight may finish while another replica changes routes.
+
+### Require the configured judge on unmatched actions
+
+In a signed version 3 team policy, set `required = true` alongside
+`escalate = true` in `[judge]`. An unmatched action then blocks with
+`judge_required` if the device has no matching profile, disables the
+integration or lacks permission to disclose the requested input. This also
+blocks in observation mode. It never grants permission to share a command.
+Explicit local decisions keep their usual behavior.
+
+A configured provider that times out or runs out of budget still follows the
+outage path. This flag cannot prove that a compromised client really contacted
+a provider. Leave it unset for optional advice. Deploy compatible clients
+before publishing the new field.
+
+## Monthly limits and forecast
+
+Monthly budgeting is optional. In **AI & Models** set the organization's
+monthly USD limit and a monthly allocation for each assigned team.
+Leave every monthly field empty for daily controls alone. Zero explicitly
+stops paid attempts. API clients use integer `monthly_micros` values
+(one USD equals one million units). Allocations may total less than the
+organization limit. The balance forms the reserve.
+
+The dashboard reports month-to-date reservations, current limits and the
+highest reached threshold (80%, 95% or 100%). The projection scales spend
+by calendar days including the partial current UTC day. It can understate
+demand early in the day. Refresh for new values. The amount is the
+configured charge per attempt, not an invoice.
+
+Every live, fallback, evaluation and comparison reservation counts toward
+the month's team and organization ceilings across catalog revisions.
+An unassigned team cannot run paid evaluations with monthly limits active.
+Daily organization, team and profile limits continue to apply. Exhaustion
+uses the existing budget failure path. The model cannot change those limits.
+
+### Delegate a release from the monthly reserve
+
+The existing approval system can grant a team more headroom. It retains
+the approval record and authenticates the approver. Generate a dedicated
+random secret per team (32 random bytes encoded as hex). Store the secret
+in the workflow's secret manager. Put the lowercase SHA-256 digest of the
+exact ASCII bearer string without a newline in the deployment registry.
+
+```toml
+[budget_delegates]
+A = "<64 lowercase hex characters>"
+```
+
+Restart all API replicas after provisioning or rotating the credential.
+The workflow sends the secret as a Bearer credential over HTTPS to
+`POST /v1/teams/A/budget-grants`. Only send the approved amount, the
+current UTC month, the approved catalog generation and an opaque unique
+ticket identifier. For example, an additional USD 5 would look like this.
+
+```json
+{"ticket":"REQ-12","generation":7,"month":"2026-12","amount_micros":5000000}
+```
+
+A successful call returns the grant with HTTP 200. Retrying the identical
+request while current is safe. A conflicting ticket, stale month or
+revision, or insufficient unallocated funds returns 409. A new catalog
+or month ends the grant. Previous spending still counts for its month,
+even if a team is removed or its allocation lowered. Daily limits remain
+binding. The workflow token alone grants no read or configuration access.
+Anyone holding it can release the entire available reserve to that team.
+Use a dedicated workflow with restricted access and never reuse an API
+credential. Omit the mapping to disable delegated grants.

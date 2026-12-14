@@ -57,14 +57,14 @@ def test_lost_receipt_replays_and_cli_refreshes_without_duplicates(
     a.sync()
     for _ in range(13):
         assert run_hook(a.path, EVENT) == ""
-    send = a.device.request
+    send = a.device.receipt
 
     def lose(method, endpoint, payload):
         assert endpoint == BATCH
         send(method, endpoint, payload)
         raise OSError("Lost response")
 
-    monkeypatch.setattr(a.device, "request", lose)
+    monkeypatch.setattr(a.device, "receipt", lose)
     with pytest.raises(OSError):
         upload(a.device, a.config, incremental=True, batch_size=10)
     assert len(a.admin.request("GET", "/v1/teams/A/events")) == 10

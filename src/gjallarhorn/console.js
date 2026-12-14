@@ -128,12 +128,12 @@ function lock(message) {
   $("#code").focus();
 }
 async function rpc(op, params = {}) {
-  const response = await fetch("/rpc", {
+  const response = await fetch(op === "login" ? "/session" : "/rpc", {
     method: "POST",
     cache: "no-store",
     credentials: "omit",
     headers: { "X-Console-Session": session, "Content-Type": "application/json" },
-    body: JSON.stringify({ op, team: member?.team, ...params }),
+    body: JSON.stringify(op === "login" ? { op } : { op, team: member?.team, ...params }),
   });
   if (!response.ok) {
     const messages = {
@@ -141,7 +141,7 @@ async function rpc(op, params = {}) {
       403: "Session invalid or access denied. Check the code and your team permissions.",
       404: "Record unavailable. Refresh to see the latest team state.",
       409: "This change conflicts with the current policy or review state. Reload and compare again.",
-      429: "The judge budget is exhausted. Check today’s usage.",
+      429: page === "AI & Models" ? "Request limit reached. Check the model budget and retry later." : "Request limit reached. Wait before retrying.",
       413: "Input too large. Keep each file below 1 MiB.",
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
@@ -270,6 +270,7 @@ $("#login").onsubmit = (e) => {
   task(async () => {
     session = $("#code").value.trim();
     $("#code").value = "";
+    session = (await rpc("login")).session;
     teams = await rpc("teams");
     $("#team").replaceChildren(...teams.map((t) => new Option(t.team, t.team)));
     gate.hidden = true;
@@ -476,6 +477,22 @@ function canaryPanel(trial) {
   block.append(actions);
   return block;
 }
+function onboarding(report) {
+  const box = el("details", "panel", el("summary", "", "Set up this team"));
+  const current = report.metrics.devices.current;
+  const published = report.history.length > 0;
+  box.open = !published || !current;
+  box.append(
+    txt("1 · Confirm the service, database migration, trusted HTTPS origin and granted roles with the operator."),
+    div("tools", badge(published ? "published" : "pending"), btn("Review policy", () => go("Policies"))),
+    txt("2 · Publish team rules and check organization vetoes. Register personal reviewer keys before allowing exceptions."),
+    div("tools", badge(current ? "synced" : "pending"), btn("Check devices", () => go("Devices"))),
+    txt("3 · Enroll a test device. Verify its first signed sync before installing hooks. Check registration independently."),
+    div("tools", badge(report.metrics.last_24h.events ? "receipts_received" : "pending"), btn("Inspect receipts", () => go("Audit"))),
+    txt("4 · Try one permitted and one blocked action. Compare the host result with each receipt before expanding. A current device report alone cannot verify enforcement."),
+  );
+  return box;
+}
 async function overview() {
   const r = await rpc("report"),
     m = r.metrics.last_24h;
@@ -497,6 +514,7 @@ async function overview() {
           latest ? "Generation " + latest.generation : "No published revision",
       ),
     ),
+    ...(admin() ? [onboarding(r)] : []),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
     ...(m.denial_explanations?.requested ? [txt("Policy denials · model text available for " + count(m.denial_explanations.available) + " of " + count(m.denial_explanations.requested) + " explanation requests in 24 hours.")] : []),
@@ -757,9 +775,10 @@ function editor(state, row = null) {
       propose: "Submit for review",
     }[result.action];
     const missing = result.coverage.uncovered_new_allows;
-    const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
+    const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") + (x.required ? " / required on unmatched actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
     results.append(
       title("Simulation · " + result.candidate),
+      ...(result.confirmation ? [txt("Team confirmations · " + JSON.stringify(result.confirmation.before) + " → " + JSON.stringify(result.confirmation.after))] : []),
       txt(
         [
           "Cases · " + summary.cases,
@@ -777,6 +796,15 @@ function editor(state, row = null) {
           " cases · Simulation uses the fallback without calling a model."),
       ] : []),
       ...(result.classes ? [txt("Class rules · " + JSON.stringify(result.classes.before) + " → " + JSON.stringify(result.classes.after))] : []),
+      ...(result.confirmation ? [txt("Confirmation requirements · " + JSON.stringify(result.confirmation.before) + " → " + JSON.stringify(result.confirmation.after))] : []),
+      ...(result.review_settings ? [
+        title("Review settings changed"),
+        table(["Setting", "Before", "Candidate"], Object.keys(result.review_settings.after).map((field) => [
+          field,
+          JSON.stringify(result.review_settings.before[field] ?? "inherit"),
+          JSON.stringify(result.review_settings.after[field] ?? "inherit"),
+        ])),
+      ] : []),
       txt("Judge disclosure · " + judge(result.judge.before) + " → " + judge(result.judge.after)),
       table(
         ["Case", "Expected", "Before", "Candidate", "Response", "Rule"],
@@ -868,6 +896,17 @@ function editor(state, row = null) {
     );
   if (!proposal && state.generation)
     block.append(el("label", "", "Distribution", delivery), trial);
+  if (state.settings) {
+    const s = state.settings;
+    block.append(el("details", "", el("summary", "", "Active team and organization controls"),
+      txt("Published revisions only. Device-specific memberships, local restrictions and pending drafts may change the result."),
+      txt("Review limit · " + (s.limit ? s.limit + " characters" : "Legacy policy") +
+        " · Central receipt · " + s.receipt + " · Organization mode floor · " + (s.minimum || "No explicit floor")),
+      txt("Incomplete analysis · " + s.exceptions.unclassified + " · Oversized · " + s.exceptions.split_required),
+      txt(s.reviewers ? "Listed reviewer keys · " + s.reviewers + ". Verify personal assignment and factor requirements separately." : "No reviewer keys listed. Managed exceptions are unavailable."),
+      txt("Use Run simulation below to check a proposed change against the organization rules."),
+    ));
+  }
   if (state.baseline)
     block.append(
       el(
@@ -1022,6 +1061,13 @@ async function models() {
     f.step = "0.000001";
     return f;
   };
+  const monthlyField = (n) => {
+    const field = amount(n ?? 0);
+    if (n == null) field.value = "";
+    field.placeholder = "No monthly cap";
+    return field;
+  };
+  const monthlyLimit = (n) => n == null ? "Off" : money(n);
   const micros = (f) => Math.round(Number(f.value) * 1000000);
   const field = (name, control) => el("label", "", name, control);
   const grid = (...fields) => div("ai-grid", ...fields);
@@ -1048,6 +1094,7 @@ async function models() {
       tokens = input(p.max_tokens ?? 768, "number"),
       timeout = input(p.timeout_ms ?? 5000, "number"),
       retry = select(["0", "1"], String(p.retries ?? 0)),
+      fallbackRequests = input(p.fallback_requests ?? 5, "number"),
       fallback = pick(
         active().filter((n) => n !== name),
         p.fallback,
@@ -1115,6 +1162,7 @@ async function models() {
           timeout_ms: Number(timeout.value),
           retries: Number(retry.value),
           fallback: fallback.value || null,
+          fallback_requests: Number(fallbackRequests.value),
           language: language.value,
           template: template.value,
           prompt: prompt.value,
@@ -1140,8 +1188,9 @@ async function models() {
         field("Prompt template", template),
         field("Maximum output tokens", tokens),
         field("Timeout (ms)", timeout),
-        field("Retries", retry),
+        field("Evaluation retries", retry),
         field("Fallback profile", fallback),
+        field("Fallback requests after two failures (0–1000)", fallbackRequests),
         field("Language", language),
         field("Maximum disclosure", mode),
         field("Reserve per attempt (USD)", cost),
@@ -1173,6 +1222,7 @@ async function models() {
     });
     const profile = pick(active(), current.profile, "Inherit organization default"),
       cap = amount(current.daily_micros ?? 0),
+      monthly = monthlyField(current.monthly_micros),
       mode = select(["analysis", "command"], current.disclosure || "analysis"),
       candidate = pick(active(), current.candidate, "No canary"),
       shadow = pick(
@@ -1192,6 +1242,7 @@ async function models() {
       grid(
         field("Model profile", profile),
         field("Daily limit (USD)", cap),
+        field("Monthly allocation (USD)", monthly),
         field("Maximum disclosure", mode),
         field("Canary profile", candidate),
         field("Shadow profile", shadow),
@@ -1215,6 +1266,7 @@ async function models() {
               allowed_sources: permitted.filter((x) => x.checked).map((x) => x.value),
               profile: profile.value || null,
               daily_micros: micros(cap),
+              monthly_micros: monthly.value === "" ? null : micros(monthly),
               disclosure: mode.value,
               candidate: candidate.value || null,
               shadow: shadow.value || null,
@@ -1605,6 +1657,7 @@ async function models() {
           money(team.shadow_daily_micros || 0) +
           " shadow",
       );
+      parts.push("Monthly · " + monthlyLimit(team.monthly_micros));
       return parts.join("\n");
     }
     const rows = [...new Set([...Object.keys(before?.teams || {}), ...Object.keys(after.teams)])]
@@ -1627,6 +1680,7 @@ async function models() {
           money(before?.daily_micros || 0) +
           " → " +
           money(after.daily_micros) +
+          ". Monthly limit " + monthlyLimit(before?.monthly_micros) + " → " + monthlyLimit(after.monthly_micros) +
           ". Command eligibility also requires signed policy and device permission.",
       ),
       ...rows.map(([t, old, next]) =>
@@ -1724,6 +1778,7 @@ async function models() {
   }
   function draw() {
     const cap = amount(draft.daily_micros),
+      monthly = monthlyField(draft.monthly_micros),
       route = input(draft.route),
       def = pick(active(), draft.default, "Disabled");
     const save = btn(
@@ -1775,6 +1830,10 @@ async function models() {
       draft.route = route.value;
       mark();
     };
+    monthly.oninput = () => {
+      draft.monthly_micros = monthly.value === "" ? null : micros(monthly);
+      mark();
+    };
     cap.oninput = () => {
       draft.daily_micros = micros(cap);
       mark();
@@ -1792,6 +1851,7 @@ async function models() {
           field("Gateway route", route),
           field("Default profile", def),
           field("Daily limit (USD)", cap),
+          field("Monthly limit (USD)", monthly),
         ),
         txt(
           "The route must match the signed device configuration. Only assigned teams can use the gateway.",
@@ -1850,6 +1910,22 @@ async function models() {
           ]),
         ),
       ),
+      panel(
+        "Live routing",
+        small("Active generation " + generation),
+        txt(state.paused ? "Gateway paused. Review the registry before resuming." :
+          "Recent routing decisions for profiles with a fallback. This view does not probe providers."),
+        table(["Team", "Primary profile", "Next attempt"], (state.failover || []).map((r) =>
+          [r.team, r.profile, r.remaining ? "Fallback for " + r.remaining + " more requests" : "Retry primary after a failure"]),
+          "No pending fallback or retry."),
+      ),
+      ...(state.monthly ? [panel(
+        "Monthly budget · " + state.monthly.month + " UTC",
+        small("Unallocated reserve · " + money(state.monthly.reserve)),
+        table(["Scope", "Reserved", "Limit", "Projected month end", "Threshold"],
+          state.monthly.rows.map((r) => [r.team ?? "Organization", money(r.spent), money(r.limit), money(r.forecast), r.warning ? r.warning + "%" : "—"])),
+        small("Projection uses spending through the current UTC day. Daily limits still apply."),
+      )] : []),
       panel(
         "Usage today · UTC",
         small(money(used) + " reserved"),
@@ -1926,7 +2002,7 @@ async function intelligence(organization = false) {
   const data = await rpc(organization ? "organization-intelligence" : "intelligence");
   const limit = (k) =>
     small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last 30 days");
-  const empty = "No qualifying groups. Each row needs three distinct devices.";
+  const empty = "No qualifying groups. Each row needs " + data.minimum + " distinct people.";
   const signal = (r) => {
     if (r.detail === "error") return "Check integration";
     if (r.basis.startsWith("organization")) return "Organization veto";
@@ -1937,6 +2013,36 @@ async function intelligence(organization = false) {
     if (r.basis === "review_rule" || r.basis === "class_rule") return "Check rule scope";
     return "Collect scoped examples";
   };
+  if (data.closed) {
+    root.append(
+      panel(
+        organization ? "Organization · " + member.organization : "Policy intelligence",
+        small("30-day window ending " + ts(data.as_of)),
+        txt(
+          "Each signal covers at least " + data.minimum +
+            " distinct people. Counts and overlapping breakdowns are withheld." +
+            (data.truncated.length ? " First 100 signals in alphabetical order." : ""),
+        ),
+      ),
+      ...(organization && data.length_estimates?.length ? [panel(
+        "Command length simulation",
+        small("Visible organization data · completed period"),
+        table(["Limit in characters", "Share above limit"], data.length_estimates.map((r) =>
+          [String(r.limit), r.above_percent + "%"]), "No estimates available"),
+        txt("Rounded shares of participating shell requests. Other rules still apply. A new request cannot establish that an earlier split succeeded."),
+      )] : []),
+      panel(
+        "Review signals",
+        small("Completed period"),
+        table(
+          ["Action class", "Verdict", "Reason", "Human response", "Next check"],
+          data.actions.map((r) => [r.name, r.detail, r.basis, r.outcome, signal(r)]),
+          empty,
+        ),
+      ),
+    );
+    return;
+  }
   function draft(r) {
     const cwd = el("input");
     cwd.placeholder = "/workspace/project";
@@ -2035,7 +2141,7 @@ async function intelligence(organization = false) {
         (organization ? "Organization" : "Team") +
           " receipts from the last 30 days. Each row covers at least " +
           data.minimum +
-          " devices. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts, not users.",
+          " distinct people. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts.",
       ),
     ),
     organization
