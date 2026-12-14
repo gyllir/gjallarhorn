@@ -493,6 +493,12 @@ and any required working directory. Unknown wrapper options and incomplete
 option operands produce an unclassified denial. This bounded vocabulary
 does not resolve executable contents, shell aliases or environment state.
 
+For partial parses of up to 4096 characters the engine also checks
+recoverable literal segments before and after the unknown part for
+organization vetoes. A separator inside a quoted string can cause a
+conservative block. Recovered segments never authorize execution.
+Larger inputs stay blocked even when exceptional review is enabled.
+
 ### Require a verified security key for exceptions
 
 Managed and server installations include the FIDO2 library. Run

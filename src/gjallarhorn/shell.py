@@ -118,3 +118,37 @@ def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     if len(command) > 4096:
         raise ValueError("Unsupported command")
     return Bash(command, cwd)
+
+
+def veto_windows(command: str):
+    """Recover bounded candidate windows for vetoes only. Never infer execution."""
+    import shlex
+
+    if len(command) > 4096:
+        if prefix := literal_prefix(command):
+            yield prefix
+        return
+    # Preserve complete segments even if another segment cannot be tokenized.
+    # An apparent separator inside a quoted value may overblock. It cannot grant.
+    parts = _OPERATOR.split(command)
+    steps: list[str] = []
+    operators: list[str] = []
+    for i, part in enumerate(parts[::2]):
+        try:
+            words = shlex.split(part, comments=False, posix=True)
+        except ValueError:
+            words = []
+        if not _valid_step(words):
+            if steps:
+                yield Chain(tuple(steps), tuple(operators))
+            steps, operators = [], []
+            continue
+        if steps:
+            operators.append(parts[2 * i - 1])
+        steps.append(" ".join(words))
+        if len(steps) == 8:
+            yield Chain(tuple(steps), tuple(operators))
+            steps.pop(0)
+            operators.pop(0)
+    if steps:
+        yield Chain(tuple(steps), tuple(operators))

@@ -494,17 +494,18 @@ class Policy:
             if structured:
                 chain = shell.parse(action.command)
         partial = isinstance(action, Bash) and structured and not chain
-        prefix = (
-            shell.literal_prefix(action.command) if isinstance(action, Bash) and partial else None
-        )
-        ambiguous = chain and any(shell.restrictive(step.split()) is None for step in chain.steps)
-        classes = (
-            categories(action)
-            if self.class_rules or (self.baseline and self.baseline.class_rules)
+        windows = (
+            tuple(shell.veto_windows(action.command))
+            if isinstance(action, Bash) and partial and self.baseline
             else ()
         )
-        if prefix and self.baseline and self.baseline.class_rules:
-            classes += categories(Bash(prefix.render()))
+        ambiguous = chain and any(shell.restrictive(step.split()) is None for step in chain.steps)
+        classes: set[str] = set()
+        if self.class_rules or (self.baseline and self.baseline.class_rules):
+            classes.update(categories(action))
+        if self.baseline and self.baseline.class_rules:
+            for window in windows:
+                classes.update(categories(Bash(window.render())))
         review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
@@ -529,7 +530,7 @@ class Policy:
                         )
                     if review is None:
                         review = Decision(effect, "class_rule", name)
-            if candidates := chain or prefix:
+            for candidates in (chain,) if chain else windows:
                 # Structured rules already store canonical words and operators.
                 index = layer._index if layer.version >= 2 else layer._legacy_denials
                 for fragment in candidates.fragments():

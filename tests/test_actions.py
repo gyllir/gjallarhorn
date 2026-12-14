@@ -300,3 +300,14 @@ def test_literal_prefix_keeps_organization_veto_on_partial_parse():
         assert result.reason == "organization_deny"
         assert result.rule_id == "stop"
     assert policy.evaluate(Bash('git status --short; echo "')).reason == "unclassified"
+
+
+def test_partial_analysis_keeps_recognized_trailing_veto():
+    baseline = Policy.parse(
+        b'version=3\nrevision="org"\nrules=[{id="stop",argv=["pwd"],effect="deny"}]',
+        deny_only=True,
+    )
+    policy = replace(TEAM, baseline=baseline)
+    for command in ('echo "$HOME"; pwd', 'echo "value" && "pwd"', "echo a; " * 12 + "pwd"):
+        assert policy.evaluate(Bash(command)).reason == "organization_deny"
+    assert policy.evaluate(Bash('echo "$HOME"; whoami')).reason == "unclassified"
