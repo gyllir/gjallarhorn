@@ -234,7 +234,7 @@ def test_integration_contract_matches_runtime():
     api = contract["api"]
     assert api["database_schema"] == len(MIGRATIONS)
     assert api["snapshot_max_seconds"] == LIFETIME
-    app = create_app("unused", Ed25519PrivateKey.generate())
+    app = create_app("dbname=unused", Ed25519PrivateKey.generate())
     routes = {f"{method} {route.path}" for route in app.routes for method in route.methods}
     assert {api["readiness"], *api["device"], *api["team_read"]} <= routes
 
