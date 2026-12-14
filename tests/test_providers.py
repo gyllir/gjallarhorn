@@ -75,10 +75,10 @@ def test_protocol(tmp_path, monkeypatch, kind, endpoint, header):
             pass
 
     monkeypatch.setattr(providers.http.client, "HTTPSConnection", Connection)
-    assert providers.infer(source, profile, job, 1) == {}
+    assert providers._exchange(source, profile, job, 1) == {}
     Connection.status = 307
     with pytest.raises(ValueError, match="unavailable"):
-        providers.infer(source, profile, job, 1)
+        providers._exchange(source, profile, job, 1)
 
 
 def test_restricted_routes():
@@ -267,3 +267,58 @@ def test_analysis_overlap_counts_irreducible_errors():
     )
     assert conflict["views"]["with_hints"]["minimum_mismatches"] == 1
     assert "private.txt" not in json.dumps(conflict)
+
+
+def test_provider_worker_lifetime_and_success():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    wait = threading.Event()
+    entered = threading.Event()
+
+    class Stub(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(
+                b'{"done":true,"done_reason":"stop","message":{"role":"assistant","content":"{}"}}'
+            )
+            entered.set()
+            wait.wait(5)
+
+    with HTTPServer(("127.0.0.1", 0), Stub) as server:
+        source = Source(
+            kind="ollama",
+            origin=f"http://127.0.0.1:{server.server_port}",
+            models=["test"],
+            region="local",
+            minimum_micros=1,
+        )
+        profile = Profile(source="local", model="test", cost_micros=1, daily_micros=10)
+        job = _sample("pwd", "en", "analysis")
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            with pytest.raises(TimeoutError):
+                providers.infer(source, profile, job, 2)
+            assert entered.is_set()
+            wait.set()
+            assert providers.infer(source, profile, job, 3) == {}
+        finally:
+            wait.set()
+            server.shutdown()
+            worker.join()
+
+
+def test_gateway_overload_is_rejected_before_reservation(monkeypatch):
+    import threading
+
+    from fastapi import HTTPException
+
+    from gjallarhorn.server import gateway
+
+    monkeypatch.setattr(gateway, "_live_slots", threading.BoundedSemaphore(0))
+    with pytest.raises(HTTPException) as exc:
+        gateway.run(None, None, None, None)
+    assert exc.value.status_code == 503

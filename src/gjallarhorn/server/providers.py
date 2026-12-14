@@ -4,6 +4,8 @@
 
 import http.client
 import json
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
@@ -231,7 +233,7 @@ def extract(kind: str, data: dict) -> str:
     return message["content"]
 
 
-def infer(source: Source, profile: Profile, job: dict, timeout: float) -> dict:
+def _exchange(source: Source, profile: Profile, job: dict, timeout: float) -> dict:
     url = urlsplit(source.origin)
     conn_type = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     conn = conn_type(str(url.hostname), url.port, timeout=timeout)
@@ -254,3 +256,24 @@ def infer(source: Source, profile: Profile, job: dict, timeout: float) -> dict:
         return decode_json(extract(source.kind, decode_json(raw)).encode())
     finally:
         conn.close()
+
+
+def infer(source: Source, profile: Profile, job: dict, timeout: float) -> dict:
+    """Kill a slow upstream even if it continuously feeds the HTTP socket."""
+    raw = json.dumps([source.model_dump(), profile.model_dump(), job, timeout]).encode()
+    try:
+        worker = subprocess.run(
+            [sys.executable, "-I", "-m", "gjallarhorn.server.provider_worker"],
+            input=raw,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise TimeoutError from None
+    if worker.returncode == 2:
+        raise TimeoutError
+    if worker.returncode:
+        raise ValueError("Provider unavailable")
+    return decode_json(worker.stdout)

@@ -130,6 +130,10 @@ def test_catalog_scope_and_version(database, tmp_path):
 
 
 def test_parallel_reservations(database, tmp_path, monkeypatch):
+    import threading
+
+    # Exercise the budget race independently of the worker capacity limit.
+    monkeypatch.setattr("gjallarhorn.server.gateway._live_slots", threading.BoundedSemaphore(6))
     org = "ai-quota"
     with running_server(database, models=registry(org)) as server:
         team = Team(database, server, tmp_path, org, "A")

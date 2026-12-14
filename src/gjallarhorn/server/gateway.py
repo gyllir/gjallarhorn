@@ -509,7 +509,19 @@ def _sample(command, lang, disclosure):
     return _job(action, lang)
 
 
+_live_slots = threading.BoundedSemaphore(4)
+
+
 def run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
+    if not _live_slots.acquire(blocking=False):
+        raise HTTPException(503, "Judge capacity reached")
+    try:
+        return _run(db, registry, principal, query, background=background, dsn=dsn)
+    finally:
+        _live_slots.release()
+
+
+def _run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
     org, team = principal["organization"], principal["team"]
     row = _head(db, org)
     if not row:

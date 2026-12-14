@@ -386,3 +386,13 @@ but cannot prove who ran or rated them. Protect the original files and
 review them independently. A passing result never changes a profile or
 authorizes deployment. Ten cases or fewer are a smoke test. Use larger
 independent trials before drawing conclusions about accuracy.
+
+## Worker capacity
+
+Each API process admits four simultaneous live or evaluation requests and
+two separate shadow requests. Saturation returns HTTP 503 for foreground
+work before charging another attempt. Each provider exchange runs in a
+short-lived Python subprocess. Its timeout includes worker startup and
+response reads. Install the server package in the serving interpreter
+and allow child processes in the runtime. Allow for worker memory in the
+container limits. Provider workers run under the API service account.
