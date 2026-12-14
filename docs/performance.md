@@ -159,3 +159,58 @@ bounded managed profile also verifies a signed organization layer,
 syncs the receipt and updates a local digest head. The timer includes
 process startup. It excludes host launch, a human exchange, judge and
 remote upload. Measure those separately on the intended machines.
+
+## Three organizations and repeated team names
+
+Run from the checkout with the server test environment, local Docker and
+the database image used by the demo. These commands create disposable
+databases. They take no production connection string.
+
+```sh
+.venv/bin/python -m scripts.enterprise_trial
+.venv/bin/python -m scripts.enterprise_trial --people 2000
+.venv/bin/python -m scripts.benchmark --samples 40 --version 3
+```
+
+The exercise assigns synthetic person references to devices in 20 teams
+across three organizations. It deliberately reuses team names. One
+organization permits a status query while the others deny it. Eight
+workers each take a device through signed sync, five in-process hooks and
+one batched upload. The script checks identity totals, event counts and
+responses against the owning organization. Enrollment is outside timing.
+Directory login is tested separately in the [Keycloak exercise](federation.md).
+These workloads use local device tokens, local HTTP and a single API.
+
+| People | Devices | Events | Wave seconds | Events/s | Device cycle p95 | Audit table including indexes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 300 | 1,500 | 13.78 | 108.82 | 432 ms | 1,531,904 bytes |
+| 2,000 | 3,000 | 15,000 | 189.39 | 79.20 | 793 ms | 10,780,672 bytes |
+
+One local run of each size on x86-64, Python 3.14.10, with other tests
+sharing the machine. At the larger size the p95 times for sync, five
+hooks and upload were 363, 149 and 313 ms respectively. The table
+occupied about 719 bytes per event, including indexes, with roughly
+366 bytes per JSON payload. These are status requests without encrypted
+evidence. **Illustrative extrapolation** at 100 events per person per
+day for 2,000 people over 30 days yields about 4.3 GB for that table
+at the measured ratio. Add other tables, backups, logs, indexes as
+they grow, and actual vault sizes. The exercise cannot size CPU, memory
+or a cluster for peak traffic without measurements on target hardware.
+
+A separate fresh-process benchmark reported median/p95 of 157/182 ms
+for one standalone v3 rule and 240/260 ms for a bounded managed queue
+with 1,000 team and 1,000 organization rules (40 samples per profile).
+Host startup, reviewer time and external inference require separate
+measurements.
+
+### Estimate optional model expenses
+
+The benchmark made zero model calls. For each profile multiply reserved
+calls by its configured cost in millionths of a currency unit. Include
+fallback and shadow reservations separately. For example, 200,000 daily
+actions with 5% routed and 2,000 micros per call reserve 20 units daily
+before retries and comparisons. A second paid attempt on 10% of those
+requests adds two units at the same rate. Compare with actual provider
+invoices and token prices before setting a monthly ceiling. The
+[budget ledger](model-gateway.md) measures reservations, including
+unsuccessful calls. Its forecast is not an invoice.
