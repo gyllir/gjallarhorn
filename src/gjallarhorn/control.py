@@ -277,6 +277,12 @@ def parser():
             op.add_argument("--expected-generation", required=True, type=int)
         if cmd == "enroll":
             op.add_argument(
+                "--policy-team",
+                action="append",
+                default=[],
+                help="Additional policy only, repeat for each membership",
+            )
+            op.add_argument(
                 "--subject-file",
                 type=Path,
                 help="Private random subject reference, shared across one person’s devices",
@@ -681,6 +687,7 @@ def operator(args):
                 args.kind,
                 persist=persist,
                 agent=agent,
+                policy_teams=tuple(args.policy_team),
                 subject=bytes.fromhex(_credential(args.subject_file))
                 if args.subject_file
                 else None,

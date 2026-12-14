@@ -90,6 +90,7 @@ class Event(BaseModel):
         "mcp.call",
         "unknown",
     ]
+    peer_generations: list[int] | None = Field(default=None, min_length=1, max_length=8)
     receipt_required: bool | None = None
     advice: Advice | Unavailable | None = None
     denial_explanation: (

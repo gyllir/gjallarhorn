@@ -8,6 +8,7 @@ GRANT SELECT ON
     public.principals,
     public.organizations,
     public.report_subjects, public.report_thresholds,
+    public.device_layers,
     public.teams,
     public.agent_registrations,
     public.judge_catalogs,

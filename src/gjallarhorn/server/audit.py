@@ -36,6 +36,9 @@ def validate_event(db, scope, event: Event) -> None:
     ).fetchone()
     if not row:
         raise HTTPException(422, "Unknown revision")
+    from .memberships import historical
+
+    team = historical(db, scope, event, Policy.parse(row["policy"].encode()))
     layer = None
     if event.baseline_revision:
         layer = db.execute(
@@ -58,7 +61,6 @@ def validate_event(db, scope, event: Event) -> None:
         if not latest or reviewer not in (latest.reviewer_keys or ()):
             raise HTTPException(422, "Unauthorized reviewer")
         if event.confirmation.outcome == "confirmed":
-            team = Policy.parse(row["policy"].encode())
             factor = getattr(event.confirmation, "factor", None)
             try:
                 if (
@@ -77,7 +79,6 @@ def validate_event(db, scope, event: Event) -> None:
             except ValueError:
                 raise HTTPException(422, "Unapproved exception") from None
     if event.rule_id or event.advice or event.denial_explanation or event.reason == "no_match":
-        team = Policy.parse(row["policy"].encode())
         if event.reason in ("judge_review", "judge_escalation", "no_match"):
             enabled = bool(team.judge and team.judge.escalate and event.source != "kiro_replay")
             if (

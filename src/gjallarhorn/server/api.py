@@ -561,6 +561,11 @@ def create_app(
                 len(releases) != 1 or not supported(releases[0], baseline.minimum_client_version)
             ):
                 raise HTTPException(426, "Client upgrade required")
+        from .memberships import active
+
+        peers = active(db, scope, principal["id"], row)
+        if peers:
+            row = dict(row, peers=peers)
         if agent := registration(db, scope, principal["id"]):
             row = dict(row, agent=agent)
         return issue(
@@ -594,6 +599,7 @@ def create_app(
         key = (*scope, principal["id"], event.request_id)
         payload = event.model_dump()
         for name in (
+            "peer_generations",
             "receipt_required",
             "action_class",
             "incident",

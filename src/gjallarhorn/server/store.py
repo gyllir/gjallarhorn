@@ -43,6 +43,7 @@ MIGRATIONS = (
     "025.sql",
     "026.sql",
     "027.sql",
+    "028.sql",
 )
 
 
@@ -135,6 +136,7 @@ def enroll(
     persist: Callable[[str], None] | None = None,
     agent: Agent | None = None,
     subject: bytes | None = None,
+    policy_teams: tuple[str, ...] = (),
 ) -> str:
     """Create one identity and return the credential exactly once."""
     scope = (label(org), label(team))
@@ -147,6 +149,20 @@ def enroll(
                VALUES (%s,%s,%s,%s,%s)""",
             (*scope, label(name), kind, digest(token)),
         )
+        if policy_teams:
+            if (
+                kind != "device"
+                or agent
+                or team in policy_teams
+                or len(set(policy_teams)) != len(policy_teams)
+                or len(policy_teams) > 8
+            ):
+                raise ValueError("Invalid additional policy teams")
+            for peer in sorted(policy_teams):
+                conn.execute(
+                    "INSERT INTO device_layers(organization,team,device,peer) VALUES(%s,%s,%s,%s)",
+                    (*scope, label(name), label(peer)),
+                )
         if subject is not None:
             if kind != "device" or len(subject) != 32:
                 raise ValueError("Expected an opaque personal device binding")
@@ -334,6 +350,7 @@ def _recovery_digests(conn, org):
     conn.execute("SET LOCAL TIME ZONE 'UTC'")
     conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
     tables = {
+        "device_layers": ("team", "device", "peer"),
         "revoked_bindings": ("binding",),
         "report_subjects": ("team", "device"),
         "budget_grants": ("ticket",),

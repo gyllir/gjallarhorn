@@ -939,3 +939,38 @@ public_key="{pub}"
         assert upload(device, config, incremental=True) == 2
         assert len(admin.request("GET", "/v1/teams/A/events")) == 4
     assert evaluate(team, "whoami")["response"] == "block"
+
+
+def test_additional_policy_is_not_an_access_grant(database, server, tmp_path):
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import enroll
+
+    from .support import reject
+
+    org = "joint"
+    a = Team(database, server, tmp_path, org, "A")
+    b = Team(database, server, tmp_path, org, "B")
+    allow = 'version=3\nrevision="one"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
+    publish(a.admin, "A", allow)
+    token = enroll(database, org, "A", "joint", "device", policy_teams=("B",))
+    a.device = Client(server[0], token)
+    a.path.write_text(a.path.read_text().replace('device="client"', 'device="joint"'))
+    reject(409, a.sync)
+    publish(b.admin, "B", allow.replace("allow", "deny"))
+    original = a.sync()
+    event = a.invoke("one", "deny", False)
+    assert event["peer_generations"] == [1]
+    assert event["rule_id"].startswith("peer-")
+    reject(403, a.device.request, "GET", "/v1/teams/B/events")
+    reject(422, a.device.request, "POST", "/v1/events", dict(event, peer_generations=None))
+    publish(b.admin, "B", allow.replace("one", "two"), 1)
+    updated = a.sync()
+    assert not original.supersedes(updated, None)
+    a.invoke("one", "allow", True)
+    assert upload(a.device, a.config) == 2
+    publish_baseline(
+        database, org, allow.replace("one", "veto").replace("allow", "deny").encode(), 0
+    )
+    a.sync()
+    assert a.invoke("one", "deny", False)["reason"] == "organization_deny"
+    assert upload(a.device, a.config) == 3

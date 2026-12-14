@@ -403,3 +403,34 @@ in inventory. Unlinked devices, unrelated local accounts and reviewer keys
 need separate revocation. Prior events survive. Already issued offline
 snapshots can remain usable until expiry. Use endpoint management to cut
 access immediately and preserve any undelivered evidence.
+
+### Apply more than one team's rules
+
+An enrollment has one home team for uploads and model accounting. Have the
+provisioner resolve **all** additional policy memberships from an approved
+directory mapping and pass one `--policy-team` per additional team. A device
+receives their full policy documents. Only use this for people authorized to
+see those policies. No directory discovery or extra reporting rights are
+implied. Reject incomplete mappings in the provisioning workflow.
+
+```sh
+gjallarhorn control enroll --org pilot --team A --name laptop42 --kind device \
+  --policy-team B --policy-team C --subject-file "$ref" --output "$token"
+```
+
+All teams must use v3 with identical Judge settings. Use guard or enforce.
+The signed assignment covers up to eight additional teams. Each contributes
+its most recent generally available policy. Canary cohorts apply within the
+home team only. Missing or incompatible policies prevent a new assignment.
+Verify the first sync before enabling hooks. Existing assignments can remain
+valid until expiry.
+
+Allow requires agreement from every team. An implicit review still counts.
+Organization vetoes remain binding. The most restrictive confirmation,
+receipt, exception and length settings apply. The event records additional
+generations in sorted team order. Peer rule references use an opaque digest
+of team, revision and rule ID. Historical checks use the original generation
+even after a new policy is published. The fleet installation report currently
+tracks home team and baseline generations only. To change membership revoke
+the previous credential and provision a fresh device ID and snapshot location.
+Do not leave a second, less restrictive enrollment active.

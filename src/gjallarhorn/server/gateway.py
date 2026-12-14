@@ -478,6 +478,9 @@ def _live(db, principal, query, catalog):
         or query.revision != f"{row['revision']}/{base['revision'] if base else None}"
     ):
         raise denied
+    from .memberships import active
+
+    active(db, (org, team), device, row)
     policy = Policy.parse(row["policy"].encode())
     if (
         not policy.judge

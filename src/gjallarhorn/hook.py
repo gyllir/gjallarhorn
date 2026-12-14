@@ -290,6 +290,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         event["advice"] = advice
         if judge_delay and decision.reason in ("judge_review", "judge_escalation"):
             event["judge_delay"] = judge_delay
+    if revision and policy.memberships:
+        event["peer_generations"] = [gen for _, gen in policy.memberships]
     if baseline_revision:
         event["baseline_revision"] = baseline_revision
     if config.trust:

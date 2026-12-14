@@ -64,6 +64,11 @@ class Snapshot:
                     and self.baseline_text == old.baseline_text
                 )
             )
+            and dict(self.policy.memberships).keys() == dict(old.policy.memberships).keys()
+            and all(
+                dict(self.policy.memberships)[name] >= generation
+                for name, generation in old.policy.memberships
+            )
             and self.policy.agent == old.policy.agent
             and self.expires >= old.expires
             and (self.signer == old.signer or self.signer == next_key)
@@ -143,7 +148,10 @@ class Trust:
             "issued",
             "expires",
         }
-        if not isinstance(p, dict) or set(p) - {"agent"} not in (required, required | {"baseline"}):
+        if not isinstance(p, dict) or set(p) - {"agent", "peers"} not in (
+            required,
+            required | {"baseline"},
+        ):
             raise ValueError("Invalid payload")
         signer = self._signer(bytes.fromhex(envelope["signature"]), CONTEXT + encoded(p))
         if (p["organization"], p["team"], p["device"]) != (
@@ -160,6 +168,8 @@ class Trust:
         if not allow_expired and now >= p["expires"]:
             raise ValueError("Expired policy")
         team = _parse_layer(p)
+        if "peers" in p:
+            team = with_peers(team, self.team, p["peers"])
         if "agent" in p:
             team = replace(team, agent=Agent.parse(p["agent"]))
         if self.agent and team.agent != self.agent:
@@ -179,3 +189,16 @@ class Trust:
             layer["generation"],
             layer["policy"],
         )
+
+
+def with_peers(primary: Policy, team: str, peers: dict):
+    from .layers import intersect
+
+    if not isinstance(peers, dict) or not 1 <= len(peers) <= 8 or team in peers:
+        raise ValueError("Invalid peer set")
+    layers = []
+    for name, row in peers.items():
+        if not isinstance(row, dict) or set(row) != {"generation", "revision", "policy"}:
+            raise ValueError("Invalid peer policy")
+        layers.append((name, row["generation"], _parse_layer(row)))
+    return intersect(primary, layers)
