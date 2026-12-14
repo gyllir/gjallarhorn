@@ -440,3 +440,31 @@ def test_explicit_database_tls(tmp_path):
     assert "gssencmode=disable" in configure(
         "host=db sslmode=verify-full", tmp_path / "account", True
     )
+
+
+def test_offboard_all_devices_and_block_delayed_grants(database, server, tmp_path):
+    from gjallarhorn.server.store import bind, offboard
+
+    person = secrets.token_bytes(32)
+    binding = secrets.token_bytes(32)
+    org = "departures"
+    one = Team(database, server, tmp_path, org, "A", subject=person)
+    two = Team(database, server, tmp_path, org, "B", subject=person)
+    other = Team(database, server, tmp_path, "elsewhere", "A", subject=person)
+    for team in (one, two, other):
+        publish(team.admin, team.name, A)
+        team.sync()
+    one.invoke("A1", "allow", True)
+    upload(one.device, one.config)
+    bind(database, org, "A", "operator", binding, "reader")
+    assert offboard(database, org, person, binding) == {"revoked": 3}
+    assert offboard(database, org, person, binding) == {"revoked": 0}
+    for team in (one, two):
+        reject(401, team.sync)
+    other.sync()
+    assert len(one.admin.request("GET", "/v1/teams/A/events")) == 1
+    with pytest.raises(ValueError, match="Revoked"):
+        enroll(database, org, "B", "delayed", "device", subject=person)
+    with pytest.raises(ValueError, match="Revoked"):
+        bind(database, org, "B", "delayed", binding, "reader")
+    enroll(database, org, "B", "delayed", "device", subject=secrets.token_bytes(32))

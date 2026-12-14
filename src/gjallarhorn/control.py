@@ -261,6 +261,13 @@ def parser():
     bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
+    offboard = sub.add_parser(
+        "offboard", help="Revoke linked devices and optionally federated access"
+    )
+    offboard.add_argument("--org", required=True)
+    offboard.add_argument("--subject-file", type=Path, required=True)
+    offboard.add_argument("--federation", type=Path)
+    offboard.add_argument("--idp-subject-file", type=Path)
     for cmd in ("enroll", "rotate", "revoke"):
         op = sub.add_parser(cmd)
         op.add_argument("--org", required=True)
@@ -637,6 +644,19 @@ def operator(args):
             server_header=False,
             proxy_headers=False,
             **options,
+        )
+    elif args.cmd == "offboard":
+        if bool(federation) != bool(args.idp_subject_file) or (
+            federation and args.org != federation.organization
+        ):
+            raise ValueError("Expected matching federation and IdP subject")
+        binding = federation.binding(_credential(args.idp_subject_file)) if federation else None
+        print(
+            json.dumps(
+                store.offboard(
+                    dsn, args.org, bytes.fromhex(_credential(args.subject_file)), binding
+                )
+            )
         )
     elif args.cmd == "revoke":
         store.revoke(dsn, args.org, args.team, args.name)

@@ -372,3 +372,34 @@ An event marked `receipt_required` records the intended policy response
 before delivery. Its `continue` value indicates a confirmed decision
 conditional on receipt. The hook can still return a block if the reply
 is lost. Only independent host evidence can establish what actually ran.
+
+### Revoke every linked workstation
+
+Provision one stable random 32-byte value per person within an organization.
+Keep its 64 hexadecimal characters in a private file on the provisioning
+host. Use the same control-plane reference for each of the person's devices
+with `control enroll --kind device --subject-file "$ref"`. Use unique device
+names and separate token files. Keep the reference off workstations.
+It also supports distinct-person counting for aggregate reports.
+
+On departure disable sign-in at the IdP, stop pending provisioning, and run
+the operator command with the original reference. Include both optional
+federation arguments to terminate the associated federated grants as well.
+The IdP file holds the exact subject string for the configured issuer.
+Check the mapping in the source directory before submitting it.
+
+```sh
+gjallarhorn control offboard --org pilot --subject-file "$ref" \
+  --federation "$federation_config" --idp-subject-file "$idp_sub"
+```
+
+The transaction deactivates linked devices across teams, their registered
+descendants and the supplied federated identity. It blocks future enrollment
+with the same reference and rebinding the supplied IdP subject, including
+delayed requests. Repeating the operation returns zero additional revocations.
+Treat it as permanent. For a transfer revoke only the old team grants and
+deploy a new assignment. The output is a count. Verify the expected devices
+in inventory. Unlinked devices, unrelated local accounts and reviewer keys
+need separate revocation. Prior events survive. Already issued offline
+snapshots can remain usable until expiry. Use endpoint management to cut
+access immediately and preserve any undelivered evidence.

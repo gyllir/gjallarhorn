@@ -42,6 +42,7 @@ MIGRATIONS = (
     "024.sql",
     "025.sql",
     "026.sql",
+    "027.sql",
 )
 
 
@@ -73,6 +74,57 @@ def digest(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
+def _reference(org, subject):
+    if len(subject) != 32:
+        raise ValueError("Invalid subject reference")
+    return hashlib.sha256(b"gjallarhorn:report:v1\0" + org.encode() + b"\0" + subject).digest()
+
+
+def _binding_lock(conn, org, binding, *, check=True):
+    _bound_writes(conn)
+    conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,810424))", (org + "/" + binding.hex(),)
+    )
+    if (
+        check
+        and conn.execute(
+            "SELECT 1 FROM revoked_bindings WHERE organization=%s AND binding=%s", (org, binding)
+        ).fetchone()
+    ):
+        raise ValueError("Revoked identity")
+
+
+def offboard(dsn: str, org: str, subject: bytes, binding: bytes | None = None):
+    """Fence delayed grants and retire linked credentials in a single transaction."""
+    ref = _reference(label(org), subject)
+    with psycopg.connect(dsn) as conn:
+        for key in sorted([ref] if binding is None else [ref, binding]):
+            _binding_lock(conn, org, key, check=False)
+            conn.execute(
+                "INSERT INTO revoked_bindings(organization,binding) VALUES(%s,%s) ON CONFLICT DO NOTHING",
+                (org, key),
+            )
+        teams = conn.execute(
+            """SELECT team FROM report_subjects WHERE organization=%s AND subject=%s
+        UNION SELECT team FROM principals WHERE organization=%s AND external_subject=%s ORDER BY team""",
+            (org, ref, org, binding),
+        ).fetchall()
+        total = 0
+        for (team,) in teams:
+            lock_team(conn, (org, team))
+            result = conn.execute(
+                """WITH RECURSIVE tree(id) AS (
+              SELECT device FROM report_subjects WHERE organization=%s AND team=%s AND subject=%s
+              UNION SELECT a.device FROM agent_registrations a JOIN tree t ON t.id=a.parent
+              WHERE a.organization=%s AND a.team=%s)
+              UPDATE principals SET active=false WHERE organization=%s AND team=%s AND active
+              AND (id IN (SELECT id FROM tree) OR external_subject=%s)""",
+                (org, team, ref, org, team, org, team, binding),
+            )
+            total += result.rowcount
+    return {"revoked": total}
+
+
 def enroll(
     dsn: str,
     org: str,
@@ -98,15 +150,11 @@ def enroll(
         if subject is not None:
             if kind != "device" or len(subject) != 32:
                 raise ValueError("Expected an opaque personal device binding")
+            ref = _reference(org, subject)
+            _binding_lock(conn, org, ref)
             conn.execute(
                 "INSERT INTO report_subjects(organization,team,device,subject) VALUES (%s,%s,%s,%s)",
-                (
-                    *scope,
-                    name,
-                    hashlib.sha256(
-                        b"gjallarhorn:report:v1\0" + org.encode() + b"\0" + subject
-                    ).digest(),
-                ),
+                (*scope, name, ref),
             )
         if agent:
             from dataclasses import asdict
@@ -166,6 +214,7 @@ def rotate(
 def bind(dsn: str, org: str, team: str, name: str, binding: bytes, kind: str = "admin") -> None:
     """Grant an existing team role without issuing an opaque token."""
     with psycopg.connect(dsn) as conn:
+        _binding_lock(conn, org, binding)
         conn.execute(
             """INSERT INTO principals (organization,team,id,kind,external_subject)
                VALUES (%s,%s,%s,%s,%s)""",
@@ -285,6 +334,7 @@ def _recovery_digests(conn, org):
     conn.execute("SET LOCAL TIME ZONE 'UTC'")
     conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
     tables = {
+        "revoked_bindings": ("binding",),
         "report_subjects": ("team", "device"),
         "budget_grants": ("ticket",),
         "report_thresholds": ("organization",),

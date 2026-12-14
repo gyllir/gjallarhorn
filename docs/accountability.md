@@ -32,7 +32,7 @@ and owners for every copy. See [governance](governance.md).
 
 ## Split policy maintenance from incident response
 
-Migrate to schema 26 with writers stopped. The new index on team request
+Migrate to schema 27 with writers stopped. The new index on team request
 IDs can take time on a large audit table. Back up first and measure the
 migration on a copy. Existing grants remain unchanged. Review and revoke
 broad admin and reader accounts before issuing specialist access. Keep
