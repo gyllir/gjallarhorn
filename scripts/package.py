@@ -136,6 +136,26 @@ def check_install(source: Path, package: Path, base: Path) -> None:
             profile,
         )
         run(bin_dir / "gjallarhorn", "validate", "--config", source / "examples/local.toml")
+        skill = next(
+            (root / "venv").glob("lib/python*/site-packages/gjallarhorn/skills/gjallarhorn-setup")
+        )
+        for part in ("SKILL.md", "agents/openai.yaml", "scripts/preflight.py"):
+            if (skill / part).read_bytes() != (
+                source / "src/gjallarhorn/skills/gjallarhorn-setup" / part
+            ).read_bytes():
+                raise ValueError("Installed skill differs from checkout")
+        run(
+            python,
+            "-I",
+            skill / "scripts/preflight.py",
+            "--profile",
+            profile,
+            "--app",
+            root,
+            "--state",
+            root,
+            "--probe",
+        )
         if profile != "standalone":
             run(python, "-I", "-c", "from gjallarhorn import console, model_assess")
         if profile == "server":

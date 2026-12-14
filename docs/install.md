@@ -246,3 +246,22 @@ fragment. Configure the host or software distribution to load it and check
 a real invocation. An identical file returns `created: false`. A conflicting
 file fails without replacement. Failed refreshes leave previous files in
 place. Manage changes and removal through the endpoint platform.
+
+## Supervised setup skill
+
+The optional [setup skill](../src/gjallarhorn/skills/gjallarhorn-setup/SKILL.md)
+ships inside the wheel. An operator can also obtain that folder from a
+reviewed checkout before installation. Use a host's approved skill loader
+or give a supervised assistant the instructions directly. No agent is
+registered automatically. From a verified installation locate it with
+
+```sh
+skill=$("$app/venv/bin/python" -I -c 'from pathlib import Path; import gjallarhorn; print(Path(gjallarhorn.__file__).parent / "skills/gjallarhorn-setup")')
+python3 -I "$skill/scripts/preflight.py" --profile "$profile" --app "$app" --state "$state"
+```
+
+Ask for a preview first. After verifying the executable, append `--probe`
+to rehearse an allow and a block with a temporary local policy. This
+checks the installed CLI and its disposable audit log for all profiles.
+The [first-day checks](pilot-day.md) separately exercise enrollment,
+registration and team boundaries. Use a human for every trust decision.
