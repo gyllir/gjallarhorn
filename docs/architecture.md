@@ -17,6 +17,8 @@ flowchart LR
         F[Local file or signed cache] --> L
         L -->|Optional assessment| J[Local judge]
         J -->|Risk and explanation| L
+        L <-->|Signed local review| V[Reviewer]
+        V <-->|Optional fresh proof| X[Isolated approval verifier]
         L -->|Decision metadata| Q[Private audit log]
         Q --> C[Managed client]
         C -->|Verified replacement| F
@@ -36,6 +38,8 @@ flowchart LR
     L -->|Eligible shell action over HTTPS| S
     M -->|Primary assessment| L
     M -->|Registered source| U[Inference service]
+    V <-->|Browser and opaque nonce| I[Identity provider]
+    D -->|Limited metadata via exporter| E[Existing SIEM]
 ```
 
 Default decisions use local state. Each hook process reads its configuration,

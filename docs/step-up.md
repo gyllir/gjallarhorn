@@ -104,3 +104,21 @@ Neither the files nor their containing directories may be writable by
 group or others. Use a private signing key and reload the verifier after
 rotation. Copy projected secrets into a protected runtime directory
 before startup if the platform supplies symbolic links.
+
+## Qualifying a directory integration
+
+Use a test tenant and two independently provisioned people. Record only
+the build, issuer profile, outcome and test time in the acceptance report.
+
+| Source | First check | Separate factor check |
+| --- | --- | --- |
+| Keycloak | Follow the [realm exercise](federation.md#keycloak-profile) and remove a direct group grant. | Verify a custom issuer flow produces both fresh claims after the challenge. |
+| Entra ID | Validate a tenant-specific issuer, signing key, audience and subject with the chosen adapter. | Verify whether the adapter can attest the actual transaction. Generic MFA session claims are insufficient. |
+| AD through an IdP | Test directory synchronization, disabled accounts, stale groups and deprovisioning through that IdP. | Bind the issuer subject to the reviewer key. AD membership alone supplies no fresh proof. |
+
+For each deployment repeat with an existing browser session, a second
+person, an expired challenge and the issuer offline. Require rejection
+without a matching fresh proof. Restore service and verify a new action
+through central intake. Never put tokens or callback URLs in the report.
+Only browser login and group reads have been exercised with a real
+Keycloak realm. Other directory checks require the target environment.

@@ -126,7 +126,7 @@ install -m 600 "$handoff/ca.pem" "$state/ca.pem"
 
 Check the returned revision and signer with the operator. A fresh pilot
 following the organization guide starts on B1. Future rules arrive by
-sync. Leave the signed snapshot intact. Restore `api` in new shells too.
+sync. Leave the signed snapshot intact.
 
 ## Check the installation
 

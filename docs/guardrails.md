@@ -549,7 +549,8 @@ changing authorized factors. A missing key or expired challenge blocks.
 
 Teams can also set `[confirmation]`. The strictest level wins for each
 verdict. `standard` keeps one review step or two steps for denials.
-`fido2` adds verification after those steps. `block` disallows an exception.
+`mfa` adds a registered native factor or a [federated proof](step-up.md).
+`fido2` requires the native path. `block` disallows an exception.
 Stronger levels require guard or enforce mode. Organization vetoes remain
 binding. Only the organization can assign the public keys.
 

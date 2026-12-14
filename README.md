@@ -10,6 +10,8 @@ can override.
 
 [Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Evaluate a pilot](docs/pilot-readiness.md)
 
+**Development build 0.3.0a1** uses database schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
+
 ## Why Gjallarhorn?
 
 You ask a coding agent to fix a build. It suggests cleaning the working
