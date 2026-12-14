@@ -62,6 +62,13 @@ def validate_event(db, scope, event: Event) -> None:
         team = Policy.parse(row["policy"].encode())
         if event.reason in ("judge_review", "judge_escalation", "no_match"):
             enabled = bool(team.judge and team.judge.escalate and event.source != "kiro_replay")
+            if (
+                team.judge
+                and team.judge.required
+                and event.advice
+                and event.advice.status == "disabled"
+            ):
+                raise HTTPException(422, "Required judge disabled")
             if enabled != (event.reason != "no_match"):
                 raise HTTPException(422, "Unexpected judge routing")
         if event.denial_explanation and (not team.judge or team.judge.share == "shape"):

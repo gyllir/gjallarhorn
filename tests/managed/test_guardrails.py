@@ -586,3 +586,18 @@ def test_operator_wait_is_bounded_and_retry_is_clean(database, server, tmp_path)
         with pytest.raises(psycopg.errors.LockNotAvailable):
             publish_baseline(database, org, policy, 0)
     assert publish_baseline(database, org, policy, 0)["generation"] == 1
+
+
+def test_required_judge_cannot_be_disabled_locally(database, server, tmp_path):
+    team = Team(database, server, tmp_path, "requiredjudge", "A")
+    publish(
+        team.admin,
+        "A",
+        POLICY + '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\nrequired=true\n',
+    )
+    team.sync()
+    result = evaluate(team, "git diff")
+    assert result["reason"] == "judge_required"
+    assert result["response"] == "block"
+    assert evaluate(team, "whoami")["reason"] == "matched"
+    assert upload(team.device, team.config) == 2

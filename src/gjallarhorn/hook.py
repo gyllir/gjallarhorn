@@ -182,6 +182,16 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                     if denial_explanation in ("ok", "cached"):
                         denial_explanation = "available" if model_text else "no_text"
                 advice = None
+        if (
+            decision.reason == "no_match"
+            and policy.judge
+            and policy.judge.required
+            and source != "kiro_replay"
+            and (not advice or advice.get("status") == "disabled")
+        ):
+            config = replace(config, mode=Mode.ENFORCE)
+            decision = Decision(Verdict.ERROR, "judge_required")
+            advice = None
         if source != "kiro_replay":
             routed = policy.route(decision, high=bool(advice and advice.get("verdict") == "deny"))
             if routed != decision:

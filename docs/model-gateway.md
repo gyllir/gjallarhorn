@@ -412,3 +412,17 @@ use at most half the remaining 12-second gateway window.
 Schema 21 shares counters across replicas by organization, team, catalog
 generation and primary profile. Reapply the runtime grants after migration.
 Requests already in flight may finish while another replica changes routes.
+
+### Require the configured judge on unmatched actions
+
+In a signed version 3 team policy, set `required = true` alongside
+`escalate = true` in `[judge]`. An unmatched action then blocks with
+`judge_required` if the device has no matching profile, disables the
+integration or lacks permission to disclose the requested input. This also
+blocks in observation mode. It never grants permission to share a command.
+Explicit local decisions keep their usual behavior.
+
+A configured provider that times out or runs out of budget still follows the
+outage path. This flag cannot prove that a compromised client really contacted
+a provider. Leave it unset for optional advice. Deploy compatible clients
+before publishing the new field.

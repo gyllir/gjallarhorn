@@ -76,6 +76,8 @@ def _judge(request: JudgeRequest | None) -> dict | None:
     result: dict = {"profile": request.profile, "share": request.share}
     if request.shadow:
         result["shadow"] = True
+    if request.required:
+        result["required"] = True
     if request.escalate:
         result["escalate"] = True
     return result

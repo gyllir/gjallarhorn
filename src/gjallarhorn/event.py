@@ -121,6 +121,7 @@ class Event(BaseModel):
         "split_required",
         "personal_deny",
         "minimum_mode",
+        "judge_required",
         "upgrade_required",
         "no_match",
         "judge_review",
@@ -271,7 +272,7 @@ class Event(BaseModel):
             if self.verdict != "deny" or not self.baseline_revision or not self.rule_id:
                 raise ValueError("Invalid organization denial")
         elif self.verdict == "error":
-            if (self.reason == "engine_failure") != (self.revision is not None):
+            if (self.reason in ("engine_failure", "judge_required")) != (self.revision is not None):
                 raise ValueError("Inconsistent failure stage")
             if (
                 self.reason
@@ -281,6 +282,7 @@ class Event(BaseModel):
                     "invalid_event",
                     "unsupported_mode",
                     "minimum_mode",
+                    "judge_required",
                     "upgrade_required",
                 )
                 or self.rule_id is not None

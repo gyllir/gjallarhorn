@@ -757,7 +757,7 @@ function editor(state, row = null) {
       propose: "Submit for review",
     }[result.action];
     const missing = result.coverage.uncovered_new_allows;
-    const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
+    const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") + (x.required ? " / required on unmatched actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
     results.append(
       title("Simulation · " + result.candidate),
       txt(
