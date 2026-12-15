@@ -220,9 +220,16 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
               AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
               AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
               AND event->>'verdict' IN ('review','deny','error')
+        ), named AS (
+            SELECT team FROM recent GROUP BY team HAVING count(DISTINCT subject) >= %s
+        ), pooled AS (
+            SELECT n.team,subject,class,verdict,reason,answer,advice,
+                   CASE WHEN n.team IS NOT NULL THEN revision END AS revision,
+                   CASE WHEN n.team IS NOT NULL THEN rule END AS rule
+            FROM recent r LEFT JOIN named n ON n.team=r.team
         ), eligible AS (
             SELECT team,class,verdict,reason,answer,revision,rule,advice,count(*) AS attempts
-            FROM recent
+            FROM pooled
             GROUP BY team,class,verdict,reason,answer,revision,rule,advice
             HAVING count(DISTINCT subject) >= %s
         ), cells AS (
@@ -236,7 +243,7 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
             WHERE name IS NOT NULL AND outcome IS NOT NULL AND (
                 section='actions' OR
                 (section='judge' AND answer IN ('confirmed','declined')) OR
-                (section='teams' AND %s::boolean AND answer IN ('confirmed','declined')) OR
+                (section='teams' AND team IS NOT NULL AND %s::boolean AND answer IN ('confirmed','declined')) OR
                 (section='rules' AND NOT %s::boolean AND reason IN ('review_rule','class_rule','matched'))
             )
         ), visible AS (
@@ -246,7 +253,7 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
             SELECT *,row_number() OVER (PARTITION BY section ORDER BY attempts DESC,name,detail,basis,outcome) AS pos
             FROM visible
         ) SELECT * FROM ranked WHERE pos<=101 ORDER BY section,pos""",
-        (org, team, team, minimum, team is None, team is None),
+        (org, team, team, minimum, minimum, team is None, team is None),
     ).fetchall()
     known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
     buckets: dict[str, list[dict]] = {k: [] for k in ("actions", "rules", "teams", "judge")}

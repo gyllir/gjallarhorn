@@ -299,8 +299,9 @@ existing seven-day dashboard omits team names.
 
 Each view covers the last 720 hours by receipt time, excluding observation,
 Kiro replay and allow verdicts. Each row needs five distinct people. The largest 100 qualifying groups per table are shown. Every table counts the same eligible combinations of team, class, verdict,
-reason, answer, revision, rule and model advice. Smaller combinations
-are omitted before aggregation. Counts can understate actual activity.
+reason, answer, revision, rule and model advice. Teams below the minimum contribute only to an unnamed pool, without
+rule or revision. That pool must meet the same threshold independently.
+Smaller combinations are omitted before aggregation. Counts can understate actual activity.
 Drafts require unanimity across all answers, including suppressed ones.
 Comparing snapshots can still reveal changes over time.
 A confirmation can represent an intentional exception. An unavailable
