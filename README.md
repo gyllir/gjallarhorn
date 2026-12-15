@@ -8,7 +8,7 @@ understand the consequences, stop the action or take responsibility for
 a specific exception. An organization can set limits nobody at the keyboard
 can override.
 
-[Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Evaluate a pilot](docs/pilot-readiness.md)
+[Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Security boundaries](#security-boundaries-and-shared-responsibility) · [Evaluate a pilot](docs/pilot-readiness.md)
 
 ![Team dashboard showing decisions over 24 hours and one of two devices on the current policy](docs/screenshots/team.png)
 
@@ -159,10 +159,30 @@ activity. [The governance guide](docs/governance.md) connects these tensions
 to human oversight, GDPR, NIS2 and workplace participation. It lists the
 decisions the deploying organization still has to make.
 
-**Pilot status.** Only events delivered to a registered hook are covered.
-Rules cannot predict everything a program or environment will do. Keep
-native permissions and OS isolation. Review [tested claims and limits](docs/pilot-readiness.md)
-before enabling enforcement.
+## Security boundaries and shared responsibility
+
+**Gjallarhorn can check an action only when the agent host calls the hook.**
+The host must also honor the response. A signed response records the decision
+associated with a credential. Verify execution separately using host logs.
+
+| Who | Responsibility |
+| --- | --- |
+| Agent host | Invoke the hook before each covered action and honor its response. |
+| Gjallarhorn | Apply the local policy, request the configured confirmations and record the decision. When configured, check [signed file hashes](docs/guardrails.md#sign-expected-hook-registrations) during hook execution and refresh. |
+| Platform team | Maintain policies and review aggregate patterns. Use the [specialist roles](docs/accountability.md#restrict-the-entire-api-to-specialist-duties) to keep personal case evidence separate. |
+| Endpoint administrators | [Deploy the client](docs/organization-rollout.md), protect the verifier, configuration and trust keys, and independently check hook registration after updates. |
+| Security operations and CSIRT | Correlate [integrity reports](docs/siem.md#device-integrity-snapshots) with endpoint telemetry. Investigate individual decisions through authorized case access. |
+
+**Why no privileged watchdog?** A local monitor would need protection
+against removal or modification by the same accounts that can change the
+hook. The organization would still need an independent way to enforce that
+protection. Using existing endpoint controls keeps Gjallarhorn's privileges
+and attack surface small and avoids another service to patch on every OS.
+
+For a solo installation, you own the endpoint checks. Keep native permissions
+and OS isolation enabled. After a host update, verify registration and try a
+harmless action that your test policy blocks. Rules cannot predict every
+runtime effect. Review the [tested claims and limits](docs/pilot-readiness.md).
 
 ## Try the guardrails pilot
 
@@ -304,17 +324,15 @@ failure behavior and actual host response before relying on equivalent enforceme
 
 ### 5. How do we detect devices where protection has stopped?
 
-Compare your device inventory with [installation reports](docs/managed-pilot.md)
-and monitor local `control status`, refresh failures and pending audit data.
-A current installation report shows that a client reported a snapshot.
-It cannot establish that the hook still runs. Verify registration and
-exercise a harmless test action independently on the endpoint.
+A laptop can be powered off for three weeks. Its status stays **unknown**.
+If independent endpoint telemetry shows it is active again and reports
+still fail to arrive after your grace period, investigate the gap. A removed
+hook cannot report its own absence.
 
-[Signed installation checks](docs/guardrails.md#sign-expected-hook-registrations)
-can detect changed files when the hook runs. A missing signal stays
-**unknown**, even after weeks. Correlate the last report with independent
-endpoint inventory in [Wazuh or Splunk](docs/siem.md) before escalating.
-A removed hook cannot report its own absence.
+Compare [installation reports](docs/managed-pilot.md) with device inventory.
+A current snapshot report alone cannot establish that the hook runs. Check
+local `control status`, refresh failures and pending audit data, then test
+the hook independently. See [who owns each check](#security-boundaries-and-shared-responsibility).
 
 ### 6. What evidence can an auditor or responder obtain?
 
