@@ -882,7 +882,10 @@ max_cost_per_day_micros=0
                 authenticate(conn, key)
                 raw = receive(conn, 1024 * 1024, time.monotonic() + 3)
                 reply = respond(
-                    raw, key, lambda text: text.split("Type ")[1][:6], credential=tmp_path / "mock"
+                    raw,
+                    key,
+                    lambda text: text.split("  Code     ")[1][:6],
+                    credential=tmp_path / "mock",
                 )
                 conn.sendall(json.dumps(reply).encode())
 

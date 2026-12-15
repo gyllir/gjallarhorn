@@ -132,7 +132,7 @@ def interactive(root, command, answers, *, change=None, wrong=False):
 
         def ask(text):
             counts.append(text)
-            return text.split("Type ")[1][:6] if answers[len(counts) - 1] else ""
+            return text.split("  Code     ")[1][:6] if answers[len(counts) - 1] else ""
 
         def reply():
             conn, _ = server.accept()
@@ -363,7 +363,7 @@ def test_terminal_reviewer_roundtrip(tmp_path, browser_view):
                                     screen = b""
                                     while not (
                                         match := re.search(
-                                            rb"Type ([0-9a-f]{6}) to continue", screen
+                                            rb"  Code     ([0-9a-f]{6})\r?\n  Input    ", screen
                                         )
                                     ):
                                         assert select.select([master], [], [], 5)[0]
@@ -374,7 +374,7 @@ def test_terminal_reviewer_roundtrip(tmp_path, browser_view):
                                         [page] = pages
                                         assert page.stat().st_mode & 0o777 == 0o600
                                         assert text in page.read_text()
-                                        assert b"Type " + match[1] not in page.read_bytes()
+                                        assert match[1] not in page.read_bytes()
                                     else:
                                         assert not pages
                                     os.write(master, match[1] + b"\n")

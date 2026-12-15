@@ -422,7 +422,11 @@ def _terminal_prompt(deadline: float):
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
             raise TimeoutError
-        return input()
+        # The terminal already echoes the line. Avoid readline redisplay.
+        line = sys.stdin.readline()
+        if not line.endswith("\n"):
+            raise EOFError
+        return line[:-1]
 
     return ask
 
@@ -431,9 +435,13 @@ def _confirm(count: int, de: bool, prompt, record=None) -> str:
     for index in range(count):
         code = secrets.token_hex(3)
         message = (
-            f"Schritt {index + 1}/{count}. Trotzdem ausführen? Zum Fortfahren {code} eingeben. Eingabetaste bricht ab. "
+            f"\nSchritt {index + 1}/{count}  |  Trotzdem ausführen?\n"
+            "Code eingeben oder mit leerer Eingabe ablehnen.\n\n"
+            f"  Code     {code}\n  Eingabe  "
             if de
-            else f"Step {index + 1}/{count}. Proceed anyway? Type {code} to continue. Press Enter to decline. "
+            else f"\nStep {index + 1}/{count}  |  Proceed anyway?\n"
+            "Enter the code or press Enter without a code to decline.\n\n"
+            f"  Code     {code}\n  Input    "
         )
         accepted = prompt(message) == code
         if record:
