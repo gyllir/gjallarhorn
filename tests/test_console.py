@@ -172,3 +172,9 @@ def test_terminal_code_claimed_once(unclaimed):
     assert session != unclaimed.key
     assert request(unclaimed, body, headers={"X-Console-Session": unclaimed.key})[0] == 403
     assert request(unclaimed, body, headers={"X-Console-Session": session})[0] == 200
+
+
+def test_suspend_cannot_extend_console_session(console):
+    console.wall_deadline = 0
+    assert request(console, b'{"op":"teams"}')[0] == 403
+    assert not console.client.paths

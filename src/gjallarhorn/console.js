@@ -150,7 +150,9 @@ async function rpc(op, params = {}) {
       messages[409] = "Another analyst updated this finding. Reopen it to review their changes.";
       messages[422] = "Check the owner, status, one-line rationale and acceptance duration.";
     }
-    if (response.status === 401 || response.status === 403) lock(messages[response.status]);
+    const forbidden = response.status === 403 && response.headers.get("X-Console-Upstream") === "1";
+    if (forbidden) messages[403] = "Your team permissions do not allow this operation.";
+    if (response.status === 401 || (response.status === 403 && !forbidden)) lock(messages[response.status]);
     throw new Error(
       messages[response.status] || "Request failed. Verify the current team state before retrying.",
     );
@@ -272,6 +274,10 @@ $("#login").onsubmit = (e) => {
     $("#code").value = "";
     session = (await rpc("login")).session;
     teams = await rpc("teams");
+    if (!teams.length) {
+      lock("No team access. Ask your administrator to check your memberships and start a new session.");
+      return;
+    }
     $("#team").replaceChildren(...teams.map((t) => new Option(t.team, t.team)));
     gate.hidden = true;
     app.hidden = false;
@@ -592,7 +598,7 @@ async function devices() {
     ),
   );
 }
-async function audit() {
+async function audit(query = auditQuery, cursor = pageCursor, history = past) {
   const fields = {
     device: "Device",
     kind: "Action",
@@ -609,11 +615,11 @@ async function audit() {
   };
   const form = el("form", "filters");
   for (const [key, name] of Object.entries(fields)) {
-    const input = options[key] ? select(["", ...options[key]], auditQuery[key]) : el("input");
+    const input = options[key] ? select(["", ...options[key]], query[key]) : el("input");
     input.name = key;
     if (!options[key]) {
       input.maxLength = 64;
-      input.value = auditQuery[key] || "";
+      input.value = query[key] || "";
     }
     form.append(el("label", "", name, input));
   }
@@ -624,22 +630,17 @@ async function audit() {
   form.onsubmit = (e) => {
     e.preventDefault();
     task(async () => {
-      auditQuery = Object.fromEntries([...new FormData(form)].filter(([, v]) => v));
-      past = [];
-      pageCursor = null;
-      await audit();
+      const filters = Object.fromEntries([...new FormData(form)].filter(([, v]) => v));
+      await audit(filters, null, []);
     });
   };
-  const data = await rpc("audit", { filters: { ...auditQuery, ...pageCursor } });
-  const next = btn("Older →", () => {
-      past.push(pageCursor);
-      pageCursor = data.after;
-      return audit();
-    }),
-    prev = btn("← Newer", () => {
-      pageCursor = past.pop();
-      return audit();
-    });
+  const data = await rpc("audit", { filters: { ...query, ...cursor } });
+  // Only commit navigation after a successful response.
+  auditQuery = query;
+  pageCursor = cursor;
+  past = history;
+  const next = btn("Older →", () => audit(query, data.after, [...history, cursor])),
+    prev = btn("← Newer", () => audit(query, history.at(-1), history.slice(0, -1)));
   next.disabled = !data.after;
   prev.disabled = !past.length;
   root.replaceChildren(

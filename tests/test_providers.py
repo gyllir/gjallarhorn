@@ -387,3 +387,10 @@ def test_device_deadlines_and_admission(monkeypatch):
     assert not gateway._counts_for_route(False, "timeout", 0.4, profile)
     assert gateway._counts_for_route(False, "timeout", 5, profile)
     assert gateway._counts_for_route(True, "timeout", 0.4, profile)
+
+
+def test_prompt_rejects_hidden_controls():
+    fields = {"source": "test", "model": "small", "cost_micros": 1, "daily_micros": 50}
+    assert Profile(**fields, prompt="first\n\tsecond").prompt
+    with pytest.raises(ValueError, match="control character"):
+        Profile(**fields, prompt="first\u202esecond")

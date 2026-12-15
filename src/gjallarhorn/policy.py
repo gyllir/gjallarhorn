@@ -141,6 +141,9 @@ def _action(version: int, fields: dict, effect: Verdict) -> Action:
     if version == 1:
         if set(fields) != {"command"}:
             raise ValueError("Expected command")
+        command = fields["command"]
+        if not isinstance(command, str) or not command.isprintable():
+            raise ValueError("Expected printable command")
         return Bash(fields["command"])
     if set(fields) == {"action"}:
         action = parse_action(fields["action"])

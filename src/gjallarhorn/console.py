@@ -186,7 +186,13 @@ class Console(ThreadingHTTPServer):
         self.exchange = Lock()
         self.claimed = False
         self.deadline = time.monotonic() + 900
+        self.wall_deadline = time.time() + 900
         self.timeout = 0.5
+
+    def remaining(self) -> float:
+        # The monotonic clock can stop during suspend. A backwards wall
+        # clock adjustment also must not extend an existing session.
+        return min(self.deadline - time.monotonic(), self.wall_deadline - time.time())
 
     def handle_error(self, request, client_address):
         # Do not log request data, credentials or tracebacks.
@@ -203,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _send(self, status, content=None, media="application/json"):
+    def _send(self, status, content=None, media="application/json", *, upstream=False):
         raw = (
             content if isinstance(content, bytes) else json.dumps(content, allow_nan=False).encode()
         )
@@ -214,9 +220,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
-        self.send_header(
-            "X-Console-Seconds", str(max(0, int(self.server.deadline - time.monotonic())))
-        )
+        if upstream:
+            self.send_header("X-Console-Upstream", "1")
+        self.send_header("X-Console-Seconds", str(max(0, int(self.server.remaining()))))
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
@@ -246,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
             or not secrets.compare_digest(
                 keys[0].encode(), (self.server.key if login else self.server.session).encode()
             )
-            or time.monotonic() >= self.server.deadline
+            or self.server.remaining() <= 0
         ):
             return self._send(403)
         lengths = self.headers.get_all("Content-Length", [])
@@ -265,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(413)
         try:
             raw = self.rfile.read(size)
-            if len(raw) != size or time.monotonic() >= self.server.deadline:
+            if len(raw) != size or self.server.remaining() <= 0:
                 return self._send(400)
             data = decode_json(raw)
             if login:
@@ -273,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
                     if (
                         data != {"op": "login"}
                         or self.server.claimed
-                        or time.monotonic() >= self.server.deadline
+                        or self.server.remaining() <= 0
                     ):
                         return self._send(403)
                     self.server.claimed = True
@@ -283,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"closed": True})
             result = dispatch(self.server.client, data)
         except Rejected as exc:
-            return self._send(exc.status)
+            return self._send(exc.status, upstream=True)
         except (ValueError, TypeError, AttributeError, KeyError, RecursionError, OverflowError):
             return self._send(422)
         except Exception:  # noqa: BLE001 - contain upstream errors without echoing inputs
@@ -296,14 +302,15 @@ def serve(client: Client, port: int, *, expires: int | None = None):
     with Console(client, port) as server:
         if expires is not None:
             server.deadline = min(server.deadline, time.monotonic() + expires - time.time())
-            if server.deadline <= time.monotonic():
+            server.wall_deadline = min(server.wall_deadline, expires)
+            if server.remaining() <= 0:
                 raise ValueError("Token expired")
         print(f"Open {server.origin}/", file=sys.stderr, flush=True)
         print(
             f"One-time session code (up to 15 minutes): {server.key}", file=sys.stderr, flush=True
         )
         try:
-            while time.monotonic() < server.deadline:
+            while server.remaining() > 0:
                 server.handle_request()
         except KeyboardInterrupt:
             pass
