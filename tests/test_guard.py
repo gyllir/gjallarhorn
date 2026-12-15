@@ -1025,7 +1025,26 @@ def test_optional_bash_parser_worker(tmp_path):
     from gjallarhorn.shell_check import compare
 
     assert compare("git status && pwd | cat; ls -la") == "agree"
+    assert compare("head -n 2 README.md") == "agree"
     assert compare("echo $name") == "both_reject"
     marker = tmp_path / "marker"
     assert compare(f"touch {marker}") == "agree"
     assert not marker.exists()
+
+
+def test_shadow_omits_raw_text(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from gjallarhorn import cli, shell_check
+
+    path = tmp_path / "commands.toml"
+    path.write_text('cases=[{id="sensitive",command="echo private",expected="allow"}]')
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "compare-shell", "--cases", str(path)])
+    for outcome in ("agree", "different", "unavailable"):
+        monkeypatch.setattr(shell_check, "compare", lambda text, result=outcome: result)
+        assert cli.main() == int(outcome == "unavailable")
+        assert json.loads(capsys.readouterr().out) == {
+            "total": 1,
+            "checked": 1,
+            "counts": {outcome: 1},
+        }

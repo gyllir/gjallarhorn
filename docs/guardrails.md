@@ -757,3 +757,15 @@ The worker runs with the hook's OS privileges. Protect the installed
 environment and dependencies. This is a syntax check. Neither parser
 knows the contents of scripts, the live filesystem or runtime expansion.
 Policy simulation alone does not run the optional worker.
+
+### Compare parsers before rollout
+
+Run `gjallarhorn compare-shell --cases examples/guard-cases.toml` with
+the optional extra installed. The offline comparison reads a local test
+corpus and emits counts only. It never issues approvals or runs commands.
+`agree` means both parsers recognized the same steps. Inspect
+`external_reject`, `local_reject`, `both_reject`, `different` and
+`too_long` before requiring agreement. Non-shell cases count as
+`not_shell`. A missing or failed worker stops the comparison with exit 1
+and an incomplete count. Agreement says nothing about whether an operation
+is safe in its intended environment.

@@ -31,7 +31,7 @@ def parse(raw: bytes) -> shell.Chain | None:
                 name.type != "command_name"
                 or name.child_count != 1
                 or name.children[0].type != "word"
-                or any(a.type != "word" for a in args)
+                or any(a.type not in ("word", "number") for a in args)
             ):
                 return None
             steps.append(" ".join(n.text.decode() for n in (name, *args)))

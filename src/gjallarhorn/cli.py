@@ -104,7 +104,34 @@ def main() -> int:
     hook.add_argument("--config", type=Path, required=True)
     hook.add_argument("--tool", choices=tools, default="Bash")
     sub.add_parser("validate").add_argument("--config", type=Path, required=True)
+    shadow = sub.add_parser("compare-shell", help="Compare two syntax parsers on a local corpus")
+    shadow.add_argument("--cases", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "compare-shell":
+        from .actions import Bash
+        from .shell_check import compare
+        from .simulation import load_cases
+
+        try:
+            cases = load_cases(args.cases, typed=True)
+            results: dict[str, int] = {}
+            for case in cases:
+                outcome = (
+                    compare(case.action.command) if isinstance(case.action, Bash) else "not_shell"
+                )
+                results[outcome] = results.get(outcome, 0) + 1
+                if outcome == "unavailable":
+                    break
+            print(
+                json.dumps(
+                    {"total": len(cases), "checked": sum(results.values()), "counts": results},
+                    sort_keys=True,
+                )
+            )
+            return 1 if "unavailable" in results else 0
+        except (ValueError, TypeError, OSError, RecursionError):
+            print("Invalid command corpus", file=sys.stderr)
+            return 2
     if args.command == "sign-installation":
         from .integrity import sign_installation
 
