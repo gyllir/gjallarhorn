@@ -29,6 +29,8 @@ client_id="admin-cli"
 key_id="signing-1"
 public_key_file="issuer.pem"
 """)
+    path.chmod(0o600)
+    (tmp_path / "issuer.pem").chmod(0o600)
     config = Federation.load(path)
 
     def issue(*, headers=None, omit=(), signer=key, **overrides):

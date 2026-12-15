@@ -127,7 +127,8 @@ class Client:
 
             def interrupt():
                 try:
-                    sock.shutdown(socket.SHUT_RDWR)
+                    # Keep TLS state intact while another thread may still send.
+                    socket.socket.shutdown(sock, socket.SHUT_RDWR)
                 except OSError:
                     pass
 

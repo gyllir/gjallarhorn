@@ -73,17 +73,25 @@ spec:
             - |
               import os, shutil
               os.umask(0o077)
-              if os.path.isdir("/models-in"):
-                  os.mkdir("/keys/models")
-                  for name in os.listdir("/models-in"):
-                      if not name.startswith("."):
-                          shutil.copyfile("/models-in/" + name, "/keys/models/" + name)
+              for group in ("models", "federation"):
+                  source = "/" + group + "-in"
+                  if os.path.isdir(source):
+                      target = "/keys/" + group
+                      os.makedirs(target, exist_ok=True)
+                      for name in os.listdir(source):
+                          if not name.startswith("."):
+                              shutil.copyfile(source + "/" + name, target + "/" + name)
               files = [{{ if not $reports }}"signer.key", {{ end }}"tls.key", "tls.crt"]
               if os.path.isfile("/input/client-ca.pem"):
                   files.extend(["client-ca.pem", "probe-ca.pem", "probe.crt", "probe.key"])
               for name in files:
                   shutil.copyfile("/input/" + name, "/keys/" + name)
           volumeMounts:
+            {{- if .Values.federationConfigMap }}
+            - name: federation
+              mountPath: /federation-in
+              readOnly: true
+            {{- end }}
             {{- if .Values.modelRegistrySecret }}
             - name: model-registry
               mountPath: /models-in
@@ -144,7 +152,7 @@ spec:
             {{- end }}
             {{- if .Values.federationConfigMap }}
             - --federation
-            - /federation/federation.toml
+            - /keys/federation/federation.toml
             {{- end }}
             {{- if or .Values.enterprise .Values.databaseCredentialsSecret .Values.requireDatabaseTLS }}
             - --require-database-tls
@@ -200,11 +208,6 @@ spec:
             {{- if .Values.databaseCaConfigMap }}
             - name: database-ca
               mountPath: /database-ca
-              readOnly: true
-            {{- end }}
-            {{- if .Values.federationConfigMap }}
-            - name: federation
-              mountPath: /federation
               readOnly: true
             {{- end }}
           resources:

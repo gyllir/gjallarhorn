@@ -143,3 +143,43 @@ def test_require_controlled_federation_files(issuer, tmp_path, filename):
     (tmp_path / filename).chmod(0o666)
     with pytest.raises(PermissionError):
         Federation.load(tmp_path / "federation.toml")
+
+
+def test_projected_issuer_staged_by_chart(issuer, tmp_path):
+    import subprocess
+    import sys
+    import textwrap
+    from pathlib import Path
+
+    from gjallarhorn.server.federation import Federation
+
+    projected = tmp_path / "projected"
+    projected.mkdir()
+    for name in ("federation.toml", "issuer.pem"):
+        (projected / name).symlink_to(tmp_path / name)
+    with pytest.raises(OSError):
+        Federation.load(projected / "federation.toml")
+    chart = Path(__file__).parents[1] / "deploy/helm/gjallarhorn/templates/deployment.yaml"
+    init, api = chart.read_text().split("      containers:\n", 1)
+    assert "mountPath: /federation-in" in init and "/keys/federation/federation.toml" in api
+    code = textwrap.dedent(
+        init.split("            - |\n", 1)[1].split("              files =", 1)[0]
+    )
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    (tmp_path / "federation-in").symlink_to(projected)
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            code.replace('"/" + group', '"./" + group').replace('"/keys/"', '"keys/"'),
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    staged = keys / "federation" / "federation.toml"
+    assert Federation.load(staged).issuer == issuer[0].issuer
+    staged.parent.chmod(0o770)
+    with pytest.raises(PermissionError):
+        Federation.load(staged)

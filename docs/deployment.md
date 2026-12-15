@@ -56,6 +56,8 @@ namespace before any pilot use.
    describes the keys. Keep secret values outside Git and Helm values.
 4. Optionally point `federationConfigMap` at a trusted ConfigMap containing
    [federation.toml](federation.md) and all referenced public PEM files. Protect
+   The init container stages these files under `/keys/federation`. Restart
+   the pods after updating the ConfigMap to load the new keys.
    write access to this configuration as carefully as the trust store.
 5. The Service name equals the Helm release name. Use a DNS-compatible
    release name starting with a letter. Issue a certificate covering the

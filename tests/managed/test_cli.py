@@ -39,7 +39,9 @@ def test_cli_round_trip(database, tmp_path, tls_files):
         return proc.stdout.strip()
 
     control("migrate")
-    registry = EXAMPLES / "model-registry.toml"
+    registry = tmp_path / "model-registry.toml"
+    registry.write_bytes((EXAMPLES / registry.name).read_bytes())
+    registry.chmod(0o600)
     preflight = control("model-check", "--model-registry", registry, expected=1)
     assert "no_catalog" in json.loads(preflight)["issues"]
     assert "/keys/" not in preflight

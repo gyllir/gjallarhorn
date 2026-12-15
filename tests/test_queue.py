@@ -457,3 +457,41 @@ def test_deadline_includes_connection_time(monkeypatch):
     monkeypatch.setattr(client, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
     with pytest.raises(TimeoutError):
         Client("http://127.0.0.1:8000", "unused").request("GET", "/v1/assignment")
+
+
+@pytest.mark.parametrize("tls", [False, True])
+def test_interrupt_stalled_response_without_tls_shutdown(tls_files, monkeypatch, tls):
+    import socket
+    import ssl
+    import threading
+    from http.client import RemoteDisconnected
+
+    root, cert, key = tls_files
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    calls = []
+    original = threading.Timer
+    monkeypatch.setattr(threading, "Timer", lambda _, f: original(0.25, f))
+    monkeypatch.setattr(ssl.SSLSocket, "shutdown", lambda *a: calls.append(True))
+    with socket.create_server(("127.0.0.1", 0)) as listener, ThreadPoolExecutor(1) as pool:
+        listener.settimeout(3)
+
+        def stall():
+            conn, _ = listener.accept()
+            conn.settimeout(3)
+            with ctx.wrap_socket(conn, server_side=True) if tls else conn as stream:
+                assert stream.recv(4096)
+                while stream.recv(4096):
+                    pass
+
+        server = pool.submit(stall)
+        scheme = "https" if tls else "http"
+        client = Client(
+            f"{scheme}://127.0.0.1:{listener.getsockname()[1]}",
+            "test",
+            ca_file=root if tls else None,
+        )
+        with pytest.raises((RemoteDisconnected, ConnectionError, ssl.SSLError)):
+            client.request("GET", "/test")
+        server.result()
+        assert not calls
