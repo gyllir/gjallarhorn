@@ -305,3 +305,13 @@ The timer excludes incident detection, obtaining replacement
 infrastructure, fetching an off-site copy, key recovery, directory
 reconciliation outside this fixture and operator response. Measure those
 stages separately on site before accepting a recovery target.
+
+### Contended migrations
+
+The migration owner uses a five-second connection timeout, a 1.5 second
+lock wait and a five-minute per-statement limit. Shorter database lock and
+statement limits remain in effect. Quiesce writers and check for competing
+migration jobs before retrying. The transaction rolls back on timeout.
+PostgreSQL advisory locks coordinate cooperating writers. A database login
+can still delay operations by holding a conflicting lock. Restrict connectivity
+to the dedicated service and operator accounts and monitor sustained lock waits.

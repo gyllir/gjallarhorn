@@ -58,7 +58,11 @@ def schema_current(db) -> bool:
 
 
 def migrate(dsn: str) -> None:
-    with psycopg.connect(dsn) as conn:
+    with psycopg.connect(dsn, connect_timeout=5) as conn:
+        _bound_writes(conn)
+        conn.execute("""SELECT set_config('statement_timeout','300s',true)
+                        FROM pg_settings WHERE name='statement_timeout'
+                        AND (setting::bigint=0 OR setting::bigint>300000)""")
         conn.execute("SELECT pg_advisory_xact_lock(144582677)")
         conn.execute("CREATE TABLE IF NOT EXISTS gjallarhorn_migrations (version int PRIMARY KEY)")
         installed = conn.execute(
