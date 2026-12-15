@@ -302,7 +302,10 @@ Kiro replay and allow verdicts. Each row needs five distinct people. The largest
 reason, answer, revision, rule and model advice. Teams below the minimum contribute only to an unnamed pool, without
 rule or revision. That pool must meet the same threshold independently.
 Smaller combinations are omitted before aggregation. Counts can understate actual activity.
-Drafts require unanimity across all answers, including suppressed ones.
+The unnamed pool never appears in the named team table. Drafts require
+unanimous confirmation and all attempts for that literal must be represented
+in the visible action rows. Suppression or a top-100 cutoff hiding even one
+of those attempts prevents a draft.
 Comparing snapshots can still reveal changes over time.
 A confirmation can represent an intentional exception. An unavailable
 reviewer or missing answer contributes no human vote. Repeated attempts

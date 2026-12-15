@@ -19,7 +19,10 @@ identifies a development build. No signed release is implied.
 
 1. Rehearse on an isolated restore. Record signer fingerprints, pending
    uploads, effective grants, revocations and holds. Drain queues before
-   changing reviewer keys. Retain the old binaries and a verified backup.
+   changing reviewer keys. Check reviewer keys and count decision archives
+   per team. At 10,000 archives the default limit rejects new deposits
+   with HTTP 409. Adjust capacity before restarting writers.
+   Retain the old binaries and a verified backup.
 2. Stop writers. Follow [recovery](recovery.md#upgrade-an-existing-pilot)
    as the migration owner from schema 20 or 31 to 34. Reconcile runtime and
    reporting privileges. Check a denied cross-team read. Never grant the

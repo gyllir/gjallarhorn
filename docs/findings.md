@@ -70,7 +70,13 @@ omits notes, actor, owner, device and audit payload. Verify
 over the exact body. Deduplicate using the Idempotency-Key header or the
 organization, team and serial. Reject invalid signatures before processing.
 
-Persist the returned `after` cursor per organization, team and destination
+For scheduled runs replace `--after 0` with
+`--cursor-file /private/platform-webhook.cursor`. Use a private writable
+directory. The sender locks this cursor, checks its organization, team
+and endpoint, and advances it after each successful response. Retry with
+the same file after interruption. A lost acknowledgement can cause replay.
+
+With manual offsets, persist the returned `after` cursor per organization, team and destination
 only after successful delivery. Repeat until fewer than 100 versions are
 returned. On failure reuse the prior cursor. Delivery is at least once
 when run with retries. The sender rejects redirects and never follows a

@@ -710,6 +710,9 @@ every overlapping match from a minimized event without the action.
 ### Size a reviewer directory
 
 A v3 organization baseline accepts up to 4,096 reviewer public keys.
+Before upgrading, validate Ed25519 keys with the target build and the
+`managed` extra. Keys must encode valid points in the prime-order subgroup.
+An invalid reviewer key prevents loading the entire baseline.
 One personal assignment remains limited to 256 authorized keys. The
 complete signed baseline still travels to every device, so the public
 keys can be correlated across devices. Keep the identity register private.

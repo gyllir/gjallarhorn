@@ -251,6 +251,8 @@ def test_device_status_cli_requires_no_token(queue):
 
     path, config, _ = queue
     cmd = [Path(sys.executable).with_name("gjallarhorn"), "control", "status", "--config", path]
+    missing = subprocess.run(cmd, check=False, capture_output=True)
+    assert missing.returncode == 1 and b"Provide --url" in missing.stderr
     cmd.extend(["--url", "http://127.0.0.1:8000"])
     assert json.loads(subprocess.check_output(cmd))["ok"]
     config.policy.unlink()

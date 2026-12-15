@@ -124,6 +124,7 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
         assert result["summary"][view] == 0
     assert team.sync().policy.revision == "one"
 
+    import fcntl
     import hmac
     from types import SimpleNamespace
 
@@ -150,6 +151,8 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
             sent.append(json.loads(body))
 
         def getresponse(self):
+            if getattr(self, "fail_at", None) == len(sent):
+                raise TimeoutError
             return self
 
         def close(self):
@@ -169,6 +172,26 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Cursor mismatch"):
         notifications.forward(database, args)
     args.team = "A"
+    args.endpoint = "https://sink.invalid/other"
+    with pytest.raises(ValueError, match="Cursor mismatch"):
+        notifications.forward(database, args)
+    args.endpoint = "https://sink.invalid/events"
+    with (tmp_path / "webhook.cursor.lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError):
+            notifications.forward(database, args)
+    args.cursor_file.unlink()
+    sent.clear()
+    Webhook.fail_at = 2
+    with pytest.raises(TimeoutError):
+        notifications.forward(database, args)
+    Webhook.fail_at = None
+    assert notifications.forward(database, args)["sent"] == 2
+    assert [r["version"] for r in sent] == [1, 2, 2, 3]
+    args.cursor_file.write_text("{")
+    with pytest.raises(ValueError):
+        notifications.forward(database, args)
+    assert len(sent) == 4
     args.cursor_file = None
     args.after = result["after"]
     assert notifications.forward(database, args)["sent"] == 0

@@ -8,6 +8,8 @@ PostgreSQL and credentials are external. There is no public ingress,
 registry publication, cluster installation or automatic migration step.
 
 For optional centralized inference see [model registry and Helm Secret setup](model-gateway.md#configure-the-collector).
+When reusing older Helm values, explicitly set `eventsPerMinute` if missing.
+Use 600 for the default limit. Zero disables it and null fails validation.
 Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its name.
 
 ## Verify locally
@@ -300,7 +302,10 @@ secret manager for projected volumes, scoped row policies or fleets.
 
 ### Request admission
 
-The built-in control server limits concurrency to 128 per worker. Only readiness
+The built-in control server uses a concurrency threshold of 128 per worker.
+Open connections (including idle keep-alives) and active tasks count
+toward separate limits. The incoming connection itself counts, so the
+128th simultaneous connection can already receive HTTP 503. Only readiness
 is public. Missing, duplicate or malformed Bearer headers on protected routes
 are rejected before opening a database connection or reading the request body.
 A plausible header still consumes bounded upload capacity. Authentication runs

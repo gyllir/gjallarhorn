@@ -409,7 +409,7 @@ a reader or admin credential for the device's team. This works beyond
 the latest 100 events after a successful upload.
 
 ```sh
-gjallarhorn control trace --team A --device laptop --request-id "$request_id" \
+gjallarhorn control trace --url http://127.0.0.1:8765 --team A --device laptop --request-id "$request_id" \
   --token-file "$state/reader.token"
 ```
 
@@ -503,7 +503,10 @@ The CLI does not install these units. Keep the token readable only by the
 device account. The process refreshes outside the hook's critical path.
 An unattended client must monitor failures and log space. Drain the backlog
 before rotating a log. The cursor detects common file replacements and
-truncations but cannot recover a deleted log.
+truncations but cannot recover a deleted log. A cursor without its log
+causes refresh to fail. For unchained logs, pause writers and refresh,
+drain the queue, then install a private empty replacement before resuming.
+Never truncate a chained log to silence a refresh error.
 
 ## Deliver a group of audit events
 

@@ -24,7 +24,7 @@ def test_cli_round_trip(database, tmp_path, tls_files):
     cli_path = Path(sys.executable).with_name("gjallarhorn")
     env = {**os.environ, "GJALLARHORN_DATABASE_URL": database}
 
-    def control(*args, expected=0, input_data=None):
+    def control(*args, expected=0, input_data=None, error=None):
         proc = subprocess.run(
             [cli_path, "control", *args],
             env=env,
@@ -36,6 +36,8 @@ def test_cli_round_trip(database, tmp_path, tls_files):
             input=input_data,
         )
         assert proc.returncode == expected, proc.stderr
+        if error:
+            assert error in proc.stderr
         return proc.stdout.strip()
 
     control("migrate")
@@ -68,9 +70,9 @@ public_key="{public_key}"
     url = f"https://127.0.0.1:{port}"
     admin = ["--url", url, "--ca-file", root, "--token-file", "admin.token", "--team", "T"]
     device = ["--url", url, "--ca-file", root, "--token-file", "device.token", "--config", cfg]
-    control("show", *admin[2:], expected=1)
-    control("sync", *device[2:], expected=1)
-    control("status", "--config", cfg, expected=1)
+    control("show", *admin[2:], expected=1, error="Provide --url")
+    control("sync", *device[2:], expected=1, error="Provide --url")
+    control("status", "--config", cfg, expected=1, error="Provide --url")
     proc = subprocess.Popen(
         [
             cli_path,
@@ -109,6 +111,7 @@ public_key="{public_key}"
         )
         assert json.loads(control("sync", *device))["revision"] == "A1"
         cfg.write_text(cfg.read_text() + f'\n[managed.endpoint]\nurl="{url}"\nca_file="{root}"\n')
+        assert json.loads(control("status", "--config", cfg))["policy"]["revision"] == "A1"
         target = tmp_path / "session.json"
         activation = ["activate-hooks", "--config", cfg, "--host", "claude", "--output", target]
         control(*activation, expected=1)
@@ -190,9 +193,14 @@ public_key="{public_key}"
             expected=1,
         )
         reference = control("inventory", "--org", "cli")
-        assert "git status" not in reference and "token" not in reference
-        assert (tmp_path / "admin.token").read_text() not in reference
         manifest = json.loads(reference)
+        assert manifest["lifecycle"]["device_token_days"] == 0
+        assert "token" not in reference.replace('"device_token_days"', "")
+        assert "git status" not in reference
+        for credential in tmp_path.glob("*.token"):
+            secret = credential.read_text().strip()
+            assert secret and secret not in reference
+            assert hashlib.sha256(secret.encode()).hexdigest() not in reference
         assert [p["active"] for p in manifest["principals"]] == [True, False]
         assert manifest["principals"][1]["credential_generation"] == 2
         assert manifest["baselines"][0]["revision"] == "org1"

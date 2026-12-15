@@ -2153,7 +2153,7 @@ async function intelligence(organization = false) {
           "Team evidence",
           limit("teams"),
           txt(
-            "Each team row must meet the threshold independently. Missing teams may have too few matching devices.",
+            "Only named teams appear here. Smaller teams can contribute to pooled counts in other tables.",
           ),
           table(
             ["Action class", "Team", "Verdict", "Human response", "Attempts"],
@@ -2172,7 +2172,7 @@ async function intelligence(organization = false) {
               "0 – " + count(r.attempts),
               btn("Test scope", () => draft(r)),
             ]),
-            "No literal commands with unanimous confirmation of unmatched reviews.",
+            "No eligible literal commands with unanimous confirmation and complete visible counts.",
           ),
         ),
     panel(

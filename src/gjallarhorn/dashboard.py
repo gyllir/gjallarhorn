@@ -324,7 +324,7 @@ def intelligence_report(org: str, data: dict) -> str:
 <main><div class="intro"><div><p class="eyebrow">{label(org)} / Organization</p>
 <h1>Policy intelligence</h1></div><p>30 days through {_time(data["as_of"])} UTC</p></div>
 <p>Each row requires at least {_count(data["minimum"])} distinct people.
-Groups are suppressed independently. Receipt counts exclude observation, replay and allows.
+Tables share eligible groups but can omit different rows. Receipt counts exclude observation, replay and allows.
 A scoped rule could affect any number of the listed reviews because working directories are absent.</p>
 {"".join(sections)}
 <footer>Private report with team names. Human responses alone cannot establish model accuracy.

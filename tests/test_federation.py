@@ -93,6 +93,11 @@ def test_overlapping_issuer_keys_do_not_change_membership(issuer):
     retired = replace(config, key=second.public_key(), key_id="signing-2")
     assert retired.authenticate(new).binding == config.authenticate(old).binding
     assert retired.authenticate(old) is None
+    other = path.with_name("second.pem")
+    target = other.rename(path.with_name("rotated.pem"))
+    other.symlink_to(target)
+    with pytest.raises(OSError):
+        Federation.load(path)
 
 
 def test_bad_federation_options(issuer):
@@ -183,3 +188,39 @@ def test_projected_issuer_staged_by_chart(issuer, tmp_path):
     staged.parent.chmod(0o770)
     with pytest.raises(PermissionError):
         Federation.load(staged)
+
+
+def test_bind_subject_file(issuer, tmp_path, monkeypatch, capsys):
+    pytest.importorskip("psycopg")
+    from gjallarhorn import control
+    from gjallarhorn.server import store
+
+    config, _, path = issuer
+    seen = []
+    monkeypatch.setenv("GJALLARHORN_DATABASE_URL", "test")
+    monkeypatch.setattr(store, "bind", lambda *args: seen.append(args))
+    subject = tmp_path / "identity"
+    subject.write_text("subject-01\n")
+    subject.chmod(0o600)
+    args = [
+        "bind",
+        "--team",
+        "A",
+        "--kind",
+        "reader",
+        "--name",
+        "lead",
+        "--federation",
+        str(path),
+        "--subject-file",
+        str(subject),
+    ]
+    assert control.main(args) == 0
+    assert seen == [
+        ("test", config.organization, "A", "lead", config.binding("subject-01"), "reader")
+    ]
+    with pytest.raises(SystemExit) as exc:
+        control.main([*args, "--subject", "other"])
+    assert exc.value.code == 2 and len(seen) == 1
+    output = capsys.readouterr()
+    assert "subject-01" not in output.out + output.err

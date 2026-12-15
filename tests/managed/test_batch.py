@@ -88,6 +88,7 @@ def test_lost_receipt_replays_and_cli_refreshes_without_duplicates(
                 str(size),
             ],
             timeout=15,
+            stderr=subprocess.PIPE,
         )
         return json.loads(output)["acknowledged"]
 
@@ -95,8 +96,9 @@ def test_lost_receipt_replays_and_cli_refreshes_without_duplicates(
     assert deliver("refresh", 6) == 0
     assert deliver("upload", 10) == 13
     a.config.audit.unlink()
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(subprocess.CalledProcessError) as failure:
         deliver("refresh", 6)
+    assert b"refresh failed (FileNotFoundError)" in failure.value.stderr
     assert len(a.admin.request("GET", "/v1/teams/A/events")) == 13
 
 
