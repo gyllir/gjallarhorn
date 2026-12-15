@@ -734,3 +734,26 @@ Test disconnected operation and renewal before rollout.
 Use v3 policies to enforce the command review length limit. A deployment
 using only legacy v1/v2 policies has no such limit. Preserve native host
 protections and verify the installed hook independently.
+
+### Require a second shell parser
+
+Install the `shell-check` extra in the hook's virtual environment before
+publishing this top-level setting in a version 3 organization or team policy.
+
+```toml
+shell_check = "tree-sitter-bash"
+```
+
+In guard and enforce modes the hook requires agreement on literal words,
+command boundaries and operators before a shell action can proceed. A
+required worker that fails, times out after two seconds, or disagrees causes
+a blocking engine error. Existing organization vetoes remain binding.
+A command that the built-in parser cannot classify cannot receive an
+exception under this setting. All applicable teams inherit the requirement.
+
+The hook starts a fixed Python worker in isolated mode with an empty
+environment. It sends command bytes over stdin. No shell is invoked.
+The worker runs with the hook's OS privileges. Protect the installed
+environment and dependencies. This is a syntax check. Neither parser
+knows the contents of scripts, the live filesystem or runtime expansion.
+Policy simulation alone does not run the optional worker.

@@ -999,3 +999,33 @@ def test_restrictive_categories(command, category):
     )
     policy = replace(Policy.parse(POLICY.encode()), baseline=baseline)
     assert policy.evaluate(Bash(command)).reason == "organization_class"
+
+
+@pytest.mark.parametrize("outcome", ["unavailable", "external_reject", "different", "agree"])
+def test_required_shell_check(tmp_path, monkeypatch, outcome):
+    from gjallarhorn import shell_check
+
+    path = config(tmp_path)
+    (tmp_path / "policy.toml").write_text('shell_check="tree-sitter-bash"\n' + POLICY)
+    monkeypatch.setattr(shell_check, "compare", lambda text: outcome)
+    result = attempt(path, "pwd")
+    assert result["response"] == ("continue" if outcome == "agree" else "block")
+    if outcome != "agree":
+        assert result["reason"] == "engine_failure"
+    baseline = Policy.parse(
+        b'version=3\nrevision="org"\nshell_check="tree-sitter-bash"\nrules=[]', deny_only=True
+    )
+    assert replace(Policy.parse(POLICY.encode()), baseline=baseline).requires_shell_check
+    with pytest.raises(ValueError):
+        Policy.parse(b'shell_check="arbitrary"\n' + POLICY.encode())
+
+
+def test_optional_bash_parser_worker(tmp_path):
+    pytest.importorskip("tree_sitter_bash")
+    from gjallarhorn.shell_check import compare
+
+    assert compare("git status && pwd | cat; ls -la") == "agree"
+    assert compare("echo $name") == "both_reject"
+    marker = tmp_path / "marker"
+    assert compare(f"touch {marker}") == "agree"
+    assert not marker.exists()

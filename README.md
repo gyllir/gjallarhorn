@@ -70,6 +70,8 @@ registered security key for the latter. The model cannot lift a veto.
 Teams can tighten requirements. Across multiple teams the strictest
 applicable rule wins.
 
+Organizations can [require an independent Bash syntax check](docs/guardrails.md#require-a-second-shell-parser) before a shell action proceeds.
+
 A missing reviewer leaves confirmation requests blocked. Approval of one
 action does not change policy. When policy requires a second factor, successful
 verification bound to that specific approval counts as the reviewer's

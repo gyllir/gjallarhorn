@@ -121,6 +121,7 @@
 !src/gjallarhorn/server/store.py
 !src/gjallarhorn/server/vault.py
 !src/gjallarhorn/shell.py
+!src/gjallarhorn/shell_check.py
 !src/gjallarhorn/siem.py
 !src/gjallarhorn/simulation.py
 !src/gjallarhorn/skills/gjallarhorn-setup/SKILL.md

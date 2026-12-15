@@ -107,6 +107,7 @@ def _review_settings(policy: Policy):
         "exceptions": dict(policy.exceptions),
         "max_command_chars": policy.max_command_chars,
         "receipt_mode": policy.receipt_mode,
+        **({"shell_check": "tree-sitter-bash"} if policy.requires_shell_check else {}),
         **({"judge_outage": policy.outage_mode} if policy.outage_mode != "review" else {}),
     }
 

@@ -179,6 +179,11 @@ class Policy:
     installation: dict | None = None
     receipt_mode: str | None = None
     judge_outage: str | None = None
+    shell_check: str | None = None
+
+    @property
+    def requires_shell_check(self) -> bool:
+        return bool(self.shell_check or (self.baseline and self.baseline.shell_check))
 
     @property
     def command_limit(self) -> int | None:
@@ -294,10 +299,15 @@ class Policy:
         installation = None
         receipt_mode = None
         judge_outage = None
+        shell_check = None
         exceptions = {}
         confirmation = {}
         factors = {}
         if version == 3:
+            if "shell_check" in data:
+                shell_check = data.pop("shell_check")
+                if shell_check != "tree-sitter-bash":
+                    raise ValueError("Invalid shell check")
             if "judge_outage" in data:
                 judge_outage = data.pop("judge_outage")
                 if judge_outage not in ("review", "elevated", "block"):
@@ -474,6 +484,7 @@ class Policy:
             installation=installation,
             receipt_mode=receipt_mode,
             judge_outage=judge_outage,
+            shell_check=shell_check,
             exceptions=tuple(sorted(exceptions.items())),
             confirmation=tuple(sorted(confirmation.items())),
             factors=tuple(sorted(factors.items())),
@@ -515,6 +526,8 @@ class Policy:
         return decision
 
     def check_mode(self, mode: Mode):
+        if self.requires_shell_check and mode not in (Mode.GUARD, Mode.ENFORCE):
+            raise MinimumError("Shell cross-check requires enforcement")
         if mode not in (Mode.GUARD, Mode.ENFORCE) and any(rule.confirmation for rule in self.rules):
             raise MinimumError("Restricted rules require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):

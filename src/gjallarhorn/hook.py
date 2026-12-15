@@ -151,6 +151,19 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             if policy.agent and not policy.agent.permits(source, kind)
             else policy.evaluate(action)
         )
+        if (
+            isinstance(action, Bash)
+            and policy.requires_shell_check
+            and decision.reason not in ("organization_deny", "organization_class", "agent_scope")
+            and (
+                decision.reason not in ("split_required", "unclassified")
+                or policy.exception_mode(decision.reason) != "block"
+            )
+        ):
+            from .shell_check import compare
+
+            if compare(action.command) != "agree":
+                raise ValueError("Required syntax check failed")
         special = decision.reason in ("unclassified", "split_required")
         if (
             special
