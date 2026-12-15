@@ -95,7 +95,7 @@ def proposals(dsn: str, org: str) -> dict:
 
 
 def overview(dsn: str, org: str) -> dict:
-    """One UTC snapshot. Suppress every small cell independently, including trends."""
+    """One UTC snapshot. Apply one threshold to the common partition before aggregation."""
     with psycopg.connect(dsn) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         row = db.execute(
@@ -117,17 +117,17 @@ def overview(dsn: str, org: str) -> dict:
             AND event->>'mode'<>'observe'
             AND event->>'verdict' IN ('review','deny','error')
             ), visible AS (
-                SELECT class,verdict,response FROM recent
-                GROUP BY class,verdict,response
+                SELECT day,class,verdict,response,answer,reason='judge_escalation' AS escalated,
+                       count(*) AS attempts
+                FROM recent
+                GROUP BY 1,2,3,4,5,6
                 HAVING count(DISTINCT subject) >= %s
             )
-            SELECT day,class,verdict,response,answer,reason='judge_escalation' AS escalated,
-                   count(*) AS attempts
-            FROM recent JOIN visible USING(class,verdict,response)
-            GROUP BY GROUPING SETS ((day,response),(class,verdict,response),(class,answer),(reason='judge_escalation'))
-            HAVING count(DISTINCT subject) >= %s
+            SELECT day,class,verdict,response,answer,escalated,sum(attempts)::bigint AS attempts
+            FROM visible
+            GROUP BY GROUPING SETS ((day,response),(class,verdict,response),(class,answer),(escalated))
             ORDER BY day DESC NULLS LAST,attempts DESC,class,verdict,response,answer""",
-            (org, minimum, minimum),
+            (org, minimum),
         )
         known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
         decisions = []
@@ -220,9 +220,14 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
               AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
               AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
               AND event->>'verdict' IN ('review','deny','error')
+        ), eligible AS (
+            SELECT team,class,verdict,reason,answer,revision,rule,advice,count(*) AS attempts
+            FROM recent
+            GROUP BY team,class,verdict,reason,answer,revision,rule,advice
+            HAVING count(DISTINCT subject) >= %s
         ), cells AS (
-            SELECT r.team,r.subject,c.*
-            FROM recent r CROSS JOIN LATERAL (VALUES
+            SELECT r.attempts,c.*
+            FROM eligible r CROSS JOIN LATERAL (VALUES
                 ('actions',class,verdict,reason,coalesce(answer,'unanswered')),
                 ('rules',rule,revision,reason,verdict),
                 ('teams',class,team,verdict,answer),
@@ -235,14 +240,13 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
                 (section='rules' AND NOT %s::boolean AND reason IN ('review_rule','class_rule','matched'))
             )
         ), visible AS (
-            SELECT section,name,detail,basis,outcome,count(*) AS attempts
+            SELECT section,name,detail,basis,outcome,sum(attempts)::bigint AS attempts
             FROM cells GROUP BY section,name,detail,basis,outcome
-            HAVING count(DISTINCT subject) >= %s
         ), ranked AS (
             SELECT *,row_number() OVER (PARTITION BY section ORDER BY attempts DESC,name,detail,basis,outcome) AS pos
             FROM visible
         ) SELECT * FROM ranked WHERE pos<=101 ORDER BY section,pos""",
-        (org, team, team, team is None, team is None, minimum),
+        (org, team, team, minimum, team is None, team is None),
     ).fetchall()
     known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
     buckets: dict[str, list[dict]] = {k: [] for k in ("actions", "rules", "teams", "judge")}
@@ -270,7 +274,15 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
         (org, team, team, minimum),
     ).fetchall()
     commands = {v: k for k, v in LITERALS.items()}
-    drafts = [dict(row, command=commands[row["name"]]) for row in votes if row["name"] in commands]
+    # Only show draft counts that can already be read from visible action rows.
+    totals: dict[str, int] = {}
+    for item in buckets["actions"]:
+        totals[item["name"]] = totals.get(item["name"], 0) + item["attempts"]
+    drafts = [
+        dict(row, command=commands[row["name"]])
+        for row in votes
+        if row["name"] in commands and totals.get(row["name"]) == row["attempts"]
+    ]
     return {
         "as_of": stamp["stamp"].isoformat(),
         "days": 30,
