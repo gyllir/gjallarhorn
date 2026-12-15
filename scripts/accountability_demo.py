@@ -75,7 +75,7 @@ second="{pub(second)}"
             challenge = json.loads(raw)
             if challenge["action"] != expected or challenge["count"] != 2:
                 raise ValueError("Unexpected demo request")
-            reply = respond(raw, reviewer, lambda prompt: prompt.split("Type ")[1][:6])
+            reply = respond(raw, reviewer, lambda prompt: prompt.splitlines()[-2].split()[1])
             conn.sendall(json.dumps(reply).encode())
 
     with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as pool:

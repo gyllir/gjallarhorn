@@ -474,6 +474,8 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
             "Prüfe zuerst den Inhalt" in text and "Diese Aktion erfordert deine Freigabe." in text
         )
         assert "Schritt 1/1" in prompt and "Trotzdem ausführen?" in prompt
+        assert prompt.splitlines()[-2].startswith("  Code     ")
+        assert prompt.endswith("  Eingabe  ")
         return ""
 
     key = Ed25519PrivateKey.generate()

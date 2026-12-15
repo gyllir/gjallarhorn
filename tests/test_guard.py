@@ -919,3 +919,24 @@ def test_confirmation_limits_cannot_be_relaxed():
             policy.verification(verdict, "unregistered")
     with pytest.raises(ValueError):
         Policy.parse((POLICY + '\n[confirmation]\ndeny="allow"').encode())
+
+
+@pytest.mark.parametrize("line", ["", "abc", "\n", "abcdef\n"])
+def test_terminal_input_line(monkeypatch, line, capsys):
+    import io
+    import sys
+
+    from gjallarhorn.confirmation import _terminal_prompt
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(line))
+    monkeypatch.setattr("select.select", lambda *_: ([sys.stdin], [], []))
+    ask = _terminal_prompt(monotonic() + 1)
+    if line.endswith("\n"):
+        assert ask("Input ") == line[:-1]
+    else:
+        with pytest.raises(EOFError):
+            ask("Input ")
+    assert capsys.readouterr().err == "Input "
+    monkeypatch.setattr("select.select", lambda *_: ([], [], []))
+    with pytest.raises(TimeoutError):
+        ask("Input ")
