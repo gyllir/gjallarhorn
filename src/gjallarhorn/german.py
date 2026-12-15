@@ -267,6 +267,12 @@ DETAILS = {
         "abhängig von weiteren Kopien und der gespeicherten Historie",
         "Prüfen, ob die Arbeit übernommen wurde, und den letzten Stand sichern",
     ),
+    "cluster.manifest": (
+        "Die im Manifest genannten Ressourcen löschen",
+        "Mehrere Dienste im aktiven Cluster können ausfallen",
+        "Zur Wiederherstellung können Sicherungen nötig sein",
+        "Zielumgebung und Inhalt des Manifests prüfen",
+    ),
     "cluster.workload": (
         "Eine Anwendung aus dem Cluster entfernen",
         "Laufende Instanzen können stoppen und der Dienst kann ausfallen",

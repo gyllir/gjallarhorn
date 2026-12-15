@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from . import shell
 from .catalog import detect
+from .literal_tools import restrictive
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
         if (
             i
             and operators[i - 1] == "|"
-            and parts[0].rsplit("/", 1)[-1] in {"sh", "bash", "zsh", "dash"}
+            and (restrictive(parts) or [""])[0] in {"sh", "bash", "zsh", "dash"}
             and "network.download" in classes
         ):
             flags.insert(0, "network.execute")

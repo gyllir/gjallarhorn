@@ -541,6 +541,13 @@ and any required working directory. Unknown wrapper options and incomplete
 option operands produce an unclassified denial. This bounded vocabulary
 does not resolve executable contents, shell aliases or environment state.
 
+The built-in analyzer recognizes common literal process wrappers, including
+`timeout`, `nohup` and `setsid`. It also checks wrapped interpreters in
+pipelines. System path checks consider both the original and lexically
+normalized absolute path, without following symbolic links. Add a
+`"cluster.manifest"` class rule for deletion by manifest or kustomization.
+Gjallarhorn does not read manifests to infer the affected resource types.
+
 For partial parses of up to 4096 characters the engine also checks
 recoverable literal segments before and after the unknown part for
 organization vetoes. A separator inside a quoted string can cause a

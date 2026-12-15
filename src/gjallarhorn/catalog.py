@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Finite action vocabulary. Classification can restrict, never grant permission."""
 
+import posixpath
 import re
 from dataclasses import asdict, dataclass
 
@@ -282,6 +283,12 @@ CATALOG = {
         "depends on other copies and retained history",
         "Check whether the work was merged and save the commit identifier",
     ),
+    "cluster.manifest": Explanation(
+        "Delete resources selected by a manifest",
+        "The command can remove several resources in the active cluster.",
+        "Recovery may require backups of affected data.",
+        "Check the selected context and inspect the manifest before proceeding.",
+    ),
     "cluster.workload": Explanation(
         "Remove a workload from the cluster",
         "Instances can stop and the service may become unavailable",
@@ -334,7 +341,8 @@ def sensitive(path: str) -> set[str]:
     if ".ssh" in parts or name in {"authorized_keys", "id_rsa", "id_ed25519"}:
         result.add("file.ssh")
     if (
-        name.startswith(".env")
+        (name == "config.json" and ".docker" in parts)
+        or name.startswith(".env")
         or name.endswith((".key", ".pem", ".p12"))
         or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
         or set(parts) & {".aws", ".gnupg", ".kube", "sudoers.d"}
@@ -363,6 +371,12 @@ def detect(words: list[str]) -> list[str]:
     verb = next((x for x in args if not x.startswith("-")), "")
     result = []
     if tool == "kubectl" and "delete" in flags:
+        if any(
+            w in ("-f", "--filename", "-k", "--kustomize")
+            or w.startswith(("-f", "--filename=", "--kustomize="))
+            for w in args
+        ):
+            result.append("cluster.manifest")
         for cls, aliases in {
             "cluster.workload": {
                 "deploy",
@@ -393,7 +407,10 @@ def detect(words: list[str]) -> list[str]:
         ):
             result.append("git.delete_ref")
         if verb == "push" and any(
-            w in {"-f", "--force"} or w.startswith(("--force-with-lease", "+")) for w in args
+            w in {"-f", "--force", "--mirror"}
+            or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w)
+            or w.startswith(("--force-with-lease", "+"))
+            for w in args
         ):
             result.append("git.force")
         if verb == "clean" and not any(
@@ -401,7 +418,7 @@ def detect(words: list[str]) -> list[str]:
             for flag in args[: args.index("--") if "--" in args else len(args)]
         ):
             result.append("git.clean")
-        if verb == "reset" and "--hard" in flags:
+        if verb == "reset" and flags & {"--har", "--hard"}:
             result.append("git.discard")
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
@@ -427,6 +444,12 @@ def detect(words: list[str]) -> list[str]:
         result.append("file.remove")
     if tool in {"chmod", "chown"} and flags & {"-R", "--recursive"}:
         result.append("permissions.recursive" if tool == "chmod" else "ownership.recursive")
+    if tool == "dropdb":
+        result.append("database.drop")
+    if tool == "wipefs" and (
+        flags & {"--all", "--offset", "-a", "-o"} or any(a.startswith("--offset=") for a in args)
+    ):
+        result.append("disk.write")
     if tool in {"psql", "mysql", "sqlite3", "sqlcmd"}:
         upper = {w.upper() for arg in args for w in arg.split()}
         if "DROP" in upper:
@@ -455,7 +478,7 @@ def detect(words: list[str]) -> list[str]:
         and (tool.startswith("pip") or "pip" in flags)
     ):
         result.append("python.install")
-    if tool in {"terraform", "tofu"} and (verb == "destroy" or "-destroy" in flags):
+    if tool in {"terraform", "tofu"} and (verb == "destroy" or flags & {"-destroy", "--destroy"}):
         result.append("infra.destroy")
     if tool == "aws" and any(a.startswith(("delete-", "terminate-")) for a in args):
         result.append("cloud.delete")
@@ -476,26 +499,26 @@ def detect(words: list[str]) -> list[str]:
     if tool in {"rm", "find", "mv", "shred", "truncate", "tee", "dd"} or any(
         ">" in a for a in args
     ):
-        for arg in args:
-            target = arg.removeprefix("of=").rstrip("/*")
-            if (
-                target
-                in {
-                    "~",
-                    "$HOME",
-                    "/home",
-                    "/root",
-                    "/usr",
-                    "/etc",
-                    "/var",
-                    "/bin",
-                    "/lib",
-                    "/sbin",
-                    "/boot",
-                }
-                or (not target and arg.startswith("/"))
-                or target.startswith(("/etc/", "/dev/", "/boot/", "/proc/", "/sys/"))
-            ):
+        # Keep the original warning even when a lexical alias looks less sensitive.
+        targets = {a.removeprefix("of=").rstrip("/*") or "/" for a in args}
+        targets.update(
+            {posixpath.normpath("/" + t.lstrip("/")) for t in targets if t.startswith("/")}
+        )
+        for target in targets:
+            if target in {
+                "~",
+                "$HOME",
+                "/",
+                "/home",
+                "/root",
+                "/usr",
+                "/etc",
+                "/var",
+                "/bin",
+                "/lib",
+                "/sbin",
+                "/boot",
+            } or target.startswith(("/etc/", "/dev/", "/boot/", "/proc/", "/sys/")):
                 result.insert(0, "file.system")
                 break
     for arg in args:
