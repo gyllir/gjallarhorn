@@ -8,7 +8,7 @@ can disappear before upload. Monitor missing copies separately.
 
 ## Enable only on an approved collector
 
-Stop old writers, back up and migrate to **schema 32**. Use
+Stop old writers, back up and migrate to **schema 33**. Use
 [restricted service credentials](managed-pilot.md#separate-the-database-roles).
 Grant the extra column privileges only to the API runtime that accepts deposits.
 

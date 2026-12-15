@@ -110,7 +110,7 @@ def test_archive_retirement_requires_explicit_plan_and_released_holds(database, 
         publish(a.admin, "A", A)
         a.sync()
         a.invoke("A1", "allow", True)
-        upload(a.device, a.config)
+        upload(a.device, a.config, incremental=True)
         with psycopg.connect(database) as db:
             uid = str(
                 db.execute(
@@ -129,7 +129,20 @@ def test_archive_retirement_requires_explicit_plan_and_released_holds(database, 
              WHERE organization=%s""",
                 ("a" * 64, org),
             )
+        from gjallarhorn.server.store import lifecycle
+
+        assert lifecycle(database, org, None, None, 1)["team_archive_limit"] == 1
         reply = a.device.request("POST", route, data)
+        a.invoke("A1", "allow", True)
+        upload(a.device, a.config, incremental=True)
+        with psycopg.connect(database) as db:
+            second = db.execute(
+                """UPDATE audit_events SET
+             event=event||jsonb_build_object('confirmation',jsonb_build_object('challenge',%s::text))
+             WHERE organization=%s AND request_id<>%s RETURNING request_id""",
+                ("a" * 64, org, uid),
+            ).fetchone()[0]
+        reject(409, a.device.request, "POST", f"/v1/decisions/{second}", data)
         assert a.device.request("POST", route, data) == reply
         reject(
             409,

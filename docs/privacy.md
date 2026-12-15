@@ -150,7 +150,7 @@ The identity system has its own sign-in logs and retention. Keep device
 tokens separate from human sessions. See [federation](federation.md)
 for the distinction between sign-in and approval.
 
-### Organization lifecycle settings (schema 32)
+### Organization lifecycle settings (schema 33)
 
 Use the operator connection after enrollment. With no flags the command
 shows the current values. Changing one setting preserves the other.
@@ -174,3 +174,18 @@ starts at migration. Shortening a lifetime can immediately interrupt sync and
 uploads. Rotate credentials before expiry. Increasing or disabling the limit
 can re-enable an expired token that remains active. Revoke compromised tokens.
 Expiry does not offboard devices or invalidate cached offline policies.
+
+Each team can store 10,000 sealed decision records by default. Change
+the organization-wide ceiling with `control lifecycle --org demo
+--team-archive-limit 20000`. Size storage for up to 2,097,248 bytes per
+record plus indexes, replication and backups. At capacity, existing receipts
+remain retryable and new deposits return 409. Investigate pending uploads.
+Raising the ceiling or retiring eligible records restores capacity.
+
+Unresolved findings protect their event and archive from retirement,
+including accepted findings. Review these periodically. Holds remain
+independent. Historical finding cursors keep their old values. New updates
+advance the team's own counter. Offboarding preserves pseudonymous references
+for historical investigation and replay protection. Treat those references
+as linkable data. Use random subject references and restrict access to
+identity mappings.

@@ -197,6 +197,7 @@ def parser():
         "lifecycle", help="Inspect or set organization retention and device token lifetimes"
     )
     lifecycle.add_argument("--org", required=True)
+    lifecycle.add_argument("--team-archive-limit", type=int)
     lifecycle.add_argument("--retention-days", type=int)
     lifecycle.add_argument("--device-token-days", type=int, help="Zero disables expiry")
     retire = sub.add_parser(
@@ -609,7 +610,15 @@ def operator(args):
         print(json.dumps(result, indent=2))
     elif args.cmd == "lifecycle":
         print(
-            json.dumps(store.lifecycle(dsn, args.org, args.retention_days, args.device_token_days))
+            json.dumps(
+                store.lifecycle(
+                    dsn,
+                    args.org,
+                    args.retention_days,
+                    args.device_token_days,
+                    args.team_archive_limit,
+                )
+            )
         )
     elif args.cmd == "retire-events":
         from .server.retention import retire

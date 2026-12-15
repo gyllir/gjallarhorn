@@ -64,8 +64,9 @@ def change(db, scope, actor, device, request_id: UUID, update: Change, *, specia
         raise HTTPException(422, "Expected an active findings owner")
     return db.execute(
         """INSERT INTO finding_updates
-        (organization,team,device,request_id,version,actor,owner,priority,state,note,expires_at)
-        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,clock_timestamp()+%s::integer*interval '1 hour')
+        (organization,team,device,request_id,version,actor,owner,priority,state,note,expires_at,serial)
+        OVERRIDING SYSTEM VALUE VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,clock_timestamp()+%s::integer*interval '1 hour',
+          (SELECT coalesce(max(serial),0)+1 FROM finding_updates WHERE organization=%s AND team=%s))
         RETURNING version""",
         (
             *key,
@@ -76,6 +77,7 @@ def change(db, scope, actor, device, request_id: UUID, update: Change, *, specia
             update.state,
             update.note.strip(),
             update.hours,
+            *scope,
         ),
     ).fetchone()
 

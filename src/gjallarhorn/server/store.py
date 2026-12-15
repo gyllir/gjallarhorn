@@ -48,6 +48,7 @@ MIGRATIONS = (
     "030.sql",
     "031.sql",
     "032.sql",
+    "033.sql",
 )
 
 
@@ -523,22 +524,36 @@ def assigned_reviewers(db, scope, device, keys):
     ]
 
 
-def lifecycle(dsn: str, org: str, retention: int | None, lifetime: int | None) -> dict:
+def lifecycle(
+    dsn: str,
+    org: str,
+    retention: int | None,
+    lifetime: int | None,
+    archive_limit: int | None = None,
+) -> dict:
+    if archive_limit is not None and not 1 <= archive_limit <= 2147483647:
+        raise ValueError("Invalid archive limit")
     if (retention is not None and not 1 <= retention <= 365000) or (
         lifetime is not None and not 0 <= lifetime <= 365000
     ):
         raise ValueError("Invalid lifecycle days")
     with psycopg.connect(dsn) as db:
         _bound_writes(db)
-        if retention is not None or lifetime is not None:
+        if retention is not None or lifetime is not None or archive_limit is not None:
             db.execute(
                 """UPDATE organizations SET retention_days=COALESCE(%s,retention_days),
-                    device_token_days=COALESCE(%s,device_token_days) WHERE id=%s""",
-                (retention, lifetime, label(org)),
+                    device_token_days=COALESCE(%s,device_token_days), team_archive_limit=COALESCE(%s,team_archive_limit) WHERE id=%s""",
+                (retention, lifetime, archive_limit, label(org)),
             )
         row = db.execute(
-            "SELECT retention_days,device_token_days FROM organizations WHERE id=%s", (label(org),)
+            "SELECT retention_days,device_token_days,team_archive_limit FROM organizations WHERE id=%s",
+            (label(org),),
         ).fetchone()
         if not row:
             raise ValueError("Unknown organization")
-        return {"organization": org, "retention_days": row[0], "device_token_days": row[1]}
+        return {
+            "organization": org,
+            "retention_days": row[0],
+            "device_token_days": row[1],
+            "team_archive_limit": row[2],
+        }

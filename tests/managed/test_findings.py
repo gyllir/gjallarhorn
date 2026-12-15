@@ -77,6 +77,17 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(attempt, range(2))) == [201, 409]
+    from datetime import UTC, datetime
+
+    from gjallarhorn.server.retention import retire
+
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_events SET received_at=now()-interval '2 days' WHERE organization=%s",
+            (org,),
+        )
+    plan = retire(database, org, "A", datetime.now(UTC).date().isoformat())
+    assert plan["unresolved"] == 1 and plan["events"] == 1
     enroll(database, org, "A", "peer", "admin")
     accept = dict(update, state="accepted", owner="peer", expected_version=1)
     reject(422, team.admin.request, "POST", path, accept)
