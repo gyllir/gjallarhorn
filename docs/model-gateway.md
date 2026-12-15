@@ -403,6 +403,18 @@ container limits. Provider workers run under the API service account.
 
 ## Live failover
 
+Allow 1,000 to 15,000 ms for managed requests. Upgrade shorter client
+timeouts before rollout. Each gateway process admits one live request per
+organization, team and device at a time. An overlapping request receives
+HTTP 429. This concurrency limit is local to each process. Team and
+organization spending limits still apply across replicas.
+
+A timeout caused by a shorter client window can trigger a retry for this
+request. It counts against shared primary health only when the gateway
+had its full window or the primary received its configured timeout.
+A reservation that expires before commit is rolled back. Committed attempts
+remain charged even if the caller disconnects.
+
 A failed live exchange immediately switches to the approved fallback, if
 configured. The next request tries the primary again. After two consecutive
 primary failures the next `fallback_requests` live requests use the fallback

@@ -14,7 +14,7 @@ import psycopg
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..catalog import CATALOG, category_text
 from ..event import Identifier
@@ -124,7 +124,7 @@ class Update(RegistryBound):
 
 
 class Query(Strict):
-    timeout_ms: int = Field(default=15000, ge=1, le=15000)
+    timeout_ms: int = Field(default=15000, ge=1000, le=15000)
     profile: Identifier
     route: Identifier
     share: Literal["analysis", "command"]
@@ -132,6 +132,14 @@ class Query(Strict):
     language: Literal["en", "de"]
     action: dict
     shadow: bool = False
+
+    @field_validator("action")
+    @classmethod
+    def validate_text(cls, value: dict) -> dict:
+        command = value.get("command")
+        if isinstance(command, str):
+            command.encode("utf-8")
+        return value
 
 
 class TestCase(RegistryBound):
@@ -375,7 +383,7 @@ def _publish(db, org, principal, update, gen):
     return {"generation": gen + 1}
 
 
-def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
+def _reserve(db, org, team, generation, name, purpose, catalog, team_cap, *, deadline=None):
     _lock(db, org)
     if _head(db, org)["generation"] != generation:
         raise HTTPException(409, "Routing changed")
@@ -417,6 +425,9 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
         DO UPDATE SET calls=judge_usage.calls+1,units=judge_usage.units+excluded.units""",
         (*key, p.cost_micros),
     )
+    if deadline is not None and time.monotonic() >= deadline:
+        db.rollback()
+        raise HTTPException(503, "Gateway deadline exceeded before reservation")
     # Charge failed calls too. Release the organization lock before inference.
     db.commit()
     return key
@@ -561,15 +572,41 @@ def _primary_result(db, route, success, window):
 
 
 _live_slots = threading.BoundedSemaphore(4)
+_active_devices: set[tuple[str, str, str]] = set()
+_device_lock = threading.Lock()
+
+
+def _counts_for_route(
+    success: bool, failure: str, available: float, profile: Profile, *, full_window=False
+) -> bool:
+    # A shorter client deadline is not evidence that the upstream missed
+    # the operator's deadline. A primary gets at most half the 12s window.
+    return (
+        success
+        or failure != "timeout"
+        or (available > 0 and (full_window or available >= profile.timeout_ms / 1000))
+    )
 
 
 def run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
-    if not _live_slots.acquire(blocking=False):
-        raise HTTPException(503, "Judge capacity reached")
+    device = None
+    if isinstance(query, Query):
+        device = (principal["organization"], principal["team"], principal["id"])
+        with _device_lock:
+            if device in _active_devices:
+                raise HTTPException(429, "Device already has an active assessment")
+            _active_devices.add(device)
     try:
-        return _run(db, registry, principal, query, background=background, dsn=dsn)
+        if not _live_slots.acquire(blocking=False):
+            raise HTTPException(503, "Judge capacity reached")
+        try:
+            return _run(db, registry, principal, query, background=background, dsn=dsn)
+        finally:
+            _live_slots.release()
     finally:
-        _live_slots.release()
+        if device:
+            with _device_lock:
+                _active_devices.remove(device)
 
 
 def _run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
@@ -621,7 +658,7 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
         if time.monotonic() >= deadline:
             break
         try:
-            key = _reserve(db, org, team, gen, target, purpose, catalog, cap)
+            key = _reserve(db, org, team, gen, target, purpose, catalog, cap, deadline=deadline)
         except HTTPException as exc:
             if purpose == "evaluation" and charged and exc.status_code == 429:
                 failure = "budget"
@@ -668,7 +705,11 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             WHERE organization=%s AND team=%s AND generation=%s AND profile=%s AND day=%s AND purpose=%s""",
             (int(ok and answer["status"] == "ok"), ms, *key),
         )
-        if fallback and target == name:
+        if (
+            fallback
+            and target == name
+            and _counts_for_route(ok, failure, available, profile, full_window=window == 12.0)
+        ):
             _primary_result(db, route, ok, first.fallback_requests)
         db.commit()
         if ok:

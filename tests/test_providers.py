@@ -350,3 +350,40 @@ def test_provider_worker_environment(monkeypatch):
     )
     profile = Profile(source="local", model="test", cost_micros=1, daily_micros=10)
     assert providers.infer(source, profile, _sample("pwd", "en", "analysis"), 3) == {}
+
+
+def test_device_deadlines_and_admission(monkeypatch):
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+
+    from gjallarhorn.server import gateway
+
+    params = {
+        "profile": "demo",
+        "route": "demo",
+        "share": "analysis",
+        "revision": "r1",
+        "language": "en",
+    }
+    with pytest.raises(ValidationError):
+        gateway.Query(**params, action={}, timeout_ms=999)
+    with pytest.raises(ValidationError):
+        gateway.Query(**params, action={"command": chr(0xD800)})
+    query = gateway.Query(**params, action={}, timeout_ms=1000)
+    device = {"organization": "A", "team": "B", "id": "device"}
+
+    def assess(*args, **kwargs):
+        with pytest.raises(HTTPException) as exc:
+            gateway.run(None, None, device, query)
+        assert exc.value.status_code == 429
+        raise TimeoutError
+
+    monkeypatch.setattr(gateway, "_run", assess)
+    for _ in range(2):
+        with pytest.raises(TimeoutError):
+            gateway.run(None, None, device, query)
+
+    profile = Profile(source="local", model="test", cost_micros=1, daily_micros=10)
+    assert not gateway._counts_for_route(False, "timeout", 0.4, profile)
+    assert gateway._counts_for_route(False, "timeout", 5, profile)
+    assert gateway._counts_for_route(True, "timeout", 0.4, profile)
