@@ -74,7 +74,7 @@ for count in 0 1.5 3; do
 done
 for invalid in \
     'mutualTLS="false"' 'egress=[{"cidr":"192.0.2.1/32","protocol":"TCP","port":5432}]' \
-    'eventsPerMinute=-1' 'eventsPerMinute=1000001' 'eventsPerMinute="600"' \
+    'eventsPerMinute=null' 'eventsPerMinute=-1' 'eventsPerMinute=1000001' 'eventsPerMinute="600"' \
     'specialistOnly=true' 'resources.limts={"cpu":"1"}' 'imagePullSecrets=[{"name":"registry","extra":true}]' \
     'securityReaders=[{"organization":"pilot","team":"Security"}]' \
     'securityReaders=[{"organization":"pilot","team":"*","id":"lead"}]' \
