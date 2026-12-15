@@ -48,3 +48,48 @@ def test_skill_inventory_and_replay(tmp_path, profile):
     assert invoke("--probe")["isolated_probe"]
     assert invoke("--probe")["isolated_probe"]
     assert {f.name: f.read_bytes() for f in state.iterdir()} == original
+
+
+def test_top_level_skill_matches_wheel_sources():
+    source = SCRIPT.parents[1]
+    public = Path(__file__).resolve().parents[1] / "skills/gjallarhorn-setup"
+
+    def files(directory):
+        return {
+            p.relative_to(directory): p.read_bytes()
+            for p in directory.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts
+        }
+
+    assert files(public) == files(source)
+    assert (public / "references/operations.md").is_file()
+
+
+def test_standalone_diagnosis_is_local_and_redacted(tmp_path):
+    (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
+    config = tmp_path / "device.toml"
+    config.write_text('mode="enforce"\npolicy="rules.toml"\naudit="events.jsonl"\n')
+    policy = tmp_path / "rules.toml"
+    policy.write_text(
+        'revision="private-revision"\nrules=[{id="first",command="pwd",effect="allow"}]\n'
+    )
+    command = [
+        sys.executable,
+        "-I",
+        str(SCRIPT),
+        "--profile",
+        "standalone",
+        "--state",
+        str(tmp_path),
+        "--app",
+        str(tmp_path),
+        "--diagnose",
+    ]
+    assert json.loads(subprocess.check_output(command)) == {"configuration": "valid"}
+    policy.write_text("invalid")
+    result = subprocess.run(command, capture_output=True, check=False)
+    assert result.returncode == 1 and not result.stderr
+    assert json.loads(result.stdout) == {"configuration": "validation_failed"}
+    assert not (tmp_path / "events.jsonl").exists()
+    for extra in (["--probe"], ["--url", "https://example.invalid"]):
+        assert subprocess.run([*command, *extra], capture_output=True, check=False).returncode == 2

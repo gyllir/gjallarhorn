@@ -1,9 +1,18 @@
 ---
 name: gjallarhorn-setup
-description: Plan, install, upgrade, repair or verify Gjallarhorn on supervised Linux workstations and pilot servers. Use for explicit operator requests. Excludes unattended setup, policy exceptions and incident disclosure.
+description: Install, operate and troubleshoot Gjallarhorn on supervised Linux workstations and pilot servers. Diagnose policy sync, audit queues, hook registration, TLS and service readiness. Use for explicit operator requests. Excludes unattended setup, policy exceptions and incident disclosure.
 ---
 
-# Supervised setup
+# Supervised setup and operations
+
+For an existing deployment, read [operations and troubleshooting](references/operations.md).
+Start with the reported symptom and the narrowest local check. A request
+to diagnose authorizes no repair, refresh, policy change or restart.
+For an authorized change, record the starting state, limit the change to
+the requested scope and verify the outcome before expanding a rollout.
+Never confirm an action or enroll a factor on the user's behalf.
+
+## Installation and upgrades
 
 Work from an operator-approved checkout matching the build. Resolve all
 `docs/` paths from that checkout. If only a wheel is available, use the
