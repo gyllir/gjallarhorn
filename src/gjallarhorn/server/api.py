@@ -7,12 +7,11 @@ import hmac
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
 from uuid import UUID
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
@@ -104,7 +103,30 @@ def create_app(
         public_key = signing_key.public_key().public_bytes_raw().hex()
     else:
         raise ValueError("Invalid service or signing key")
-    app = FastAPI(title="Gjallarhorn pilot", docs_url=None, redoc_url=None, openapi_url=None)
+
+    async def admit(request: Request):
+        if request.scope["route"].path == "/health/ready":
+            return
+        values = request.headers.getlist("authorization")
+        scheme, _, key = (values[0] if len(values) == 1 else "").partition(" ")
+        if (
+            scheme.lower() != "bearer"
+            or not key
+            or len(key) > MAX_TOKEN
+            or not key.isascii()
+            or not key.isprintable()
+            or " " in key
+        ):
+            raise HTTPException(401, "Invalid credentials", headers={"WWW-Authenticate": "Bearer"})
+        request.state.bearer = key
+
+    app = FastAPI(
+        dependencies=[Depends(admit)],
+        title="Gjallarhorn pilot",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.add_middleware(AccessLog)
 
     @app.exception_handler(RequestValidationError)
@@ -171,20 +193,11 @@ def create_app(
             raise HTTPException(403, "Specialist access required")
         return selected
 
-    def grants(
-        request: Request, authorization: Annotated[str | None, Header()] = None, db=connection
-    ):
-        scheme, _, key = (authorization or "").partition(" ")
+    def grants(request: Request, db=connection):
+        key = request.state.bearer
         unauthorized = HTTPException(
             401, "Invalid credentials", headers={"WWW-Authenticate": "Bearer"}
         )
-        if (
-            len(request.headers.getlist("authorization")) != 1
-            or scheme.lower() != "bearer"
-            or not key
-            or len(key) > MAX_TOKEN
-        ):
-            raise unauthorized
         if "." in key:
             if federation is None:
                 raise unauthorized

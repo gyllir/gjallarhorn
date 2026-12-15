@@ -696,6 +696,7 @@ def operator(args):
             port=args.port,
             access_log=False,
             server_header=False,
+            limit_concurrency=128,
             proxy_headers=False,
             **options,
         )

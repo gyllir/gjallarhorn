@@ -296,3 +296,14 @@ not change PostgreSQL passwords, validate individual column and function
 grants or disable the previous login. Check readiness and application
 access before retiring it. Keep a protected rollback copy. Use your
 secret manager for projected volumes, scoped row policies or fleets.
+
+### Request admission
+
+The built-in control server limits concurrency to 128 per worker. Only readiness
+is public. Missing, duplicate or malformed Bearer headers on protected routes
+are rejected before opening a database connection or reading the request body.
+A plausible header still consumes bounded upload capacity. Authentication runs
+after the bounded read and before JSON decoding, so slow uploads hold no
+transaction. Route-specific permissions are checked before the operation and
+can follow schema validation. Apply connection and request limits at ingress,
+including for readiness. Account for open keep-alive connections when sizing.
