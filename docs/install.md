@@ -192,6 +192,10 @@ are opt-in. The Bash example has no coverage for other tools.
 
 ## Stop, upgrade or troubleshoot
 
+For guided diagnosis see the [operations guide](../skills/gjallarhorn-setup/references/operations.md).
+It covers local policy and queue checks, registration, service readiness and
+the difference between inspection and a refresh that can upload evidence.
+
 - **Stop the trial** by closing the session and starting normally without
   the flag. Remove any persistent entries you added separately. If the
   device is managed, follow the [retirement steps](organization-rollout.md#retire-a-device)
@@ -249,7 +253,11 @@ place. Manage changes and removal through the endpoint platform.
 
 ## Supervised setup skill
 
-The optional [setup skill](../src/gjallarhorn/skills/gjallarhorn-setup/SKILL.md)
+Start with [loading the agent skill and example requests](../skills/README.md).
+The expanded version includes operations and troubleshooting. The published
+v0.4.0a1 package contains the earlier setup instructions without `--diagnose`.
+
+The optional [setup skill](../skills/gjallarhorn-setup/SKILL.md)
 ships inside the wheel. An operator can also obtain that folder from a
 reviewed checkout before installation. Use a host's approved skill loader
 or give a supervised assistant the instructions directly. No agent is

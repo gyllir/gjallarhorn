@@ -8,7 +8,7 @@ understand the consequences, stop the action or take responsibility for
 a specific exception. An organization can set limits nobody at the keyboard
 can override.
 
-[Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Security boundaries](#security-boundaries-and-shared-responsibility) · [Evaluate a pilot](docs/pilot-readiness.md)
+[Use an agent](#install-and-operate-with-an-agent) · [Try a decision](#try-the-guardrails-pilot) · [Run the console](#try-the-team-console-with-docker) · [Investigate a case](docs/audit-learning.md) · [Security boundaries](#security-boundaries-and-shared-responsibility) · [Evaluate a pilot](docs/pilot-readiness.md)
 
 ![Team dashboard showing decisions over 24 hours and one of two devices on the current policy](docs/screenshots/team.png)
 
@@ -17,7 +17,7 @@ still need a policy update. All screenshots use synthetic data.
 
 **v0.4.0a1** requires database schema 34. The published v0.3.0a1 uses schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
 
-[First pilot day](docs/pilot-day.md) · [Supervised setup skill](docs/install.md#supervised-setup-skill) · [Voluntary trial worksheet](docs/field-trial.md)
+[First pilot day](docs/pilot-day.md) · [Voluntary trial worksheet](docs/field-trial.md)
 
 ## Why Gjallarhorn?
 
@@ -183,6 +183,29 @@ For a solo installation, you own the endpoint checks. Keep native permissions
 and OS isolation enabled. After a host update, verify registration and try a
 harmless action that your test policy blocks. Rules cannot predict every
 runtime effect. Review the [tested claims and limits](docs/pilot-readiness.md).
+
+## Install and operate with an agent
+
+The [Gjallarhorn skill](skills/README.md) helps a supervised assistant
+install a Linux client, check a rollout or diagnose a failing workstation.
+Start from a reviewed checkout. Give the assistant this request before
+installing anything.
+
+> Read `skills/gjallarhorn-setup/SKILL.md`. Check this machine for an existing
+> installation. Show me what would change and how to roll back. Stop before
+> writing files or contacting a service.
+
+Already enrolled? Try a local diagnosis.
+
+> $gjallarhorn-setup Check my policy and audit queue offline. Explain any
+> warning and tell me which team can resolve it. Do not refresh or upload.
+
+[Load the skill](skills/README.md#load-it-before-installing-gjallarhorn) · [Troubleshoot a client or server](skills/gjallarhorn-setup/references/operations.md) · [Install manually](docs/install.md)
+
+The assistant uses the operator's existing permissions. A refresh can upload
+audit records and needs a separate instruction. Personal confirmations and
+MFA remain with the reviewer. The v0.4.0a1 wheel includes the earlier setup
+skill. The expanded version is available in this checkout.
 
 ## Try the guardrails pilot
 
