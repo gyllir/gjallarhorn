@@ -19,7 +19,11 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 1. Back up PostgreSQL and [migrate](recovery.md) to schema 31. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
-   deployment-controlled location. Set one organization per registry and
+   directory owned by root or the server user. Both the registry and its
+   immediate parent must be free of group and world write permissions.
+   Use regular files and install any private CA in the system trust store.
+   The worker starts with an empty environment.
+   Set one organization per registry and
    list the exact team and principal ID of each trusted model administrator.
    The principal must also be an active admin of that team. This grants
    authority over model routing for the entire organization, including

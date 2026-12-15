@@ -322,3 +322,31 @@ def test_gateway_overload_is_rejected_before_reservation(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         gateway.run(None, None, None, None)
     assert exc.value.status_code == 503
+
+
+def test_registry_requires_controlled_path(tmp_path):
+    path = tmp_path / "registry.toml"
+    path.write_text("")
+    path.chmod(0o666)
+    with pytest.raises(PermissionError):
+        Registry.load(path)
+
+
+def test_provider_worker_environment(monkeypatch):
+    import subprocess
+
+    def run(args, **kwargs):
+        assert kwargs["env"] == {}
+        return subprocess.CompletedProcess(args, 0, stdout=b"{}")
+
+    monkeypatch.setenv("GJALLARHORN_DATABASE_URL", "test-only")
+    monkeypatch.setattr(subprocess, "run", run)
+    source = Source(
+        kind="ollama",
+        origin="http://127.0.0.1:11434",
+        models=["test"],
+        region="local",
+        minimum_micros=1,
+    )
+    profile = Profile(source="local", model="test", cost_micros=1, daily_micros=10)
+    assert providers.infer(source, profile, _sample("pwd", "en", "analysis"), 3) == {}

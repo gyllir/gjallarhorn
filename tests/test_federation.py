@@ -134,3 +134,12 @@ def test_separate_keycloak_profile(issuer):
         {"headers": {"typ": "at+jwt"}},
     ]:
         assert kc.authenticate(issue(**(args | changes))) is None
+
+
+@pytest.mark.parametrize("filename", ["federation.toml", "issuer.pem"])
+def test_require_controlled_federation_files(issuer, tmp_path, filename):
+    from gjallarhorn.server.federation import Federation
+
+    (tmp_path / filename).chmod(0o666)
+    with pytest.raises(PermissionError):
+        Federation.load(tmp_path / "federation.toml")

@@ -86,7 +86,7 @@ class Registry(Strict):
 
     @classmethod
     def load(cls, path: Path):
-        return cls.model_validate(tomllib.loads(read_limited(path).decode()))
+        return cls.model_validate(tomllib.loads(read_limited(path, trusted=True).decode()))
 
     def manages(self, principal):
         return (
@@ -269,6 +269,7 @@ def infer(source: Source, profile: Profile, job: dict, timeout: float) -> dict:
         worker = subprocess.run(
             [sys.executable, "-I", "-m", "gjallarhorn.server.provider_worker"],
             input=raw,
+            env={},
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=timeout,
