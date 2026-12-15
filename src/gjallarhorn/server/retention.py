@@ -4,7 +4,7 @@
 
 import hashlib
 import secrets
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 
 import psycopg
 
@@ -22,6 +22,7 @@ def utc_boundary(value: str) -> datetime:
 
 SCOPE = "(a.organization,a.team,a.device,a.request_id)=(audit_events.organization,audit_events.team,audit_events.device,audit_events.request_id)"
 HELD = f"EXISTS (SELECT 1 FROM decision_holds a WHERE {SCOPE} AND a.released_at IS NULL)"
+UNRESOLVED = f"COALESCE((SELECT state <> 'resolved' FROM finding_updates a WHERE {SCOPE} ORDER BY version DESC LIMIT 1), false)"
 ARCHIVED = f"EXISTS (SELECT 1 FROM decision_archives a WHERE {SCOPE})"
 
 
@@ -46,16 +47,16 @@ def retire(
     dsn: str,
     org: str,
     team: str,
-    before: str,
+    before: str | None,
     apply: str | None = None,
     *,
     include_archives: bool = False,
 ) -> dict:
     scope = (label(org), label(team))
-    params = (*scope, utc_boundary(before))
-    plan = RetirementPlan(org, team, before)
+    if before is not None:
+        utc_boundary(before)
     count = archives = 0
-    eligible = f"{FILTER} AND NOT {HELD}"
+    eligible = f"{FILTER} AND NOT {HELD} AND NOT {UNRESOLVED}"
     if not include_archives:
         eligible += f" AND NOT {ARCHIVED}"
     with psycopg.connect(dsn) as db:
@@ -68,14 +69,23 @@ def retire(
             lock_team(db, scope)
         if not db.execute("SELECT 1 FROM teams WHERE organization=%s AND id=%s", scope).fetchone():
             raise ValueError("Unknown team")
+        if before is None:
+            row = db.execute(
+                "SELECT retention_days FROM organizations WHERE id=%s", (org,)
+            ).fetchone()
+            if not row:
+                raise ValueError("Unknown organization")
+            before = (datetime.now(UTC).date() - timedelta(days=row[0])).isoformat()
+        params = (*scope, utc_boundary(before))
+        plan = RetirementPlan(org, team, before)
         excluded = db.execute(
-            f"""SELECT count(*) FILTER(WHERE {HELD}),count(*) FILTER(WHERE NOT {HELD} AND {ARCHIVED})
+            f"""SELECT count(*) FILTER(WHERE {HELD}),count(*) FILTER(WHERE NOT {HELD} AND {ARCHIVED}),count(*) FILTER(WHERE {UNRESOLVED})
             FROM audit_events WHERE {FILTER}""",
             params,
         ).fetchone()
         if excluded is None:
             raise RuntimeError("Missing summary")
-        held, stored = excluded
+        held, stored, unresolved = excluded
         # A server-side cursor bounds operator memory even on a large backlog.
         with db.cursor(name="retirement") as cursor:
             cursor.execute(
@@ -97,7 +107,7 @@ def retire(
             if archives:
                 deleted = db.execute(
                     f"""DELETE FROM decision_archives a WHERE EXISTS
-                    (SELECT 1 FROM audit_events WHERE {SCOPE} AND {FILTER} AND NOT {HELD})""",
+                    (SELECT 1 FROM audit_events WHERE {SCOPE} AND {FILTER} AND NOT {HELD} AND NOT {UNRESOLVED})""",
                     params,
                 )
                 if deleted.rowcount != archives:
@@ -115,6 +125,7 @@ def retire(
         "team": team,
         "before_utc": before,
         "events": count,
+        **({"unresolved": unresolved} if unresolved else {}),
         **({"held": held} if held else {}),
         **({"protected_archives": stored} if stored and not include_archives else {}),
         **({"archives": archives} if archives else {}),

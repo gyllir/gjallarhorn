@@ -133,6 +133,7 @@ class Event(BaseModel):
         "no_match",
         "judge_review",
         "judge_escalation",
+        "judge_outage",
         "invalid_policy",
         "invalid_event",
         "engine_failure",
@@ -173,7 +174,7 @@ class Event(BaseModel):
                 and len(base64.b64decode(self.incident, validate=True)) != SEALED_SIZE
             ):
                 raise ValueError("Invalid incident envelope")
-        judged = self.reason in ("judge_review", "judge_escalation")
+        judged = self.reason in ("judge_review", "judge_escalation", "judge_outage")
         if self.denial_explanation is not None and (
             self.verdict != "deny"
             or not self.revision
@@ -204,7 +205,11 @@ class Event(BaseModel):
                 not self.advice
                 or not self.revision
                 or Decision(Verdict(self.verdict), self.reason, self.rule_id)
-                != judge_decision(high)
+                != (
+                    Decision(Verdict.DENY, "judge_outage")
+                    if self.reason == "judge_outage" and isinstance(self.advice, Unavailable)
+                    else judge_decision(high)
+                )
             ):
                 raise ValueError("Inconsistent judge escalation")
         if self.advice and (
@@ -247,6 +252,7 @@ class Event(BaseModel):
                     "personal_deny",
                     "judge_review",
                     "judge_escalation",
+                    "judge_outage",
                     "split_required",
                     "unclassified",
                 )

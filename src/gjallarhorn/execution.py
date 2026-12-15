@@ -4,10 +4,9 @@
 
 from datetime import datetime
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from .bundle import encoded
 from .evidence import digest
+from .verification import verification_key
 
 DOMAIN = b"gjallarhorn:execution:v1\0"
 SCOPE = ("organization", "team", "device", "request_id", "kind")
@@ -23,7 +22,7 @@ def inspect(receipt, public_key, decision, response):
         "exit_code",
     }:
         raise ValueError("Invalid host observation")
-    key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key))
+    key = verification_key(bytes.fromhex(public_key))
     key.verify(bytes.fromhex(receipt["signature"]), DOMAIN + encoded(record))
     challenge = decision["challenge"]
     if any(record[field] != challenge["event"][field] for field in SCOPE):

@@ -82,11 +82,13 @@ gjallarhorn control serve --key "$state/signer.key"
 
 In a second shell in the checkout, set `state` to the directory printed
 above. The API binds to 127.0.0.1 on port 8765. The client also supports
-HTTPS origins via `--url`. Keep this pilot on loopback.
+HTTPS origins via `--url`. Keep this pilot on loopback. Clients require an explicit URL
+unless the device has a pinned endpoint. The systemd example assumes a
+pinned endpoint. Configure it before enabling scheduled refresh.
 
 ```sh
 export PATH="$PWD/.venv/bin:$PATH"
-gjallarhorn control publish --team A --token-file "$state/lead.token" \
+gjallarhorn control publish --url http://127.0.0.1:8765 --team A --token-file "$state/lead.token" \
   --policy examples/team-a.toml --expected-generation 0
 cat > "$state/device.toml" <<CONFIG
 mode = "enforce"
@@ -98,12 +100,12 @@ team = "A"
 device = "laptop"
 public_key = "$(cat "$state/public")"
 CONFIG
-gjallarhorn control sync --config "$state/device.toml" --token-file "$state/laptop.token"
+gjallarhorn control sync --url http://127.0.0.1:8765 --config "$state/device.toml" --token-file "$state/laptop.token"
 gjallarhorn hook --config "$state/device.toml" < examples/status.json
-gjallarhorn control upload --config "$state/device.toml" --token-file "$state/laptop.token"
-gjallarhorn control events --team A --token-file "$state/lead.token"
-gjallarhorn control history --team A --token-file "$state/lead.token"
-gjallarhorn control devices --team A --token-file "$state/lead.token"
+gjallarhorn control upload --url http://127.0.0.1:8765 --config "$state/device.toml" --token-file "$state/laptop.token"
+gjallarhorn control events --url http://127.0.0.1:8765 --team A --token-file "$state/lead.token"
+gjallarhorn control history --url http://127.0.0.1:8765 --team A --token-file "$state/lead.token"
+gjallarhorn control devices --url http://127.0.0.1:8765 --team A --token-file "$state/lead.token"
 ```
 
 For changes, get the current generation with `control show` using the team
@@ -123,7 +125,7 @@ layers and evaluates the candidate locally. No commands run. The server
 receives no case file or proposed policy in the preview.
 
 ```sh
-gjallarhorn control plan --team B --token-file "$state/b-lead.token" \
+gjallarhorn control plan --url http://127.0.0.1:8765 --team B --token-file "$state/b-lead.token" \
   --policy examples/team-b-next.toml --cases examples/acceptance.toml
 ```
 
@@ -139,7 +141,7 @@ After review, use the displayed 64-character digest as `$reviewed_plan`.
 Repeat all inputs, including any nondefault mode, URL and CA settings.
 
 ```sh
-gjallarhorn control plan --team B --token-file "$state/b-lead.token" \
+gjallarhorn control plan --url http://127.0.0.1:8765 --team B --token-file "$state/b-lead.token" \
   --policy examples/team-b-next.toml --cases examples/acceptance.toml \
   --apply "$reviewed_plan"
 ```
@@ -373,7 +375,7 @@ reporting. The report is a client claim and cannot prove enforcement.
 ## Monitor one team
 
 ```sh
-gjallarhorn control metrics --team A --token-file "$state/reader.token"
+gjallarhorn control metrics --url http://127.0.0.1:8765 --team A --token-file "$state/reader.token"
 ```
 
 The authenticated `GET /v1/teams/A/metrics` response includes database
@@ -407,7 +409,7 @@ a reader or admin credential for the device's team. This works beyond
 the latest 100 events after a successful upload.
 
 ```sh
-gjallarhorn control trace --team A --device laptop --request-id "$request_id" \
+gjallarhorn control trace --url http://127.0.0.1:8765 --team A --device laptop --request-id "$request_id" \
   --token-file "$state/reader.token"
 ```
 
@@ -427,7 +429,7 @@ The CLI does not expose a retired receipt or its hash.
 In a client shell, use the reader credential above to create a private HTML file.
 
 ```sh
-gjallarhorn control dashboard --team A --token-file "$state/reader.token" --output "$state/team-a.html"
+gjallarhorn control dashboard --url http://127.0.0.1:8765 --team A --token-file "$state/reader.token" --output "$state/team-a.html"
 ```
 
 Open the file locally. Choose a new output name for each export. The CLI
@@ -501,7 +503,10 @@ The CLI does not install these units. Keep the token readable only by the
 device account. The process refreshes outside the hook's critical path.
 An unattended client must monitor failures and log space. Drain the backlog
 before rotating a log. The cursor detects common file replacements and
-truncations but cannot recover a deleted log.
+truncations but cannot recover a deleted log. A cursor without its log
+causes refresh to fail. For unchained logs, pause writers and refresh,
+drain the queue, then install a private empty replacement before resuming.
+Never truncate a chained log to silence a refresh error.
 
 ## Deliver a group of audit events
 
@@ -510,7 +515,7 @@ The default sends one event per request. With a matching server version,
 10. The next example sends at most five records in each request.
 
 ```sh
-gjallarhorn control refresh --config "$state/device.toml" --token-file "$state/laptop.token" --batch-size 5
+gjallarhorn control refresh --url http://127.0.0.1:8765 --config "$state/device.toml" --token-file "$state/laptop.token" --batch-size 5
 ```
 
 The client validates each local record before sending a group. The server

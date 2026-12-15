@@ -150,7 +150,9 @@ async function rpc(op, params = {}) {
       messages[409] = "Another analyst updated this finding. Reopen it to review their changes.";
       messages[422] = "Check the owner, status, one-line rationale and acceptance duration.";
     }
-    if (response.status === 401 || response.status === 403) lock(messages[response.status]);
+    const forbidden = response.status === 403 && response.headers.get("X-Console-Upstream") === "1";
+    if (forbidden) messages[403] = "Your team permissions do not allow this operation.";
+    if (response.status === 401 || (response.status === 403 && !forbidden)) lock(messages[response.status]);
     throw new Error(
       messages[response.status] || "Request failed. Verify the current team state before retrying.",
     );
@@ -272,6 +274,10 @@ $("#login").onsubmit = (e) => {
     $("#code").value = "";
     session = (await rpc("login")).session;
     teams = await rpc("teams");
+    if (!teams.length) {
+      lock("No team access. Ask your administrator to check your memberships and start a new session.");
+      return;
+    }
     $("#team").replaceChildren(...teams.map((t) => new Option(t.team, t.team)));
     gate.hidden = true;
     app.hidden = false;
@@ -592,7 +598,7 @@ async function devices() {
     ),
   );
 }
-async function audit() {
+async function audit(query = auditQuery, cursor = pageCursor, history = past) {
   const fields = {
     device: "Device",
     kind: "Action",
@@ -609,11 +615,11 @@ async function audit() {
   };
   const form = el("form", "filters");
   for (const [key, name] of Object.entries(fields)) {
-    const input = options[key] ? select(["", ...options[key]], auditQuery[key]) : el("input");
+    const input = options[key] ? select(["", ...options[key]], query[key]) : el("input");
     input.name = key;
     if (!options[key]) {
       input.maxLength = 64;
-      input.value = auditQuery[key] || "";
+      input.value = query[key] || "";
     }
     form.append(el("label", "", name, input));
   }
@@ -624,22 +630,17 @@ async function audit() {
   form.onsubmit = (e) => {
     e.preventDefault();
     task(async () => {
-      auditQuery = Object.fromEntries([...new FormData(form)].filter(([, v]) => v));
-      past = [];
-      pageCursor = null;
-      await audit();
+      const filters = Object.fromEntries([...new FormData(form)].filter(([, v]) => v));
+      await audit(filters, null, []);
     });
   };
-  const data = await rpc("audit", { filters: { ...auditQuery, ...pageCursor } });
-  const next = btn("Older →", () => {
-      past.push(pageCursor);
-      pageCursor = data.after;
-      return audit();
-    }),
-    prev = btn("← Newer", () => {
-      pageCursor = past.pop();
-      return audit();
-    });
+  const data = await rpc("audit", { filters: { ...query, ...cursor } });
+  // Only commit navigation after a successful response.
+  auditQuery = query;
+  pageCursor = cursor;
+  past = history;
+  const next = btn("Older →", () => audit(query, data.after, [...history, cursor])),
+    prev = btn("← Newer", () => audit(query, history.at(-1), history.slice(0, -1)));
   next.disabled = !data.after;
   prev.disabled = !past.length;
   root.replaceChildren(
@@ -1061,10 +1062,10 @@ async function models() {
     f.step = "0.000001";
     return f;
   };
-  const monthlyField = (n) => {
+  const monthlyField = (n, hint = "No monthly cap") => {
     const field = amount(n ?? 0);
     if (n == null) field.value = "";
-    field.placeholder = "No monthly cap";
+    field.placeholder = hint;
     return field;
   };
   const monthlyLimit = (n) => n == null ? "Off" : money(n);
@@ -1223,6 +1224,7 @@ async function models() {
     const profile = pick(active(), current.profile, "Inherit organization default"),
       cap = amount(current.daily_micros ?? 0),
       monthly = monthlyField(current.monthly_micros),
+      deviceCap = monthlyField(current.device_daily_micros, "No device cap"),
       mode = select(["analysis", "command"], current.disclosure || "analysis"),
       candidate = pick(active(), current.candidate, "No canary"),
       shadow = pick(
@@ -1243,6 +1245,7 @@ async function models() {
         field("Model profile", profile),
         field("Daily limit (USD)", cap),
         field("Monthly allocation (USD)", monthly),
+        field("Daily limit per device (USD)", deviceCap),
         field("Maximum disclosure", mode),
         field("Canary profile", candidate),
         field("Shadow profile", shadow),
@@ -1267,6 +1270,7 @@ async function models() {
               profile: profile.value || null,
               daily_micros: micros(cap),
               monthly_micros: monthly.value === "" ? null : micros(monthly),
+              device_daily_micros: deviceCap.value === "" ? null : micros(deviceCap),
               disclosure: mode.value,
               candidate: candidate.value || null,
               shadow: shadow.value || null,
@@ -2149,7 +2153,7 @@ async function intelligence(organization = false) {
           "Team evidence",
           limit("teams"),
           txt(
-            "Each team row must meet the threshold independently. Missing teams may have too few matching devices.",
+            "Only named teams appear here. Smaller teams can contribute to pooled counts in other tables.",
           ),
           table(
             ["Action class", "Team", "Verdict", "Human response", "Attempts"],
@@ -2168,7 +2172,7 @@ async function intelligence(organization = false) {
               "0 – " + count(r.attempts),
               btn("Test scope", () => draft(r)),
             ]),
-            "No literal commands with unanimous confirmation of unmatched reviews.",
+            "No eligible literal commands with unanimous confirmation and complete visible counts.",
           ),
         ),
     panel(

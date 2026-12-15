@@ -151,6 +151,19 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             if policy.agent and not policy.agent.permits(source, kind)
             else policy.evaluate(action)
         )
+        if (
+            isinstance(action, Bash)
+            and policy.requires_shell_check
+            and decision.reason not in ("organization_deny", "organization_class", "agent_scope")
+            and (
+                decision.reason not in ("split_required", "unclassified")
+                or policy.exception_mode(decision.reason) != "block"
+            )
+        ):
+            from .shell_check import compare
+
+            if compare(action.command) != "agree":
+                raise ValueError("Required syntax check failed")
         special = decision.reason in ("unclassified", "split_required")
         if (
             special
@@ -218,7 +231,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             decision = Decision(Verdict.ERROR, "judge_required")
             advice = None
         if source != "kiro_replay":
-            routed = policy.route(decision, high=bool(advice and advice.get("verdict") == "deny"))
+            routed = policy.route(
+                decision,
+                high=bool(advice and advice.get("verdict") == "deny"),
+                unavailable=not advice or advice.get("status") not in ("ok", "cached"),
+            )
             if routed != decision:
                 advice = advice or {"status": "disabled"}
                 decision = routed
@@ -266,10 +283,10 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             description["revision"] = layer.revision
     if description and model_text:
         description["model"] = model_text
-    elif description and decision.reason in ("judge_review", "judge_escalation"):
+    elif description and decision.reason in ("judge_review", "judge_escalation", "judge_outage"):
         # Never suggest execution from a missing or unusable explanation.
         description["local_recommendation"] = (
-            "deny" if decision.reason == "judge_escalation" else "review"
+            "deny" if decision.verdict is Verdict.DENY else "review"
         )
     event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
@@ -296,7 +313,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         event["denial_explanation"] = denial_explanation
     if advice:
         event["advice"] = advice
-        if judge_delay and decision.reason in ("judge_review", "judge_escalation"):
+        if judge_delay and decision.reason in ("judge_review", "judge_escalation", "judge_outage"):
             event["judge_delay"] = judge_delay
     if revision and policy.memberships:
         event["peer_generations"] = [gen for _, gen in policy.memberships]
@@ -319,6 +336,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         and source != "kiro_replay"
         and config.mode in (Mode.GUARD, Mode.ADVISE, Mode.ENFORCE)
         and response is Response.BLOCK
+        and not (decision.reason == "judge_outage" and policy.outage_mode == "block")
         and (not special or (exceptional_review and denial_explanation not in (None, "disabled")))
         and decision.reason
         in (
@@ -331,6 +349,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             "personal_deny",
             "judge_review",
             "judge_escalation",
+            "judge_outage",
         )
         and decision.verdict in (Verdict.REVIEW, Verdict.DENY)
     ):

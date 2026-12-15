@@ -164,6 +164,8 @@ def test_console_login_without_token_file(issuer, monkeypatch, tmp_path, capsys)
         control.main(
             [
                 "console",
+                "--url",
+                "http://127.0.0.1:8000",
                 "--federation",
                 str(path),
                 "--login-port",
@@ -180,5 +182,9 @@ def test_console_login_without_token_file(issuer, monkeypatch, tmp_path, capsys)
     out = capsys.readouterr()
     assert token not in out.out + out.err
     assert set(tmp_path.iterdir()) == before
-    assert control.main(["console", "--token-file", str(path), "--scope", "read"]) == 1
+    args = ["console", "--token-file", str(path), "--scope", "read"]
+    assert control.main(args) == 1
+    assert "Provide --url" in capsys.readouterr().err
+    assert control.main([*args, "--url", "http://127.0.0.1:8000"]) == 1
+    assert "console failed (ValueError)" in capsys.readouterr().err
     assert seen == [8888]

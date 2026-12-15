@@ -104,7 +104,36 @@ def main() -> int:
     hook.add_argument("--config", type=Path, required=True)
     hook.add_argument("--tool", choices=tools, default="Bash")
     sub.add_parser("validate").add_argument("--config", type=Path, required=True)
+    shadow = sub.add_parser("compare-shell", help="Compare two syntax parsers on a local corpus")
+    shadow.add_argument("--cases", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "compare-shell":
+        from .actions import Bash
+        from .shell_check import compare as compare_shell
+        from .simulation import load_cases
+
+        try:
+            cases = load_cases(args.cases, typed=True)
+            results: dict[str, int] = {}
+            for case in cases:
+                outcome = (
+                    compare_shell(case.action.command)
+                    if isinstance(case.action, Bash)
+                    else "not_shell"
+                )
+                results[outcome] = results.get(outcome, 0) + 1
+                if outcome == "unavailable":
+                    break
+            print(
+                json.dumps(
+                    {"total": len(cases), "checked": sum(results.values()), "counts": results},
+                    sort_keys=True,
+                )
+            )
+            return 1 if "unavailable" in results else 0
+        except (ValueError, TypeError, OSError, RecursionError):
+            print("Invalid command corpus", file=sys.stderr)
+            return 2
     if args.command == "sign-installation":
         from .integrity import sign_installation
 
@@ -175,6 +204,9 @@ def main() -> int:
 
         try:
             report = evaluate(args.policy, args.cases, args.run, args.baseline)
+        except ImportError:
+            print("Install the managed extra for reviewer key validation", file=sys.stderr)
+            return 2
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid policy, corpus or recorded run", file=sys.stderr)
             return 2
@@ -187,6 +219,9 @@ def main() -> int:
             report = compare_files(
                 args.current, args.candidate, args.cases, args.mode, args.baseline
             )
+        except ImportError:
+            print("Install the managed extra for reviewer key validation", file=sys.stderr)
+            return 2
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid policy, revision or test corpus", file=sys.stderr)
             return 2

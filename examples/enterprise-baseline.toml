@@ -4,6 +4,7 @@ version = 3
 revision = "enterprise-1"
 minimum_mode = "guard"
 max_command_chars = 256
+judge_outage = "elevated"
 receipt_mode = "elevated"
 personal_review = true
 # Empty until individual Ed25519 public keys have been bound and approved.

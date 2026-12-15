@@ -14,7 +14,7 @@ import psycopg
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..catalog import CATALOG, category_text
 from ..event import Identifier
@@ -29,6 +29,7 @@ from .store import lock_team, registration
 
 
 class Assignment(Strict):
+    device_daily_micros: int | None = Field(default=None, ge=0, le=10**12)
     profile: Identifier | None = None
     daily_micros: int = Field(ge=0, le=10**12)
     monthly_micros: int | None = Field(default=None, ge=0, le=10**14)
@@ -122,9 +123,17 @@ class Update(RegistryBound):
     expected_generation: int = Field(ge=0, lt=2**63)
     config: Catalog
 
+    @field_validator("config")
+    @classmethod
+    def visible_prompts(cls, config: Catalog) -> Catalog:
+        for profile in config.profiles.values():
+            if any(not c.isprintable() and c not in "\n\t" for c in profile.prompt):
+                raise ValueError("Unexpected control character in prompt")
+        return config
+
 
 class Query(Strict):
-    timeout_ms: int = Field(default=15000, ge=1, le=15000)
+    timeout_ms: int = Field(default=15000, ge=1000, le=15000)
     profile: Identifier
     route: Identifier
     share: Literal["analysis", "command"]
@@ -132,6 +141,14 @@ class Query(Strict):
     language: Literal["en", "de"]
     action: dict
     shadow: bool = False
+
+    @field_validator("action")
+    @classmethod
+    def validate_text(cls, value: dict) -> dict:
+        command = value.get("command")
+        if isinstance(command, str):
+            command.encode("utf-8")
+        return value
 
 
 class TestCase(RegistryBound):
@@ -345,7 +362,10 @@ def decide(db, registry, principal, proposal, decision):
     if decision == "approved":
         if row["stale"]:
             raise HTTPException(409, "Proposal needs resubmission")
-        update = Update(expected_generation=gen, config=row["config"])
+        try:
+            update = Update(expected_generation=gen, config=row["config"])
+        except ValueError:
+            raise HTTPException(409, "Proposal needs resubmission") from None
         for team in sorted(
             {principal["team"], row["team"]}
             | {t for t, a in update.config.teams.items() if a.devices}
@@ -375,7 +395,13 @@ def _publish(db, org, principal, update, gen):
     return {"generation": gen + 1}
 
 
-def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
+class ReservationTimeout(HTTPException):
+    """The current attempt was rolled back before any charge."""
+
+
+def _reserve(
+    db, org, team, generation, name, purpose, catalog, team_cap, *, deadline=None, device=None
+):
     _lock(db, org)
     if _head(db, org)["generation"] != generation:
         raise HTTPException(409, "Routing changed")
@@ -410,6 +436,30 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
         or (team_cap is not None and spent["team"] + p.cost_micros > team_cap)
     ):
         raise HTTPException(429, "Judge budget exhausted")
+    allocation_settings = catalog.teams.get(team)
+    if (
+        purpose != "evaluation"
+        and allocation_settings
+        and allocation_settings.device_daily_micros is not None
+    ):
+        if not device:
+            raise HTTPException(403, "Device required")
+        # _lock serializes the read and charge across replicas and generations.
+        key_parts = (org, team, device)
+        previous = db.execute(
+            """SELECT units FROM judge_device_usage
+            WHERE organization=%s AND team=%s AND device=%s AND day=%s""",
+            (*key_parts, day),
+        ).fetchone()
+        total = (previous["units"] if previous else 0) + p.cost_micros
+        if total > allocation_settings.device_daily_micros:
+            raise HTTPException(429, "Device budget exhausted")
+        db.execute(
+            """INSERT INTO judge_device_usage(organization,team,device,day,units)
+            VALUES(%s,%s,%s,%s,%s) ON CONFLICT(organization,team,device)
+            DO UPDATE SET day=excluded.day,units=excluded.units""",
+            (*key_parts, day, total),
+        )
     key = (org, team, generation, name, day, purpose)
     db.execute(
         """INSERT INTO judge_usage(organization,team,generation,profile,day,purpose,calls,units)
@@ -417,6 +467,9 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap):
         DO UPDATE SET calls=judge_usage.calls+1,units=judge_usage.units+excluded.units""",
         (*key, p.cost_micros),
     )
+    if deadline is not None and time.monotonic() >= deadline:
+        db.rollback()
+        raise ReservationTimeout(503, "Gateway deadline exceeded before reservation")
     # Charge failed calls too. Release the organization lock before inference.
     db.commit()
     return key
@@ -561,15 +614,41 @@ def _primary_result(db, route, success, window):
 
 
 _live_slots = threading.BoundedSemaphore(4)
+_active_devices: set[tuple[str, str, str]] = set()
+_device_lock = threading.Lock()
+
+
+def _counts_for_route(
+    success: bool, failure: str, available: float, profile: Profile, *, full_window=False
+) -> bool:
+    # A shorter client deadline is not evidence that the upstream missed
+    # the operator's deadline. A primary gets at most half the 12s window.
+    return (
+        success
+        or failure != "timeout"
+        or (available > 0 and (full_window or available >= profile.timeout_ms / 1000))
+    )
 
 
 def run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
-    if not _live_slots.acquire(blocking=False):
-        raise HTTPException(503, "Judge capacity reached")
+    device = None
+    if isinstance(query, Query):
+        device = (principal["organization"], principal["team"], principal["id"])
+        with _device_lock:
+            if device in _active_devices:
+                raise HTTPException(429, "Device already has an active assessment")
+            _active_devices.add(device)
     try:
-        return _run(db, registry, principal, query, background=background, dsn=dsn)
+        if not _live_slots.acquire(blocking=False):
+            raise HTTPException(503, "Judge capacity reached")
+        try:
+            return _run(db, registry, principal, query, background=background, dsn=dsn)
+        finally:
+            _live_slots.release()
     finally:
-        _live_slots.release()
+        if device:
+            with _device_lock:
+                _active_devices.remove(device)
 
 
 def _run(db, registry: Registry, principal, query: Query | TestCase, *, background=None, dsn=None):
@@ -621,8 +700,22 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
         if time.monotonic() >= deadline:
             break
         try:
-            key = _reserve(db, org, team, gen, target, purpose, catalog, cap)
+            key = _reserve(
+                db,
+                org,
+                team,
+                gen,
+                target,
+                purpose,
+                catalog,
+                cap,
+                deadline=deadline,
+                device=principal["id"],
+            )
         except HTTPException as exc:
+            if purpose == "evaluation" and charged and isinstance(exc, ReservationTimeout):
+                failure = "timeout"
+                break
             if purpose == "evaluation" and charged and exc.status_code == 429:
                 failure = "budget"
                 break
@@ -668,7 +761,11 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             WHERE organization=%s AND team=%s AND generation=%s AND profile=%s AND day=%s AND purpose=%s""",
             (int(ok and answer["status"] == "ok"), ms, *key),
         )
-        if fallback and target == name:
+        if (
+            fallback
+            and target == name
+            and _counts_for_route(ok, failure, available, profile, full_window=window == 12.0)
+        ):
             _primary_result(db, route, ok, first.fallback_requests)
         db.commit()
         if ok:
@@ -748,7 +845,7 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
             profile = catalog.profiles[name]
             if profile.language not in ("device", query.language):
                 return
-            key = _reserve(db, org, team, generation, name, "shadow", catalog, cap)
+            key = _reserve(db, org, team, generation, name, "shadow", catalog, cap, device=device)
             started = time.monotonic()
             try:
                 raw = providers.infer(

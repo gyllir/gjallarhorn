@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .evidence import Archive
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .actions import Action
 from .bundle import encoded
 from .json_input import decode_json
 from .local import private_file
+from .verification import verification_key
 
 DOMAIN = b"gjallarhorn:confirmation:v1\0"
 
@@ -44,7 +45,7 @@ class Reviewer:
             raise ValueError("Invalid reviewer")
         if len(self.public_key) != 64 or bytes.fromhex(self.public_key).hex() != self.public_key:
             raise ValueError("Invalid public key")
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key))
+        verification_key(bytes.fromhex(self.public_key))
 
     def ask(self, event: dict, action: Action, details: dict, count: int) -> dict:
         deadline = time.monotonic() + self.timeout
@@ -73,9 +74,7 @@ class Reviewer:
             channel.sendall(nonce)
             # Authenticate before sending command text or tool arguments.
             proof = read_exact(channel, 64, deadline)
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
-                proof, HELLO + nonce
-            )
+            verification_key(bytes.fromhex(self.public_key)).verify(proof, HELLO + nonce)
             channel.sendall(raw)
             channel.shutdown(socket.SHUT_WR)
             result = decode_json(receive(channel, 1024 * 1024 if self.archive else 1024, deadline))
@@ -83,7 +82,7 @@ class Reviewer:
         outcome = result["outcome"]
         if outcome not in ("confirmed", "declined") or time.monotonic() >= deadline:
             raise ValueError("Invalid decision")
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
+        verification_key(bytes.fromhex(self.public_key)).verify(
             bytes.fromhex(result["signature"]), statement(digest, event, outcome, count)
         )
         factor = result.get("factor")
@@ -179,10 +178,10 @@ def verify_receipt(event: dict):
     from cryptography.exceptions import InvalidSignature
 
     proof = event["confirmation"]
-    if "factor" in proof:
-        verify_factor(event, proof, proof["factor"][:66])
-    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(proof["reviewer"]))
+    public = verification_key(bytes.fromhex(proof["reviewer"]))
     try:
+        if "factor" in proof:
+            verify_factor(event, proof, proof["factor"][:66])
         public.verify(
             bytes.fromhex(proof["signature"]),
             statement(
@@ -231,6 +230,7 @@ def _validate_request(raw: bytes) -> dict:
             "personal_deny",
             "judge_review",
             "judge_escalation",
+            "judge_outage",
             "unclassified",
             "split_required",
             "no_match",
@@ -330,6 +330,12 @@ def respond(
             if de
             else " Proceed once anyway? Confirm twice."
         )
+    elif event.get("reason") == "judge_outage":
+        summary = (
+            "Keine verwertbare KI-Bewertung. Die Folgen sind ungewiss. Eine Ausnahme erfordert zwei Bestätigungen."
+            if de
+            else "No usable model assessment. Consequences are uncertain. An exception requires two confirmations."
+        )
     elif event.get("reason") == "judge_escalation":
         summary = (
             "Keine passende Regel. Die KI schätzt das Risiko als hoch ein. Zwei Bestätigungen erforderlich."
@@ -422,7 +428,11 @@ def _terminal_prompt(deadline: float):
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
             raise TimeoutError
-        return input()
+        # The terminal already echoes the line. Avoid readline redisplay.
+        line = sys.stdin.readline()
+        if not line.endswith("\n"):
+            raise EOFError
+        return line[:-1]
 
     return ask
 
@@ -431,9 +441,13 @@ def _confirm(count: int, de: bool, prompt, record=None) -> str:
     for index in range(count):
         code = secrets.token_hex(3)
         message = (
-            f"Schritt {index + 1}/{count}. Trotzdem ausführen? Zum Fortfahren {code} eingeben. Eingabetaste bricht ab. "
+            f"\nSchritt {index + 1}/{count}  |  Trotzdem ausführen?\n"
+            "Code eingeben oder mit leerer Eingabe ablehnen.\n\n"
+            f"  Code     {code}\n  Eingabe  "
             if de
-            else f"Step {index + 1}/{count}. Proceed anyway? Type {code} to continue. Press Enter to decline. "
+            else f"\nStep {index + 1}/{count}  |  Proceed anyway?\n"
+            "Enter the code or press Enter without a code to decline.\n\n"
+            f"  Code     {code}\n  Input    "
         )
         accepted = prompt(message) == code
         if record:

@@ -77,6 +77,17 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(attempt, range(2))) == [201, 409]
+    from datetime import UTC, datetime
+
+    from gjallarhorn.server.retention import retire
+
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_events SET received_at=now()-interval '2 days' WHERE organization=%s",
+            (org,),
+        )
+    plan = retire(database, org, "A", datetime.now(UTC).date().isoformat())
+    assert plan["unresolved"] == 1 and plan["events"] == 1
     enroll(database, org, "A", "peer", "admin")
     accept = dict(update, state="accepted", owner="peer", expected_version=1)
     reject(422, team.admin.request, "POST", path, accept)
@@ -113,6 +124,7 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
         assert result["summary"][view] == 0
     assert team.sync().policy.revision == "one"
 
+    import fcntl
     import hmac
     from types import SimpleNamespace
 
@@ -139,6 +151,8 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
             sent.append(json.loads(body))
 
         def getresponse(self):
+            if getattr(self, "fail_at", None) == len(sent):
+                raise TimeoutError
             return self
 
         def close(self):
@@ -151,6 +165,34 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
     result = notifications.forward(database, args)
     assert result["sent"] == 3 and len({r["finding"] for r in sent}) == 1
     assert [r["version"] for r in sent] == [1, 2, 3]
+    args.cursor_file = tmp_path / "webhook.cursor"
+    assert notifications.forward(database, args) == result
+    assert notifications.forward(database, args)["sent"] == 0
+    args.team = "B"
+    with pytest.raises(ValueError, match="Cursor mismatch"):
+        notifications.forward(database, args)
+    args.team = "A"
+    args.endpoint = "https://sink.invalid/other"
+    with pytest.raises(ValueError, match="Cursor mismatch"):
+        notifications.forward(database, args)
+    args.endpoint = "https://sink.invalid/events"
+    with (tmp_path / "webhook.cursor.lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError):
+            notifications.forward(database, args)
+    args.cursor_file.unlink()
+    sent.clear()
+    Webhook.fail_at = 2
+    with pytest.raises(TimeoutError):
+        notifications.forward(database, args)
+    Webhook.fail_at = None
+    assert notifications.forward(database, args)["sent"] == 2
+    assert [r["version"] for r in sent] == [1, 2, 2, 3]
+    args.cursor_file.write_text("{")
+    with pytest.raises(ValueError):
+        notifications.forward(database, args)
+    assert len(sent) == 4
+    args.cursor_file = None
     args.after = result["after"]
     assert notifications.forward(database, args)["sent"] == 0
     args.after = 0

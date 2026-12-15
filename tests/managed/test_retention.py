@@ -110,7 +110,7 @@ def test_archive_retirement_requires_explicit_plan_and_released_holds(database, 
         publish(a.admin, "A", A)
         a.sync()
         a.invoke("A1", "allow", True)
-        upload(a.device, a.config)
+        upload(a.device, a.config, incremental=True)
         with psycopg.connect(database) as db:
             uid = str(
                 db.execute(
@@ -129,7 +129,20 @@ def test_archive_retirement_requires_explicit_plan_and_released_holds(database, 
              WHERE organization=%s""",
                 ("a" * 64, org),
             )
+        from gjallarhorn.server.store import lifecycle
+
+        assert lifecycle(database, org, None, None, 1)["team_archive_limit"] == 1
         reply = a.device.request("POST", route, data)
+        a.invoke("A1", "allow", True)
+        upload(a.device, a.config, incremental=True)
+        with psycopg.connect(database) as db:
+            second = db.execute(
+                """UPDATE audit_events SET
+             event=event||jsonb_build_object('confirmation',jsonb_build_object('challenge',%s::text))
+             WHERE organization=%s AND request_id<>%s RETURNING request_id""",
+                ("a" * 64, org, uid),
+            ).fetchone()[0]
+        reject(409, a.device.request, "POST", f"/v1/decisions/{second}", data)
         assert a.device.request("POST", route, data) == reply
         reject(
             409,
@@ -175,3 +188,44 @@ def test_archive_retirement_requires_explicit_plan_and_released_holds(database, 
             assert db.execute(
                 "SELECT case_id FROM decision_exports WHERE organization=%s", (org,)
             ).fetchone() == ("one",)
+
+
+def test_organization_lifecycle(database, server, tmp_path):
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import lifecycle, rotate
+
+    org = "lifecycle"
+    a = Team(database, server, tmp_path, org, "A")
+    b = Team(database, server, tmp_path, "otherlife", "A")
+    for team in (a, b):
+        publish(team.admin, "A", A)
+    with psycopg.connect(database) as db:
+        db.execute("""UPDATE principals SET credential_issued_at=now()-interval '10 days'
+                      WHERE organization IN ('lifecycle','otherlife')""")
+    a.sync()
+    today = datetime.now(UTC).date()
+    assert (
+        retire(database, org, "A", None)["before_utc"] == (today - timedelta(days=90)).isoformat()
+    )
+    assert lifecycle(database, org, 3650, 7)["device_token_days"] == 7
+    from gjallarhorn.server.store import inventory
+
+    assert inventory(database, org)["lifecycle"] == {
+        "device_token_days": 7,
+        "retention_days": 3650,
+        "team_archive_limit": 10000,
+    }
+    assert (
+        retire(database, org, "A", None)["before_utc"] == (today - timedelta(days=3650)).isoformat()
+    )
+    reject(401, a.sync)
+    b.sync()
+    a.admin.request("GET", "/v1/teams/A/policy")
+    tokens = []
+    rotate(database, org, "A", "client", 1, tokens.append)
+    reject(401, a.sync)
+    a.device = Client(server[0], tokens[0])
+    a.sync()
+    assert lifecycle(database, org, None, 0)["retention_days"] == 3650
+    with pytest.raises(ValueError):
+        lifecycle(database, org, 0, None)

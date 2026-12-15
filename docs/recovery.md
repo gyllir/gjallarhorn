@@ -120,7 +120,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 31. Older
+replicas and operator writers before migrating to schema 34. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -129,6 +129,29 @@ policies in direct mode and adds [optional two-key review](organization-review.m
 Regenerate any outstanding baseline plans. Migrations serialize on an
 advisory lock and run in a single transaction. An unexpected or missing
 version in the recorded sequence prevents migration.
+
+Before upgrading, validate existing policies with the target build. Install
+the `managed` extra for offline comparisons involving reviewer keys. Check
+that PyNaCl accepts each Ed25519 public key and replace invalid keys through
+the approved policy process. Check legacy commands for hidden controls.
+Existing model catalogs remain readable. Remove invisible control characters
+from prompts before submitting updates and resubmit affected pending changes.
+
+On installations with the decision vault, check capacity before migration.
+
+```sql
+SELECT organization, team, count(*) FROM decision_archives GROUP BY organization, team;
+```
+
+At the default limit of 10,000 archives per team, new deposits return 409.
+After migration, size the limit before restarting writers, for example with
+`gjallarhorn control lifecycle --org demo --team-archive-limit 20000`.
+Regenerate the recovery inventory to include retention, device token lifetime
+and archive limits. Review those settings when comparing older inventories.
+
+Migration connections use a timeout of at most five seconds. A shorter
+explicit DSN timeout is preserved. If the advisory lock times out (normally
+1.5 seconds), wait for the other migration to finish before retrying.
 
 Check `GET /health/ready` on loopback. A 200 response means PostgreSQL is
 reachable and the recorded migration versions match the running build.
@@ -276,7 +299,7 @@ stable rules when the trial starts.
 
 ## Rehearse the public alpha upgrade
 
-With the published v0.2.0a1 commit available in local Git history, run
+With both published commits (v0.2.0a1 and v0.3.0a1) available in local Git history, run
 the following in a trusted checkout using the server test environment.
 
 ```sh
@@ -284,8 +307,8 @@ GJALLARHORN_ALPHA_TEST=1 GJALLARHORN_POSTGRES_TEST=1 \
   .venv/bin/pytest -q tests/managed/test_alpha_upgrade.py
 ```
 
-The drill runs the pinned alpha source with the current test dependencies
-in a child process. It creates a schema 20 database, publishes an initial
+The drill runs each pinned alpha source with the current test dependencies
+in a child process. It creates a schema 20 or 31 database, publishes an initial
 revision and revokes a device. The current service migrates twice and
 checks read-only access, denial for the revoked credential and a new
 publication. Also rehearse your own packages, PostgreSQL roles, existing
@@ -305,3 +328,13 @@ The timer excludes incident detection, obtaining replacement
 infrastructure, fetching an off-site copy, key recovery, directory
 reconciliation outside this fixture and operator response. Measure those
 stages separately on site before accepting a recovery target.
+
+### Contended migrations
+
+The migration owner uses a five-second connection timeout, a 1.5 second
+lock wait and a five-minute per-statement limit. Shorter database lock and
+statement limits remain in effect. Quiesce writers and check for competing
+migration jobs before retrying. The transaction rolls back on timeout.
+PostgreSQL advisory locks coordinate cooperating writers. A database login
+can still delay operations by holding a conflicting lock. Restrict connectivity
+to the dedicated service and operator accounts and monitor sustained lock waits.

@@ -141,3 +141,25 @@ def test_protected_workspace_scopes_and_critical_families():
     assert report["verdicts"]["critical"] == {"deny": 300}
     assert report["verdicts"]["chain"] == {"deny": 200}
     assert report["unexpected_allows"] == []
+
+
+@pytest.mark.parametrize("operation", ["evaluate", "compare"])
+def test_missing_reviewer_dependencies_are_actionable(operation, tmp_path, monkeypatch, capsys):
+    from gjallarhorn.cli import main
+
+    baseline = tmp_path / "baseline.toml"
+    key = "58" + "66" * 31
+    baseline.write_text(
+        (EXAMPLES / "enterprise-baseline.toml")
+        .read_text()
+        .replace("reviewer_keys = []", f'reviewer_keys = ["{key}"]')
+    )
+    monkeypatch.setitem(sys.modules, "gjallarhorn.verification", None)
+    args = ["gjallarhorn", operation, "--baseline", str(baseline), "--cases", str(CORPUS)]
+    if operation == "evaluate":
+        args.extend(["--policy", str(POLICY)])
+    else:
+        args.extend(["--current", str(POLICY), "--candidate", str(POLICY)])
+    monkeypatch.setattr(sys, "argv", args)
+    assert main() == 2
+    assert "managed extra" in capsys.readouterr().err

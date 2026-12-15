@@ -232,3 +232,12 @@ second="{recipient()}"
             live.write_bytes(replacement.read_bytes())
         assert control("sync")["revision"] == "A1"
         assert control(*args)["sha256"] == hashlib.sha256(content).hexdigest()
+
+
+def test_migration_lock_contention_is_bounded(outage_database):
+    _, dsn = outage_database
+    with psycopg.connect(dsn) as db:
+        db.execute("SELECT pg_advisory_xact_lock(144582677)")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            migrate(dsn)
+    migrate(dsn)

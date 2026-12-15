@@ -253,10 +253,10 @@ gjallarhorn control policy-learning --org pilot --dashboard security.html
 Open the file locally. Choose a new path for each export. This command
 does not overwrite a file. The report covers the current UTC date and
 the preceding six dates by server receipt time. It excludes observe,
-Kiro replay and allow verdicts. Only class, verdict and response groups
-with at least five distinct people contribute to the report.
-The same minimum applies again to each day/response, class/answer and
-model escalation group. A dash or empty section can indicate suppression.
+Kiro replay and allow verdicts. Before computing any totals, the server groups
+events by UTC day, class, verdict, response, confirmation outcome and
+escalation status. Only combinations meeting the minimum distinct-person
+threshold contribute to any table. A dash or empty section can indicate suppression.
 The report omits identities and raw actions. Restrict its circulation
 because comparing multiple exports can reveal changes in small groups.
 
@@ -298,8 +298,15 @@ names for qualifying groups. Restrict access to security maintainers. The
 existing seven-day dashboard omits team names.
 
 Each view covers the last 720 hours by receipt time, excluding observation,
-Kiro replay and allow verdicts. Each row needs five distinct people. The largest 100 qualifying groups per table are shown. Groups are
-suppressed independently, so avoid deriving totals or rates across tables.
+Kiro replay and allow verdicts. Each row needs five distinct people. The largest 100 qualifying groups per table are shown. Every table counts the same eligible combinations of team, class, verdict,
+reason, answer, revision, rule and model advice. Teams below the minimum contribute only to an unnamed pool, without
+rule or revision. That pool must meet the same threshold independently.
+Smaller combinations are omitted before aggregation. Counts can understate actual activity.
+The unnamed pool never appears in the named team table. Drafts require
+unanimous confirmation and all attempts for that literal must be represented
+in the visible action rows. Suppression or a top-100 cutoff hiding even one
+of those attempts prevents a draft.
+Comparing snapshots can still reveal changes over time.
 A confirmation can represent an intentional exception. An unavailable
 reviewer or missing answer contributes no human vote. Repeated attempts
 can come from one person. Advice comparisons do not measure accuracy.

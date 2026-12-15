@@ -8,7 +8,7 @@ can disappear before upload. Monitor missing copies separately.
 
 ## Enable only on an approved collector
 
-Stop old writers, back up and migrate to **schema 31**. Use
+Stop old writers, back up and migrate to **schema 34**. Use
 [restricted service credentials](managed-pilot.md#separate-the-database-roles).
 Grant the extra column privileges only to the API runtime that accepts deposits.
 
@@ -70,7 +70,8 @@ Any other active hold still protects it. A hold covers the live receipt
 and central copy only. Apply equivalent controls to backups, local files,
 external exports and SIEM retention.
 
-`control retire-events` excludes active holds and, by default, receipts
+`control retire-events` excludes active holds, receipts linked to unresolved findings
+(including accepted risks) and, by default, receipts
 with central archives. To retire the latter preview with
 `--include-archives`. Inspect the event, hold and archive counts. Repeat
 with the same options and `--apply "$plan"` only after review. The plan

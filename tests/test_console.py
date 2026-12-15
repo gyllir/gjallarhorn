@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("cryptography")
 pytest.importorskip("pydantic")
-from gjallarhorn.client import Client
+from gjallarhorn.client import Client, Rejected
 from gjallarhorn.console import Console
 
 
@@ -42,7 +42,7 @@ def console(unclaimed):
     return unclaimed
 
 
-def request(server, body=None, path="/rpc", headers=None):
+def request(server, body=None, path="/rpc", headers=None, *, upstream=False):
     connection = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
     try:
         if body is None:
@@ -57,6 +57,7 @@ def request(server, body=None, path="/rpc", headers=None):
             connection.request("POST", path, body=body, headers=fields)
         result = connection.getresponse()
         raw = result.read()
+        assert result.getheader("X-Console-Upstream") == ("1" if upstream else None)
         assert server.client.token.encode() not in raw and server.key.encode() not in raw
         assert result.getheader("Cache-Control") == "no-store"
         assert result.getheader("Server") == "Gjallarhorn"
@@ -108,6 +109,16 @@ def test_console_session_scope_and_expiry(console):
 def test_bad_request_never_forwarded(console, body):
     assert request(console, body)[0] == 422
     assert not console.client.paths
+
+
+def test_only_remote_forbidden_marks_upstream(console, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise Rejected(403)
+
+    monkeypatch.setattr(console.client, "request", forbidden)
+    body = b'{"op":"teams"}'
+    assert request(console, body, headers={"X-Console-Session": "invalid"})[0] == 403
+    assert request(console, body, upstream=True)[0] == 403
 
 
 def test_upstream_errors_are_redacted(console):
@@ -172,3 +183,9 @@ def test_terminal_code_claimed_once(unclaimed):
     assert session != unclaimed.key
     assert request(unclaimed, body, headers={"X-Console-Session": unclaimed.key})[0] == 403
     assert request(unclaimed, body, headers={"X-Console-Session": session})[0] == 200
+
+
+def test_suspend_cannot_extend_console_session(console):
+    console.wall_deadline = 0
+    assert request(console, b'{"op":"teams"}')[0] == 403
+    assert not console.client.paths

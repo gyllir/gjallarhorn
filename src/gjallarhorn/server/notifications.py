@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: MPL-2.0
 """One ordered batch of finding updates for a trusted operator-provided sink."""
 
+import fcntl
 import hashlib
 import hmac
 import json
+import os
 from http.client import HTTPSConnection
 from urllib.parse import urlsplit
 
@@ -12,6 +14,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from ..control import _credential
+from ..local import atomic_write, private_file, read_limited
 from ..policy import label
 
 
@@ -44,7 +47,22 @@ def forward(dsn, args):
     key = _credential(args.signing_key).encode()
     if len(key) < 32:
         raise ValueError("Expected a dedicated signing secret")
-    cursor = args.after
+    path = getattr(args, "cursor_file", None)
+    if path is None:
+        return _deliver(dsn, args, endpoint, key, args.after, None, None)
+    scope = hashlib.sha256(json.dumps([args.org, args.team, args.endpoint]).encode()).hexdigest()
+    with private_file(path.with_name(path.name + ".lock"), os.O_CREAT | os.O_RDWR) as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        cursor = 0
+        if os.path.lexists(path):
+            state = json.loads(read_limited(path, 1024, trusted=True))
+            if state["scope"] != scope or type(state["after"]) is not int:
+                raise ValueError("Cursor mismatch")
+            cursor = state["after"]
+        return _deliver(dsn, args, endpoint, key, cursor, path, scope)
+
+
+def _deliver(dsn, args, endpoint, key, cursor, path, scope):
     batch = pending(dsn, args.org, args.team, cursor)
     for row in batch:
         body = json.dumps(
@@ -67,6 +85,8 @@ def forward(dsn, args):
             if not 200 <= response.status < 300:
                 raise ValueError("Webhook refused notification")
             cursor = row["serial"]
+            if path is not None:
+                atomic_write(path, json.dumps({"scope": scope, "after": cursor}).encode())
         finally:
             conn.close()
     return {"sent": len(batch), "after": cursor}

@@ -58,3 +58,32 @@ def test_require_plain_json(headers):
 )
 def test_invalid_requests_are_redacted(payload):
     rejected([payload], 413 if len(payload) > 4096 else 422)
+
+
+def test_reject_missing_or_malformed_credentials_before_database_and_body(monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.server import api
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unexpected database or body access")
+
+    monkeypatch.setattr(api.psycopg, "connect", unexpected)
+    monkeypatch.setattr(Request, "stream", unexpected)
+    app = api.create_app("", Ed25519PrivateKey.generate())
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    for headers in [[], [(b"authorization", b"Bearer a b")], [(b"authorization", b"Bearer a")] * 2]:
+        messages.clear()
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/v1/installed",
+            "headers": headers,
+            "query_string": b"",
+        }
+        asyncio.run(app(scope, unexpected, send))
+        assert messages[0]["status"] == 401

@@ -171,3 +171,22 @@ ID is the value returned by Docker inspection. It can identify an image
 index even when only one platform was scanned. Never infer coverage of
 other platforms from a matching index digest. Sign or approve the image
 inventory separately and repeat the scan after rebuilding an image.
+
+## Verify the v0.4.0a1 tag
+
+Use the [release signer](release-signers) from a trusted copy. Confirm the
+Ed25519 fingerprint through an independent channel before trusting the file.
+The fingerprint for this release is
+`SHA256:mfVBhSL2VTuT8GTUr5NuGBeXzZt20B+v8PxXktqiQVA`.
+In a checkout with the tag available, set `approved_commit` to the reviewed
+merge commit and check both the signature and the target.
+
+```sh
+set -eu
+tag=v0.4.0a1
+git -c gpg.ssh.allowedSignersFile="$PWD/docs/release-signers" verify-tag "$tag"
+test "$(git rev-parse "$tag^{commit}")" = "${approved_commit:?}"
+```
+
+The release ZIP contains the package directory and the detached attestation.
+Use the same verification steps as for the Actions artifact above.

@@ -85,7 +85,9 @@ def parser():
     for key in ("org", "team", "endpoint"):
         notify.add_argument("--" + key, required=True)
     notify.add_argument("--signing-key", type=Path, required=True)
-    notify.add_argument("--after", type=int, required=True)
+    offset = notify.add_mutually_exclusive_group(required=True)
+    offset.add_argument("--after", type=int)
+    offset.add_argument("--cursor-file", type=Path)
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
     for key in ("org", "team", "sha256"):
         siem.add_argument("--" + key, required=True)
@@ -193,11 +195,18 @@ def parser():
         for opt in ("org", "team", "device", "case"):
             operation.add_argument("--" + opt, required=True)
         operation.add_argument("--request-id", type=UUID, required=True)
+    lifecycle = sub.add_parser(
+        "lifecycle", help="Inspect or set organization retention and device token lifetimes"
+    )
+    lifecycle.add_argument("--org", required=True)
+    lifecycle.add_argument("--team-archive-limit", type=int)
+    lifecycle.add_argument("--retention-days", type=int)
+    lifecycle.add_argument("--device-token-days", type=int, help="Zero disables expiry")
     retire = sub.add_parser(
         "retire-events", help="Preview retirement of a team's older audit payloads"
     )
     for option in ("org", "team", "before"):
-        retire.add_argument("--" + option, required=True)
+        retire.add_argument("--" + option, required=option != "before")
     retire.add_argument("--include-archives", action="store_true")
     retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
     impact = sub.add_parser(
@@ -267,8 +276,11 @@ def parser():
     login.add_argument("--scope", choices=("read", "admin", "policy", "responder"), default="read")
     login.add_argument("--output", type=Path, required=True)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
-    for option in ("team", "name", "subject"):
+    for option in ("team", "name"):
         bind.add_argument("--" + option, required=True)
+    identity = bind.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--subject-file", type=Path)
+    identity.add_argument("--subject", help="Visible in process listings. Prefer --subject-file.")
     bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
@@ -547,7 +559,9 @@ def operator(args):
             federation.organization,
             args.team,
             args.name,
-            federation.binding(args.subject),
+            federation.binding(
+                _credential(args.subject_file) if args.subject_file else args.subject
+            ),
             args.kind,
         )
     elif args.cmd == "review-mode":
@@ -601,6 +615,18 @@ def operator(args):
 
         result = export_events(dsn, args.org, args.team, args.before, args.output, since=args.since)
         print(json.dumps(result, indent=2))
+    elif args.cmd == "lifecycle":
+        print(
+            json.dumps(
+                store.lifecycle(
+                    dsn,
+                    args.org,
+                    args.retention_days,
+                    args.device_token_days,
+                    args.team_archive_limit,
+                )
+            )
+        )
     elif args.cmd == "retire-events":
         from .server.retention import retire
 
@@ -696,6 +722,7 @@ def operator(args):
             port=args.port,
             access_log=False,
             server_header=False,
+            limit_concurrency=128,
             proxy_headers=False,
             **options,
         )
@@ -781,8 +808,18 @@ def operator(args):
 
 
 def remote(args):
-    from .client import Client, upload
+    from .client import Client, MissingEndpoint, upload
 
+    options = {"ca_file": args.ca_file}
+    if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
+        options.update(client_cert=args.client_cert, client_key=args.client_key)
+    url = args.url
+    device = Config.load(args.config) if hasattr(args, "config") else None
+    if device and device.endpoint:
+        url = device.endpoint.verify_url(url)
+        options = device.endpoint.options(options)
+    if not url:
+        raise MissingEndpoint
     expires = None
     if args.cmd == "console" and args.federation:
         from .login import login
@@ -800,15 +837,7 @@ def remote(args):
         ):
             raise ValueError("Login options require federation")
         token = _credential(args.token_file)
-    options = {"ca_file": args.ca_file}
-    if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
-        options.update(client_cert=args.client_cert, client_key=args.client_key)
-    url = args.url
-    device = Config.load(args.config) if hasattr(args, "config") else None
-    if device and device.endpoint:
-        url = device.endpoint.verify_url(url)
-        options = device.endpoint.options(options)
-    client = Client(url if url is not None else "http://127.0.0.1:8765", token, **options)
+    client = Client(url, token, **options)
     if args.cmd in ("git-plan", "git-drift"):
         from .git_policy import managed
 
@@ -834,6 +863,10 @@ def remote(args):
 
         def deliver():
             if not config.audit.exists():
+                cursor = config.audit.with_name(config.audit.name + ".cursor")
+                if any(os.path.lexists(file) for file in (cursor, config.anchor, config.audit)):
+                    raise FileNotFoundError("Audit log missing after prior use")
+                print("Audit log not yet observed", file=sys.stderr)
                 return 0
             return upload(client, config, incremental=True, batch_size=args.batch_size)
 
@@ -960,7 +993,7 @@ def remote(args):
 def main(argv):
     args = parser().parse_args(argv)
     try:
-        from .client import CachedSnapshotError, Rejected
+        from .client import CachedSnapshotError, MissingEndpoint, Rejected
 
         if args.cmd == "activate-hooks":
             from .activation import activate
@@ -1028,7 +1061,7 @@ def main(argv):
     except ImportError:
         print("Install the managed or server extra", file=sys.stderr)
         return 1
-    except (CachedSnapshotError, Rejected) as exc:
+    except (CachedSnapshotError, MissingEndpoint, Rejected) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary

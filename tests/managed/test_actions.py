@@ -156,3 +156,37 @@ max_cost_per_day_micros=0
         "unavailable": 0,
     }
     assert "High-risk escalations" in render("A", report)
+
+
+@pytest.mark.parametrize("org_mode,team_mode", [("block", "review"), ("review", "elevated")])
+def test_signed_outage_floor(database, server, tmp_path, org_mode, team_mode):
+    org = "outage" + org_mode
+    team = Team(database, server, tmp_path, org, "A")
+    from .support import publish
+
+    publish(
+        team.admin,
+        "A",
+        f'judge_outage="{team_mode}"\nversion=3\nrevision="team1"\nrules=[{{id="safe",effect="allow",argv=["pwd"]}}]\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\n',
+    )
+    publish_baseline(
+        database,
+        org,
+        f'judge_outage="{org_mode}"\nversion=3\nrevision="org1"\nrules=[]'.encode(),
+        0,
+    )
+    team.sync()
+    result = assess(
+        team.path, b'{"kind":"shell.exec","command":"git status -s"}', source="action_json"
+    )
+    assert result["reason"] == "judge_outage"
+    assert result["response"] == "block"
+    row = json.loads(team.config.audit.read_text())
+    reject(
+        422,
+        team.device.request,
+        "POST",
+        "/v1/events",
+        dict(row, reason="judge_review", verdict="review"),
+    )
+    assert upload(team.device, team.config) == 1

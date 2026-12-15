@@ -94,3 +94,14 @@ def test_cli_baseline_plan_guards_state_before_publish(database, server, tmp_pat
     result = run("--apply", preview["plan"])
     assert result["applied"] and result["publication"]["generation"] == 1
     assert team.sync().baseline_generation == 1
+
+
+def test_outage_and_parser_constraints(database, server, tmp_path):
+    Team(database, server, tmp_path, "constraints", "A")
+    plan = impact(
+        database,
+        "constraints",
+        b'version=3\nrevision="one"\nrules=[]\njudge_outage="block"\nshell_check="tree-sitter-bash"',
+    )
+    assert plan["constraints"]["after"]["judge_outage"] == "block"
+    assert plan["constraints"]["after"]["shell_check"] == "tree-sitter-bash"

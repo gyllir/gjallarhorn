@@ -6,6 +6,16 @@ import re
 
 # An option with an operand consumes one following literal word.
 _WRAPPERS = {
+    "nohup": (set(), set()),
+    "timeout": (
+        {"-k", "--kill-after", "-s", "--signal"},
+        {"--foreground", "--preserve-status", "-v", "--verbose"},
+    ),
+    "setsid": (set(), {"-f", "--fork", "-w", "--wait", "-c", "--ctty"}),
+    "doas": ({"-u", "-C"}, {"-n", "-s", "-L"}),
+    "busybox": (set(), set()),
+    "stdbuf": ({"-i", "-o", "-e", "--input", "--output", "--error"}, set()),
+    "ionice": ({"-c", "--class", "-n", "--classdata"}, {"-t", "--ignore"}),
     "sudo": (
         {"-u", "--user", "-g", "--group", "-D", "--chdir", "-h", "--host"},
         {"-n", "-E", "-H", "--non-interactive", "--preserve-env", "--set-home"},
@@ -109,6 +119,13 @@ def restrictive(words: list[str]) -> list[str] | None:
         next_index = _skip(words, i + 1, _WRAPPERS[tool])
         if next_index is None:
             return None
+        if tool == "timeout":
+            if next_index >= len(words) or not re.fullmatch(
+                r"[+]?(?:(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?|(?i:inf(?:inity)?))[smhd]?",
+                words[next_index],
+            ):
+                return None
+            next_index += 1
         i = next_index
     if i >= len(words) or not tool or tool.startswith("-"):
         return None

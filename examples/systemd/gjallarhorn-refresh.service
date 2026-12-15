@@ -6,4 +6,4 @@ Type=oneshot
 UMask=0077
 NoNewPrivileges=yes
 TimeoutStartSec=90
-ExecStart=%h/.local/bin/gjallarhorn control refresh --url http://127.0.0.1:8765 --config %h/.config/gjallarhorn/device.toml --token-file %h/.config/gjallarhorn/device.token
+ExecStart=%h/.local/bin/gjallarhorn control refresh --config %h/.config/gjallarhorn/device.toml --token-file %h/.config/gjallarhorn/device.token

@@ -16,10 +16,14 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 31. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 34. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
-   deployment-controlled location. Set one organization per registry and
+   directory owned by root or the server user. Both the registry and its
+   immediate parent must be free of group and world write permissions.
+   Use regular files and install any private CA in the system trust store.
+   The worker starts with an empty environment.
+   Set one organization per registry and
    list the exact team and principal ID of each trusted model administrator.
    The principal must also be an active admin of that team. This grants
    authority over model routing for the entire organization, including
@@ -217,7 +221,8 @@ model without changing the device. Keep the gateway cache disabled.
 Regenerate host settings for the hook timeout. Use the device language
 or match it explicitly. Only managed shell actions with analysis or
 command disclosure are supported. Transport failures and exhausted budgets
-leave the deterministic decision in place.
+use the configured `judge_outage` handling for escalated unmatched actions.
+Existing deterministic denials remain binding.
 
 For full commands, follow the [three approval steps](guardrails.md#approve-full-commands-for-a-managed-judge)
 using the same profile, provider, host, port and route in the signed
@@ -399,6 +404,18 @@ container limits. Provider workers run under the API service account.
 
 ## Live failover
 
+Allow 1,000 to 15,000 ms for managed requests. Upgrade shorter client
+timeouts before rollout. Each gateway process admits one live request per
+organization, team and device at a time. An overlapping request receives
+HTTP 429. This concurrency limit is local to each process. Team and
+organization spending limits still apply across replicas.
+
+A timeout caused by a shorter client window can trigger a retry for this
+request. It counts against shared primary health only when the gateway
+had its full window or the primary received its configured timeout.
+A reservation that expires before commit is rolled back. Committed attempts
+remain charged even if the caller disconnects.
+
 A failed live exchange immediately switches to the approved fallback, if
 configured. The next request tries the primary again. After two consecutive
 primary failures the next `fallback_requests` live requests use the fallback
@@ -431,8 +448,11 @@ integration or lacks permission to disclose the requested input. This also
 blocks in observation mode. It never grants permission to share a command.
 Explicit local decisions keep their usual behavior.
 
-A configured provider that times out or runs out of budget still follows the
-outage path. This flag cannot prove that a compromised client really contacted
+A configured provider that times out or runs out of budget follows the
+[guardrail policy](guardrails.md). Set the top-level v3 field
+`judge_outage = "block"` to require a usable result on unmatched actions
+with escalation enabled. Choose `"elevated"` for a two-step exception.
+Omitting the field retains the original `"review"` behavior. This flag cannot prove that a compromised client really contacted
 a provider. Leave it unset for optional advice. Deploy compatible clients
 before publishing the new field.
 
@@ -489,3 +509,25 @@ binding. The workflow token alone grants no read or configuration access.
 Anyone holding it can release the entire available reserve to that team.
 Use a dedicated workflow with restricted access and never reuse an API
 credential. Omit the mapping to disable delegated grants.
+
+Treat generated explanations as untrusted text. Display filtering can catch
+some links, controls and verbatim commands. It cannot establish accuracy,
+remove all sensitive fragments or prevent persuasive wording. Read the
+original action and signed policy independently. Keep raw command disclosure
+disabled for destinations that cannot process the complete input.
+
+### Optional daily spending ceiling per device
+
+Set **Daily limit per device (USD)** on a team assignment in the model
+console, or set `device_daily_micros` in the same assignment. Leave it
+unset to disable per-device accounting. Zero stops new device reservations.
+For example, 250000 permits up to USD 0.25 per enrolled device per UTC day
+within the existing team, profile and organization budgets.
+
+All API replicas reserve before calling a provider. Live, fallback and
+shadow calls count, including failed attempts. Operator evaluations remain
+in the evaluation budget. Updating a catalog or rotating a token for the
+same device leaves today's counter intact. A replacement enrollment has
+its own counter. Earlier calls made with the feature disabled are not
+backfilled. A refusal returns HTTP 429 and the configured judge outage
+policy applies. Set that policy before introducing low limits.

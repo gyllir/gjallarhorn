@@ -62,7 +62,7 @@ acr = "urn:staff:verified"
 ```
 
 Set `GJALLARHORN_STEPUP` to the absolute configuration path. Run
-`uvicorn gjallarhorn.server.stepup:create_app --factory --host 127.0.0.1 --no-access-log`
+`uvicorn gjallarhorn.server.stepup:create_app --factory --host 127.0.0.1 --no-access-log --no-server-header`
 behind restricted TLS ingress. Permit POST /approve only, limit request
 size to 32 KiB and enforce rate limits and deadlines. Disable body logs,
 tracing and caching on the entire route. No database or policy signing
@@ -122,3 +122,8 @@ without a matching fresh proof. Restore service and verify a new action
 through central intake. Never put tokens or callback URLs in the report.
 Only browser login and group reads have been exercised with a real
 Keycloak realm. Other directory checks require the target environment.
+
+Native FIDO2 checks the signed challenge and required authenticator flags.
+Gjallarhorn does not track authenticator signature counters across assertions.
+There is no counter-based clone detection. Revoke lost credentials and
+reconcile pending confirmations before replacing keys.

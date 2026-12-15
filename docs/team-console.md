@@ -109,8 +109,8 @@ matching versions of the CLI and service. Existing teams start in direct
 mode. Standalone installations need no database.
 
 ```sh
-gjallarhorn control memberships --token-file "$state/access.token"
-gjallarhorn control console --token-file "$state/access.token"
+gjallarhorn control memberships --url "${api:?Set the collector URL}" --token-file "$state/access.token"
+gjallarhorn control console --url "${api:?Set the collector URL}" --token-file "$state/access.token"
 ```
 
 For [browser sign-in](federation.md#browser-sign-in), replace `--token-file`
@@ -176,11 +176,11 @@ The API login has no grant to alter settings.
   and a file of independently labeled actions.
 
 ```sh
-gjallarhorn control proposals --team B --token-file "$state/reviewer.token"
-gjallarhorn control proposal --team B --id "$id" --token-file "$state/reviewer.token"
-gjallarhorn control review --team B --id "$id" --token-file "$state/reviewer.token" \
+gjallarhorn control proposals --url "${api:?Set the collector URL}" --team B --token-file "$state/reviewer.token"
+gjallarhorn control proposal --url "${api:?Set the collector URL}" --team B --id "$id" --token-file "$state/reviewer.token"
+gjallarhorn control review --url "${api:?Set the collector URL}" --team B --id "$id" --token-file "$state/reviewer.token" \
   --cases "$state/review-cases.toml"
-gjallarhorn control review --team B --id "$id" --token-file "$state/reviewer.token" \
+gjallarhorn control review --url "${api:?Set the collector URL}" --team B --id "$id" --token-file "$state/reviewer.token" \
   --cases "$state/review-cases.toml" --apply "$reviewed_plan"
 ```
 

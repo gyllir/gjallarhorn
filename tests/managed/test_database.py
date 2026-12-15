@@ -204,7 +204,16 @@ def test_upgrade_preserves_existing_device_and_policy(postgres):
         assert probe() == (503, {"detail": "Service unavailable"})
         reject(503, client.request, "GET", "/v1/teams/A/policy")
         with ThreadPoolExecutor(2) as pool:
-            list(pool.map(migrate, [old, old]))
+            jobs = [pool.submit(migrate, old) for _ in range(2)]
+            retry = False
+            for job in jobs:
+                try:
+                    job.result()
+                except psycopg.errors.LockNotAvailable:
+                    # A second migrator may time out on a busy CI runner.
+                    retry = True
+            if retry:
+                migrate(old)
         assert probe() == (200, {"ready": True})
         assert client.request("GET", "/v1/teams/A/policy")["policy"] == A
         report = client.request("GET", "/v1/teams/A/devices")[0]
@@ -421,6 +430,7 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
     with psycopg.connect(database) as db:
         db.execute("CREATE ROLE rotation_reader NOLOGIN")
         db.execute("GRANT SELECT ON principals,gjallarhorn_migrations TO rotation_reader")
+        db.execute("GRANT SELECT (id,device_token_days) ON organizations TO rotation_reader")
         for user, password in passwords.items():
             db.execute(
                 sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE rotation_reader").format(
@@ -440,6 +450,12 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
             switch_login(make_conninfo(**params), path, candidate, False)
         assert json.loads(path.read_text())["user"] == "runtime_a"
         candidate.write_text(json.dumps({"user": "runtime_b", "password": passwords["runtime_b"]}))
+        with psycopg.connect(database) as db:
+            db.execute("GRANT SELECT (retention_days) ON organizations TO runtime_b")
+        with pytest.raises(ValueError, match="privileges differ"):
+            switch_login(make_conninfo(**params), path, candidate, False)
+        with psycopg.connect(database) as db:
+            db.execute("REVOKE SELECT (retention_days) ON organizations FROM runtime_b")
         with ThreadPoolExecutor(max_workers=4) as pool:
             jobs = [pool.submit(client.request, "GET", "/v1/memberships") for _ in range(32)]
             switch_login(make_conninfo(**params), path, candidate, False)

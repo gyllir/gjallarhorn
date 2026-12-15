@@ -8,6 +8,8 @@ PostgreSQL and credentials are external. There is no public ingress,
 registry publication, cluster installation or automatic migration step.
 
 For optional centralized inference see [model registry and Helm Secret setup](model-gateway.md#configure-the-collector).
+When reusing older Helm values, explicitly set `eventsPerMinute` if missing.
+Use 600 for the default limit. Zero disables it and null fails validation.
 Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its name.
 
 ## Verify locally
@@ -56,6 +58,8 @@ namespace before any pilot use.
    describes the keys. Keep secret values outside Git and Helm values.
 4. Optionally point `federationConfigMap` at a trusted ConfigMap containing
    [federation.toml](federation.md) and all referenced public PEM files. Protect
+   The init container stages these files under `/keys/federation`. Restart
+   the pods after updating the ConfigMap to load the new keys.
    write access to this configuration as carefully as the trust store.
 5. The Service name equals the Helm release name. Use a DNS-compatible
    release name starting with a letter. Issue a certificate covering the
@@ -289,10 +293,45 @@ gjallarhorn control switch-database-login \
 ```
 
 Both files must already exist and be private. The command connects
-with both pairs, checks the schema and compares table-level privileges
-in the public schema before atomically replacing the current file.
+with both pairs, checks the schema and compares table, column, function and sequence
+permissions plus schema creation rights in the public schema before atomically replacing the current file.
 Authentication failures leave the original in place. The command does
-not change PostgreSQL passwords, validate individual column and function
-grants or disable the previous login. Check readiness and application
+not change PostgreSQL passwords, verify equivalent row policies or disable the previous login. Check readiness and application
 access before retiring it. Keep a protected rollback copy. Use your
 secret manager for projected volumes, scoped row policies or fleets.
+
+### Request admission
+
+The built-in control server uses a concurrency threshold of 128 per worker.
+Open connections (including idle keep-alives) and active tasks count
+toward separate limits. The incoming connection itself counts, so the
+128th simultaneous connection can already receive HTTP 503. Only readiness
+is public. Missing, duplicate or malformed Bearer headers on protected routes
+are rejected before opening a database connection or reading the request body.
+A plausible header still consumes bounded upload capacity. Authentication runs
+after the bounded read and before JSON decoding, so slow uploads hold no
+transaction. Role checks precede JSON decoding. Rules that depend on the decoded content
+follow schema validation. Apply connection and request limits at ingress,
+including for readiness. Account for open keep-alive connections when sizing.
+
+### Operator input and recovery
+
+Prefer `control bind --subject-file PATH` with an owner-only file containing
+the exact printable ASCII subject, without spaces. The legacy `--subject`
+option exposes its argument to process listings and shell history.
+
+For `control forward-findings`, use `--cursor-file PATH` in a private state
+directory instead of a numeric `--after` to persist progress after each
+successful delivery. Use one file per organization, team and endpoint.
+A missing file replays from zero. Keep receiver deduplication enabled since a
+crash after delivery can precede the checkpoint.
+
+Refresh reports a missing audit file on stderr. A surviving cursor or chain
+head makes that condition an error. Without either marker an empty first run
+and total local state loss look the same. Reconcile central receipts separately.
+
+The control client budgets five seconds per HTTP exchange (15 for model
+evaluation). Connection time consumes this budget. A timer interrupts a slow
+response on the connected socket. Operating system name resolution and
+connection setup can still overrun the budget. Use a supervisor for a strict
+deadline over an entire multi-request command.

@@ -8,10 +8,11 @@ import time
 from dataclasses import dataclass, replace
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .agent import Agent
 from .policy import Policy, label
+from .verification import verification_key
 
 LIFETIME = 3600
 MAX_BUNDLE = 16 * 1024 * 1024
@@ -106,7 +107,7 @@ class Trust:
         for pin in keys:
             if not isinstance(pin, str) or len(pin) != 64 or bytes.fromhex(pin).hex() != pin:
                 raise ValueError("Expected lowercase Ed25519 public key")
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin))
+            verification_key(bytes.fromhex(pin))
         if self.public_key == self.next_public_key:
             raise ValueError("Duplicate signing key")
 
@@ -114,7 +115,7 @@ class Trust:
         for pin in (self.public_key, self.next_public_key):
             if pin is None:
                 continue
-            key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin))
+            key = verification_key(bytes.fromhex(pin))
             try:
                 key.verify(signature, message)
                 return pin

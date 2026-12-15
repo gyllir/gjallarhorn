@@ -159,6 +159,15 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
     data = proposals(database, org)
     assert data["proposals"][0]["candidate"] == {"argv": ["git", "status"], "effect": "allow"}
     assert "reviewer" not in json.dumps(data)
+    # One dissenting outage vote defeats unanimity.
+    with psycopg.connect(database) as db:
+        db.execute(
+            """UPDATE audit_events SET event=jsonb_set(jsonb_set(event,
+          '{reason}',to_jsonb('judge_outage'::text)),'{confirmation,outcome}',to_jsonb('declined'::text))
+          WHERE organization=%s AND team='blue'""",
+            (org,),
+        )
+    assert not proposals(database, org)["proposals"]
     with psycopg.connect(database) as db:
         db.execute("UPDATE audit_events SET received_at='2025-01-01' WHERE organization=%s", (org,))
     out = tmp_path / "export"
@@ -767,8 +776,8 @@ def test_silent_fleet_is_unknown_in_wazuh(database, server, tmp_path):
         forward(args)
 
 
-@pytest.mark.parametrize("broker", [False, True])
-def test_required_security_key_review_and_intake(database, server, tmp_path, monkeypatch, broker):
+@pytest.mark.parametrize("variant", ["native", "broker", "native_mfa", "team_rule"])
+def test_required_security_key_review_and_intake(database, server, tmp_path, monkeypatch, variant):
     import hashlib
     import tempfile
     import time
@@ -785,9 +794,13 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
     from gjallarhorn.confirmation import authenticate, receive, respond
     from gjallarhorn.server.store import bind_reviewer
 
-    org = "brokercheck" if broker else "factorcheck"
+    broker = variant == "broker"
+    org = "factor" + variant.replace("_", "")
     team = Team(database, server, tmp_path, org, "A", subject=b"x" * 32)
-    publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\n')
+    policy = POLICY
+    if variant == "team_rule":
+        policy = policy.replace('id="stop"', 'id="stop",confirmation="fido2"')
+    publish(team.admin, "A", policy + '\n[judge]\nprofile="demo"\nshare="command"\n')
     key = Ed25519PrivateKey.generate()
     pub = key.public_key().public_bytes_raw().hex()
     security_key = ec.generate_private_key(ec.SECP256R1())
@@ -796,6 +809,10 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
     if broker:
         pin = "ff" + signer.public_key().public_bytes_raw().hex()
     baseline = f'version=3\nrevision="key1"\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
+    if variant == "native_mfa":
+        baseline = baseline.replace('deny="fido2"', 'deny="mfa"')
+    if variant == "team_rule":
+        baseline = baseline.replace('deny="fido2"', 'deny="standard"')
     baseline += """
 [exceptions]
 unclassified="outage"
@@ -876,14 +893,19 @@ max_cost_per_day_micros=0
         listener.listen()
         listener.settimeout(4)
 
-        def answer():
+        def answer(*, omit_factor=False):
             conn, _ = listener.accept()
             with conn:
                 authenticate(conn, key)
                 raw = receive(conn, 1024 * 1024, time.monotonic() + 3)
                 reply = respond(
-                    raw, key, lambda text: text.split("Type ")[1][:6], credential=tmp_path / "mock"
+                    raw,
+                    key,
+                    lambda text: text.split("  Code     ")[1][:6],
+                    credential=tmp_path / "mock",
                 )
+                if omit_factor:
+                    assert reply.pop("factor")
                 conn.sendall(json.dumps(reply).encode())
 
         if broker:
@@ -898,6 +920,10 @@ max_cost_per_day_micros=0
                 == "timeout"
             )
             recovered = True
+        with ThreadPoolExecutor() as pool:
+            worker = pool.submit(answer, omit_factor=True)
+            assert evaluate(team, "whoami")["response"] == "block"
+            worker.result()
         with ThreadPoolExecutor() as pool:
             worker = pool.submit(answer)
             result = evaluate(team, "whoami")
@@ -917,12 +943,26 @@ max_cost_per_day_micros=0
         assert result["response"] == ("block" if broker else "continue")
         assert seen[-1] == 'echo "test"'
         assert result["reason"] == "unclassified"
-    row = json.loads(team.config.audit.read_text().splitlines()[-2 if broker else -1])
+    # Use the ordinary matched rule, not the exceptional-review schema.
+    row = json.loads(team.config.audit.read_text().splitlines()[-2])
+    assert row["rule_id"] == "stop"
     proof = row["confirmation"].pop("factor")
     reject(422, team.device.request, "POST", "/v1/events", row)
-    row["confirmation"]["factor"] = proof[:-2] + "abcd"
+    row["confirmation"]["factor"] = proof[:-2] + ("01" if proof.endswith("00") else "00")
     reject(422, team.device.request, "POST", "/v1/events", row)
-    assert upload(team.device, team.config) == (7 if broker else 6)
+    if variant == "native":
+        row["confirmation"]["factor"] = proof
+        replacement = (
+            ec.generate_private_key(ec.SECP256R1())
+            .public_key()
+            .public_bytes(Encoding.X962, PublicFormat.CompressedPoint)
+            .hex()
+        )
+        rotated = baseline.replace("key1", "key2").replace(pin, replacement)
+        publish_baseline(database, org, rotated.encode(), 1)
+        reject(422, team.device.request, "POST", "/v1/events", row)
+        publish_baseline(database, org, baseline.replace("key1", "key3").encode(), 2)
+    assert upload(team.device, team.config) == (8 if broker else 7)
 
 
 def test_online_release_needs_verified_receipt(database, tls_files, tmp_path, monkeypatch):

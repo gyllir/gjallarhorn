@@ -31,13 +31,28 @@ def accept(db, principal, request_id, body):
     scope = (principal["organization"], principal["team"], principal["id"], request_id)
     # Wait before the live receipt lookup. Under READ COMMITTED that next
     # statement sees any retirement that completed while this request waited.
-    db.execute("SELECT pg_advisory_xact_lock_shared(hashtext(%s),hashtext(%s))", scope[:2])
+    from .store import lock_team
+
+    lock_team(db, scope[:2])
     proof = db.execute(
         "SELECT public.challenge_matches(%s,%s,%s,%s,%s) AS matches",
         (*scope, body.challenge),
     ).fetchone()
     if not proof or not proof["matches"]:
         raise HTTPException(409, "No matching receipt")
+    quota = db.execute(
+        """SELECT team_archive_limit FROM organizations WHERE id=%s""", (scope[0],)
+    ).fetchone()
+    if not quota:
+        raise HTTPException(503, "Unknown archive limit")
+    if not db.execute(f"SELECT 1 FROM decision_archives WHERE {MATCH}", scope).fetchone():
+        used = db.execute(
+            """SELECT count(*) AS total FROM decision_archives
+                            WHERE organization=%s AND team=%s""",
+            scope[:2],
+        ).fetchone()
+        if not used or used["total"] >= quota["team_archive_limit"]:
+            raise HTTPException(409, "Team archive limit reached")
     db.execute(
         """INSERT INTO decision_archives(organization,team,device,request_id,challenge,sealed)
         VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",

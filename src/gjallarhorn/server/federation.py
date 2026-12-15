@@ -88,10 +88,12 @@ class Federation:
 
     @classmethod
     def load(cls, path: Path):
-        config = tomllib.loads(read_limited(path, 16384).decode())
-        key = _read_key(path.parent / config.pop("public_key_file"))
+        config = tomllib.loads(read_limited(path, 16384, trusted=True).decode())
+        key = _read_key(path.parent / config.pop("public_key_file"), trusted=True)
         if "next_public_key_file" in config:
-            config["next_key"] = _read_key(path.parent / config.pop("next_public_key_file"))
+            config["next_key"] = _read_key(
+                path.parent / config.pop("next_public_key_file"), trusted=True
+            )
         return cls(**config, key=key)
 
     def _verification_key(self, header: dict) -> RSAPublicKey | None:

@@ -55,6 +55,9 @@ API does not query the issuer for early token revocation.
 1. Use the [managed pilot](managed-pilot.md#run-by-hand) to create the
    organization and team. Run migrations. Copy the
    [sample configuration](../examples/federation.toml) to a trusted location.
+   The configuration and PEM files must be regular files. Each file and
+   its immediate directory must belong to root or the service account
+   and disallow writes by group and others.
    Set the issuer, audience, organization, client ID and key ID. Put the
    RSA public key (at least 2048 bits) in the named PEM file. Relative paths
    resolve from the configuration file.
@@ -74,7 +77,7 @@ gjallarhorn control serve --key "$state/signer.key" --federation "$state/federat
    Use the same team commands as a local user with the corresponding role.
 
 ```sh
-gjallarhorn control history --team A --token-file "$state/access.token"
+gjallarhorn control history --url "${api:?Set the collector URL}" --team A --token-file "$state/access.token"
 ```
 
 4. Repeat `bind` with a different team to grant another membership. Revoke

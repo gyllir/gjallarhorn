@@ -322,3 +322,87 @@ def test_gateway_overload_is_rejected_before_reservation(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         gateway.run(None, None, None, None)
     assert exc.value.status_code == 503
+
+
+def test_registry_requires_controlled_path(tmp_path):
+    path = tmp_path / "registry.toml"
+    path.write_text("")
+    path.chmod(0o666)
+    with pytest.raises(PermissionError):
+        Registry.load(path)
+
+
+def test_provider_worker_environment(monkeypatch):
+    import subprocess
+
+    def run(args, **kwargs):
+        assert kwargs["env"] == {}
+        return subprocess.CompletedProcess(args, 0, stdout=b"{}")
+
+    monkeypatch.setenv("GJALLARHORN_DATABASE_URL", "test-only")
+    monkeypatch.setattr(subprocess, "run", run)
+    source = Source(
+        kind="ollama",
+        origin="http://127.0.0.1:11434",
+        models=["test"],
+        region="local",
+        minimum_micros=1,
+    )
+    profile = Profile(source="local", model="test", cost_micros=1, daily_micros=10)
+    assert providers.infer(source, profile, _sample("pwd", "en", "analysis"), 3) == {}
+
+
+def test_device_deadlines_and_admission(monkeypatch):
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+
+    from gjallarhorn.server import gateway
+
+    params = {
+        "profile": "demo",
+        "route": "demo",
+        "share": "analysis",
+        "revision": "r1",
+        "language": "en",
+    }
+    with pytest.raises(ValidationError):
+        gateway.Query(**params, action={}, timeout_ms=999)
+    with pytest.raises(ValidationError):
+        gateway.Query(**params, action={"command": chr(0xD800)})
+    query = gateway.Query(**params, action={}, timeout_ms=1000)
+    device = {"organization": "A", "team": "B", "id": "device"}
+
+    def assess(*args, **kwargs):
+        with pytest.raises(HTTPException) as exc:
+            gateway.run(None, None, device, query)
+        assert exc.value.status_code == 429
+        raise TimeoutError
+
+    monkeypatch.setattr(gateway, "_run", assess)
+    for _ in range(2):
+        with pytest.raises(TimeoutError):
+            gateway.run(None, None, device, query)
+
+    profile = Profile(source="local", model="test", cost_micros=1, daily_micros=10)
+    assert not gateway._counts_for_route(False, "timeout", 0.4, profile)
+    assert gateway._counts_for_route(False, "timeout", 5, profile)
+    assert gateway._counts_for_route(True, "timeout", 0.4, profile)
+
+
+def test_prompt_rejects_hidden_controls():
+    fields = {"source": "test", "model": "small", "cost_micros": 1, "daily_micros": 50}
+    from gjallarhorn.server.gateway import Update
+
+    def stored(prompt):
+        return Catalog(
+            route="managed",
+            daily_micros=50,
+            profiles={"sample": Profile(**fields, prompt=prompt)},
+            teams={},
+        )
+
+    assert Update(expected_generation=0, config=stored("first\n\tsecond"))
+    old = stored("first\u202esecond")
+    assert Catalog.model_validate(old.model_dump()) == old
+    with pytest.raises(ValueError, match="control character"):
+        Update(expected_generation=0, config=old)

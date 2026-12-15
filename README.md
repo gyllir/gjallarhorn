@@ -15,7 +15,7 @@ can override.
 *Two devices. One got the memo.* The team console shows which devices
 still need a policy update. All screenshots use synthetic data.
 
-**Pilot alpha 0.3.0a1** uses database schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
+**v0.4.0a1** requires database schema 34. The published v0.3.0a1 uses schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
 
 [First pilot day](docs/pilot-day.md) · [Supervised setup skill](docs/install.md#supervised-setup-skill) · [Voluntary trial worksheet](docs/field-trial.md)
 
@@ -69,6 +69,8 @@ let an organization require an explanation and two confirmations with a
 registered security key for the latter. The model cannot lift a veto.
 Teams can tighten requirements. Across multiple teams the strictest
 applicable rule wins.
+
+Organizations can [require an independent Bash syntax check](docs/guardrails.md#require-a-second-shell-parser) before a shell action proceeds.
 
 A missing reviewer leaves confirmation requests blocked. Approval of one
 action does not change policy. When policy requires a second factor, successful
@@ -333,8 +335,10 @@ configuration or failed audit write can leave a gap.
 Each hook checks its local signed snapshot. Default checks need no API call.
 An optional [model gateway](docs/model-gateway.md) can add a network wait
 for eligible requests. If it is unavailable, the deterministic decision
-stands. Required advice blocks on failure. Optional advice can leave a
-single confirmation. [Central receipts](docs/organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
+stands. For unmatched actions with judge escalation, the
+[organization can require one confirmation, two steps or a block](docs/model-gateway.md#live-failover)
+when no usable assessment arrives. The enterprise example requires two
+steps and FIDO2 for an outage exception. [Central receipts](docs/organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
 can also make elevated exceptions or all confirmations depend on a live
 connection.
 Existing snapshots expire **one hour after issue**. Until then,

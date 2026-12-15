@@ -311,3 +311,21 @@ def test_partial_analysis_keeps_recognized_trailing_veto():
     for command in ('echo "$HOME"; pwd', 'echo "value" && "pwd"', "echo a; " * 12 + "pwd"):
         assert policy.evaluate(Bash(command)).reason == "organization_deny"
     assert policy.evaluate(Bash('echo "$HOME"; whoami')).reason == "unclassified"
+
+
+def test_legacy_rule_requires_visible_command():
+    with pytest.raises(ValueError, match="printable"):
+        Policy.parse(
+            'revision="one"\nrules=[{id="yes",command="pw\u200bd",effect="allow"}]'.encode()
+        )
+
+
+@pytest.mark.parametrize("separator", ["\t", "\n", "\u00a0"])
+def test_legacy_whitespace_is_exact(separator):
+    import json
+
+    command = "echo" + separator + "demo"
+    raw = f'revision="one"\nrules=[{{id="yes",command={json.dumps(command)},effect="allow"}}]'
+    policy = Policy.parse(raw.encode())
+    assert policy.evaluate(Bash(command)).verdict == Verdict.ALLOW
+    assert policy.evaluate(Bash("echo demo")).verdict != Verdict.ALLOW

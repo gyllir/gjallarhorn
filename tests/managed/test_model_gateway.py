@@ -649,3 +649,67 @@ def test_delegated_reserve(database, tmp_path, monkeypatch):
         team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
         reject(409, workflow.request, "POST", path, grant)
         assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 0
+
+
+def test_device_daily_cap_shared_by_replicas(database, tmp_path):
+    import psycopg
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server.gateway import Catalog, _reserve
+
+    org = "devicecap"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        enroll(database, org, "A", "other", "device")
+        cfg = dict(CONFIG, teams={"A": dict(CONFIG["teams"]["A"], device_daily_micros=10)})
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": cfg})
+        catalog = Catalog.model_validate(cfg)
+
+        def charge(device, generation=1):
+            with psycopg.connect(database, row_factory=dict_row) as db:
+                try:
+                    _reserve(
+                        db, org, "A", generation, "primary", "live", catalog, 100, device=device
+                    )
+                except HTTPException as exc:
+                    return exc.status_code
+                return 200
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(charge, ["client", "client"])) == [200, 429]
+        assert charge("other") == 200
+        team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": cfg})
+        assert charge("client", 2) == 429
+        with psycopg.connect(database) as db:
+            db.execute("UPDATE judge_device_usage SET day=day-1 WHERE organization=%s", (org,))
+        assert charge("client", 2) == 200
+
+
+def test_expired_retry_reports_previous_charge(database, tmp_path, monkeypatch):
+    from gjallarhorn.server import gateway
+
+    org = "retrydeadline"
+    reserve = gateway._reserve
+    calls = []
+
+    def retry(*args, **kwargs):
+        if calls:
+            kwargs["deadline"] = 0
+        calls.append(True)
+        return reserve(*args, **kwargs)
+
+    monkeypatch.setattr(gateway, "_reserve", retry)
+    monkeypatch.setattr(gateway.providers, "infer", lambda *a: {})
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        cfg = dict(CONFIG, profiles={"primary": dict(PROFILE, retries=1)})
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": cfg})
+        result = team.admin.request(
+            "POST",
+            ROOT + "/evaluate",
+            {"generation": 1, "profile": "primary", "command": "echo simulated"},
+        )
+        assert len(calls) == 2
+        assert result["assessment"] == {"status": "timeout"}
+        assert result["micros"] == team.admin.request("GET", ROOT)["usage"][0]["micros"] == 10

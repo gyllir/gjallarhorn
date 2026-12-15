@@ -47,6 +47,9 @@ MIGRATIONS = (
     "029.sql",
     "030.sql",
     "031.sql",
+    "032.sql",
+    "033.sql",
+    "034.sql",
 )
 
 
@@ -58,7 +61,12 @@ def schema_current(db) -> bool:
 
 
 def migrate(dsn: str) -> None:
-    with psycopg.connect(dsn) as conn:
+    timeout = int(psycopg.conninfo.conninfo_to_dict(dsn).get("connect_timeout") or 0)
+    with psycopg.connect(dsn, connect_timeout=timeout if 0 < timeout < 5 else 5) as conn:
+        _bound_writes(conn)
+        conn.execute("""SELECT set_config('statement_timeout','300s',true)
+                        FROM pg_settings WHERE name='statement_timeout'
+                        AND (setting::bigint=0 OR setting::bigint>300000)""")
         conn.execute("SELECT pg_advisory_xact_lock(144582677)")
         conn.execute("CREATE TABLE IF NOT EXISTS gjallarhorn_migrations (version int PRIMARY KEY)")
         installed = conn.execute(
@@ -232,7 +240,7 @@ def rotate(
     with psycopg.connect(dsn) as conn:
         changed = conn.execute(
             """UPDATE principals
-               SET token_digest=%s, credential_generation=credential_generation+1
+               SET token_digest=%s, credential_issued_at=now(), credential_generation=credential_generation+1
                WHERE organization=%s AND team=%s AND id=%s AND active
                  AND external_subject IS NULL AND credential_generation=%s""",
             (digest(token), label(org), label(team), label(name), expected),
@@ -427,7 +435,12 @@ def inventory(dsn: str, org: str) -> dict:
     label(org)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        if not conn.execute("SELECT id FROM organizations WHERE id=%s", (org,)).fetchone():
+        settings_lifecycle = conn.execute(
+            """SELECT retention_days,device_token_days,team_archive_limit
+                FROM organizations WHERE id=%s""",
+            (org,),
+        ).fetchone()
+        if not settings_lifecycle:
             raise ValueError("Unknown organization")
         principals = conn.execute(
             """SELECT team,id,kind,active,encode(external_subject,'hex') AS binding,
@@ -475,6 +488,7 @@ def inventory(dsn: str, org: str) -> dict:
         ).fetchall()
         return {
             "organization": org,
+            "lifecycle": settings_lifecycle,
             "rollouts": trials,
             "recovery_digests": _recovery_digests(conn, org),
             "review_settings": settings,
@@ -487,9 +501,12 @@ def inventory(dsn: str, org: str) -> dict:
 
 
 def bind_reviewer(dsn: str, org: str, subject: bytes, reviewer: str):
+    from ..verification import verification_key
+
     ref = _reference(label(org), subject)
     if len(reviewer) != 64 or bytes.fromhex(reviewer).hex() != reviewer:
         raise ValueError("Invalid reviewer public key")
+    verification_key(bytes.fromhex(reviewer))
     with psycopg.connect(dsn) as db:
         _binding_lock(db, org, ref)
         db.execute(
@@ -513,3 +530,38 @@ def assigned_reviewers(db, scope, device, keys):
             (*scope, device, list(keys or ())),
         )
     ]
+
+
+def lifecycle(
+    dsn: str,
+    org: str,
+    retention: int | None,
+    lifetime: int | None,
+    archive_limit: int | None = None,
+) -> dict:
+    if archive_limit is not None and not 1 <= archive_limit <= 2147483647:
+        raise ValueError("Invalid archive limit")
+    if (retention is not None and not 1 <= retention <= 365000) or (
+        lifetime is not None and not 0 <= lifetime <= 365000
+    ):
+        raise ValueError("Invalid lifecycle days")
+    with psycopg.connect(dsn) as db:
+        _bound_writes(db)
+        if retention is not None or lifetime is not None or archive_limit is not None:
+            db.execute(
+                """UPDATE organizations SET retention_days=COALESCE(%s,retention_days),
+                    device_token_days=COALESCE(%s,device_token_days), team_archive_limit=COALESCE(%s,team_archive_limit) WHERE id=%s""",
+                (retention, lifetime, archive_limit, label(org)),
+            )
+        row = db.execute(
+            "SELECT retention_days,device_token_days,team_archive_limit FROM organizations WHERE id=%s",
+            (label(org),),
+        ).fetchone()
+        if not row:
+            raise ValueError("Unknown organization")
+        return {
+            "organization": org,
+            "retention_days": row[0],
+            "device_token_days": row[1],
+            "team_archive_limit": row[2],
+        }

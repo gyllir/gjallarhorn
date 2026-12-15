@@ -93,7 +93,11 @@ class JudgeConfig(JudgeEndpoint):
         for value, minimum, maximum in (
             (self.cache_seconds, 0, 86400),
             (self.breaker_seconds, 0, 3600),
-            (self.timeout_ms, 1, 15000 if self.explain else 2000),
+            (
+                self.timeout_ms,
+                1000 if self.provider == "gateway" else 1,
+                15000 if self.explain else 2000,
+            ),
             (self.max_calls_per_day, 1, 1000000),
             (self.cost_per_call_micros, 0, 10**12),
             (self.max_cost_per_day_micros, 0, 10**12),
@@ -378,6 +382,8 @@ class Config:
                 or layer.reviewer_keys is not None
                 or layer.installation is not None
                 or layer.receipt_mode is not None
+                or layer.judge_outage is not None
+                or layer.shell_check is not None
                 or layer.exceptions
                 or layer.confirmation
                 or layer.factors

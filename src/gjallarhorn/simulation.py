@@ -92,7 +92,9 @@ def _interventions(rows: list[dict]) -> dict:
         "blocked_before": sum(r["before_response"] == "block" for r in routine),
         "blocked_after": sum(r["after_response"] == "block" for r in routine),
         "unmatched_after": [
-            r["case"] for r in routine if r["after_reason"] in ("no_match", "judge_review")
+            r["case"]
+            for r in routine
+            if r["after_reason"] in ("no_match", "judge_review", "judge_outage")
         ],
         "expected_deny": len(critical),
         "weaker_than_deny": [r["case"] for r in critical if r["after"] != Verdict.DENY],
@@ -105,6 +107,8 @@ def _review_settings(policy: Policy):
         "exceptions": dict(policy.exceptions),
         "max_command_chars": policy.max_command_chars,
         "receipt_mode": policy.receipt_mode,
+        **({"shell_check": "tree-sitter-bash"} if policy.requires_shell_check else {}),
+        **({"judge_outage": policy.outage_mode} if policy.outage_mode != "review" else {}),
     }
 
 

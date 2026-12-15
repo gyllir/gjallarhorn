@@ -149,3 +149,50 @@ Review the issuer's factor logs and the proof stored with confirmation.
 The identity system has its own sign-in logs and retention. Keep device
 tokens separate from human sessions. See [federation](federation.md)
 for the distinction between sign-in and approval.
+
+### Organization lifecycle settings (schema 34)
+
+Use the operator connection after enrollment. With no flags the command
+shows the current values. Changing one setting preserves the other.
+
+```sh
+gjallarhorn control lifecycle --org demo
+gjallarhorn control lifecycle --org demo --retention-days 90 --device-token-days 365
+gjallarhorn control retire-events --org demo --team Payments
+```
+
+The default preview selects audit payloads received before midnight UTC
+90 days ago. Set 3650 for 3650 days. An explicit operator `--before` overrides
+this default. Review the cutoff, holds, archives and plan digest, then repeat
+with `--apply DIGEST`. A changed cutoff requires another preview. Nothing runs
+on a schedule unless the operator arranges one. This setting does not age out
+backups, exports, local logs, account records or replay identifiers.
+
+Device token lifetime defaults to zero (no expiry). Positive values count
+24-hour periods from issuance or rotation. For pre-existing tokens the clock
+starts at migration. Shortening a lifetime can immediately interrupt sync and
+uploads. Rotate credentials before expiry. Increasing or disabling the limit
+can re-enable an expired token that remains active. Revoke compromised tokens.
+Expiry does not offboard devices or invalidate cached offline policies.
+
+Each team can store 10,000 sealed decision records by default. Change
+the organization-wide ceiling with `control lifecycle --org demo
+--team-archive-limit 20000`. Size storage for up to 2,097,248 bytes per
+record plus indexes, replication and backups. At capacity, existing receipts
+remain retryable and new deposits return 409. Investigate pending uploads.
+Raising the ceiling or retiring eligible records restores capacity.
+
+Unresolved findings protect their event and archive from retirement,
+including accepted findings. Review these periodically. Holds remain
+independent. Historical finding cursors keep their old values. New updates
+advance the team's own counter. Offboarding preserves pseudonymous references
+for historical investigation and replay protection. Treat those references
+as linkable data. Use random subject references and restrict access to
+identity mappings.
+
+Optional device spending limits store one mutable counter per enrolled
+device with organization, team, device ID, UTC day and charged units.
+The next charged day replaces the previous value. Disabling accounting or
+revoking a device leaves the last counter in storage. Restrict its grants
+to the operational gateway. It is absent from team statistics and reporting
+role grants. Include stale counters in operator retention reviews.

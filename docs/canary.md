@@ -46,7 +46,7 @@ with B1 and two active devices, including `workstation`. Use matching
 server and CLI versions. Repeat `--canary-device` for more devices.
 
 ```sh
-gjallarhorn control plan --team B --token-file "$state/b-lead.token" \
+gjallarhorn control plan --url "${api:?Set the collector URL}" --team B --token-file "$state/b-lead.token" \
   --policy examples/team-b-next.toml --cases examples/acceptance.toml \
   --canary-device workstation --rollback examples/team-b-rollback.toml
 ```
@@ -59,8 +59,8 @@ revision. In [independent review](team-console.md), a second admin must
 review this exact proposal before any device receives B2.
 
 ```sh
-gjallarhorn control rollout --team B --token-file "$state/b-lead.token"
-gjallarhorn control devices --team B --token-file "$state/b-lead.token"
+gjallarhorn control rollout --url "${api:?Set the collector URL}" --team B --token-file "$state/b-lead.token"
+gjallarhorn control devices --url "${api:?Set the collector URL}" --team B --token-file "$state/b-lead.token"
 ```
 
 Readers can also check status. Use the active rollout's `id` as
@@ -69,7 +69,7 @@ In independent review the author cannot promote. Use a different active
 admin's token.
 
 ```sh
-gjallarhorn control promote --team B --token-file "$state/reviewer.token" --id "$rollout_id"
+gjallarhorn control promote --url "${api:?Set the collector URL}" --team B --token-file "$state/reviewer.token" --id "$rollout_id"
 ```
 
 Any active team admin can abort, even before the first confirmation.
@@ -77,7 +77,7 @@ The server publishes the previously authorized B3 under a higher
 generation for the whole team. No additional review is needed.
 
 ```sh
-gjallarhorn control abort --team B --token-file "$state/b-lead.token" --id "$rollout_id"
+gjallarhorn control abort --url "${api:?Set the collector URL}" --team B --token-file "$state/b-lead.token" --id "$rollout_id"
 ```
 
 ## Decide when to promote

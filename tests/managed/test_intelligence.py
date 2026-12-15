@@ -139,3 +139,26 @@ def test_length_report_suppresses_the_entire_distribution(database, server, tmp_
     evaluate(org, "pwd".ljust(1025))
     upload(org.device, org.config)
     assert not estimates()
+
+
+def test_suppressed_slice_does_not_contribute_to_other_totals(database, server, tmp_path):
+    from gjallarhorn.server.learning import overview
+
+    team = Team("Partitions", database, server, tmp_path)
+    seed_reviews(team, database)
+    route = team.base + "/intelligence"
+    before = team.admin.request("GET", route)
+    summary = overview(database, "demo")
+    assert before["actions"] and summary["decisions"]
+    with psycopg.connect(database) as db:
+        assert db.execute("""INSERT INTO audit_events (organization,team,device,request_id,event)
+          SELECT organization,team,device,gen_random_uuid(),
+              jsonb_set(event,'{confirmation,outcome}','"declined"')
+          FROM audit_events WHERE organization='demo' AND team='Partitions'
+          AND event->>'reason'='review_rule' LIMIT 1 RETURNING device""").fetchone()
+    after = team.admin.request("GET", route)
+    for name in ("rules", "actions", "judge"):
+        assert after[name] == before[name]
+    changed = overview(database, "demo")
+    for name in ("answers", "days", "escalations", "decisions"):
+        assert changed[name] == summary[name]

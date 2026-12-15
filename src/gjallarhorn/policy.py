@@ -141,6 +141,11 @@ def _action(version: int, fields: dict, effect: Verdict) -> Action:
     if version == 1:
         if set(fields) != {"command"}:
             raise ValueError("Expected command")
+        command = fields["command"]
+        if not isinstance(command, str) or any(
+            not c.isprintable() and c not in "\r\n\t\u00a0" for c in command
+        ):
+            raise ValueError("Expected printable command")
         return Bash(fields["command"])
     if set(fields) == {"action"}:
         action = parse_action(fields["action"])
@@ -175,6 +180,12 @@ class Policy:
     layers: tuple["Policy", ...] = ()
     installation: dict | None = None
     receipt_mode: str | None = None
+    judge_outage: str | None = None
+    shell_check: str | None = None
+
+    @property
+    def requires_shell_check(self) -> bool:
+        return bool(self.shell_check or (self.baseline and self.baseline.shell_check))
 
     @property
     def command_limit(self) -> int | None:
@@ -220,6 +231,13 @@ class Policy:
             if r.action in candidates or (r.id == rule_id and reason in ("matched", "review_rule"))
         ]
 
+    @property
+    def outage_mode(self) -> str:
+        levels = ("review", "elevated", "block")
+        return max(
+            (p.judge_outage or "review" for p in (self, self.baseline) if p), key=levels.index
+        )
+
     def verification(
         self,
         verdict: str,
@@ -236,6 +254,12 @@ class Policy:
             for layer in (self, self.baseline)
             if layer
         ]
+        if reason == "judge_outage":
+            if self.outage_mode == "block":
+                raise ValueError("Judge assessment required")
+            levels.extend(
+                dict(p.confirmation).get("review", "standard") for p in (self, self.baseline) if p
+            )
         levels.extend(self.rule_requirements(reason, rule_id, action))
         if reason in ("split_required", "unclassified"):
             mode = self.exception_mode(reason)
@@ -276,10 +300,20 @@ class Policy:
         command_judge = None
         installation = None
         receipt_mode = None
+        judge_outage = None
+        shell_check = None
         exceptions = {}
         confirmation = {}
         factors = {}
         if version == 3:
+            if "shell_check" in data:
+                shell_check = data.pop("shell_check")
+                if shell_check != "tree-sitter-bash":
+                    raise ValueError("Invalid shell check")
+            if "judge_outage" in data:
+                judge_outage = data.pop("judge_outage")
+                if judge_outage not in ("review", "elevated", "block"):
+                    raise ValueError("Invalid judge outage policy")
             if "receipt_mode" in data:
                 receipt_mode = data.pop("receipt_mode")
                 if receipt_mode not in ("offline", "elevated", "all"):
@@ -340,6 +374,11 @@ class Policy:
                     )
                 ):
                     raise ValueError("Invalid reviewer keys")
+                if keys:
+                    from .verification import verification_key
+
+                    for public in keys:
+                        verification_key(bytes.fromhex(public))
                 reviewer_keys = tuple(keys)
             if deny_only and "factors" in data:
                 from cryptography.hazmat.primitives.asymmetric import ec
@@ -355,6 +394,9 @@ class Policy:
                     ):
                         raise ValueError("Invalid verification key")
                     if point.startswith("ff"):
+                        from .verification import verification_key
+
+                        verification_key(bytes.fromhex(point[2:]))
                         if not personal_review:
                             raise ValueError("Federated approvals require personal review")
                         continue
@@ -443,6 +485,8 @@ class Policy:
             max_command_chars=max_command_chars,
             installation=installation,
             receipt_mode=receipt_mode,
+            judge_outage=judge_outage,
+            shell_check=shell_check,
             exceptions=tuple(sorted(exceptions.items())),
             confirmation=tuple(sorted(confirmation.items())),
             factors=tuple(sorted(factors.items())),
@@ -474,12 +518,18 @@ class Policy:
     def guidance_for(self, rule_id):
         return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
 
-    def route(self, decision: Decision, *, high: bool = False) -> Decision:
+    def route(
+        self, decision: Decision, *, high: bool = False, unavailable: bool = True
+    ) -> Decision:
         if decision.reason == "no_match" and self.judge and self.judge.escalate:
+            if unavailable and not high and self.outage_mode != "review":
+                return Decision(Verdict.DENY, "judge_outage")
             return judge_decision(high)
         return decision
 
     def check_mode(self, mode: Mode):
+        if self.requires_shell_check and mode not in (Mode.GUARD, Mode.ENFORCE):
+            raise MinimumError("Shell cross-check requires enforcement")
         if mode not in (Mode.GUARD, Mode.ENFORCE) and any(rule.confirmation for rule in self.rules):
             raise MinimumError("Restricted rules require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):

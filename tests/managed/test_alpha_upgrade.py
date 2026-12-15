@@ -18,15 +18,19 @@ from scripts.demo import running_server
 
 from .support import A, B, docker, publish, reject
 
-ALPHA = "dc40b7bffcbcbba2f1f8b55422660ad42d83c824"
+ALPHAS = [
+    ("dc40b7bffcbcbba2f1f8b55422660ad42d83c824", 20),
+    ("6ef6338a0793ce2865bac86a07b69ec20df5218e", 31),
+]
 
 
 @pytest.mark.skipif(os.getenv("GJALLARHORN_ALPHA_TEST") != "1", reason="Needs alpha Git history")
-def test_alpha_to_current(postgres, tmp_path):
+@pytest.mark.parametrize(("commit", "schema"), ALPHAS)
+def test_alpha_to_current(postgres, tmp_path, commit, schema):
     url, container = postgres
-    database = url.rsplit("/", 1)[0] + "/alpha"
-    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "alpha")
-    archive = subprocess.check_output(["git", "archive", ALPHA, "src", "scripts", "examples"])
+    database = url.rsplit("/", 1)[0] + f"/alpha{schema}"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", f"alpha{schema}")
+    archive = subprocess.check_output(["git", "archive", commit, "src", "scripts", "examples"])
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
         files.extractall(tmp_path, filter="data")
     code = """
@@ -35,7 +39,7 @@ sys.path[:0]=['src','.']
 from gjallarhorn.server.store import migrate,enroll,revoke,MIGRATIONS
 from gjallarhorn.client import Client
 from scripts.demo import running_server, EXAMPLES
-assert len(MIGRATIONS)==20
+assert len(MIGRATIONS)==int(sys.argv[1])
 dsn=sys.stdin.read()
 migrate(dsn)
 tokens=[enroll(dsn,'pilot','A',name,role) for name,role in [('lead','admin'),('read','reader'),('gone','device')]]
@@ -46,7 +50,11 @@ print(json.dumps(tokens))
 """
     tokens = json.loads(
         subprocess.check_output(
-            [sys.executable, "-I", "-c", code], cwd=tmp_path, text=True, input=database, timeout=40
+            [sys.executable, "-I", "-c", code, str(schema)],
+            cwd=tmp_path,
+            text=True,
+            input=database,
+            timeout=40,
         )
     )
     migrate(database)

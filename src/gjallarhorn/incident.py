@@ -110,6 +110,7 @@ def release(
     if tuple(event[k] for k in ("organization", "team", "device", "request_id")) != scope:
         raise ValueError("Wrong scope")
     outer = base64.b64decode(event.pop("incident"), validate=True)
+    _record(log, case, event, key, "release_attempt")
     inner = SUITE.decrypt(outer, key, info=b"first:" + context(event))
     document = {"case": case, "event": event, "inner": base64.b64encode(inner).decode("ascii")}
     if binding:
@@ -127,6 +128,7 @@ def open_case(path: Path, key, case, log):
             raise ValueError("Wrong case")
     event = Event.model_validate(data["event"]).model_dump(exclude_unset=True)
     inner = base64.b64decode(data["inner"], validate=True)
+    _record(log, case, event, key, "open_attempt")
     raw = SUITE.decrypt(inner, key, info=b"second:" + context(event))
     attempt = decode_json(raw)
     document = {"case": case, "event": event, "reported_attempt": attempt}

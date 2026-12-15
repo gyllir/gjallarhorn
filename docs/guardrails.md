@@ -104,6 +104,21 @@ always wins in a blocking mode.
 
 ## Confirm a live request
 
+Choose the assurance level before enrolling a reviewer. The default
+`standard` checks a local signature. Two prompts from the same key
+record two decisions. A process with access to that key can produce both
+without a person. Keep this distinction in mind when reading the audit
+trail or exporting evidence.
+
+For managed deployments, consider the [enterprise baseline](../examples/enterprise-baseline.toml)
+and [rollout instructions](organization-rollout.md). The example requires
+FIDO2 for denial exceptions and keeps ordinary reviews at `standard`.
+Installing the managed extra does not publish that policy. Merge existing
+vetoes, enroll individual reviewers and test both acceptance and rejection
+before rollout. See [security key setup](#require-a-verified-security-key-for-exceptions)
+and [federated verification](step-up.md). Protect the hook and the
+review channel independently of the agent.
+
 Install the managed extra. Use a protected terminal outside the agent's
 workspace. Generate a dedicated key there once and record the printed
 public key. Keep the key and terminal inaccessible to the agent, even
@@ -191,7 +206,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 31 and
+Upgrade operators, database, API replicas and readers to schema 34 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -330,11 +345,29 @@ keeps the original deterministic classification.
 | Assessment | Event reason | Verdict |
 | --- | --- | --- |
 | Valid deny/high, including a cached result | `judge_escalation` | deny |
-| Allow, review, unavailable, disabled, malformed or uncertain | `judge_review` | review |
+| Valid allow or review | `judge_review` | review |
+| No usable assessment, outage mode `review` | `judge_review` | review |
+| No usable assessment, outage mode `elevated` or `block` | `judge_outage` | deny |
+
+Set **`judge_outage = "elevated"`** at the top level of a v3 baseline
+or team policy, before any TOML table. This applies to unmatched actions
+with signed escalation enabled. The strictest setting across the organization
+and applicable teams wins. Upgrade collectors and clients before enabling it.
+
+- `review` keeps the single confirmation used when the setting is absent.
+- `elevated` requires two steps. The stronger of the review and denial
+  factor requirements applies. The enterprise example selects this mode
+  and requires FIDO2 for denials.
+- `block` offers no exception in enforcement modes.
+
+These modes apply to timeouts, budget exhaustion, errors, unavailable
+profiles and uncertain assessments after any gateway fallback.
+With `required = true`, a missing or disabled integration still blocks
+before this decision. Unclassified commands have separate exception rules.
 
 Explicit rules retain their existing behavior. The model cannot release
 an action or override an organization veto. Rollout simulation uses the
-one-step fallback without contacting a model. Test with your selected
+configured outage decision without contacting a model. Test with your selected
 model before rollout. The collector checks routing against the historical
 policy and validates signed answers. It cannot independently establish
 what the device sent to the model or whether the model was correct.
@@ -382,8 +415,9 @@ sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
 The control plane signs the assignment containing both policy layers.
 A personal policy cannot supply the approval. The hook checks it before
 consulting cached advice or contacting the configured service. If any gate
-is missing, command escalation falls back to one human review without
-a model request. Standalone installations can still use advisory command
+is missing, command escalation makes no model request. The signed
+`judge_outage` policy selects ordinary review, elevated review or blocking.
+Standalone installations can still use advisory command
 sharing. They cannot activate command escalation.
 
 A model name and local port identify a configuration. They cannot attest
@@ -507,6 +541,13 @@ Docker and Helm options. An allow still needs the actual submitted words
 and any required working directory. Unknown wrapper options and incomplete
 option operands produce an unclassified denial. This bounded vocabulary
 does not resolve executable contents, shell aliases or environment state.
+
+The built-in analyzer recognizes common literal process wrappers, including
+`timeout`, `nohup` and `setsid`. It also checks wrapped interpreters in
+pipelines. System path checks consider both the original and lexically
+normalized absolute path, without following symbolic links. Add a
+`"cluster.manifest"` class rule for deletion by manifest or kustomization.
+Gjallarhorn does not read manifests to infer the affected resource types.
 
 For partial parses of up to 4096 characters the engine also checks
 recoverable literal segments before and after the unknown part for
@@ -669,9 +710,66 @@ every overlapping match from a minimized event without the action.
 ### Size a reviewer directory
 
 A v3 organization baseline accepts up to 4,096 reviewer public keys.
+Before upgrading, validate Ed25519 keys with the target build and the
+`managed` extra. Keys must encode valid points in the prime-order subgroup.
+An invalid reviewer key prevents loading the entire baseline.
 One personal assignment remains limited to 256 authorized keys. The
 complete signed baseline still travels to every device, so the public
 keys can be correlated across devices. Keep the identity register private.
 Check the 1 MiB policy limit with actual factor mappings and rules before
 distribution. Upgrade older clients with the former 256-key organization
 limit before publishing a larger directory.
+
+### Historical receipts and offline limits
+
+An uploaded event describes the team revision the client cited. Intake can
+accept delayed events after a new revision is published. There is no team
+revision age cutoff on historical intake. Current reviewer authorization
+and applicable organization checks still apply. A valid receipt does not
+prove the latest policy was present when the action was requested.
+
+Signed snapshots live for at most 3600 seconds. A process with control of
+local state may restore an older, still-valid snapshot and its local markers.
+Protect the endpoint and monitor revision drift independently. Availability
+of a Git server alone establishes neither control API reachability nor freshness.
+Use online receipts for decisions that must reach the service before release.
+Test disconnected operation and renewal before rollout.
+
+Use v3 policies to enforce the command review length limit. A deployment
+using only legacy v1/v2 policies has no such limit. Preserve native host
+protections and verify the installed hook independently.
+
+### Require a second shell parser
+
+Install the `shell-check` extra in the hook's virtual environment before
+publishing this top-level setting in a version 3 organization or team policy.
+
+```toml
+shell_check = "tree-sitter-bash"
+```
+
+In guard and enforce modes the hook requires agreement on literal words,
+command boundaries and operators before a shell action can proceed. A
+required worker that fails, times out after two seconds, or disagrees causes
+a blocking engine error. Existing organization vetoes remain binding.
+A command that the built-in parser cannot classify cannot receive an
+exception under this setting. All applicable teams inherit the requirement.
+
+The hook starts a fixed Python worker in isolated mode with an empty
+environment. It sends command bytes over stdin. No shell is invoked.
+The worker runs with the hook's OS privileges. Protect the installed
+environment and dependencies. This is a syntax check. Neither parser
+knows the contents of scripts, the live filesystem or runtime expansion.
+Policy simulation alone does not run the optional worker.
+
+### Compare parsers before rollout
+
+Run `gjallarhorn compare-shell --cases examples/guard-cases.toml` with
+the optional extra installed. The offline comparison reads a local test
+corpus and emits counts only. It never issues approvals or runs commands.
+`agree` means both parsers recognized the same steps. Inspect
+`external_reject`, `local_reject`, `both_reject`, `different` and
+`too_long` before requiring agreement. Non-shell cases count as
+`not_shell`. A missing or failed worker stops the comparison with exit 1
+and an incomplete count. Agreement says nothing about whether an operation
+is safe in its intended environment.

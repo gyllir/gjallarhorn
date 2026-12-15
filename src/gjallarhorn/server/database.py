@@ -103,10 +103,27 @@ def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
             ).fetchone():
                 raise ValueError("Use scoped credential rotation for row policies")
             db.execute("SELECT id FROM public.principals LIMIT 0")
-            return db.execute("""SELECT c.relname,v.privilege,has_table_privilege(c.oid,v.privilege) AS allowed
-                 FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) AS v(privilege)
-                 WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','v')
+            extra = db.execute("""SELECT 'column' AS kind,c.oid,a.attnum,v.p,
+                 has_column_privilege(c.oid,a.attnum,v.p) AS allowed
+                 FROM pg_class c JOIN pg_attribute a ON c.oid=a.attrelid
+                 CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) v(p)
+                 WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','v','p')
+                   AND a.attnum>0 AND NOT a.attisdropped
+                 UNION ALL SELECT 'function',oid,0,'EXECUTE',has_function_privilege(oid,'EXECUTE')
+                 FROM pg_proc WHERE pronamespace='public'::regnamespace
+                 UNION ALL SELECT 'sequence',c.oid,0,v.p,has_sequence_privilege(c.oid,v.p)
+                 FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','UPDATE','USAGE']) v(p)
+                 WHERE c.relnamespace='public'::regnamespace AND c.relkind='S'
+                 UNION ALL SELECT 'schema',oid,0,'CREATE',has_schema_privilege(oid,'CREATE')
+                 FROM pg_namespace WHERE nspname='public'
+                 ORDER BY 1,2,3,4""").fetchall()
+            return (
+                extra
+                + db.execute("""SELECT c.relname,v.privilege,has_table_privilege(c.oid,v.privilege) AS allowed
+                 FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS v(privilege)
+                 WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','v','p')
                  ORDER BY 1,2""").fetchall()
+            )
 
     with private_file(current, os.O_RDONLY) as fd, private_file(candidate, os.O_RDONLY) as new:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
