@@ -36,6 +36,13 @@ jobs:
           .venv/bin/python -m pytest -q
         env:
           UV_PYTHON: ${{ matrix.python }}
+      - name: Test optional Bash syntax cross-check
+        run: |
+          uv sync --locked --extra shell-check
+          .venv/bin/python -m pytest -q tests/test_guard.py -k "shadow_omits or required_shell_check or optional_bash"
+          .venv/bin/gjallarhorn compare-shell --cases examples/guard-cases.toml
+        env:
+          UV_PYTHON: ${{ matrix.python }}
       - run: docker pull postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
       - run: scripts/check.sh
         env:

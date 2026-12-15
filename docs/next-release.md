@@ -1,4 +1,4 @@
-# Development notes for 0.3.0a1
+# Development notes after 0.3.0a1
 
 This checkout targets isolated evaluation with synthetic data. The version
 identifies a development build. No signed release is implied.
@@ -49,3 +49,19 @@ Keep the pilot restricted until the applicable gates have evidence.
 For every exception retain what was presented, the required factor and
 the decision under the configured retention policy. Establish execution
 separately using host evidence.
+
+## Release gates after v0.3.0a1
+
+The published v0.3.0a1 tag is lightweight. Treat that release as mutable.
+Do not replace an existing public tag to add a signature. Before the next
+publication record the reviewed commit, verify a signed annotated tag
+against an authorized release key and check that it resolves to that exact
+commit. Enable release immutability before publishing. Attach all required
+artifacts to the draft first. Verify the manifest attestation and downloaded
+assets independently after publication. If any gate is unavailable, keep the
+candidate private and document the outstanding step.
+
+Current development builds require schema 33. Rehearse the upgrade with
+writers stopped, verify organization lifecycle settings and restrict
+archive capacity before enrolling additional devices. Check the client
+installation for the optional shell parser before requiring it in policy.
