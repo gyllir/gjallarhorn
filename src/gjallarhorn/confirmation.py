@@ -179,10 +179,10 @@ def verify_receipt(event: dict):
     from cryptography.exceptions import InvalidSignature
 
     proof = event["confirmation"]
-    if "factor" in proof:
-        verify_factor(event, proof, proof["factor"][:66])
     public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(proof["reviewer"]))
     try:
+        if "factor" in proof:
+            verify_factor(event, proof, proof["factor"][:66])
         public.verify(
             bytes.fromhex(proof["signature"]),
             statement(

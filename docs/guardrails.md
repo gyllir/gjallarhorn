@@ -104,6 +104,21 @@ always wins in a blocking mode.
 
 ## Confirm a live request
 
+Choose the assurance level before enrolling a reviewer. The default
+`standard` checks a local signature. Two prompts from the same key
+record two decisions. A process with access to that key can produce both
+without a person. Keep this distinction in mind when reading the audit
+trail or exporting evidence.
+
+For managed deployments, consider the [enterprise baseline](../examples/enterprise-baseline.toml)
+and [rollout instructions](organization-rollout.md). The example requires
+FIDO2 for denial exceptions and keeps ordinary reviews at `standard`.
+Installing the managed extra does not publish that policy. Merge existing
+vetoes, enroll individual reviewers and test both acceptance and rejection
+before rollout. See [security key setup](#require-a-verified-security-key-for-exceptions)
+and [federated verification](step-up.md). Protect the hook and the
+review channel independently of the agent.
+
 Install the managed extra. Use a protected terminal outside the agent's
 workspace. Generate a dedicated key there once and record the printed
 public key. Keep the key and terminal inaccessible to the agent, even

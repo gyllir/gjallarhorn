@@ -85,6 +85,7 @@ def test_enterprise_baseline():
     with pytest.raises(MinimumError):
         policy.check_mode(Mode.OBSERVE)
     assert baseline.personal_review and baseline.reviewer_keys == ()
+    assert dict(baseline.confirmation) == {"review": "standard", "deny": "fido2"}
     assert policy.needs_receipt("deny", False)
     assert policy.needs_receipt("review", True)
     assert not policy.needs_receipt("review", False)

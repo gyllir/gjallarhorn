@@ -923,6 +923,7 @@ def test_confirmation_limits_cannot_be_relaxed():
 
 @pytest.mark.parametrize("line", ["", "abc", "\n", "abcdef\n"])
 def test_terminal_input_line(monkeypatch, line, capsys):
+    pytest.importorskip("cryptography")
     import io
     import sys
 
@@ -931,6 +932,9 @@ def test_terminal_input_line(monkeypatch, line, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO(line))
     monkeypatch.setattr("select.select", lambda *_: ([sys.stdin], [], []))
     ask = _terminal_prompt(monotonic() + 1)
+    with pytest.raises(TimeoutError):
+        _terminal_prompt(monotonic() - 1)("Expired ")
+    assert capsys.readouterr().err == "Expired "
     if line.endswith("\n"):
         assert ask("Input ") == line[:-1]
     else:
