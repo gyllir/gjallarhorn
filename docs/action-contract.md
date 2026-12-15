@@ -24,7 +24,7 @@ to the local engine. The following is a conceptual view of the request. This exa
 ```
 
 The adapter expects `hook_event_name=PreToolUse`, `tool_name=Bash` and a
-nonblank string at `tool_input.command`. Only foreground calls are supported.
+nonblank string at `tool_input.command`. Only foreground calls are supported. Background execution has a different lifetime and remains excluded from this attended pilot.
 Optional fields are a description string, a positive integer timeout and
 `run_in_background = false`. Unknown tool options produce an input error.
 Keep the command intact. Unversioned policies match the entire string.
@@ -64,7 +64,7 @@ Normal host permissions still apply to an allow.
 
 | Selection | Host input | Policy input and audit source |
 | --- | --- | --- |
-| `Read` | `file_path` only | `file.read` with the literal absolute path, source `claude_read` |
+| `Read` | `file_path` and optional positive integer `offset` and `limit` | `file.read` with the literal absolute path, source `claude_read` |
 | `Write` | `file_path` and text `content` | `file.write` with the path and SHA-256 of UTF-8 content, source `claude_write` |
 | `Edit` | Absolute `file_path`, `old_string`, `new_string` and optional boolean `replace_all` | `file.edit` with path and edit digest, source `claude_edit` |
 | `MCP` | `mcp__SERVER__TOOL` and a JSON object in `tool_input` | `mcp.call` with exact identifiers and arguments, source `claude_mcp` |
@@ -84,7 +84,8 @@ For Edit, compute SHA-256 over Python's ASCII JSON encoding of
 false. For Codex `file.patch`, hash the exact UTF-8 patch and list the
 absolute paths in header order including move destinations. Relative names
 are prefixed by the host cwd. A rule must match the digest and paths.
-Read ranges, shell-mediated changes and unregistered tools have no file handler.
+Read ranges retain whole-path authorization. The audit record does not attest to individual lines.
+Shell-mediated changes and unregistered tools have no file handler.
 Keep OS isolation and host controls in place.
 
 Default receipts exclude file paths, content, checksums, MCP names and arguments.
@@ -149,7 +150,7 @@ If the mode is missing or invalid, block and report a configuration error.
 
 When the process cannot start or times out, only the host can act. Configure
 the enforcement hook with `onFailure: "block"` and verify that the installed
-host honors it. Keep observation non-blocking on host failures. A disabled
+host honors it. Test a missing hook executable in an isolated workspace before rollout and again after host upgrades. Gjallarhorn cannot enforce a setting an older host ignores. Keep observation non-blocking on host failures. A disabled
 hook or a command launched outside Claude Code is outside this guarantee.
 
 See the [Claude Code hook reference](https://code.claude.com/docs/en/hooks)

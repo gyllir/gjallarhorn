@@ -58,11 +58,18 @@ def decode_file(raw: bytes, *, write: bool) -> Action:
     ):
         raise ValueError("Unexpected event")
     tool = event.get("tool_input")
-    fields = {"file_path", "content"} if write else {"file_path"}
-    if not isinstance(tool, dict) or set(tool) != fields:
+    if not isinstance(tool, dict) or "file_path" not in tool:
         raise ValueError("Unsupported file input")
     if not write:
+        # Authorize the entire path. Ranges can only narrow a host read.
+        if set(tool) - {"file_path", "offset", "limit"}:
+            raise ValueError("Unsupported read option")
+        for field in ("offset", "limit"):
+            if field in tool and (type(tool[field]) is not int or tool[field] <= 0):
+                raise ValueError("Invalid read range")
         return parse_action({"kind": "file.read", "path": tool["file_path"]})
+    if set(tool) != {"file_path", "content"}:
+        raise ValueError("Unsupported write option")
     content = tool["content"]
     if not isinstance(content, str) or "\0" in content:
         raise ValueError("Expected text")

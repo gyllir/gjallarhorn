@@ -102,7 +102,7 @@ def test_explicit_registration_and_execution(tmp_path):
         ("claude_read", event("Read", file_path="/workspace/../private.txt"), "invalid_event"),
         (
             "claude_read",
-            event("Read", file_path="/workspace/private.txt", offset=1),
+            event("Read", file_path="/workspace/private.txt", offset=-1),
             "invalid_event",
         ),
         ("claude_read", event("Bash", command="pwd"), "invalid_event"),
@@ -158,3 +158,19 @@ def test_mcp_exact_arguments_and_names(tmp_path):
     rows = (tmp_path / "events.jsonl").read_text()
     assert "inventory" not in rows and "archived" not in rows
     assert "unsupported_mode" in run_hook(config(tmp_path, "delegate"), raw, source="claude_mcp")
+
+
+@pytest.mark.parametrize("fields", [{"offset": 1}, {"limit": 2}, {"offset": 3, "limit": 4}])
+def test_read_range_keeps_path_policy(tmp_path, fields):
+    cfg = config(tmp_path)
+    for name, allowed in (("private", True), ("other", False)):
+        raw = event("Read", file_path=f"/workspace/{name}.txt", **fields)
+        assert (run_hook(cfg, raw, source="claude_read") == "") == allowed
+
+
+@pytest.mark.parametrize(
+    "fields", [{"offset": True}, {"limit": 0}, {"limit": "1"}, {"offset": 1, "unknown": True}]
+)
+def test_read_range_requires_positive_numbers(tmp_path, fields):
+    raw = event("Read", file_path="/workspace/private.txt", **fields)
+    assert "invalid_event" in run_hook(config(tmp_path), raw, source="claude_read")
