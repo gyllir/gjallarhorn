@@ -150,3 +150,11 @@ Use consistent flags on **every** replica. An older or more permissive
 API sharing the database would still honor broad grants. Stop permissive
 replicas before moving a protected deployment to this mode. Preserve
 operator access for enrollment and recovery outside the user API.
+
+For the two-custodian incident CLI, a validated case and envelope produce
+a `release_attempt` or `open_attempt` record before decryption. Failure to
+write that record stops the operation. Only successful decryption and
+processing produce a completion record. An unmatched attempt can mean
+interruption, invalid ciphertext or an incorrect key. Input rejected before
+the decryption stage may have no entry. Secure and collect the local log
+separately. Completion does not prove delivery of the output file.

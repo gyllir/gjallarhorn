@@ -715,3 +715,22 @@ keys can be correlated across devices. Keep the identity register private.
 Check the 1 MiB policy limit with actual factor mappings and rules before
 distribution. Upgrade older clients with the former 256-key organization
 limit before publishing a larger directory.
+
+### Historical receipts and offline limits
+
+An uploaded event describes the team revision the client cited. Intake can
+accept delayed events after a new revision is published. There is no team
+revision age cutoff on historical intake. Current reviewer authorization
+and applicable organization checks still apply. A valid receipt does not
+prove the latest policy was present when the action was requested.
+
+Signed snapshots live for at most 3600 seconds. A process with control of
+local state may restore an older, still-valid snapshot and its local markers.
+Protect the endpoint and monitor revision drift independently. Availability
+of a Git server alone establishes neither control API reachability nor freshness.
+Use online receipts for decisions that must reach the service before release.
+Test disconnected operation and renewal before rollout.
+
+Use v3 policies to enforce the command review length limit. A deployment
+using only legacy v1/v2 policies has no such limit. Preserve native host
+protections and verify the installed hook independently.

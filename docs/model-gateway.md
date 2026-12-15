@@ -508,3 +508,9 @@ binding. The workflow token alone grants no read or configuration access.
 Anyone holding it can release the entire available reserve to that team.
 Use a dedicated workflow with restricted access and never reuse an API
 credential. Omit the mapping to disable delegated grants.
+
+Treat generated explanations as untrusted text. Display filtering can catch
+some links, controls and verbatim commands. It cannot establish accuracy,
+remove all sensitive fragments or prevent persuasive wording. Read the
+original action and signed policy independently. Keep raw command disclosure
+disabled for destinations that cannot process the complete input.

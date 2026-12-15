@@ -129,7 +129,12 @@ def test_two_custodians_and_private_case(database, server, tmp_path):
     assert detail["action"]["command"] == "git status private-detail"
     assert out.stat().st_mode & 0o777 == 0o600
     assert [json.loads(line)["stage"] for line in log.read_text().splitlines()] == [
+        "release_attempt",
+        "release_attempt",
         "release",
+        "open_attempt",
+        "open_attempt",
+        "open_attempt",
         "open",
     ]
     assert "private-detail" not in log.read_text()
