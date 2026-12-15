@@ -66,6 +66,9 @@ public_key="{public_key}"
     url = f"https://127.0.0.1:{port}"
     admin = ["--url", url, "--ca-file", root, "--token-file", "admin.token", "--team", "T"]
     device = ["--url", url, "--ca-file", root, "--token-file", "device.token", "--config", cfg]
+    control("show", *admin[2:], expected=1)
+    control("sync", *device[2:], expected=1)
+    control("status", "--config", cfg, expected=1)
     proc = subprocess.Popen(
         [
             cli_path,

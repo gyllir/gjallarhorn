@@ -781,8 +781,18 @@ def operator(args):
 
 
 def remote(args):
-    from .client import Client, upload
+    from .client import Client, MissingEndpoint, upload
 
+    options = {"ca_file": args.ca_file}
+    if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
+        options.update(client_cert=args.client_cert, client_key=args.client_key)
+    url = args.url
+    device = Config.load(args.config) if hasattr(args, "config") else None
+    if device and device.endpoint:
+        url = device.endpoint.verify_url(url)
+        options = device.endpoint.options(options)
+    if not url:
+        raise MissingEndpoint
     expires = None
     if args.cmd == "console" and args.federation:
         from .login import login
@@ -800,15 +810,7 @@ def remote(args):
         ):
             raise ValueError("Login options require federation")
         token = _credential(args.token_file)
-    options = {"ca_file": args.ca_file}
-    if getattr(args, "client_cert", None) or getattr(args, "client_key", None):
-        options.update(client_cert=args.client_cert, client_key=args.client_key)
-    url = args.url
-    device = Config.load(args.config) if hasattr(args, "config") else None
-    if device and device.endpoint:
-        url = device.endpoint.verify_url(url)
-        options = device.endpoint.options(options)
-    client = Client(url if url is not None else "http://127.0.0.1:8765", token, **options)
+    client = Client(url, token, **options)
     if args.cmd in ("git-plan", "git-drift"):
         from .git_policy import managed
 
@@ -960,7 +962,7 @@ def remote(args):
 def main(argv):
     args = parser().parse_args(argv)
     try:
-        from .client import CachedSnapshotError, Rejected
+        from .client import CachedSnapshotError, MissingEndpoint, Rejected
 
         if args.cmd == "activate-hooks":
             from .activation import activate
@@ -1028,7 +1030,7 @@ def main(argv):
     except ImportError:
         print("Install the managed or server extra", file=sys.stderr)
         return 1
-    except (CachedSnapshotError, Rejected) as exc:
+    except (CachedSnapshotError, MissingEndpoint, Rejected) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary

@@ -17,6 +17,11 @@ from .json_input import decode_json
 from .local import Config, atomic_write, private_file, read_limited
 
 
+class MissingEndpoint(ValueError):
+    def __init__(self):
+        super().__init__("Provide --url or enroll a device with a pinned endpoint")
+
+
 class CachedSnapshotError(ValueError):
     def __init__(self, path: Path):
         super().__init__(
@@ -353,7 +358,9 @@ def status(config: Config, url: str | None) -> dict:
         raise ValueError("Expected managed configuration")
     if config.endpoint:
         url = config.endpoint.verify_url(url)
-    origin = endpoint_origin(url if url is not None else "http://127.0.0.1:8765")
+    if not url:
+        raise MissingEndpoint
+    origin = endpoint_origin(url)
     try:
         snapshot = config.snapshot(allow_expired=True)
         remaining = max(0, snapshot.expires - int(time.time()))

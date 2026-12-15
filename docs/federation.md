@@ -77,7 +77,7 @@ gjallarhorn control serve --key "$state/signer.key" --federation "$state/federat
    Use the same team commands as a local user with the corresponding role.
 
 ```sh
-gjallarhorn control history --team A --token-file "$state/access.token"
+gjallarhorn control history --url "${api:?Set the collector URL}" --team A --token-file "$state/access.token"
 ```
 
 4. Repeat `bind` with a different team to grant another membership. Revoke
