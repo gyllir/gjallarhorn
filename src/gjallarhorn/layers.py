@@ -60,5 +60,10 @@ def intersect(primary: Policy, peers: list[tuple[str, int, Policy]]) -> Policy:
         exceptions=strongest(
             "exceptions", ("split_required", "unclassified"), ["outage", "explained", "block"]
         ),
+        judge_outage=max(
+            (p.judge_outage for p in layers if p.judge_outage),
+            key=("review", "elevated", "block").index,
+            default=None,
+        ),
         receipt_mode=max((p.receipt_mode or "offline" for p in layers), key=receipts.index),
     )

@@ -944,3 +944,23 @@ def test_terminal_input_line(monkeypatch, line, capsys):
     monkeypatch.setattr("select.select", lambda *_: ([], [], []))
     with pytest.raises(TimeoutError):
         ask("Input ")
+
+
+def test_outage_elevated_interactive(tmp_path):
+    pytest.importorskip("pydantic")
+    with interactive(tmp_path, "git status -s", [True, True]) as (cfg, steps):
+        (tmp_path / "policy.toml").write_text('judge_outage="elevated"\n' + ESCALATE)
+        result = attempt(cfg, "git status -s")
+        assert result["reason"] == "judge_outage"
+        assert result["response"] == "continue"
+        assert len(steps) == 2
+
+
+def test_outage_block_is_not_a_model_verdict(tmp_path):
+    cfg = config(tmp_path, "guard")
+    (tmp_path / "policy.toml").write_text('judge_outage="block"\n' + ESCALATE)
+    result = attempt(cfg, "git status -s")
+    assert result["reason"] == "judge_outage"
+    assert result["response"] == "block"
+    assert "confirmation" not in result
+    assert attempt(cfg, "pwd")["verdict"] == "allow"

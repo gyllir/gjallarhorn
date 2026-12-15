@@ -345,11 +345,29 @@ keeps the original deterministic classification.
 | Assessment | Event reason | Verdict |
 | --- | --- | --- |
 | Valid deny/high, including a cached result | `judge_escalation` | deny |
-| Allow, review, unavailable, disabled, malformed or uncertain | `judge_review` | review |
+| Valid allow or review | `judge_review` | review |
+| No usable assessment, outage mode `review` | `judge_review` | review |
+| No usable assessment, outage mode `elevated` or `block` | `judge_outage` | deny |
+
+Set **`judge_outage = "elevated"`** at the top level of a v3 baseline
+or team policy, before any TOML table. This applies to unmatched actions
+with signed escalation enabled. The strictest setting across the organization
+and applicable teams wins. Upgrade collectors and clients before enabling it.
+
+- `review` keeps the single confirmation used when the setting is absent.
+- `elevated` requires two steps. The stronger of the review and denial
+  factor requirements applies. The enterprise example selects this mode
+  and requires FIDO2 for denials.
+- `block` offers no exception in enforcement modes.
+
+These modes apply to timeouts, budget exhaustion, errors, unavailable
+profiles and uncertain assessments after any gateway fallback.
+With `required = true`, a missing or disabled integration still blocks
+before this decision. Unclassified commands have separate exception rules.
 
 Explicit rules retain their existing behavior. The model cannot release
 an action or override an organization veto. Rollout simulation uses the
-one-step fallback without contacting a model. Test with your selected
+configured outage decision without contacting a model. Test with your selected
 model before rollout. The collector checks routing against the historical
 policy and validates signed answers. It cannot independently establish
 what the device sent to the model or whether the model was correct.

@@ -447,8 +447,11 @@ integration or lacks permission to disclose the requested input. This also
 blocks in observation mode. It never grants permission to share a command.
 Explicit local decisions keep their usual behavior.
 
-A configured provider that times out or runs out of budget still follows the
-outage path. This flag cannot prove that a compromised client really contacted
+A configured provider that times out or runs out of budget follows the
+[guardrail policy](guardrails.md). Set the top-level v3 field
+`judge_outage = "block"` to require a usable result on unmatched actions
+with escalation enabled. Choose `"elevated"` for a two-step exception.
+Omitting the field retains the original `"review"` behavior. This flag cannot prove that a compromised client really contacted
 a provider. Leave it unset for optional advice. Deploy compatible clients
 before publishing the new field.
 

@@ -175,6 +175,7 @@ class Policy:
     layers: tuple["Policy", ...] = ()
     installation: dict | None = None
     receipt_mode: str | None = None
+    judge_outage: str | None = None
 
     @property
     def command_limit(self) -> int | None:
@@ -220,6 +221,13 @@ class Policy:
             if r.action in candidates or (r.id == rule_id and reason in ("matched", "review_rule"))
         ]
 
+    @property
+    def outage_mode(self) -> str:
+        levels = ("review", "elevated", "block")
+        return max(
+            (p.judge_outage or "review" for p in (self, self.baseline) if p), key=levels.index
+        )
+
     def verification(
         self,
         verdict: str,
@@ -236,6 +244,12 @@ class Policy:
             for layer in (self, self.baseline)
             if layer
         ]
+        if reason == "judge_outage":
+            if self.outage_mode == "block":
+                raise ValueError("Judge assessment required")
+            levels.extend(
+                dict(p.confirmation).get("review", "standard") for p in (self, self.baseline) if p
+            )
         levels.extend(self.rule_requirements(reason, rule_id, action))
         if reason in ("split_required", "unclassified"):
             mode = self.exception_mode(reason)
@@ -276,10 +290,15 @@ class Policy:
         command_judge = None
         installation = None
         receipt_mode = None
+        judge_outage = None
         exceptions = {}
         confirmation = {}
         factors = {}
         if version == 3:
+            if "judge_outage" in data:
+                judge_outage = data.pop("judge_outage")
+                if judge_outage not in ("review", "elevated", "block"):
+                    raise ValueError("Invalid judge outage policy")
             if "receipt_mode" in data:
                 receipt_mode = data.pop("receipt_mode")
                 if receipt_mode not in ("offline", "elevated", "all"):
@@ -443,6 +462,7 @@ class Policy:
             max_command_chars=max_command_chars,
             installation=installation,
             receipt_mode=receipt_mode,
+            judge_outage=judge_outage,
             exceptions=tuple(sorted(exceptions.items())),
             confirmation=tuple(sorted(confirmation.items())),
             factors=tuple(sorted(factors.items())),
@@ -474,8 +494,12 @@ class Policy:
     def guidance_for(self, rule_id):
         return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
 
-    def route(self, decision: Decision, *, high: bool = False) -> Decision:
+    def route(
+        self, decision: Decision, *, high: bool = False, unavailable: bool = True
+    ) -> Decision:
         if decision.reason == "no_match" and self.judge and self.judge.escalate:
+            if unavailable and not high and self.outage_mode != "review":
+                return Decision(Verdict.DENY, "judge_outage")
             return judge_decision(high)
         return decision
 

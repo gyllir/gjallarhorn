@@ -74,7 +74,15 @@ def validate_event(db, scope, event: Event) -> None:
                 ):
                     raise ValueError("Missing receipt requirement")
                 for layer in (baseline, latest):
-                    pin = replace(team, baseline=layer).verification(
+                    effective = replace(team, baseline=layer)
+                    if (
+                        event.reason == "judge_review"
+                        and event.advice
+                        and event.advice.status not in ("ok", "cached")
+                        and effective.outage_mode != "review"
+                    ):
+                        raise ValueError("Outage review requirements changed")
+                    pin = effective.verification(
                         event.verdict,
                         reviewer,
                         event.reason,
@@ -88,7 +96,7 @@ def validate_event(db, scope, event: Event) -> None:
             except ValueError:
                 raise HTTPException(422, "Unapproved exception") from None
     if event.rule_id or event.advice or event.denial_explanation or event.reason == "no_match":
-        if event.reason in ("judge_review", "judge_escalation", "no_match"):
+        if event.reason in ("judge_review", "judge_escalation", "judge_outage", "no_match"):
             enabled = bool(team.judge and team.judge.escalate and event.source != "kiro_replay")
             if (
                 team.judge
@@ -97,6 +105,12 @@ def validate_event(db, scope, event: Event) -> None:
                 and event.advice.status == "disabled"
             ):
                 raise HTTPException(422, "Required judge disabled")
+            if enabled and event.advice and event.advice.status not in ("ok", "cached"):
+                effective = replace(team, baseline=baseline)
+                if (effective.outage_mode != "review") != (event.reason == "judge_outage"):
+                    raise HTTPException(422, "Unexpected outage routing")
+                if effective.outage_mode == "block" and event.confirmation:
+                    raise HTTPException(422, "Outage exceptions disabled")
             if enabled != (event.reason != "no_match"):
                 raise HTTPException(422, "Unexpected judge routing")
         if event.denial_explanation and (not team.judge or team.judge.share == "shape"):

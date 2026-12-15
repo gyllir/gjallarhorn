@@ -231,6 +231,7 @@ def _validate_request(raw: bytes) -> dict:
             "personal_deny",
             "judge_review",
             "judge_escalation",
+            "judge_outage",
             "unclassified",
             "split_required",
             "no_match",
@@ -329,6 +330,12 @@ def respond(
             " Trotzdem einmalig ausführen? Zweimal bestätigen."
             if de
             else " Proceed once anyway? Confirm twice."
+        )
+    elif event.get("reason") == "judge_outage":
+        summary = (
+            "Keine verwertbare KI-Bewertung. Die Folgen sind ungewiss. Eine Ausnahme erfordert zwei Bestätigungen."
+            if de
+            else "No usable model assessment. Consequences are uncertain. An exception requires two confirmations."
         )
     elif event.get("reason") == "judge_escalation":
         summary = (

@@ -333,8 +333,10 @@ configuration or failed audit write can leave a gap.
 Each hook checks its local signed snapshot. Default checks need no API call.
 An optional [model gateway](docs/model-gateway.md) can add a network wait
 for eligible requests. If it is unavailable, the deterministic decision
-stands. Required advice blocks on failure. Optional advice can leave a
-single confirmation. [Central receipts](docs/organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
+stands. For unmatched actions with judge escalation, the
+[organization can require one confirmation, two steps or a block](docs/model-gateway.md#live-failover)
+when no usable assessment arrives. The enterprise example requires two
+steps and FIDO2 for an outage exception. [Central receipts](docs/organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
 can also make elevated exceptions or all confirmations depend on a live
 connection.
 Existing snapshots expire **one hour after issue**. Until then,
