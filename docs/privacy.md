@@ -150,7 +150,7 @@ The identity system has its own sign-in logs and retention. Keep device
 tokens separate from human sessions. See [federation](federation.md)
 for the distinction between sign-in and approval.
 
-### Organization lifecycle settings (schema 33)
+### Organization lifecycle settings (schema 34)
 
 Use the operator connection after enrollment. With no flags the command
 shows the current values. Changing one setting preserves the other.
@@ -189,3 +189,10 @@ advance the team's own counter. Offboarding preserves pseudonymous references
 for historical investigation and replay protection. Treat those references
 as linkable data. Use random subject references and restrict access to
 identity mappings.
+
+Optional device spending limits store one mutable counter per enrolled
+device with organization, team, device ID, UTC day and charged units.
+The next charged day replaces the previous value. Disabling accounting or
+revoking a device leaves the last counter in storage. Restrict its grants
+to the operational gateway. It is absent from team statistics and reporting
+role grants. Include stale counters in operator retention reviews.

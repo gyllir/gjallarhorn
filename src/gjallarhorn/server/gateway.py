@@ -29,6 +29,7 @@ from .store import lock_team, registration
 
 
 class Assignment(Strict):
+    device_daily_micros: int | None = Field(default=None, ge=0, le=10**12)
     profile: Identifier | None = None
     daily_micros: int = Field(ge=0, le=10**12)
     monthly_micros: int | None = Field(default=None, ge=0, le=10**14)
@@ -383,7 +384,9 @@ def _publish(db, org, principal, update, gen):
     return {"generation": gen + 1}
 
 
-def _reserve(db, org, team, generation, name, purpose, catalog, team_cap, *, deadline=None):
+def _reserve(
+    db, org, team, generation, name, purpose, catalog, team_cap, *, deadline=None, device=None
+):
     _lock(db, org)
     if _head(db, org)["generation"] != generation:
         raise HTTPException(409, "Routing changed")
@@ -418,6 +421,30 @@ def _reserve(db, org, team, generation, name, purpose, catalog, team_cap, *, dea
         or (team_cap is not None and spent["team"] + p.cost_micros > team_cap)
     ):
         raise HTTPException(429, "Judge budget exhausted")
+    allocation_settings = catalog.teams.get(team)
+    if (
+        purpose != "evaluation"
+        and allocation_settings
+        and allocation_settings.device_daily_micros is not None
+    ):
+        if not device:
+            raise HTTPException(403, "Device required")
+        # _lock serializes the read and charge across replicas and generations.
+        key_parts = (org, team, device)
+        previous = db.execute(
+            """SELECT units FROM judge_device_usage
+            WHERE organization=%s AND team=%s AND device=%s AND day=%s""",
+            (*key_parts, day),
+        ).fetchone()
+        total = (previous["units"] if previous else 0) + p.cost_micros
+        if total > allocation_settings.device_daily_micros:
+            raise HTTPException(429, "Device budget exhausted")
+        db.execute(
+            """INSERT INTO judge_device_usage(organization,team,device,day,units)
+            VALUES(%s,%s,%s,%s,%s) ON CONFLICT(organization,team,device)
+            DO UPDATE SET day=excluded.day,units=excluded.units""",
+            (*key_parts, day, total),
+        )
     key = (org, team, generation, name, day, purpose)
     db.execute(
         """INSERT INTO judge_usage(organization,team,generation,profile,day,purpose,calls,units)
@@ -658,7 +685,18 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
         if time.monotonic() >= deadline:
             break
         try:
-            key = _reserve(db, org, team, gen, target, purpose, catalog, cap, deadline=deadline)
+            key = _reserve(
+                db,
+                org,
+                team,
+                gen,
+                target,
+                purpose,
+                catalog,
+                cap,
+                deadline=deadline,
+                device=principal["id"],
+            )
         except HTTPException as exc:
             if purpose == "evaluation" and charged and exc.status_code == 429:
                 failure = "budget"
@@ -789,7 +827,7 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
             profile = catalog.profiles[name]
             if profile.language not in ("device", query.language):
                 return
-            key = _reserve(db, org, team, generation, name, "shadow", catalog, cap)
+            key = _reserve(db, org, team, generation, name, "shadow", catalog, cap, device=device)
             started = time.monotonic()
             try:
                 raw = providers.infer(

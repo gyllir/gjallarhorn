@@ -1062,10 +1062,10 @@ async function models() {
     f.step = "0.000001";
     return f;
   };
-  const monthlyField = (n) => {
+  const monthlyField = (n, hint = "No monthly cap") => {
     const field = amount(n ?? 0);
     if (n == null) field.value = "";
-    field.placeholder = "No monthly cap";
+    field.placeholder = hint;
     return field;
   };
   const monthlyLimit = (n) => n == null ? "Off" : money(n);
@@ -1224,6 +1224,7 @@ async function models() {
     const profile = pick(active(), current.profile, "Inherit organization default"),
       cap = amount(current.daily_micros ?? 0),
       monthly = monthlyField(current.monthly_micros),
+      deviceCap = monthlyField(current.device_daily_micros, "No device cap"),
       mode = select(["analysis", "command"], current.disclosure || "analysis"),
       candidate = pick(active(), current.candidate, "No canary"),
       shadow = pick(
@@ -1244,6 +1245,7 @@ async function models() {
         field("Model profile", profile),
         field("Daily limit (USD)", cap),
         field("Monthly allocation (USD)", monthly),
+        field("Daily limit per device (USD)", deviceCap),
         field("Maximum disclosure", mode),
         field("Canary profile", candidate),
         field("Shadow profile", shadow),
@@ -1268,6 +1270,7 @@ async function models() {
               profile: profile.value || null,
               daily_micros: micros(cap),
               monthly_micros: monthly.value === "" ? null : micros(monthly),
+              device_daily_micros: deviceCap.value === "" ? null : micros(deviceCap),
               disclosure: mode.value,
               candidate: candidate.value || null,
               shadow: shadow.value || null,

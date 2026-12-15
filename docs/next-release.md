@@ -21,7 +21,7 @@ identifies a development build. No signed release is implied.
    uploads, effective grants, revocations and holds. Drain queues before
    changing reviewer keys. Retain the old binaries and a verified backup.
 2. Stop writers. Follow [recovery](recovery.md#upgrade-an-existing-pilot)
-   as the migration owner from schema 20 or 31 to 33. Reconcile runtime and
+   as the migration owner from schema 20 or 31 to 34. Reconcile runtime and
    reporting privileges. Check a denied cross-team read. Never grant the
    API ownership to fix missing permissions.
 3. Start the central service first. Verify TLS, readiness and an authenticated
@@ -37,7 +37,7 @@ identifies a development build. No signed release is implied.
 
 | Boundary | Reproducible check | Outstanding evidence |
 | --- | --- | --- |
-| Upgrade | [Tagged source to schema 33](recovery.md), repeat migration and restore | Site backup custody and recovery objectives |
+| Upgrade | [Tagged source to schema 34](recovery.md), repeat migration and restore | Site backup custody and recovery objectives |
 | Enrollment | [Browser and overlapping teams](performance.md), membership revocation | Target directory, endpoint distribution and device retirement |
 | Human exception | [Signed fixtures](../tests/test_stepup.py) and [outage through intake](../tests/managed/test_guardrails.py) | Physical authenticator or fresh claims from the intended issuer |
 | Incident handling | [Two custodians](../tests/managed/test_incident.py), [separate database grants](../tests/managed/test_database.py) | Operator separation, case policy and retention approval |
@@ -61,7 +61,7 @@ artifacts to the draft first. Verify the manifest attestation and downloaded
 assets independently after publication. If any gate is unavailable, keep the
 candidate private and document the outstanding step.
 
-Current development builds require schema 33. Rehearse the upgrade with
+Current development builds require schema 34. Rehearse the upgrade with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.

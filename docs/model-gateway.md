@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 33. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 34. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    directory owned by root or the server user. Both the registry and its
@@ -514,3 +514,19 @@ some links, controls and verbatim commands. It cannot establish accuracy,
 remove all sensitive fragments or prevent persuasive wording. Read the
 original action and signed policy independently. Keep raw command disclosure
 disabled for destinations that cannot process the complete input.
+
+### Optional daily spending ceiling per device
+
+Set **Daily limit per device (USD)** on a team assignment in the model
+console, or set `device_daily_micros` in the same assignment. Leave it
+unset to disable per-device accounting. Zero stops new device reservations.
+For example, 250000 permits up to USD 0.25 per enrolled device per UTC day
+within the existing team, profile and organization budgets.
+
+All API replicas reserve before calling a provider. Live, fallback and
+shadow calls count, including failed attempts. Operator evaluations remain
+in the evaluation budget. Updating a catalog or rotating a token for the
+same device leaves today's counter intact. A replacement enrollment has
+its own counter. Earlier calls made with the feature disabled are not
+backfilled. A refusal returns HTTP 429 and the configured judge outage
+policy applies. Set that policy before introducing low limits.
