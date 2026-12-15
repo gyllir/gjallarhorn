@@ -384,6 +384,10 @@ def _publish(db, org, principal, update, gen):
     return {"generation": gen + 1}
 
 
+class ReservationTimeout(HTTPException):
+    """The current attempt was rolled back before any charge."""
+
+
 def _reserve(
     db, org, team, generation, name, purpose, catalog, team_cap, *, deadline=None, device=None
 ):
@@ -454,7 +458,7 @@ def _reserve(
     )
     if deadline is not None and time.monotonic() >= deadline:
         db.rollback()
-        raise HTTPException(503, "Gateway deadline exceeded before reservation")
+        raise ReservationTimeout(503, "Gateway deadline exceeded before reservation")
     # Charge failed calls too. Release the organization lock before inference.
     db.commit()
     return key
@@ -698,6 +702,9 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
                 device=principal["id"],
             )
         except HTTPException as exc:
+            if purpose == "evaluation" and charged and isinstance(exc, ReservationTimeout):
+                failure = "timeout"
+                break
             if purpose == "evaluation" and charged and exc.status_code == 429:
                 failure = "budget"
                 break

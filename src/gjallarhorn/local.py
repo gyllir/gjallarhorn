@@ -382,6 +382,8 @@ class Config:
                 or layer.reviewer_keys is not None
                 or layer.installation is not None
                 or layer.receipt_mode is not None
+                or layer.judge_outage is not None
+                or layer.shell_check is not None
                 or layer.exceptions
                 or layer.confirmation
                 or layer.factors

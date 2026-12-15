@@ -58,7 +58,7 @@ def proposals(dsn: str, org: str) -> dict:
             SELECT subject,CASE WHEN event->>'reason'='class_rule' THEN event->>'rule_id'
             ELSE event->>'action_class' END AS class,event->'confirmation'->>'outcome' AS answer
             FROM audit_events JOIN report_subjects USING(organization,team,device) WHERE organization=%s AND event->>'verdict' IN ('review','deny')
-            AND event->>'reason' IN ('no_match','judge_review','judge_escalation','review_rule','class_rule','matched')
+            AND event->>'reason' IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
             AND event->'confirmation'->>'outcome' IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes

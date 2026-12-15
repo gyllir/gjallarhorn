@@ -684,3 +684,32 @@ def test_device_daily_cap_shared_by_replicas(database, tmp_path):
         with psycopg.connect(database) as db:
             db.execute("UPDATE judge_device_usage SET day=day-1 WHERE organization=%s", (org,))
         assert charge("client", 2) == 200
+
+
+def test_expired_retry_reports_previous_charge(database, tmp_path, monkeypatch):
+    from gjallarhorn.server import gateway
+
+    org = "retrydeadline"
+    reserve = gateway._reserve
+    calls = []
+
+    def retry(*args, **kwargs):
+        if calls:
+            kwargs["deadline"] = 0
+        calls.append(True)
+        return reserve(*args, **kwargs)
+
+    monkeypatch.setattr(gateway, "_reserve", retry)
+    monkeypatch.setattr(gateway.providers, "infer", lambda *a: {})
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        cfg = dict(CONFIG, profiles={"primary": dict(PROFILE, retries=1)})
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": cfg})
+        result = team.admin.request(
+            "POST",
+            ROOT + "/evaluate",
+            {"generation": 1, "profile": "primary", "command": "echo simulated"},
+        )
+        assert len(calls) == 2
+        assert result["assessment"] == {"status": "timeout"}
+        assert result["micros"] == team.admin.request("GET", ROOT)["usage"][0]["micros"] == 10

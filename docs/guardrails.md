@@ -415,8 +415,9 @@ sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
 The control plane signs the assignment containing both policy layers.
 A personal policy cannot supply the approval. The hook checks it before
 consulting cached advice or contacting the configured service. If any gate
-is missing, command escalation falls back to one human review without
-a model request. Standalone installations can still use advisory command
+is missing, command escalation makes no model request. The signed
+`judge_outage` policy selects ordinary review, elevated review or blocking.
+Standalone installations can still use advisory command
 sharing. They cannot activate command escalation.
 
 A model name and local port identify a configuration. They cannot attest
