@@ -1,19 +1,18 @@
-# Development notes after 0.3.0a1
+# Gjallarhorn v0.4.0a1 — Security Hardening Alpha
 
-This checkout targets isolated evaluation with synthetic data. The version
-identifies a development build. No signed release is implied.
+Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.2.0a1
+## Changes since v0.3.0a1
 
-- Managed clients can pin the service endpoint, sync before activating
-  hooks, enforce a minimum version and report integrity observations.
-  Missing reports alone cannot establish device availability.
-- Reviewers can bind an exception to a native credential or a dedicated
-  [issuer verifier](step-up.md). Organization denials remain binding.
-  Unclassified and oversized actions have separate handling.
-- Operators can separate database access, rehearse recovery, control
-  fallback inference and limit reports. Review [data flows](privacy.md)
-  before enabling optional collection or changing the model destination.
+- The hook and central intake check required confirmation factors. Terminal
+  review codes appear alongside the input. A confirmation records a decision.
+  Establish execution separately with host evidence.
+- Signed policy controls escalation during judge outages. Operators can cap
+  daily device spending and require an isolated Tree-sitter Bash syntax check.
+- Reports suppress small groups before aggregation. Operators can configure
+  retention and token lifetimes and limit the number of archived decisions.
+- Clients need a pinned endpoint or an explicit URL. Deploy the central
+  service and sync the client before activating hooks.
 
 ## Upgrade order
 
@@ -64,7 +63,7 @@ artifacts to the draft first. Verify the manifest attestation and downloaded
 assets independently after publication. If any gate is unavailable, keep the
 candidate private and document the outstanding step.
 
-Current development builds require schema 34. Rehearse the upgrade with
+This alpha requires schema 34. Rehearse the upgrade with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.
