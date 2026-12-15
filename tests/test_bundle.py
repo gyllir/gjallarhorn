@@ -353,7 +353,7 @@ def test_large_organization_personal_assignment(signed, size):
     import json
 
     key, config, data = signed
-    keys = [f"{i:064x}" for i in range(size)]
+    keys = [Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex() for _ in range(size)]
     raw = 'version=3\nrevision="org"\nrules=[]\npersonal_review=true\nreviewer_keys=' + json.dumps(
         keys
     )
@@ -370,3 +370,12 @@ def test_large_organization_personal_assignment(signed, size):
     assert config.load_policy().baseline.reviewer_keys == (keys[-1],)
     with pytest.raises(ValueError, match="assignment"):
         config.trust.verify(bundle.issue(key, {**data, "assigned_reviewers": ["f" * 64]}))
+
+
+@pytest.mark.parametrize("bad", [bytes(32), bytes([1]) + bytes(31), bytes([255]) * 32])
+def test_review_key_rejects_invalid_points(bad):
+    from gjallarhorn.policy import Policy
+
+    policy = f'version=3\nrevision="keys"\nrules=[]\nreviewer_keys=["{bad.hex()}"]'
+    with pytest.raises(ValueError, match="Invalid Ed25519"):
+        Policy.parse(policy.encode(), deny_only=True)

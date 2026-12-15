@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime
 from html import escape
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .bundle import encoded
 from .control import _credential, _write
@@ -15,6 +15,7 @@ from .evidence import read, verified_grant, verify
 from .incident import _binding
 from .json_input import decode_json
 from .policy import label
+from .verification import verification_key
 
 IDENTITY = b"gjallarhorn:reviewer-enrollment:v1\0"
 
@@ -24,7 +25,7 @@ def enrollment(payload):
     reviewer = data.pop("reviewer")
     if len(reviewer) != 64 or bytes.fromhex(reviewer).hex() != reviewer:
         raise ValueError("Invalid reviewer")
-    Ed25519PublicKey.from_public_bytes(bytes.fromhex(reviewer))
+    verification_key(bytes.fromhex(reviewer))
     return _binding(data)
 
 
@@ -39,7 +40,7 @@ def attest(args):
 
 
 def resolve(data, issuer, document):
-    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(issuer))
+    public = verification_key(bytes.fromhex(issuer))
     binding = data["binding"]
     public.verify(bytes.fromhex(data["signature"]), IDENTITY + encoded(binding))
     start, end = enrollment(binding)

@@ -7,12 +7,13 @@ import time
 
 import psycopg
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..bundle import encoded
 from ..policy import label
+from ..verification import verification_key
 
 CONTEXT = b"gjallarhorn:baseline-approval:v1\0"
 LIFETIME = 86400
@@ -48,6 +49,7 @@ def configure(dsn: str, org: str, expected: int, reviewers: list[str]) -> dict:
         name, _, key = item.partition("=")
         if not re.fullmatch(r"[a-f0-9]{64}", key) or name in people or key in people.values():
             raise ValueError("Expected distinct names and public keys")
+        verification_key(bytes.fromhex(key))
         people[label(name)] = key
     with psycopg.connect(dsn) as db:
         lock_baseline(db, org, shared=False)
@@ -85,7 +87,7 @@ def verify(review: dict, plan: str | None, documents: list[dict]) -> None:
             raise ValueError("Invalid reviewer or plan")
         if not -30 <= now - approval.issued < LIFETIME:
             raise ValueError("Stale approval")
-        key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(public))
+        key = verification_key(bytes.fromhex(public))
         statement = approval.model_dump(exclude={"signature"})
         try:
             key.verify(bytes.fromhex(approval.signature), CONTEXT + encoded(statement))

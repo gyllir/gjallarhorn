@@ -125,6 +125,7 @@
 !src/gjallarhorn/skills/gjallarhorn-setup/agents/openai.yaml
 !src/gjallarhorn/skills/gjallarhorn-setup/scripts/preflight.py
 !src/gjallarhorn/stepup.py
+!src/gjallarhorn/verification.py
 !scripts/__init__.py
 !scripts/demo.py
 !scripts/console_demo.py

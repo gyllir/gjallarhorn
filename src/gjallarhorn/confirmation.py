@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .evidence import Archive
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .actions import Action
 from .bundle import encoded
 from .json_input import decode_json
 from .local import private_file
+from .verification import verification_key
 
 DOMAIN = b"gjallarhorn:confirmation:v1\0"
 
@@ -44,7 +45,7 @@ class Reviewer:
             raise ValueError("Invalid reviewer")
         if len(self.public_key) != 64 or bytes.fromhex(self.public_key).hex() != self.public_key:
             raise ValueError("Invalid public key")
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key))
+        verification_key(bytes.fromhex(self.public_key))
 
     def ask(self, event: dict, action: Action, details: dict, count: int) -> dict:
         deadline = time.monotonic() + self.timeout
@@ -73,9 +74,7 @@ class Reviewer:
             channel.sendall(nonce)
             # Authenticate before sending command text or tool arguments.
             proof = read_exact(channel, 64, deadline)
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
-                proof, HELLO + nonce
-            )
+            verification_key(bytes.fromhex(self.public_key)).verify(proof, HELLO + nonce)
             channel.sendall(raw)
             channel.shutdown(socket.SHUT_WR)
             result = decode_json(receive(channel, 1024 * 1024 if self.archive else 1024, deadline))
@@ -83,7 +82,7 @@ class Reviewer:
         outcome = result["outcome"]
         if outcome not in ("confirmed", "declined") or time.monotonic() >= deadline:
             raise ValueError("Invalid decision")
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(self.public_key)).verify(
+        verification_key(bytes.fromhex(self.public_key)).verify(
             bytes.fromhex(result["signature"]), statement(digest, event, outcome, count)
         )
         factor = result.get("factor")
@@ -179,7 +178,7 @@ def verify_receipt(event: dict):
     from cryptography.exceptions import InvalidSignature
 
     proof = event["confirmation"]
-    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(proof["reviewer"]))
+    public = verification_key(bytes.fromhex(proof["reviewer"]))
     try:
         if "factor" in proof:
             verify_factor(event, proof, proof["factor"][:66])

@@ -9,12 +9,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from .bundle import encoded
 from .incident import SUITE, Recipients, _public
 from .json_input import decode_json
 from .local import private_file
+from .verification import verification_key
 
 DOMAIN = b"gjallarhorn:decision:v1\0"
 MAX_DOCUMENT = 2 * 1024 * 1024
@@ -71,7 +70,7 @@ def verify(document, reviewer, expected):
         fields_expected.add("factor")
     if set(result) != fields_expected:
         raise ValueError("Invalid decision fields")
-    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(reviewer))
+    public = verification_key(bytes.fromhex(reviewer))
     steps = result["steps"]
     required = challenge["count"]
     if not 1 <= len(steps) <= required <= 2 or result["outcome"] not in ("confirmed", "declined"):
@@ -169,7 +168,7 @@ def verified_grant(path, release_public, scope, reviewer):
     context(scope["challenge"])
     doc = decode_json(read(path))
     grant = doc["grant"]
-    public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(release_public))
+    public = verification_key(bytes.fromhex(release_public))
     public.verify(bytes.fromhex(doc["signature"]), DOMAIN + b"release\0" + encoded(grant))
     if (
         grant["scope"] != scope

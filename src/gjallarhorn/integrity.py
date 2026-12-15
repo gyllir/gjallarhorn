@@ -195,7 +195,8 @@ def _pins(manifest: Path, signer: str | None, registrations: set[str] | None = N
             raise ValueError("Expected local pins")
         return data
     from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    from .verification import verification_key
 
     if (
         not isinstance(data, dict)
@@ -204,7 +205,7 @@ def _pins(manifest: Path, signer: str | None, registrations: set[str] | None = N
     ):
         raise ValueError("Expected signed installation")
     try:
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(signer)).verify(
+        verification_key(bytes.fromhex(signer)).verify(
             bytes.fromhex(data["signature"]), _signed_bytes(data["payload"])
         )
     except InvalidSignature:

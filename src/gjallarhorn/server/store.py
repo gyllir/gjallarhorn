@@ -487,9 +487,12 @@ def inventory(dsn: str, org: str) -> dict:
 
 
 def bind_reviewer(dsn: str, org: str, subject: bytes, reviewer: str):
+    from ..verification import verification_key
+
     ref = _reference(label(org), subject)
     if len(reviewer) != 64 or bytes.fromhex(reviewer).hex() != reviewer:
         raise ValueError("Invalid reviewer public key")
+    verification_key(bytes.fromhex(reviewer))
     with psycopg.connect(dsn) as db:
         _binding_lock(db, org, ref)
         db.execute(

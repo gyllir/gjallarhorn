@@ -359,6 +359,11 @@ class Policy:
                     )
                 ):
                     raise ValueError("Invalid reviewer keys")
+                if keys:
+                    from .verification import verification_key
+
+                    for public in keys:
+                        verification_key(bytes.fromhex(public))
                 reviewer_keys = tuple(keys)
             if deny_only and "factors" in data:
                 from cryptography.hazmat.primitives.asymmetric import ec
@@ -374,6 +379,9 @@ class Policy:
                     ):
                         raise ValueError("Invalid verification key")
                     if point.startswith("ff"):
+                        from .verification import verification_key
+
+                        verification_key(bytes.fromhex(point[2:]))
                         if not personal_review:
                             raise ValueError("Federated approvals require personal review")
                         continue

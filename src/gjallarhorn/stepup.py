@@ -10,9 +10,8 @@ import time
 import tomllib
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from .local import read_limited
+from .verification import verification_key
 
 DOMAIN = b"gjallarhorn:step-up:v1\0"
 
@@ -24,7 +23,7 @@ def commitment(reviewer: str, message: bytes) -> bytes:
 def verify(pin: str, proof: str, reviewer: str, message: bytes):
     if len(proof) != 194 or not proof.startswith(pin) or len(pin) != 66:
         raise ValueError("Invalid federated proof")
-    key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin[2:]))
+    key = verification_key(bytes.fromhex(pin[2:]))
     key.verify(
         bytes.fromhex(proof[66:]), DOMAIN + bytes.fromhex(reviewer) + commitment(reviewer, message)
     )

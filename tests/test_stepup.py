@@ -25,7 +25,7 @@ def test_isolated_approval_verifier(tmp_path, issuer, monkeypatch):
     key = tmp_path / "signer"
     key.write_bytes(signer.private_bytes_raw())
     key.chmod(0o600)
-    reviewer = "01" * 32
+    reviewer = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
     other = "02" * 32
     config = tmp_path / "verifier.toml"
     config.write_text(f'''issuer="{cfg.issuer}"
