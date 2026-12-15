@@ -204,6 +204,9 @@ def main() -> int:
 
         try:
             report = evaluate(args.policy, args.cases, args.run, args.baseline)
+        except ImportError:
+            print("Install the managed extra for reviewer key validation", file=sys.stderr)
+            return 2
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid policy, corpus or recorded run", file=sys.stderr)
             return 2
@@ -216,6 +219,9 @@ def main() -> int:
             report = compare_files(
                 args.current, args.candidate, args.cases, args.mode, args.baseline
             )
+        except ImportError:
+            print("Install the managed extra for reviewer key validation", file=sys.stderr)
+            return 2
         except (OSError, ValueError, TypeError, RecursionError):
             print("Invalid policy, revision or test corpus", file=sys.stderr)
             return 2

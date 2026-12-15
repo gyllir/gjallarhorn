@@ -208,6 +208,13 @@ def test_organization_lifecycle(database, server, tmp_path):
         retire(database, org, "A", None)["before_utc"] == (today - timedelta(days=90)).isoformat()
     )
     assert lifecycle(database, org, 3650, 7)["device_token_days"] == 7
+    from gjallarhorn.server.store import inventory
+
+    assert inventory(database, org)["lifecycle"] == {
+        "device_token_days": 7,
+        "retention_days": 3650,
+        "team_archive_limit": 10000,
+    }
     assert (
         retire(database, org, "A", None)["before_utc"] == (today - timedelta(days=3650)).isoformat()
     )

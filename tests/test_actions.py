@@ -318,3 +318,14 @@ def test_legacy_rule_requires_visible_command():
         Policy.parse(
             'revision="one"\nrules=[{id="yes",command="pw\u200bd",effect="allow"}]'.encode()
         )
+
+
+@pytest.mark.parametrize("separator", ["\t", "\n", "\u00a0"])
+def test_legacy_whitespace_is_exact(separator):
+    import json
+
+    command = "echo" + separator + "demo"
+    raw = f'revision="one"\nrules=[{{id="yes",command={json.dumps(command)},effect="allow"}}]'
+    policy = Policy.parse(raw.encode())
+    assert policy.evaluate(Bash(command)).verdict == Verdict.ALLOW
+    assert policy.evaluate(Bash("echo demo")).verdict != Verdict.ALLOW

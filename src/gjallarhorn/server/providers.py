@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..control import _credential
 from ..event import Identifier
@@ -113,13 +113,6 @@ class Profile(Strict):
     daily_micros: int = Field(ge=0, le=10**12)
     disclosure: Literal["analysis", "command"] = "analysis"
     stage: Literal["evaluation", "active"] = "evaluation"
-
-    @field_validator("prompt")
-    @classmethod
-    def visible_prompt(cls, value: str) -> str:
-        if any(not c.isprintable() and c not in "\n\t" for c in value):
-            raise ValueError("Unexpected control character in prompt")
-        return value
 
     def validate_source(self, registry: Registry) -> Source:
         source = registry.sources.get(self.source)

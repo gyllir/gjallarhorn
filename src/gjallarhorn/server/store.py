@@ -61,7 +61,8 @@ def schema_current(db) -> bool:
 
 
 def migrate(dsn: str) -> None:
-    with psycopg.connect(dsn, connect_timeout=5) as conn:
+    timeout = int(psycopg.conninfo.conninfo_to_dict(dsn).get("connect_timeout") or 0)
+    with psycopg.connect(dsn, connect_timeout=timeout if 0 < timeout < 5 else 5) as conn:
         _bound_writes(conn)
         conn.execute("""SELECT set_config('statement_timeout','300s',true)
                         FROM pg_settings WHERE name='statement_timeout'
@@ -434,7 +435,12 @@ def inventory(dsn: str, org: str) -> dict:
     label(org)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        if not conn.execute("SELECT id FROM organizations WHERE id=%s", (org,)).fetchone():
+        settings_lifecycle = conn.execute(
+            """SELECT retention_days,device_token_days,team_archive_limit
+                FROM organizations WHERE id=%s""",
+            (org,),
+        ).fetchone()
+        if not settings_lifecycle:
             raise ValueError("Unknown organization")
         principals = conn.execute(
             """SELECT team,id,kind,active,encode(external_subject,'hex') AS binding,
@@ -482,6 +488,7 @@ def inventory(dsn: str, org: str) -> dict:
         ).fetchall()
         return {
             "organization": org,
+            "lifecycle": settings_lifecycle,
             "rollouts": trials,
             "recovery_digests": _recovery_digests(conn, org),
             "review_settings": settings,

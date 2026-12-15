@@ -291,11 +291,10 @@ gjallarhorn control switch-database-login \
 ```
 
 Both files must already exist and be private. The command connects
-with both pairs, checks the schema and compares table-level privileges
-in the public schema before atomically replacing the current file.
+with both pairs, checks the schema and compares table, column, function and sequence
+permissions plus schema creation rights in the public schema before atomically replacing the current file.
 Authentication failures leave the original in place. The command does
-not change PostgreSQL passwords, validate individual column and function
-grants or disable the previous login. Check readiness and application
+not change PostgreSQL passwords, verify equivalent row policies or disable the previous login. Check readiness and application
 access before retiring it. Keep a protected rollback copy. Use your
 secret manager for projected volumes, scoped row policies or fleets.
 

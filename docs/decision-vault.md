@@ -70,7 +70,8 @@ Any other active hold still protects it. A hold covers the live receipt
 and central copy only. Apply equivalent controls to backups, local files,
 external exports and SIEM retention.
 
-`control retire-events` excludes active holds and, by default, receipts
+`control retire-events` excludes active holds, receipts linked to unresolved findings
+(including accepted risks) and, by default, receipts
 with central archives. To retire the latter preview with
 `--include-archives`. Inspect the event, hold and archive counts. Repeat
 with the same options and `--apply "$plan"` only after review. The plan

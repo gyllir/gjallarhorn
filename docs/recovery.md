@@ -130,6 +130,29 @@ Regenerate any outstanding baseline plans. Migrations serialize on an
 advisory lock and run in a single transaction. An unexpected or missing
 version in the recorded sequence prevents migration.
 
+Before upgrading, validate existing policies with the target build. Install
+the `managed` extra for offline comparisons involving reviewer keys. Check
+that PyNaCl accepts each Ed25519 public key and replace invalid keys through
+the approved policy process. Check legacy commands for hidden controls.
+Existing model catalogs remain readable. Remove invisible control characters
+from prompts before submitting updates and resubmit affected pending changes.
+
+On installations with the decision vault, check capacity before migration.
+
+```sql
+SELECT organization, team, count(*) FROM decision_archives GROUP BY organization, team;
+```
+
+At the default limit of 10,000 archives per team, new deposits return 409.
+After migration, size the limit before restarting writers, for example with
+`gjallarhorn control lifecycle --org demo --team-archive-limit 20000`.
+Regenerate the recovery inventory to include retention, device token lifetime
+and archive limits. Review those settings when comparing older inventories.
+
+Migration connections use a timeout of at most five seconds. A shorter
+explicit DSN timeout is preserved. If the advisory lock times out (normally
+1.5 seconds), wait for the other migration to finish before retrying.
+
 Check `GET /health/ready` on loopback. A 200 response means PostgreSQL is
 reachable and the recorded migration versions match the running build.
 The endpoint requires no credentials and returns only a readiness flag.

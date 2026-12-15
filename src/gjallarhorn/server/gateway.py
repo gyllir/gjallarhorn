@@ -123,6 +123,14 @@ class Update(RegistryBound):
     expected_generation: int = Field(ge=0, lt=2**63)
     config: Catalog
 
+    @field_validator("config")
+    @classmethod
+    def visible_prompts(cls, config: Catalog) -> Catalog:
+        for profile in config.profiles.values():
+            if any(not c.isprintable() and c not in "\n\t" for c in profile.prompt):
+                raise ValueError("Unexpected control character in prompt")
+        return config
+
 
 class Query(Strict):
     timeout_ms: int = Field(default=15000, ge=1000, le=15000)
@@ -354,7 +362,10 @@ def decide(db, registry, principal, proposal, decision):
     if decision == "approved":
         if row["stale"]:
             raise HTTPException(409, "Proposal needs resubmission")
-        update = Update(expected_generation=gen, config=row["config"])
+        try:
+            update = Update(expected_generation=gen, config=row["config"])
+        except ValueError:
+            raise HTTPException(409, "Proposal needs resubmission") from None
         for team in sorted(
             {principal["team"], row["team"]}
             | {t for t, a in update.config.teams.items() if a.devices}

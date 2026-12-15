@@ -391,6 +391,18 @@ def test_device_deadlines_and_admission(monkeypatch):
 
 def test_prompt_rejects_hidden_controls():
     fields = {"source": "test", "model": "small", "cost_micros": 1, "daily_micros": 50}
-    assert Profile(**fields, prompt="first\n\tsecond").prompt
+    from gjallarhorn.server.gateway import Update
+
+    def stored(prompt):
+        return Catalog(
+            route="managed",
+            daily_micros=50,
+            profiles={"sample": Profile(**fields, prompt=prompt)},
+            teams={},
+        )
+
+    assert Update(expected_generation=0, config=stored("first\n\tsecond"))
+    old = stored("first\u202esecond")
+    assert Catalog.model_validate(old.model_dump()) == old
     with pytest.raises(ValueError, match="control character"):
-        Profile(**fields, prompt="first\u202esecond")
+        Update(expected_generation=0, config=old)

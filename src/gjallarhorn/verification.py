@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from nacl.bindings import crypto_core_ed25519_is_valid_point
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=8192)
 def verification_key(raw: bytes) -> Ed25519PublicKey:
     if len(raw) != 32 or not crypto_core_ed25519_is_valid_point(raw):
         raise ValueError("Invalid Ed25519 verification key")
