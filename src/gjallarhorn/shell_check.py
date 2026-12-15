@@ -16,8 +16,8 @@ def parse(raw: bytes) -> shell.Chain | None:
     root = ts.Parser(ts.Language(bash.language())).parse(raw).root_node
     if root.has_error:
         return None
-    steps = []
-    operators = []
+    steps: list[str] = []
+    operators: list[str] = []
     stack = [root]
     while stack:
         node = stack.pop()

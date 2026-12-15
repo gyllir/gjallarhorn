@@ -109,7 +109,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "compare-shell":
         from .actions import Bash
-        from .shell_check import compare
+        from .shell_check import compare as compare_shell
         from .simulation import load_cases
 
         try:
@@ -117,7 +117,9 @@ def main() -> int:
             results: dict[str, int] = {}
             for case in cases:
                 outcome = (
-                    compare(case.action.command) if isinstance(case.action, Bash) else "not_shell"
+                    compare_shell(case.action.command)
+                    if isinstance(case.action, Bash)
+                    else "not_shell"
                 )
                 results[outcome] = results.get(outcome, 0) + 1
                 if outcome == "unavailable":
