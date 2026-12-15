@@ -307,3 +307,25 @@ after the bounded read and before JSON decoding, so slow uploads hold no
 transaction. Route-specific permissions are checked before the operation and
 can follow schema validation. Apply connection and request limits at ingress,
 including for readiness. Account for open keep-alive connections when sizing.
+
+### Operator input and recovery
+
+Prefer `control bind --subject-file PATH` with an owner-only file containing
+the exact printable ASCII subject, without spaces. The legacy `--subject`
+option exposes its argument to process listings and shell history.
+
+For `control forward-findings`, use `--cursor-file PATH` in a private state
+directory instead of a numeric `--after` to persist progress after each
+successful delivery. Use one file per organization, team and endpoint.
+A missing file replays from zero. Keep receiver deduplication enabled since a
+crash after delivery can precede the checkpoint.
+
+Refresh reports a missing audit file on stderr. A surviving cursor or chain
+head makes that condition an error. Without either marker an empty first run
+and total local state loss look the same. Reconcile central receipts separately.
+
+The control client budgets five seconds per HTTP exchange (15 for model
+evaluation). Connection time consumes this budget. A timer interrupts a slow
+response on the connected socket. Operating system name resolution and
+connection setup can still overrun the budget. Use a supervisor for a strict
+deadline over an entire multi-request command.

@@ -6,7 +6,9 @@ import fcntl
 import hashlib
 import os
 import secrets
+import socket
 import ssl
+import threading
 import time
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
@@ -107,6 +109,8 @@ class Client:
             conn = HTTPConnection(self.host, self.port, timeout=timeout)
         else:
             conn = HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
+        deadline = time.monotonic() + timeout
+        timer = None
         try:
             headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
             if path == "/v1/assignment":
@@ -115,6 +119,21 @@ class Client:
                 headers["X-Gjallarhorn-Version"] = installed()
             if nonce:
                 headers["X-Gjallarhorn-Nonce"] = nonce
+            conn.connect()
+            sock = conn.sock
+            remaining = deadline - time.monotonic()
+            if sock is None or remaining <= 0:
+                raise TimeoutError("Connection deadline elapsed")
+
+            def interrupt():
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(remaining, interrupt)
+            timer.daemon = True
+            timer.start()
             conn.request(
                 method, path, body=encoded(body) if body is not None else None, headers=headers
             )
@@ -122,10 +141,14 @@ class Client:
             if response.status not in (200, 201):
                 raise Rejected(response.status)
             raw = response.read(MAX_BUNDLE + 1)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Response deadline elapsed")
             if len(raw) > MAX_BUNDLE:
                 raise ValueError("Response too large")
             return decode_json(raw)
         finally:
+            if timer is not None:
+                timer.cancel()
             conn.close()
 
     def check_endpoint(self, config: Config):

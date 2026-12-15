@@ -433,3 +433,27 @@ def test_unsigned_echo_cannot_compact_queue(queue, monkeypatch):
         upload(client, config, incremental=True)
     assert config.audit.read_bytes() == original
     assert not config.audit.with_name(config.audit.name + ".cursor").exists()
+
+
+def test_deadline_includes_connection_time(monkeypatch):
+    from gjallarhorn import client
+
+    class SlowConnection:
+        sock = object()
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+    ticks = iter([1.0, 7.0])
+    monkeypatch.setattr(client, "HTTPConnection", SlowConnection)
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(client, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    with pytest.raises(TimeoutError):
+        Client("http://127.0.0.1:8000", "unused").request("GET", "/v1/assignment")

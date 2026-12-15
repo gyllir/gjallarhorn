@@ -162,6 +162,14 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
     result = notifications.forward(database, args)
     assert result["sent"] == 3 and len({r["finding"] for r in sent}) == 1
     assert [r["version"] for r in sent] == [1, 2, 3]
+    args.cursor_file = tmp_path / "webhook.cursor"
+    assert notifications.forward(database, args) == result
+    assert notifications.forward(database, args)["sent"] == 0
+    args.team = "B"
+    with pytest.raises(ValueError, match="Cursor mismatch"):
+        notifications.forward(database, args)
+    args.team = "A"
+    args.cursor_file = None
     args.after = result["after"]
     assert notifications.forward(database, args)["sent"] == 0
     args.after = 0

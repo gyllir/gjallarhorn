@@ -85,7 +85,9 @@ def parser():
     for key in ("org", "team", "endpoint"):
         notify.add_argument("--" + key, required=True)
     notify.add_argument("--signing-key", type=Path, required=True)
-    notify.add_argument("--after", type=int, required=True)
+    offset = notify.add_mutually_exclusive_group(required=True)
+    offset.add_argument("--after", type=int)
+    offset.add_argument("--cursor-file", type=Path)
     siem = sub.add_parser("forward-events", help="Deliver one verified export to a SIEM")
     for key in ("org", "team", "sha256"):
         siem.add_argument("--" + key, required=True)
@@ -274,8 +276,11 @@ def parser():
     login.add_argument("--scope", choices=("read", "admin", "policy", "responder"), default="read")
     login.add_argument("--output", type=Path, required=True)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
-    for option in ("team", "name", "subject"):
+    for option in ("team", "name"):
         bind.add_argument("--" + option, required=True)
+    identity = bind.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--subject-file", type=Path)
+    identity.add_argument("--subject", help="Visible in process listings. Prefer --subject-file.")
     bind.add_argument("--kind", choices=["admin", "reader", "policy", "responder"], required=True)
     bind.add_argument("--federation", type=Path, required=True)
     serve.add_argument("--port", default=8765, type=int)
@@ -554,7 +559,9 @@ def operator(args):
             federation.organization,
             args.team,
             args.name,
-            federation.binding(args.subject),
+            federation.binding(
+                _credential(args.subject_file) if args.subject_file else args.subject
+            ),
             args.kind,
         )
     elif args.cmd == "review-mode":
@@ -856,6 +863,10 @@ def remote(args):
 
         def deliver():
             if not config.audit.exists():
+                cursor = config.audit.with_name(config.audit.name + ".cursor")
+                if any(os.path.lexists(file) for file in (cursor, config.anchor, config.audit)):
+                    raise FileNotFoundError("Audit log missing after prior use")
+                print("Audit log not yet observed", file=sys.stderr)
                 return 0
             return upload(client, config, incremental=True, batch_size=args.batch_size)
 

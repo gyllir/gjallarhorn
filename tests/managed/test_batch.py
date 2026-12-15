@@ -94,6 +94,9 @@ def test_lost_receipt_replays_and_cli_refreshes_without_duplicates(
     assert deliver("refresh", 6) == 13
     assert deliver("refresh", 6) == 0
     assert deliver("upload", 10) == 13
+    a.config.audit.unlink()
+    with pytest.raises(subprocess.CalledProcessError):
+        deliver("refresh", 6)
     assert len(a.admin.request("GET", "/v1/teams/A/events")) == 13
 
 
