@@ -497,3 +497,42 @@ def test_interrupt_stalled_response_without_tls_shutdown(tls_files, monkeypatch,
             client.request("GET", "/test")
         server.result()
         assert not calls
+
+
+def test_skill_checks_real_managed_state_without_disclosing_scope(queue, tmp_path):
+    import subprocess
+    import sys
+
+    path, config, _ = queue
+    (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
+    script = EXAMPLES.parent / "skills/gjallarhorn-setup/scripts/preflight.py"
+    args = [
+        sys.executable,
+        "-I",
+        str(script),
+        "--profile",
+        "managed",
+        "--diagnose",
+        "--config",
+        str(path),
+        "--app",
+        str(tmp_path),
+    ]
+
+    def check(code):
+        result = subprocess.run(args, capture_output=True, check=False)
+        assert not result.stderr and result.returncode == code
+        return json.loads(result.stdout)
+
+    assert check(2) == {"error": "endpoint_required"}
+    args.extend(["--url", "https://offline.invalid"])
+    assert check(0) == {"policy": "valid", "queue": "empty", "pending": False}
+    assert run_hook(path, EVENT) == ""
+    before = config.audit.read_bytes()
+    assert check(0) == {"policy": "valid", "queue": "ok", "pending": True}
+    assert config.audit.read_bytes() == before
+    config.policy.unlink()
+    config.audit.write_bytes(b"private-invalid-record\n")
+    report = check(1)
+    assert report["queue"] == "invalid" and report["policy"] == "missing"
+    assert set(report) <= {"queue", "policy", "pending", "replay"}

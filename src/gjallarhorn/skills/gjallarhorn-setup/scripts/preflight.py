@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
-"""Metadata-only preview and optional isolated local decision rehearsal."""
+"""Preview file metadata, rehearse a decision or diagnose a local client."""
 
 import argparse
 import json
@@ -17,6 +17,8 @@ def state(path: Path) -> str:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return "absent"
+    except OSError:
+        return "unavailable"
     if stat.S_ISLNK(mode):
         return "link"
     return "file" if stat.S_ISREG(mode) else "other"
@@ -50,14 +52,90 @@ def probe(cli: Path) -> bool:
         ]
 
 
+def diagnose(cli: Path, config: Path, profile: str, url: str | None) -> tuple[dict, int]:
+    """Run a trusted CLI and expose only known states, never its raw output."""
+    if state(cli) != "file":
+        return {"error": "check_cli"}, 2
+    if state(config) != "file":
+        return {"error": "check_config"}, 2
+    args = ["validate"] if profile == "standalone" else ["control", "status"]
+    if url:
+        args.extend(["--url", url])
+    try:
+        result = subprocess.run(
+            [str(cli), *args, "--config", str(config)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        if result.returncode not in (0, 1):
+            return {"error": "cli_failed"}, 2
+        if profile == "standalone":
+            return {
+                "configuration": "valid" if not result.returncode else "validation_failed"
+            }, result.returncode
+        if not result.stdout and b"Provide --url" in result.stderr:
+            return {"error": "endpoint_required"}, 2
+        data = json.loads(result.stdout)
+        policy = data["policy"]["status"]
+        queue = data["queue"]["status"]
+        if policy not in ("valid", "expired", "missing", "unavailable", "invalid") or queue not in (
+            "empty",
+            "ok",
+            "changed",
+            "low_space",
+            "missing",
+            "invalid",
+            "unavailable",
+        ):
+            return {"error": "unexpected_status"}, 2
+        ok = policy == "valid" and queue in ("empty", "ok")
+        if data["ok"] is not ok or result.returncode != int(not ok):
+            return {"error": "inconsistent_status"}, 2
+        report = {"policy": policy, "queue": queue}
+        pending = data["queue"].get("pending_bytes")
+        if type(pending) is int and pending >= 0:
+            report["pending"] = pending > 0
+        if data["queue"].get("cursor") == "replay":
+            report["replay"] = True
+        return report, result.returncode
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        RecursionError,
+        subprocess.TimeoutExpired,
+    ):
+        return {"error": "diagnosis_unavailable"}, 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=["standalone", "managed", "server"], required=True)
     parser.add_argument("--app", type=Path, default=Path.home() / ".local/share/gjallarhorn")
     parser.add_argument("--state", type=Path, default=Path.home() / ".config/gjallarhorn")
-    parser.add_argument("--probe", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--probe", action="store_true")
+    mode.add_argument("--diagnose", action="store_true", help="Check an existing local client")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--url", help="Managed cursor origin for unpinned clients")
     args = parser.parse_args()
     cli = args.app.absolute() / "venv/bin/gjallarhorn"
+    if args.url is not None and (not args.diagnose or args.profile != "managed" or not args.url):
+        parser.error("--url requires managed diagnosis and a nonempty origin")
+    if args.config is not None and not args.diagnose:
+        parser.error("--config requires --diagnose")
+    if args.diagnose:
+        if args.profile == "server":
+            parser.error("Use the service readiness procedure in references/operations.md")
+        report, code = diagnose(
+            cli, args.config or args.state / "device.toml", args.profile, args.url
+        )
+        print(json.dumps(report))
+        return code
     report = {
         "profile": args.profile,
         "uv": bool(shutil.which("uv")),

@@ -139,9 +139,14 @@ def check_install(source: Path, package: Path, base: Path) -> None:
         skill = next(
             (root / "venv").glob("lib/python*/site-packages/gjallarhorn/skills/gjallarhorn-setup")
         )
-        for part in ("SKILL.md", "agents/openai.yaml", "scripts/preflight.py"):
+        for part in (
+            "SKILL.md",
+            "agents/openai.yaml",
+            "scripts/preflight.py",
+            "references/operations.md",
+        ):
             if (skill / part).read_bytes() != (
-                source / "src/gjallarhorn/skills/gjallarhorn-setup" / part
+                source / "skills/gjallarhorn-setup" / part
             ).read_bytes():
                 raise ValueError("Installed skill differs from checkout")
         run(
