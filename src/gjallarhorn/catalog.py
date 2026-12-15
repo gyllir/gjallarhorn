@@ -373,7 +373,8 @@ def detect(words: list[str]) -> list[str]:
     if tool == "kubectl" and "delete" in flags:
         if any(
             w in ("-f", "--filename", "-k", "--kustomize")
-            or w.startswith(("-f", "--filename=", "--kustomize="))
+            or w.startswith(("--filename=", "--kustomize="))
+            or re.match(r"^-[Ri]*[fk]", w)
             for w in args
         ):
             result.append("cluster.manifest")
@@ -447,7 +448,8 @@ def detect(words: list[str]) -> list[str]:
     if tool == "dropdb":
         result.append("database.drop")
     if tool == "wipefs" and (
-        flags & {"--all", "--offset", "-a", "-o"} or any(a.startswith("--offset=") for a in args)
+        flags & {"--all", "--offset", "-a", "-o"}
+        or any(a.startswith("--offset=") or re.match(r"^-[afnq]*[ao]", a) for a in args)
     ):
         result.append("disk.write")
     if tool in {"psql", "mysql", "sqlite3", "sqlcmd"}:
@@ -500,7 +502,8 @@ def detect(words: list[str]) -> list[str]:
         ">" in a for a in args
     ):
         # Keep the original warning even when a lexical alias looks less sensitive.
-        targets = {a.removeprefix("of=").rstrip("/*") or "/" for a in args}
+        paths = (a.removeprefix("of=") for a in args)
+        targets = {p.rstrip("/*") or ("/" if p.startswith("/") else "") for p in paths}
         targets.update(
             {posixpath.normpath("/" + t.lstrip("/")) for t in targets if t.startswith("/")}
         )

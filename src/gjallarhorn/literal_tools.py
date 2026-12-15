@@ -121,7 +121,8 @@ def restrictive(words: list[str]) -> list[str] | None:
             return None
         if tool == "timeout":
             if next_index >= len(words) or not re.fullmatch(
-                r"[0-9]+(?:[.][0-9]+)?[smhd]?", words[next_index]
+                r"[+]?(?:(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?|(?i:inf(?:inity)?))[smhd]?",
+                words[next_index],
             ):
                 return None
             next_index += 1
