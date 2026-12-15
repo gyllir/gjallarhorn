@@ -25,6 +25,7 @@ def test_two_team_pilot(database, server, tmp_path):
     reject(403, a.device.request, "GET", "/v1/teams/A/policy")
     reject(403, b.admin.request, "GET", "/v1/assignment")
     reject(403, publish, a.device, "A", B, 1)
+    reject(403, a.device.request, "PUT", "/v1/teams/A/policy", {"invalid": True})
     reject(401, Client(server[0], "invalid").request, "GET", "/v1/assignment")
 
     def step(b_revision, b_verdict, b_run):

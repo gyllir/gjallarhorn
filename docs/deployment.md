@@ -304,8 +304,8 @@ is public. Missing, duplicate or malformed Bearer headers on protected routes
 are rejected before opening a database connection or reading the request body.
 A plausible header still consumes bounded upload capacity. Authentication runs
 after the bounded read and before JSON decoding, so slow uploads hold no
-transaction. Route-specific permissions are checked before the operation and
-can follow schema validation. Apply connection and request limits at ingress,
+transaction. Role checks precede JSON decoding. Rules that depend on the decoded content
+follow schema validation. Apply connection and request limits at ingress,
 including for readiness. Account for open keep-alive connections when sizing.
 
 ### Operator input and recovery

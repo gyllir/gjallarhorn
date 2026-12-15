@@ -256,8 +256,15 @@ def create_app(
 
     authenticated = Depends(identity, scope="function")
 
-    def json_body(model, limit):
-        return validated_body(model, limit, authenticated)
+    def json_body(model, limit, *roles):
+        def authorized(principal=authenticated):
+            if principal["kind"] not in roles:
+                raise HTTPException(403, "Forbidden")
+            if "models" in roles:
+                model_access(principal["team"], principal)
+            return principal
+
+        return validated_body(model, limit, Depends(authorized, scope="function"))
 
     def check(principal, team, *roles):
         if principal["kind"] not in roles or team != principal["team"]:
@@ -309,7 +316,7 @@ def create_app(
             db, check(principal, team, "admin", "responder"), device, request_id, before
         )
 
-    change_body = Depends(json_body(findings.Change, 8192))
+    change_body = Depends(json_body(findings.Change, 8192, "admin", "responder"))
 
     @app.post("/v1/teams/{team}/findings/{device}/{request_id}", status_code=201)
     def change_case(
@@ -362,7 +369,7 @@ def create_app(
     def catalog(team: str, generation: int | None = None, principal=authenticated, db=connection):
         return gateway.view(db, model_access(team, principal), principal, generation)
 
-    model_body = Depends(json_body(gateway.Update, 262144))
+    model_body = Depends(json_body(gateway.Update, 262144, "admin", "models"))
 
     @app.put("/v1/teams/{team}/models", status_code=201)
     def save_models(
@@ -376,7 +383,7 @@ def create_app(
     ):
         return gateway.save(db, model_access(team, principal), principal, body, propose=True)
 
-    decision_body = Depends(json_body(gateway.Decision, 1024))
+    decision_body = Depends(json_body(gateway.Decision, 1024, "admin", "models"))
 
     @app.post("/v1/teams/{team}/models/proposals/{proposal}/decision", status_code=201)
     def decide_models(
@@ -388,7 +395,7 @@ def create_app(
     ):
         return gateway.decide(db, model_access(team, principal), principal, proposal, body.decision)
 
-    eval_body = Depends(json_body(gateway.TestCase, 32768))
+    eval_body = Depends(json_body(gateway.TestCase, 32768, "admin", "models"))
 
     @app.post("/v1/teams/{team}/models/evaluate")
     def evaluate_model(
@@ -396,7 +403,7 @@ def create_app(
     ):
         return gateway.run(db, model_access(team, principal), principal, body)
 
-    judge_body = Depends(json_body(gateway.Query, 32768))
+    judge_body = Depends(json_body(gateway.Query, 32768, "device"))
 
     @app.post("/v1/judge")
     def judge(
@@ -417,7 +424,7 @@ def create_app(
             dsn=lambda: connect_string(dsn, database_credentials),
         )
 
-    finish_body = Depends(json_body(canary.Finish, 4096))
+    finish_body = Depends(json_body(canary.Finish, 4096, "admin"))
 
     @app.get("/v1/teams/{team}/rollout")
     def rollout(team: str, principal=authenticated, db=connection):
@@ -454,11 +461,11 @@ def create_app(
     def read_context(team: str, principal=authenticated, db=connection):
         return policy_state(db, check(principal, team, "admin", "policy"))
 
-    publication = Depends(json_body(Publish, 8 * 1024 * 1024))
-    resolution = Depends(json_body(Resolution, 4096))
-    report_body = Depends(json_body(Installed, 4096))
-    event_body = Depends(json_body(Event, 4096))
-    batch_body = Depends(json_body(EventBatch, 42 * 1024))
+    publication = Depends(json_body(Publish, 8 * 1024 * 1024, "admin", "policy"))
+    resolution = Depends(json_body(Resolution, 4096, "admin", "policy"))
+    report_body = Depends(json_body(Installed, 4096, "device"))
+    event_body = Depends(json_body(Event, 4096, "device"))
+    batch_body = Depends(json_body(EventBatch, 42 * 1024, "device"))
 
     @app.put("/v1/teams/{team}/policy", status_code=201)
     def publish(team: str, body: Publish = publication, principal=authenticated, db=connection):
@@ -637,7 +644,7 @@ def create_app(
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
         )
 
-    pulse_body = Depends(json_body(integrity.Heartbeat, 512))
+    pulse_body = Depends(json_body(integrity.Heartbeat, 512, "device"))
 
     @app.post("/v1/heartbeat")
     def heartbeat(body: integrity.Heartbeat = pulse_body, principal=authenticated, db=connection):
@@ -715,7 +722,7 @@ def create_app(
     if decision_vault:
         from .vault import Deposit, accept
 
-        envelope = Depends(json_body(Deposit, 3 * 1024 * 1024))
+        envelope = Depends(json_body(Deposit, 3 * 1024 * 1024, "device"))
 
         @app.post("/v1/decisions/{request_id}")
         def store_decision(
