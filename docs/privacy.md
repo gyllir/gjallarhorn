@@ -149,3 +149,28 @@ Review the issuer's factor logs and the proof stored with confirmation.
 The identity system has its own sign-in logs and retention. Keep device
 tokens separate from human sessions. See [federation](federation.md)
 for the distinction between sign-in and approval.
+
+### Organization lifecycle settings (schema 32)
+
+Use the operator connection after enrollment. With no flags the command
+shows the current values. Changing one setting preserves the other.
+
+```sh
+gjallarhorn control lifecycle --org demo
+gjallarhorn control lifecycle --org demo --retention-days 90 --device-token-days 365
+gjallarhorn control retire-events --org demo --team Payments
+```
+
+The default preview selects audit payloads received before midnight UTC
+90 days ago. Set 3650 for 3650 days. An explicit operator `--before` overrides
+this default. Review the cutoff, holds, archives and plan digest, then repeat
+with `--apply DIGEST`. A changed cutoff requires another preview. Nothing runs
+on a schedule unless the operator arranges one. This setting does not age out
+backups, exports, local logs, account records or replay identifiers.
+
+Device token lifetime defaults to zero (no expiry). Positive values count
+24-hour periods from issuance or rotation. For pre-existing tokens the clock
+starts at migration. Shortening a lifetime can immediately interrupt sync and
+uploads. Rotate credentials before expiry. Increasing or disabling the limit
+can re-enable an expired token that remains active. Revoke compromised tokens.
+Expiry does not offboard devices or invalidate cached offline policies.

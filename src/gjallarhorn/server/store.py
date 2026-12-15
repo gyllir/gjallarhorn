@@ -47,6 +47,7 @@ MIGRATIONS = (
     "029.sql",
     "030.sql",
     "031.sql",
+    "032.sql",
 )
 
 
@@ -236,7 +237,7 @@ def rotate(
     with psycopg.connect(dsn) as conn:
         changed = conn.execute(
             """UPDATE principals
-               SET token_digest=%s, credential_generation=credential_generation+1
+               SET token_digest=%s, credential_issued_at=now(), credential_generation=credential_generation+1
                WHERE organization=%s AND team=%s AND id=%s AND active
                  AND external_subject IS NULL AND credential_generation=%s""",
             (digest(token), label(org), label(team), label(name), expected),
@@ -520,3 +521,24 @@ def assigned_reviewers(db, scope, device, keys):
             (*scope, device, list(keys or ())),
         )
     ]
+
+
+def lifecycle(dsn: str, org: str, retention: int | None, lifetime: int | None) -> dict:
+    if (retention is not None and not 1 <= retention <= 365000) or (
+        lifetime is not None and not 0 <= lifetime <= 365000
+    ):
+        raise ValueError("Invalid lifecycle days")
+    with psycopg.connect(dsn) as db:
+        _bound_writes(db)
+        if retention is not None or lifetime is not None:
+            db.execute(
+                """UPDATE organizations SET retention_days=COALESCE(%s,retention_days),
+                    device_token_days=COALESCE(%s,device_token_days) WHERE id=%s""",
+                (retention, lifetime, label(org)),
+            )
+        row = db.execute(
+            "SELECT retention_days,device_token_days FROM organizations WHERE id=%s", (label(org),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Unknown organization")
+        return {"organization": org, "retention_days": row[0], "device_token_days": row[1]}

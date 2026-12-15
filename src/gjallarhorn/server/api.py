@@ -221,7 +221,11 @@ def create_app(
                     grant["kind"] = "reader"
             return effective(rows)
         row = db.execute(
-            "SELECT organization,team,id,kind FROM principals WHERE active AND token_digest=%s",
+            """SELECT p.organization,p.team,p.id,p.kind FROM principals p
+               JOIN organizations o ON p.organization=o.id
+               WHERE p.active AND p.token_digest=%s AND (p.kind <> 'device'
+                  OR o.device_token_days=0
+                  OR p.credential_issued_at + o.device_token_days * interval '24 hours' > now())""",
             (digest(key),),
         ).fetchone()
         if not row:

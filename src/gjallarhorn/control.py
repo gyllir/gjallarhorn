@@ -193,11 +193,17 @@ def parser():
         for opt in ("org", "team", "device", "case"):
             operation.add_argument("--" + opt, required=True)
         operation.add_argument("--request-id", type=UUID, required=True)
+    lifecycle = sub.add_parser(
+        "lifecycle", help="Inspect or set organization retention and device token lifetimes"
+    )
+    lifecycle.add_argument("--org", required=True)
+    lifecycle.add_argument("--retention-days", type=int)
+    lifecycle.add_argument("--device-token-days", type=int, help="Zero disables expiry")
     retire = sub.add_parser(
         "retire-events", help="Preview retirement of a team's older audit payloads"
     )
     for option in ("org", "team", "before"):
-        retire.add_argument("--" + option, required=True)
+        retire.add_argument("--" + option, required=option != "before")
     retire.add_argument("--include-archives", action="store_true")
     retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
     impact = sub.add_parser(
@@ -601,6 +607,10 @@ def operator(args):
 
         result = export_events(dsn, args.org, args.team, args.before, args.output, since=args.since)
         print(json.dumps(result, indent=2))
+    elif args.cmd == "lifecycle":
+        print(
+            json.dumps(store.lifecycle(dsn, args.org, args.retention_days, args.device_token_days))
+        )
     elif args.cmd == "retire-events":
         from .server.retention import retire
 

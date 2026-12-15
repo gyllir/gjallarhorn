@@ -421,6 +421,7 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
     with psycopg.connect(database) as db:
         db.execute("CREATE ROLE rotation_reader NOLOGIN")
         db.execute("GRANT SELECT ON principals,gjallarhorn_migrations TO rotation_reader")
+        db.execute("GRANT SELECT (id,device_token_days) ON organizations TO rotation_reader")
         for user, password in passwords.items():
             db.execute(
                 sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE rotation_reader").format(

@@ -175,3 +175,37 @@ def test_archive_retirement_requires_explicit_plan_and_released_holds(database, 
             assert db.execute(
                 "SELECT case_id FROM decision_exports WHERE organization=%s", (org,)
             ).fetchone() == ("one",)
+
+
+def test_organization_lifecycle(database, server, tmp_path):
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import lifecycle, rotate
+
+    org = "lifecycle"
+    a = Team(database, server, tmp_path, org, "A")
+    b = Team(database, server, tmp_path, "otherlife", "A")
+    for team in (a, b):
+        publish(team.admin, "A", A)
+    with psycopg.connect(database) as db:
+        db.execute("""UPDATE principals SET credential_issued_at=now()-interval '10 days'
+                      WHERE organization IN ('lifecycle','otherlife')""")
+    a.sync()
+    today = datetime.now(UTC).date()
+    assert (
+        retire(database, org, "A", None)["before_utc"] == (today - timedelta(days=90)).isoformat()
+    )
+    assert lifecycle(database, org, 3650, 7)["device_token_days"] == 7
+    assert (
+        retire(database, org, "A", None)["before_utc"] == (today - timedelta(days=3650)).isoformat()
+    )
+    reject(401, a.sync)
+    b.sync()
+    a.admin.request("GET", "/v1/teams/A/policy")
+    tokens = []
+    rotate(database, org, "A", "client", 1, tokens.append)
+    reject(401, a.sync)
+    a.device = Client(server[0], tokens[0])
+    a.sync()
+    assert lifecycle(database, org, None, 0)["retention_days"] == 3650
+    with pytest.raises(ValueError):
+        lifecycle(database, org, 0, None)

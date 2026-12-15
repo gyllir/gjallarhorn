@@ -4,7 +4,7 @@
 
 import hashlib
 import secrets
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 
 import psycopg
 
@@ -46,14 +46,14 @@ def retire(
     dsn: str,
     org: str,
     team: str,
-    before: str,
+    before: str | None,
     apply: str | None = None,
     *,
     include_archives: bool = False,
 ) -> dict:
     scope = (label(org), label(team))
-    params = (*scope, utc_boundary(before))
-    plan = RetirementPlan(org, team, before)
+    if before is not None:
+        utc_boundary(before)
     count = archives = 0
     eligible = f"{FILTER} AND NOT {HELD}"
     if not include_archives:
@@ -68,6 +68,15 @@ def retire(
             lock_team(db, scope)
         if not db.execute("SELECT 1 FROM teams WHERE organization=%s AND id=%s", scope).fetchone():
             raise ValueError("Unknown team")
+        if before is None:
+            row = db.execute(
+                "SELECT retention_days FROM organizations WHERE id=%s", (org,)
+            ).fetchone()
+            if not row:
+                raise ValueError("Unknown organization")
+            before = (datetime.now(UTC).date() - timedelta(days=row[0])).isoformat()
+        params = (*scope, utc_boundary(before))
+        plan = RetirementPlan(org, team, before)
         excluded = db.execute(
             f"""SELECT count(*) FILTER(WHERE {HELD}),count(*) FILTER(WHERE NOT {HELD} AND {ARCHIVED})
             FROM audit_events WHERE {FILTER}""",
