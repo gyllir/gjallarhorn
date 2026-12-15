@@ -164,6 +164,8 @@ def test_console_login_without_token_file(issuer, monkeypatch, tmp_path, capsys)
         control.main(
             [
                 "console",
+                "--url",
+                "http://127.0.0.1:8000",
                 "--federation",
                 str(path),
                 "--login-port",

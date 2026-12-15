@@ -12,6 +12,10 @@ from gjallarhorn.local import Config, append_event
 
 def test_authenticated_anchor(tmp_path):
     pytest.importorskip("cryptography")
+    pytest.importorskip("nacl")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    public = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
     path = tmp_path / "device.toml"
     path.write_text(f'''mode="enforce"
 policy="snapshot"
@@ -22,7 +26,7 @@ audit_key_file="key"
 organization="org"
 team="dev"
 device="one"
-public_key="{"01" * 32}"
+public_key="{public}"
 ''')
     config = Config.load(path)
     key = tmp_path / "key"
