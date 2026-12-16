@@ -607,15 +607,19 @@ class Policy:
             "unclassified",
             "split_required",
         ):
-            restriction = self.personal._evaluate(action)
+            restriction = self.personal._evaluate(action, inherit_structure=self._structured_shell)
             if restriction.verdict is Verdict.DENY:
                 return Decision(Verdict.DENY, "personal_deny", restriction.rule_id)
         return result
 
-    def _evaluate(self, action: Action) -> Decision:
+    @property
+    def _structured_shell(self) -> bool:
+        return self.version >= 2 or (self.baseline is not None and self.baseline.version >= 2)
+
+    def _evaluate(self, action: Action, *, inherit_structure: bool = False) -> Decision:
         key: Action = action
         chain = None
-        structured = self.version >= 2 or (self.baseline and self.baseline.version >= 2)
+        structured = inherit_structure or self._structured_shell
         if isinstance(action, Bash):
             key = Bash(action.command)
             if structured:

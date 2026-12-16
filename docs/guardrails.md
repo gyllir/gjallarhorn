@@ -206,7 +206,7 @@ responses. No remote model quality or latency was measured.
 | [Claude Code](action-contract.md#host-checks) | Bash host matrix, Read, Write, Edit and one MCP namespace | Selected tools only. Edit used a new file. |
 | [Codex CLI](https://developers.openai.com/codex/hooks/) 0.177.3 | Bash allow, deny and no match. Patch allow and deny checked against file creation. | The probe explicitly trusted the freshly generated hook for the process. An unreviewed definition was skipped. Verify trust with `/hooks`. MCP has fixture coverage only. |
 | [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) 1.0.121 | Bash allow, deny and no match checked against file creation | No IDE extension or non-shell coverage. |
-| [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.10.2 | [Protocol fixtures](kiro-replay.md) and a v1 registration fragment | Profile validation required login. No authenticated run. Keep out of enforcement. |
+| [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.11.0 | [Protocol fixtures](kiro-replay.md), a v1 registration fragment and one externally reported disposable-host run in which an allowed command ran and denied commands left no marker | Shell matcher only. Hook failure, competing hooks and other tools untested. Keep out of enforcement until tested. |
 
 The launcher can be disabled or bypassed. Test missing executables,
 timeouts, native permissions and competing hooks on every target version.

@@ -368,6 +368,8 @@ def detect(words: list[str]) -> list[str]:
     tool = words[0].rsplit("/", 1)[-1]
     args = words[1:]
     flags = set(args)
+    # Restrictive hints only. Keep operands, modes and attached values intact.
+    options = args[: args.index("--")] if "--" in args else args
     verb = next((x for x in args if not x.startswith("-")), "")
     result = []
     if tool == "kubectl" and "delete" in flags:
@@ -394,13 +396,20 @@ def detect(words: list[str]) -> list[str]:
             "cluster.namespace": {"ns", "namespace", "namespaces"},
             "cluster.pod": {"pod", "po", "pods"},
         }.items():
-            if any(w.split("/")[0] in aliases for w in args):
+            if any(kind in aliases for w in args for kind in w.partition("/")[0].split(",")):
                 result.append(cls)
-    if tool == "helm" and verb in {"uninstall", "delete"}:
+    if tool == "helm" and verb in {"uninstall", "delete", "un", "del"}:
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
         result.append("docker.volume_remove")
     if tool == "git":
+        # Read only switch characters before a possible argument-taking option.
+        delete_prefix = {"branch": "aDfilqrv", "tag": "flnv", "push": "fnuqv"}
+        if verb in delete_prefix:
+            switches = delete_prefix[verb]
+            target = "dD" if verb == "branch" else "d"
+            if any(re.match(rf"^-[{switches}]*[{target}]", w) for w in options):
+                flags.add("-d")
         if (
             (verb in {"push", "branch", "tag"} and flags & {"-d", "--delete"})
             or (verb == "branch" and "-D" in flags)
@@ -408,7 +417,7 @@ def detect(words: list[str]) -> list[str]:
         ):
             result.append("git.delete_ref")
         if verb == "push" and any(
-            w in {"-f", "--force", "--mirror"}
+            w in {"-f", "--force", "--mir", "--mirr", "--mirro", "--mirror"}
             or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w)
             or w.startswith(("--force-with-lease", "+"))
             for w in args
@@ -419,7 +428,7 @@ def detect(words: list[str]) -> list[str]:
             for flag in args[: args.index("--") if "--" in args else len(args)]
         ):
             result.append("git.clean")
-        if verb == "reset" and flags & {"--har", "--hard"}:
+        if verb == "reset" and flags & {"--ha", "--har", "--hard"}:
             result.append("git.discard")
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
@@ -443,7 +452,10 @@ def detect(words: list[str]) -> list[str]:
         x == "--recursive" or (x.startswith("-") and "r" in x.lower()[1:]) for x in args
     ):
         result.append("file.remove")
-    if tool in {"chmod", "chown"} and flags & {"-R", "--recursive"}:
+    if tool in {"chmod", "chown"} and (
+        flags & {"-R", "--recursive"}
+        or any(re.fullmatch(r"-[cfvhHLP]*R[cfvhHLPR]*", w) for w in options)
+    ):
         result.append("permissions.recursive" if tool == "chmod" else "ownership.recursive")
     if tool == "dropdb":
         result.append("database.drop")
@@ -459,11 +471,38 @@ def detect(words: list[str]) -> list[str]:
         if "TRUNCATE" in upper:
             result.append("database.truncate")
     if tool in {"curl", "wget"}:
-        result.append(
-            "network.upload"
-            if flags & {"-d", "--data", "--data-binary", "--upload-file", "-T", "-F", "--form"}
-            else "network.download"
-        )
+        # Preserve download and pipeline restrictions when adding upload evidence.
+        explicit_upload = flags & {
+            "-d",
+            "--data",
+            "--data-binary",
+            "--upload-file",
+            "-T",
+            "-F",
+            "--form",
+        }
+        if explicit_upload or (
+            tool == "curl"
+            and any(
+                re.match(r"^-[sSkLfivq#0-9N]*[dTF]", w)
+                or w.partition("=")[0]
+                in {
+                    "--data",
+                    "--data-raw",
+                    "--data-ascii",
+                    "--data-binary",
+                    "--data-urlencode",
+                    "--form",
+                    "--form-string",
+                    "--upload-file",
+                    "--json",
+                }
+                for w in options
+            )
+        ):
+            result.append("network.upload")
+        if not explicit_upload:
+            result.append("network.download")
     if tool == "docker" and "prune" in flags:
         result.append("docker.prune")
     if tool == "systemctl" and verb in {"stop", "disable"}:
@@ -480,7 +519,11 @@ def detect(words: list[str]) -> list[str]:
         and (tool.startswith("pip") or "pip" in flags)
     ):
         result.append("python.install")
-    if tool in {"terraform", "tofu"} and (verb == "destroy" or flags & {"-destroy", "--destroy"}):
+    if tool in {"terraform", "tofu"} and (
+        verb == "destroy"
+        or flags & {"-destroy", "--destroy"}
+        or any(re.fullmatch(r"--?destroy=(?:1|t|T|true|True|TRUE)", w) for w in options)
+    ):
         result.append("infra.destroy")
     if tool == "aws" and any(a.startswith(("delete-", "terminate-")) for a in args):
         result.append("cloud.delete")

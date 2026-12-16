@@ -83,3 +83,53 @@ def test_invalid_event_blocks_without_policy_match(tmp_path, raw):
 def test_replay_does_not_delegate(tmp_path, mode, raw, reason, response):
     record = replay(tmp_path, raw, mode=mode, team="b" if mode == "observe" else "a")
     assert (record["reason"], record["response"]) == (reason, response)
+
+
+# Reconstructed from a shell event recorded from Kiro CLI 3.11.0 (examples/kiro-live.json).
+# Kiro sends every field of the shell tool input and uses null for the unset ones.
+LIVE = (EXAMPLES / "kiro-live.json").read_bytes()
+
+
+def live(*, drop=(), drop_event=(), **tool):
+    event = json.loads(LIVE)
+    event["tool_input"].update(tool)
+    for key in drop:
+        del event["tool_input"][key]
+    for key in drop_event:
+        del event[key]
+    return json.dumps(event).encode()
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [{}, {"cwd": "/home/dev/ws"}, {"start_in_background": False}, {"timeout": 30}],
+)
+def test_live_event_reaches_policy(tmp_path, tool):
+    record = replay(tmp_path, live(**tool))
+    assert (record["verdict"], record["response"], record["rule_id"]) == (
+        "allow",
+        "continue",
+        "status",
+    )
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        live(unexpected=1),
+        live(start_in_background=True),
+        live(start_in_background=0),
+        live(timeout=0),
+        live(timeout="5"),
+        live(timeout=True),
+        live(cwd="/tmp"),
+        live(drop_event=["cwd"], cwd="/home/dev/ws"),
+        live(description=5),
+        live(command=5),
+        live(drop=["command"]),
+    ],
+)
+def test_live_event_with_an_unsafe_option_blocks(tmp_path, raw):
+    record = replay(tmp_path, raw)
+    assert record["reason"] == "invalid_event" and record["response"] == "block"
+    assert record["revision"] is None
