@@ -1,8 +1,23 @@
-# Gjallarhorn v0.4.0a1 — Security Hardening Alpha
+# Gjallarhorn v0.4.0a2 — Onboarding and policy checks
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.3.0a1
+## Changes since v0.4.0a1
+
+- When a second shell parser is mandatory, unclassified actions stay
+  blocked even if the parsers agree. Check client modes in rollout previews.
+- The [setup skill](../skills/README.md) includes operations and local
+  diagnostics. The [enterprise guide](organization-rollout.md#start-a-restricted-enterprise-pilot)
+  walks through specialist access, enrollment and personal approvals.
+- Standalone observation warns when policy evaluation fails. The host
+  still controls execution. See [endpoint responsibilities](../README.md#security-boundaries-and-shared-responsibility).
+
+Schema 34 is unchanged. For a v0.4.0a1 installation, back up state,
+upgrade the service and a pilot client, check the installed skill and
+rehearse a policy sync, review and audit upload before wider rollout.
+No schema migration is required from v0.4.0a1.
+
+## Changes in v0.4.0a1 since v0.3.0a1
 
 - The hook and central intake check required confirmation factors. Terminal
   review codes appear alongside the input. A confirmation records a decision.
@@ -14,7 +29,7 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 - Clients need a pinned endpoint or an explicit URL. Deploy the central
   service and sync the client before activating hooks.
 
-## Upgrade order
+## Upgrade order from schema 20 or 31
 
 1. Rehearse on an isolated restore. Record signer fingerprints, pending
    uploads, effective grants, revocations and holds. Drain queues before
@@ -60,7 +75,7 @@ publication record the reviewed commit, verify a signed annotated tag
 against an authorized release key and check that it resolves to that exact
 commit. Enable release immutability before publishing. Attach all required
 artifacts to the draft first. After verifying and pushing the signed tag,
-run `gh workflow run package.yml --ref v0.4.0a1`. Verify the resulting
+run `gh workflow run package.yml --ref v0.4.0a2`. Verify the resulting
 [package and attestation](packages.md#verify-and-install) against the tag
 and reviewed commit before attaching the ZIP to the draft. Verify the manifest attestation and downloaded
 assets independently after publication. If any gate is unavailable, keep the
