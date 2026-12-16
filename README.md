@@ -411,8 +411,8 @@ a copy of the config to `team-b.toml` in the same directory. The hook prints
 a JSON denial and exits zero. **Always inspect the JSON** when implementing
 a host.
 
-A separate [Kiro replay](docs/kiro-replay.md) checks synthetic shell
-events. Kiro host behavior remains unverified.
+A separate [Kiro replay](docs/kiro-replay.md) checks shell events reconstructed from a
+recorded Kiro CLI 3.11.0 event. Kiro host behavior beyond one disposable-host run remains unverified.
 
 ## Prepare a Claude Code pilot
 

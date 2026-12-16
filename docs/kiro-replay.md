@@ -1,8 +1,10 @@
 # Experimental Kiro replay
 
-This command exercises a **synthetic Linux shell fixture**. The [live adapter](guardrails.md#host-adapters) uses the same decoder.
-CLI 3.10.2 required authentication at profile validation. We have no live
-shell event or enforcement evidence. Keep it out of active hook settings.
+This command exercises a **synthetic Linux shell fixture** and a second one reconstructed from a
+shell event recorded from Kiro CLI 3.11.0 (`examples/kiro-live.json`). The [live adapter](guardrails.md#host-adapters) uses the same decoder.
+An external tester using Kiro CLI 3.11.0 on a disposable Linux host reported an allowed command running and
+denied commands leaving no marker file. Hook failure, competing hooks and tools other than
+shell are untested. Keep it out of active hook settings until you have tested them.
 
 ## Reproduce the contract test
 
@@ -11,6 +13,7 @@ audit file. They never run the proposed shell command.
 
 ```sh
 .venv/bin/gjallarhorn kiro-replay --config "$PWD/examples/local.toml" < examples/kiro-status.json
+.venv/bin/gjallarhorn kiro-replay --config "$PWD/examples/local.toml" < examples/kiro-live.json
 tail -1 examples/audit.jsonl
 
 # The Claude fixture should fail with exit 2 and invalid_event.
@@ -37,10 +40,14 @@ it on to a model.
   also uses shell as a matcher group. Neither establishes which spelling
   a particular installed version sends in a shell event.
 * The [hook examples](https://kiro.dev/docs/hooks/types/) illustrate a
-  PreToolUse envelope with tool input for an MCP tool. Our assumption
-  for a shell event is exactly one string at `tool_input.command`.
+  PreToolUse envelope with tool input for an MCP tool. A shell event recorded
+  from Kiro CLI 3.11.0 carries `tool_input.command` together with `description`, `cwd`,
+  `start_in_background` and `timeout`, with null for the unset ones. The decoder accepts
+  those five fields and rejects any other. It requires a null or false `start_in_background`,
+  a null or positive integer `timeout`, a null or string `description`, and a `cwd` that is null
+  or equal to the event's `cwd`.
   [Tests](../tests/test_kiro.py) cover `shell`, `execute_bash` and
-  `execute_cmd` as hypothetical names. The parser rejects a top-level
+  `execute_cmd` as aliases. The parser rejects a top-level
   `parameters` field, duplicate keys and additional shell options.
   The replay makes no claim about Windows command semantics.
 * The [CLI exit codes](https://kiro.dev/docs/reference/exit-codes/)

@@ -1,0 +1,14 @@
+{
+  "session_id": "sess_example",
+  "hook_event_name": "PreToolUse",
+  "cwd": "/home/dev/ws",
+  "tool_use_id": "toolu_example",
+  "tool_name": "execute_bash",
+  "tool_input": {
+    "command": "git status",
+    "description": "Show git working tree status",
+    "cwd": null,
+    "start_in_background": null,
+    "timeout": null
+  }
+}
