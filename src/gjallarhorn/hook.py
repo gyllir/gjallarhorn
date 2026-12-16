@@ -443,6 +443,8 @@ def process(config_path: Path, raw: bytes, *, source: HookSource) -> tuple[Respo
 
 def format_reason(result: dict) -> str:
     reason = result["reason"]
+    if reason == "invalid_policy" and result["response"] == Response.CONTINUE:
+        return "invalid_policy: Observation only. Policy evaluation failed. Run gjallarhorn validate before relying on this setup."
     if reason in ("split_required", "unclassified") and result["response"] == Response.BLOCK:
         de = result.get("explanation", {}).get("language") == "de"
         if reason == "split_required":

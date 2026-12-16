@@ -134,6 +134,14 @@ sync. Leave the signed snapshot intact.
 
 ## Check the installation
 
+In standalone observation mode an unreadable or invalid policy produces
+an `invalid_policy` notice and the host retains control. Treat this as a
+failed installation check even if the host continues. Inspect the audit
+and run `validate` before proceeding. Check the file and parent directory
+ownership and write permissions for `file_permissions`. For
+`shell_rule_format`, use `argv = ["git", "status"]` in v2/v3 shell rules.
+The v1 example above uses `command`.
+
 Run this synthetic Bash event. It does not execute the command or need
 a running model. On a managed device it creates a real queued event, so
 use a designated pilot identity.

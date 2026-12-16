@@ -59,7 +59,12 @@ def test_protocol(tmp_path, mode, policy, event, verdict):
         cwd=tmp_path,
     )
     assert not result.stderr
-    decision = outcome(result.stdout)
+    if mode == "observe" and not policy:
+        notice = json.loads(result.stdout)
+        assert set(notice) == {"systemMessage"} and "invalid_policy" in notice["systemMessage"]
+        decision = "continue"
+    else:
+        decision = outcome(result.stdout)
     if mode == "observe" or (mode == "enforce" and verdict == "allow"):
         assert decision == "continue"
     elif mode == "delegate" and verdict == "allow":
@@ -291,3 +296,14 @@ def test_plan_explains_legacy_command_field(monkeypatch, capsys):
     )
     message = capsys.readouterr().err
     assert "shell_rule_format" in message and "argv" in message and "private-input" not in message
+
+
+def test_observe_missing_policy_notifies_without_granting(tmp_path):
+    cfg = setup_config(tmp_path, "observe")
+    (tmp_path / "rules.toml").unlink()
+    result = json.loads(cli.run_hook(cfg, EVENT.replace(b"git status", b"private-input")))
+    assert set(result) == {"systemMessage"}
+    assert "invalid_policy" in result["systemMessage"]
+    assert "validate" in result["systemMessage"]
+    assert "private-input" not in result["systemMessage"]
+    assert audit(tmp_path)[0]["response"] == "continue"

@@ -14,9 +14,13 @@ from .local import Config, validation_hint
 from .policy import Mode, Response, ShellModeError
 
 
+def _notice(result: dict) -> bool:
+    return "explanation" in result or result["reason"] == "invalid_policy"
+
+
 def run_hook(config_path: Path, raw: bytes, *, source: HookSource = "claude_code") -> str:
     result = assess(config_path, raw, source=source)
-    return claude.encode(result["response"], format_reason(result), notice="explanation" in result)
+    return claude.encode(result["response"], format_reason(result), notice=_notice(result))
 
 
 def main() -> int:
@@ -235,9 +239,7 @@ def main() -> int:
     if args.command == "host-hook":
         try:
             result = assess(args.config, sys.stdin.buffer.read(MAX_EVENT + 1), source=args.host)
-            return hosts.emit(
-                args.host, result["response"], format_reason(result), "explanation" in result
-            )
+            return hosts.emit(args.host, result["response"], format_reason(result), _notice(result))
         except Exception:  # noqa: BLE001 - explicit deny even if the host ignores exit codes
             return hosts.emit(args.host, Response.BLOCK, "hook_failure", False)
     if args.command in ("validate", "claude-settings", "host-settings"):
