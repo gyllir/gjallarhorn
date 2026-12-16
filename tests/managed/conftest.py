@@ -20,6 +20,7 @@ def postgres():
     from .support import docker
 
     password = secrets.token_urlsafe(32)
+    prefix = "mirror.gcr.io/library/" if os.getenv("GJALLARHORN_POSTGRES_MIRROR") == "1" else ""
     container = docker(
         "run",
         "--detach",
@@ -29,7 +30,8 @@ def postgres():
         "127.0.0.1::5432",
         "-e",
         "POSTGRES_PASSWORD",
-        "postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685",
+        prefix
+        + "postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685",
         env={**os.environ, "POSTGRES_PASSWORD": password},
     )
     try:
