@@ -12,6 +12,7 @@ before provisioning a managed client.
 | What you want to do | Profile | Continue after installation |
 | --- | --- | --- |
 | Try a local rule without a server or model | `standalone` | [Local policy](#local-policy) |
+| Confirm local exceptions without a server | `managed` | [Local policy](#local-policy), then [reviewer setup](guardrails.md#confirm-a-live-request) |
 | Use your team's signed policy | `managed` | [Managed device](#managed-device) |
 | Review policies as a team admin | `managed` | [Team instructions](organization-rollout.md#publish-the-first-policy) |
 | Operate the service | `server` | [Organization rollout](organization-rollout.md) |
@@ -33,7 +34,8 @@ verifier="$HOME/provisioning/verify_package.py"
 ```
 
 Choose **one** profile below. Set `profile=managed`
-for a team device. Use `3.13` in place of `3.14` if needed. Run the
+for a team device or local signed confirmations. The managed package
+includes the cryptography tools and also works without enrollment. Use `3.13` in place of `3.14` if needed. Run the
 following block once on a fresh machine. Stop on any error.
 
 ```sh

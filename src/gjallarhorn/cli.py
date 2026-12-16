@@ -3,6 +3,7 @@
 """Process boundary for the local hook."""
 
 import argparse
+import errno
 import json
 import sys
 from pathlib import Path
@@ -196,11 +197,17 @@ def main() -> int:
             serve(args.socket, args.key, browser_view=args.browser_view, credential=args.factor)
         except KeyboardInterrupt:
             return 0
-        except (ImportError, ValueError, OSError, EOFError):
-            print(
-                "Reviewer unavailable. Check the key, terminal and private socket directory.",
-                file=sys.stderr,
-            )
+        except (ImportError, ValueError, OSError, EOFError) as exc:
+            if isinstance(exc, OSError) and exc.errno == errno.EADDRINUSE:
+                message = (
+                    "Reviewer socket path already in use. Check for a running reviewer. "
+                    "After an interrupted session use a fresh private socket path and update socket_path."
+                )
+            else:
+                message = (
+                    "Reviewer unavailable. Check the key, terminal and private socket directory."
+                )
+            print(message, file=sys.stderr)
             return 1
         return 0
     if args.command == "evaluate":

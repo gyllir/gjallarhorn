@@ -1131,3 +1131,40 @@ def test_simulation_uses_unavailable_judge(outage):
     assert result["after_reason"] == "judge_outage"
     assert result["after_response"] == "block"
     assert preview["summary"]["mismatches"] == 0
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_reviewer_reports_occupied_socket_without_removing_it(tmp_path, live):
+    pytest.importorskip("cryptography")
+    import os
+    import pty
+    import subprocess
+    import sys
+    import tempfile
+
+    cli = Path(sys.executable).with_name("gjallarhorn")
+    key = tmp_path / "key"
+    subprocess.check_output([cli, "control", "keygen", "--key", key], timeout=5)
+    with tempfile.TemporaryDirectory() as runtime, socket.socket(socket.AF_UNIX) as listener:
+        path = Path(runtime) / "existing.sock"
+        listener.bind(str(path))
+        listener.listen()
+        inode = path.stat().st_ino
+        if not live:
+            listener.close()
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run(
+                [cli, "reviewer", "--socket", path, "--key", key],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                timeout=5,
+                check=False,
+            )
+            assert result.returncode == 1
+            assert b"socket path already in use" in os.read(master, 2048)
+            assert path.stat().st_ino == inode
+        finally:
+            os.close(master)
+            os.close(slave)

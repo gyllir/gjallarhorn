@@ -119,7 +119,9 @@ before rollout. See [security key setup](#require-a-verified-security-key-for-ex
 and [federated verification](step-up.md). Protect the hook and the
 review channel independently of the agent.
 
-Install the managed extra. Use a protected terminal outside the agent's
+For local confirmations choose the [managed profile](install.md#install-the-cli)
+even without a server. From a development checkout use `uv sync --locked --extra managed`.
+Use a protected terminal outside the agent's
 workspace. Generate a dedicated key there once and record the printed
 public key. Keep the key and terminal inaccessible to the agent, even
 when it runs under your UID. Use OS isolation to enforce that separation.
@@ -143,6 +145,13 @@ socket_path = "/absolute/private/directory/review.sock"
 public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
 timeout = 20
 ```
+
+Stop the reviewer with Ctrl+C. An abrupt termination can leave the socket
+path occupied. Check for a running listener first. If the previous session
+has ended, choose a fresh private runtime directory, restart the reviewer
+with the same protected key and update `socket_path` to match. Do not
+remove an unknown socket or regenerate the key. Test a synthetic review
+before resuming work.
 
 Inspect the exact request, directory, policy and explanation. File edits
 and patches show digests. Check the original content separately. The

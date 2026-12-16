@@ -50,6 +50,7 @@ array in v2/v3 shell rules. Older clients may only say `validation_failed`.
 | Low space or pending data | Check the queue limit and filesystem capacity separately. Check scheduled delivery and the last receipt. A replay cursor can resend earlier records. |
 | Missing, unavailable or invalid queue | Check ownership, rotation and the cursor. Preserve the log, cursor and chain head together for recovery. Never truncate the queue, remove the cursor or reset the chain to clear an alert. |
 | Hook seems inactive | Verify host registration, tool coverage, active session, mode and executable path with endpoint management. Observe mode permits denials. Verify host behavior with an approved harmless test. Silence alone is inconclusive. |
+| Reviewer socket path in use | Check for a live reviewer. After an interrupted session use a fresh private socket path with the existing key and update the configuration with approval. Never delete an unknown socket. |
 | Confirmation fails | Check the assigned reviewer, policy revision, clock and configured factor. Leave the actual confirmation to the person. Never reduce the required factor. |
 
 ## Check the service and team
