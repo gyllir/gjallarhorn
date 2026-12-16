@@ -3,7 +3,11 @@
 Use this guide for the private Linux pilot. You need Python 3.13 or 3.14,
 `uv` and an approved [pilot package](packages.md). Claude Code is optional
 until the session test. No GitHub account or checkout is needed if your
-organization supplies the package.
+organization supplies the package. The workstation also needs no Git
+executable or PostgreSQL tools. If you are building your own package,
+start with the [build prerequisites](packages.md) in a Git clone.
+For central service setup, follow the [operator checklist](organization-rollout.md#assign-owners-and-prepare-a-build)
+before provisioning a managed client.
 
 | What you want to do | Profile | Continue after installation |
 | --- | --- | --- |

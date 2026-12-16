@@ -1,7 +1,17 @@
 # Private review packages
 
-Run the following command from a trusted checkout using the pilot version
-of uv (tested with 0.13.10).
+**Package builder.** Use a trusted Git clone with Git on PATH, Python
+3.13 or 3.14 and uv (tested with 0.13.10). A source archive lacks the
+commit metadata used to build the package. From the repository root,
+check the commit against the approved revision and stop on any mismatch.
+If you received a built package, go to [installation](install.md).
+
+```sh
+git rev-parse --verify HEAD
+uv sync --locked --extra server
+```
+
+Build from that commit with the following command.
 
 ```sh
 .venv/bin/python scripts/package.py

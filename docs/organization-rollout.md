@@ -23,6 +23,7 @@ workstation's mode. Local administrators and the API operator remain trusted.
 
 | Owner | Needs | Must keep private |
 | --- | --- | --- |
+| Package builder | [Git clone, Python and uv](packages.md) | Build workspace and signing credentials |
 | Database operator | Server CLI, matching checkout, PostgreSQL 16 owner access and `psql` | Owner connection, enrollment material and backups |
 | API operator | Server CLI or container, runtime database login, TLS certificate chain | Runtime connection, TLS private key and policy signing key |
 | Team author and reviewer | Managed CLI, API origin, CA and distinct admin grants | Each person's own credential |
