@@ -270,6 +270,7 @@ def test_validate_safe_hints(tmp_path, monkeypatch, capsys, reason):
 
 
 def test_plan_explains_legacy_command_field(monkeypatch, capsys):
+    pytest.importorskip("cryptography")
     from gjallarhorn import control
 
     def parse_candidate(args):
