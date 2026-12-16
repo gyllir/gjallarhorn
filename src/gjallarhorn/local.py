@@ -23,6 +23,27 @@ if TYPE_CHECKING:
     from .incident import Recipients
 
 
+class EndpointConflict(ValueError):
+    """Fixed diagnostic for settings conflicting with a pinned origin."""
+
+
+def validation_hint(error: Exception) -> str:
+    """Static categories only. Exception text may include inputs or secrets."""
+    from .policy import ShellRuleFormatError
+
+    if isinstance(error, ShellRuleFormatError):
+        return "shell_rule_format: use argv or steps with operators for v2/v3 shell rules"
+    if isinstance(error, FileNotFoundError):
+        return "missing_file: check the configured file and its parent directory"
+    if isinstance(error, PermissionError):
+        return (
+            "file_permissions: check ownership, access, links and group or other write permissions"
+        )
+    if isinstance(error, tomllib.TOMLDecodeError):
+        return "invalid_toml: check TOML syntax"
+    return "validation_failed: check the schema and required fields"
+
+
 def read_limited(path: Path, limit: int = 1024 * 1024, *, trusted: bool = False) -> bytes:
     flags = os.O_RDONLY | os.O_NONBLOCK
     if trusted:
@@ -138,7 +159,9 @@ class Endpoint:
         from .client import endpoint_origin
 
         if url is not None and endpoint_origin(url) != self.url:
-            raise ValueError("URL differs from managed endpoint")
+            raise EndpointConflict(
+                "URL differs from managed endpoint. Check enrollment and omit --url."
+            )
         return self.url
 
     def options(self, overrides):
@@ -147,7 +170,9 @@ class Endpoint:
             supplied = overrides.get(key)
             pinned = getattr(self, key)
             if supplied is not None and supplied.absolute() != pinned:
-                raise ValueError("TLS settings differ from managed endpoint")
+                raise EndpointConflict(
+                    "TLS settings differ from managed endpoint. Check the enrolled certificate paths."
+                )
             options[key] = pinned
         return options
 

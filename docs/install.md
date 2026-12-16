@@ -3,11 +3,16 @@
 Use this guide for the private Linux pilot. You need Python 3.13 or 3.14,
 `uv` and an approved [pilot package](packages.md). Claude Code is optional
 until the session test. No GitHub account or checkout is needed if your
-organization supplies the package.
+organization supplies the package. The workstation also needs no Git
+executable or PostgreSQL tools. If you are building your own package,
+start with the [build prerequisites](packages.md) in a Git clone.
+For central service setup, follow the [operator checklist](organization-rollout.md#assign-owners-and-prepare-a-build)
+before provisioning a managed client.
 
 | What you want to do | Profile | Continue after installation |
 | --- | --- | --- |
 | Try a local rule without a server or model | `standalone` | [Local policy](#local-policy) |
+| Confirm local exceptions without a server | `managed` | [Local policy](#local-policy), then [reviewer setup](guardrails.md#confirm-a-live-request) |
 | Use your team's signed policy | `managed` | [Managed device](#managed-device) |
 | Review policies as a team admin | `managed` | [Team instructions](organization-rollout.md#publish-the-first-policy) |
 | Operate the service | `server` | [Organization rollout](organization-rollout.md) |
@@ -29,7 +34,8 @@ verifier="$HOME/provisioning/verify_package.py"
 ```
 
 Choose **one** profile below. Set `profile=managed`
-for a team device. Use `3.13` in place of `3.14` if needed. Run the
+for a team device or local signed confirmations. The managed package
+includes the cryptography tools and also works without enrollment. Use `3.13` in place of `3.14` if needed. Run the
 following block once on a fresh machine. Stop on any error.
 
 ```sh
@@ -112,7 +118,11 @@ deploy a bundle trusting both issuers first, switch the server, verify a
 refresh, then retire the previous CA. Keep the client key private.
 
 Sync, refresh, status, audit and archive commands reuse the enrolled
-origin. Conflicting connection flags fail locally. Older configurations
+origin. For `control sync` and `control refresh`, explicitly pass
+`--token-file "$state/device.token"` even when `[managed.endpoint]`
+contains `token_file`. The latter supports hook activation and online
+receipts. Local `control status` needs no token. Conflicting connection
+flags fail locally. Older configurations
 without this section still require the operator's explicit `--url` and
 `--ca-file` for remote connections.
 
@@ -129,6 +139,14 @@ following the organization guide starts on B1. Future rules arrive by
 sync. Leave the signed snapshot intact.
 
 ## Check the installation
+
+In standalone observation mode an unreadable or invalid policy produces
+an `invalid_policy` notice and the host retains control. Treat this as a
+failed installation check even if the host continues. Inspect the audit
+and run `validate` before proceeding. Check the file and parent directory
+ownership and write permissions for `file_permissions`. For
+`shell_rule_format`, use `argv = ["git", "status"]` in v2/v3 shell rules.
+The v1 example above uses `command`.
 
 Run this synthetic Bash event. It does not execute the command or need
 a running model. On a managed device it creates a real queued event, so
@@ -254,7 +272,7 @@ place. Manage changes and removal through the endpoint platform.
 ## Supervised setup skill
 
 Start with [loading the agent skill and example requests](../skills/README.md).
-The expanded version includes operations and troubleshooting. The published
+The v0.4.0a2 wheel includes operations and troubleshooting. The
 v0.4.0a1 package contains the earlier setup instructions without `--diagnose`.
 
 The optional [setup skill](../skills/gjallarhorn-setup/SKILL.md)

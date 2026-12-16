@@ -59,7 +59,12 @@ def test_protocol(tmp_path, mode, policy, event, verdict):
         cwd=tmp_path,
     )
     assert not result.stderr
-    decision = outcome(result.stdout)
+    if mode == "observe" and not policy:
+        notice = json.loads(result.stdout)
+        assert set(notice) == {"systemMessage"} and "invalid_policy" in notice["systemMessage"]
+        decision = "continue"
+    else:
+        decision = outcome(result.stdout)
     if mode == "observe" or (mode == "enforce" and verdict == "allow"):
         assert decision == "continue"
     elif mode == "delegate" and verdict == "allow":
@@ -239,3 +244,67 @@ def test_reject_fifo_instead_of_waiting_for_a_writer(tmp_path):
         check=True,
     )
     assert outcome(result.stdout) == "deny"
+
+
+@pytest.mark.parametrize(
+    "reason", ["missing_file", "file_permissions", "invalid_toml", "shell_rule_format"]
+)
+def test_validate_safe_hints(tmp_path, monkeypatch, capsys, reason):
+    cfg = setup_config(tmp_path)
+    rules = tmp_path / "rules.toml"
+    if reason == "missing_file":
+        rules.unlink()
+    elif reason == "file_permissions":
+        rules.chmod(0o660)
+    elif reason == "invalid_toml":
+        rules.write_text("private-input = [")
+    else:
+        rules.write_text(
+            'version=3\nrevision="r1"\nrules=[{id="a",effect="review",command="private-input"}]'
+        )
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(cfg)])
+    assert cli.main() == 1
+    message = capsys.readouterr().err
+    assert f"Invalid policy [{reason}:" in message
+    assert "private-input" not in message and str(tmp_path) not in message
+
+
+def test_plan_explains_legacy_command_field(monkeypatch, capsys):
+    pytest.importorskip("cryptography")
+    from gjallarhorn import control
+
+    def parse_candidate(args):
+        Policy.parse(
+            b'version=3\nrevision="r1"\nrules=[{id="a",effect="deny",command="private-input"}]'
+        )
+
+    monkeypatch.setattr(control, "remote", parse_candidate)
+    assert (
+        control.main(
+            [
+                "plan",
+                "--team",
+                "B",
+                "--policy",
+                "candidate",
+                "--cases",
+                "cases",
+                "--token-file",
+                "token",
+            ]
+        )
+        == 1
+    )
+    message = capsys.readouterr().err
+    assert "shell_rule_format" in message and "argv" in message and "private-input" not in message
+
+
+def test_observe_missing_policy_notifies_without_granting(tmp_path):
+    cfg = setup_config(tmp_path, "observe")
+    (tmp_path / "rules.toml").unlink()
+    result = json.loads(cli.run_hook(cfg, EVENT.replace(b"git status", b"private-input")))
+    assert set(result) == {"systemMessage"}
+    assert "invalid_policy" in result["systemMessage"]
+    assert "validate" in result["systemMessage"]
+    assert "private-input" not in result["systemMessage"]
+    assert audit(tmp_path)[0]["response"] == "continue"

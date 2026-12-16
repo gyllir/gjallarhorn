@@ -72,9 +72,20 @@ def diagnose(cli: Path, config: Path, profile: str, url: str | None) -> tuple[di
         if result.returncode not in (0, 1):
             return {"error": "cli_failed"}, 2
         if profile == "standalone":
-            return {
-                "configuration": "valid" if not result.returncode else "validation_failed"
-            }, result.returncode
+            if not result.returncode:
+                return {"configuration": "valid"}, 0
+            failure = {"configuration": "validation_failed"}
+            # Older clients may have no category. Never forward arbitrary CLI text.
+            for code in ("missing_file", "file_permissions", "invalid_toml", "shell_rule_format"):
+                if result.stderr.startswith(
+                    tuple(
+                        f"Invalid {stage} [{code}:".encode()
+                        for stage in ("configuration", "policy")
+                    )
+                ):
+                    failure["reason"] = code
+                    break
+            return failure, 1
         if not result.stdout and b"Provide --url" in result.stderr:
             return {"error": "endpoint_required"}, 2
         data = json.loads(result.stdout)
@@ -152,6 +163,8 @@ def main() -> int:
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
             ok = False
         report["isolated_probe"] = ok
+        if ok:
+            report["verified_responses"] = {"pwd": "continue", "git status": "block"}
     print(json.dumps(report))
     return int(args.probe and not report.get("isolated_probe"))
 

@@ -1131,3 +1131,57 @@ def test_simulation_uses_unavailable_judge(outage):
     assert result["after_reason"] == "judge_outage"
     assert result["after_response"] == "block"
     assert preview["summary"]["mismatches"] == 0
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_reviewer_reports_occupied_socket_without_removing_it(tmp_path, live):
+    pytest.importorskip("cryptography")
+    import os
+    import pty
+    import subprocess
+    import sys
+    import tempfile
+
+    cli = Path(sys.executable).with_name("gjallarhorn")
+    key = tmp_path / "key"
+    subprocess.check_output([cli, "control", "keygen", "--key", key], timeout=5)
+    with tempfile.TemporaryDirectory() as runtime, socket.socket(socket.AF_UNIX) as listener:
+        path = Path(runtime) / "existing.sock"
+        listener.bind(str(path))
+        listener.listen()
+        inode = path.stat().st_ino
+        if not live:
+            listener.close()
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run(
+                [cli, "reviewer", "--socket", path, "--key", key],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                timeout=5,
+                check=False,
+            )
+            assert result.returncode == 1
+            assert b"socket path already in use" in os.read(master, 2048)
+            assert path.stat().st_ino == inode
+        finally:
+            os.close(master)
+            os.close(slave)
+
+
+def test_missing_factor_hint_is_local_and_blocks(tmp_path):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.hook import format_reason
+
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    path = config(tmp_path, extra=f'[reviewer]\nsocket_path="/unused.sock"\npublic_key="{key}"')
+    (tmp_path / "policy.toml").write_text(POLICY + '\n[confirmation]\ndeny="fido2"\n')
+    result = attempt(path, "git clean -fd")
+    assert result["response"] == "block"
+    assert result["confirmation"] == {"outcome": "unavailable", "count": 0}
+    assert "No matching factor" in format_reason(result)
+    assert key not in format_reason(result)
+    assert "missing_review_factor" not in (tmp_path / "events").read_text()

@@ -3,6 +3,7 @@
 """Process boundary for the local hook."""
 
 import argparse
+import errno
 import json
 import sys
 from pathlib import Path
@@ -10,13 +11,17 @@ from pathlib import Path
 from . import claude, hosts
 from .hook import HookSource, assess, format_reason, process
 from .json_input import MAX_EVENT
-from .local import Config
+from .local import Config, validation_hint
 from .policy import Mode, Response, ShellModeError
+
+
+def _notice(result: dict) -> bool:
+    return "explanation" in result or result["reason"] == "invalid_policy"
 
 
 def run_hook(config_path: Path, raw: bytes, *, source: HookSource = "claude_code") -> str:
     result = assess(config_path, raw, source=source)
-    return claude.encode(result["response"], format_reason(result), notice="explanation" in result)
+    return claude.encode(result["response"], format_reason(result), notice=_notice(result))
 
 
 def main() -> int:
@@ -192,11 +197,17 @@ def main() -> int:
             serve(args.socket, args.key, browser_view=args.browser_view, credential=args.factor)
         except KeyboardInterrupt:
             return 0
-        except (ImportError, ValueError, OSError, EOFError):
-            print(
-                "Reviewer unavailable. Check the key, terminal and private socket directory.",
-                file=sys.stderr,
-            )
+        except (ImportError, ValueError, OSError, EOFError) as exc:
+            if isinstance(exc, OSError) and exc.errno == errno.EADDRINUSE:
+                message = (
+                    "Reviewer socket path already in use. Check for a running reviewer. "
+                    "After an interrupted session use a fresh private socket path and update socket_path."
+                )
+            else:
+                message = (
+                    "Reviewer unavailable. Check the key, terminal and private socket directory."
+                )
+            print(message, file=sys.stderr)
             return 1
         return 0
     if args.command == "evaluate":
@@ -235,14 +246,14 @@ def main() -> int:
     if args.command == "host-hook":
         try:
             result = assess(args.config, sys.stdin.buffer.read(MAX_EVENT + 1), source=args.host)
-            return hosts.emit(
-                args.host, result["response"], format_reason(result), "explanation" in result
-            )
+            return hosts.emit(args.host, result["response"], format_reason(result), _notice(result))
         except Exception:  # noqa: BLE001 - explicit deny even if the host ignores exit codes
             return hosts.emit(args.host, Response.BLOCK, "hook_failure", False)
     if args.command in ("validate", "claude-settings", "host-settings"):
+        stage = "configuration"
         try:
             config = Config.load(args.config)
+            stage = "policy"
             policy = config.load_policy()
             if args.command != "validate":
                 from .activation import fragment
@@ -255,8 +266,11 @@ def main() -> int:
                 )
                 print(json.dumps(settings_doc, indent=2))
                 return 0
-        except (OSError, ValueError, TypeError, RecursionError):
-            print("Invalid config or policy", file=sys.stderr)
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            if args.command == "validate":
+                print(f"Invalid {stage} [{validation_hint(exc)}]", file=sys.stderr)
+            else:
+                print("Invalid config or policy", file=sys.stderr)
             return 1
         print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
         if policy.baseline:

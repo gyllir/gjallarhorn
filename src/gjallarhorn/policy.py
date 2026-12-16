@@ -15,6 +15,14 @@ from .agent import Agent
 from .catalog import CATALOG, categories
 
 
+class MissingReviewFactor(ValueError):
+    """The selected reviewer has no suitable enrolled factor."""
+
+
+class ShellRuleFormatError(ValueError):
+    """Fixed diagnostic for legacy command fields in structured policies."""
+
+
 class MinimumError(ValueError):
     pass
 
@@ -157,6 +165,10 @@ def _action(version: int, fields: dict, effect: Verdict) -> Action:
         ):
             raise ValueError("Expected printable command")
         return Bash(fields["command"])
+    if "command" in fields:
+        raise ShellRuleFormatError(
+            "Shell rules in v2/v3 use argv or steps with operators, not command"
+        )
     if set(fields) == {"action"}:
         action = parse_action(fields["action"])
         if isinstance(action, Bash):
@@ -295,7 +307,7 @@ class Policy:
             return ""
         key = dict(self.baseline.factors).get(reviewer) if self.baseline else None
         if not key or ("fido2" in levels and key.startswith("ff")):
-            raise ValueError("Security key not enrolled")
+            raise MissingReviewFactor("Security key not enrolled")
         return key
 
     @classmethod

@@ -11,6 +11,9 @@ the CLI, trust settings, device credential, refresh job and Claude Code
 hook. A policy publication cannot install the program or change a
 workstation's mode. Local administrators and the API operator remain trusted.
 
+For personal approvals or specialist roles, start with the
+[restricted enterprise sequence](#start-a-restricted-enterprise-pilot) **before enrollment**.
+
 1. [Prepare a build and assign owners](#assign-owners-and-prepare-a-build)
 2. [Initialize PostgreSQL and the HTTPS API](#initialize-the-service)
 3. [Publish the first policy](#publish-the-first-policy)
@@ -23,6 +26,7 @@ workstation's mode. Local administrators and the API operator remain trusted.
 
 | Owner | Needs | Must keep private |
 | --- | --- | --- |
+| Package builder | [Git clone, Python and uv](packages.md) | Build workspace and signing credentials |
 | Database operator | Server CLI, matching checkout, PostgreSQL 16 owner access and `psql` | Owner connection, enrollment material and backups |
 | API operator | Server CLI or container, runtime database login, TLS certificate chain | Runtime connection, TLS private key and policy signing key |
 | Team author and reviewer | Managed CLI, API origin, CA and distinct admin grants | Each person's own credential |
@@ -334,7 +338,7 @@ for [token rotation](managed-pilot.md#replace-a-local-credential) and
 
 ## Require a minimum client version
 
-Set `minimum_client_version = "0.4.0a1"` at the top level of a version 3
+Set `minimum_client_version = "0.4.0a2"` at the top level of a version 3
 organization policy. Use three numeric components with an optional
 `aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
 software distribution channel before activating the requirement.
@@ -504,25 +508,88 @@ every required prohibition. Applying it unchanged to an existing fleet
 would remove those rules and disable observation. Helm settings do not
 publish policy.
 
-1. Prepare [separate services](deployment.md#split-deployments-in-kubernetes)
-   and the matching database grants. Restrict each team reporting process
-   with the [row policy](managed-pilot.md#restrict-a-reporting-process-to-one-team).
-   Test both authorized and denied reads before connecting workstations.
-2. Publish v3 team rules. Start clients in guard or enforce with a pinned
-   endpoint and private token file. Add the lowest tested client version
-   and the organization's [installation signer](guardrails.md#require-a-managed-installation)
-   to a private copy of the example. Place top-level keys before any table.
-3. Review the impact with `control baseline-plan` and publish through
-   the organization's approval path. Initially the reviewer list is empty.
-   Only permitted actions should continue. Verify a known allowed action,
-   an unmatched action, an oversized command and an organization veto.
-4. [Bind individual keys](guardrails.md#bind-confirmation-keys-to-individual-accounts)
-   and [register security keys](guardrails.md#require-a-verified-security-key-for-exceptions).
-   Add approved public keys and their factor mappings in a fresh revision.
-   Repeat impact review and sync. Check an ordinary review and a team
-   denial separately. A denial exception requires both confirmations,
-   the registered factor and a signed central receipt. Test loss of
-   connectivity before considering wider distribution.
+### 1. Prepare the service and separate policy duties
+
+Follow [initialization](#initialize-the-service) through migration and grants.
+For a fresh local pilot replace the two admin enrollments with these commands.
+Run the independent review command once, before serving traffic.
+
+```sh
+"$gj" control enroll --org pilot --team B --kind policy --name author --output "$state/author.token"
+"$gj" control enroll --org pilot --team B --kind policy --name reviewer --output "$state/reviewer.token"
+"$gj" control review-mode --org pilot --team B --expected-generation 0 --mode independent
+```
+
+Give one credential to each operator. Start the API with `--specialists-only`.
+A combined admin receiving HTTP 403 here is expected. Use the policy
+credentials for plan, apply and review. For existing teams or federation,
+follow the [specialist transition](accountability.md#restrict-the-entire-api-to-specialist-duties)
+including separate responders. Finish pending changes before switching.
+Prepare [separate services](deployment.md#split-deployments-in-kubernetes)
+and matching grants. Test authorized and denied reads under the
+[reporting row policy](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+
+### 2. Publish team rules and organizational limits
+
+Use the [publication flow](#publish-the-first-policy) with each operator's
+own token, `--mode guard` and [v3 rules](../examples/guard-policy.toml).
+For example, the rule for an ordinary review uses
+`argv = ["git", "status"]`. The corresponding acceptance case still uses
+`command = "git status"` and now expects `review`. Review new allows
+and supply matching cases. After independent approval use
+`team_control show` to verify the current generation and policy. Skip
+the broader reporting checks in the general walkthrough. A policy credential
+cannot read history, list devices or search audit events. Verify sync
+and acknowledgments on the workstation with `control status` and
+`control refresh`, and leave case investigation to a responder.
+
+Add your vetoes, minimum tested client version and
+[installation signer](guardrails.md#require-a-managed-installation) to a
+private copy of the enterprise baseline. Put top-level keys before any
+table. Keep `reviewer_keys = []` initially. Inspect `control baseline-plan`
+and publish through the [organization approval path](organization-review.md).
+
+### 3. Enroll the person and device together
+
+Provision a [private subject reference](#revoke-every-linked-workstation)
+once per person on the provisioning host. Set `ref` to that file.
+In [device preparation](#prepare-a-device) **replace** the enrollment
+command with this one before issuing the token.
+
+```sh
+"$gj" control enroll --org pilot --team B --kind device --name "$device" \
+  --subject-file "$ref" --output "$handoff/device.token"
+```
+
+Use a pinned endpoint, a private token file and `guard` or `enforce` in
+device.toml. Sync. Check a permitted action, an unmatched action, an
+oversized command and a veto using synthetic inputs. Only the permitted
+action should continue. Keep the subject reference off the device.
+
+### 4. Verify a personal review before testing MFA
+
+Configure the [local reviewer](guardrails.md) and independently verify
+its public key. On the provisioning host use the **same** reference
+as enrollment.
+
+```sh
+"$gj" control bind-reviewer --org pilot --subject-file "$ref" --public-key "$reviewer_public_key"
+```
+
+Add the public key to `reviewer_keys` in a fresh baseline revision.
+Review impact, publish and sync again. An ordinary review such as
+`git status` with the example team policy should now reach the reviewer.
+If it never arrives, check the socket, device subject, key binding,
+approved key list and last successful sync. With `personal_review = true`
+the [signed assignment](guardrails.md#bind-confirmation-keys-to-individual-accounts)
+contains only keys common to both lists. An empty assignment blocks
+exceptions before any factor prompt.
+
+[Register the security key](guardrails.md#require-a-verified-security-key-for-exceptions)
+and publish its factor mapping in a new revision. Repeat impact review
+and sync. A team denial exception requires both confirmations, the
+registered factor and a signed central receipt. Test loss of connectivity.
+[Team traces](audit-learning.md) omit personal confirmation details by design.
 
 Record the tested host, client build, policy revisions and outcomes.
 Keep native permission controls enabled throughout the pilot.

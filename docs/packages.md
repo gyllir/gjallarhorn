@@ -1,7 +1,17 @@
 # Private review packages
 
-Run the following command from a trusted checkout using the pilot version
-of uv (tested with 0.13.10).
+**Package builder.** Use a trusted Git clone with Git on PATH, Python
+3.13 or 3.14 and uv (tested with 0.13.10). A source archive lacks the
+commit metadata used to build the package. From the repository root,
+check the commit against the approved revision and stop on any mismatch.
+If you received a built package, go to [installation](install.md).
+
+```sh
+git rev-parse --verify HEAD
+uv sync --locked --extra server
+```
+
+Build from that commit with the following command.
 
 ```sh
 .venv/bin/python scripts/package.py
@@ -172,7 +182,7 @@ index even when only one platform was scanned. Never infer coverage of
 other platforms from a matching index digest. Sign or approve the image
 inventory separately and repeat the scan after rebuilding an image.
 
-## Verify the v0.4.0a1 tag
+## Verify the v0.4.0a2 tag
 
 Use the [release signer](release-signers) from a trusted copy. Confirm the
 Ed25519 fingerprint through an independent channel before trusting the file.
@@ -183,7 +193,7 @@ merge commit and check both the signature and the target.
 
 ```sh
 set -eu
-tag=v0.4.0a1
+tag=v0.4.0a2
 git -c gpg.ssh.allowedSignersFile="$PWD/docs/release-signers" verify-tag "$tag"
 test "$(git rev-parse "$tag^{commit}")" = "${approved_commit:?}"
 ```
