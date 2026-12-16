@@ -536,3 +536,20 @@ def test_skill_checks_real_managed_state_without_disclosing_scope(queue, tmp_pat
     report = check(1)
     assert report["queue"] == "invalid" and report["policy"] == "missing"
     assert set(report) <= {"queue", "policy", "pending", "replay"}
+
+
+@pytest.mark.parametrize(
+    "flag,value", [("--url", "https://private.invalid"), ("--ca-file", "private.pem")]
+)
+def test_sync_conflict_does_not_disclose_endpoint_or_path(queue, capsys, flag, value):
+    from gjallarhorn.control import main
+
+    path, _, _ = queue
+    path.write_text(
+        path.read_text() + '\n[managed.endpoint]\nurl="https://example.org"\nca_file="ca.pem"\n'
+    )
+    assert main(["sync", "--config", str(path), "--token-file", "absent", flag, value]) == 1
+    message = capsys.readouterr().err
+    assert (
+        "managed endpoint" in message and "private" not in message and "example.org" not in message
+    )

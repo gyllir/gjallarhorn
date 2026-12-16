@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from .local import Config, private_file, read_limited
+from .local import Config, EndpointConflict, private_file, read_limited
 from .policy import Mode, ShellModeError, ShellRuleFormatError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
@@ -1066,7 +1066,13 @@ def main(argv):
 
         print(f"{args.cmd} failed [{validation_hint(exc)}]", file=sys.stderr)
         return 1
-    except (CachedSnapshotError, MissingEndpoint, Rejected, ShellModeError) as exc:
+    except (
+        CachedSnapshotError,
+        EndpointConflict,
+        MissingEndpoint,
+        Rejected,
+        ShellModeError,
+    ) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary

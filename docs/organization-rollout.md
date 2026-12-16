@@ -536,7 +536,12 @@ own token, `--mode guard` and [v3 rules](../examples/guard-policy.toml).
 For example, the rule for an ordinary review uses
 `argv = ["git", "status"]`. The corresponding acceptance case still uses
 `command = "git status"` and now expects `review`. Review new allows
-and supply matching cases. Verify independent approval before proceeding.
+and supply matching cases. After independent approval use
+`team_control show` to verify the current generation and policy. Skip
+the broader reporting checks in the general walkthrough. A policy credential
+cannot read history, list devices or search audit events. Verify sync
+and acknowledgments on the workstation with `control status` and
+`control refresh`, and leave case investigation to a responder.
 
 Add your vetoes, minimum tested client version and
 [installation signer](guardrails.md#require-a-managed-installation) to a
