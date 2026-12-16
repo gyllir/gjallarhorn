@@ -82,7 +82,8 @@ applies everywhere, so remove broad rules when introducing a restriction.
   longest matching denial wins, then the leftmost, then the first
   declaration. A scoped allow takes precedence over an unscoped allow.
   The last identical allow wins. An unmatched action requires review.
-- With either layer at v2, the structured shell checks apply to both.
+- When the team or organization uses v2 or v3, structured shell checks
+  also apply to personal restrictions, including v1 denial files.
   Legacy denials also cover recognized spacing variants and fragments.
   Legacy allows still require exact spelling. An unsupported shell string
   cannot receive an allow or ordinary review. With both layers at v1

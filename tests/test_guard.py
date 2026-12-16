@@ -1212,3 +1212,41 @@ def test_missing_factor_hint_is_local_and_blocks(tmp_path):
 )
 def test_option_operands_are_not_switch_groups(command, category):
     assert category not in categories(Bash(command))
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("command", ["git  status", "git\tstatus", "pwd && git status"])
+def test_personal_legacy_denials_inherit_team_structure(version, command):
+    team = Policy.parse(
+        f"""version={version}
+revision="team"
+rules=[
+  {{id="one",effect="allow",argv=["git","status"]}},
+  {{id="two",effect="allow",steps=[["pwd"],["git","status"]],operators=["&&"]}},
+]
+""".encode()
+    )
+    personal = Policy.parse(
+        b'revision="mine"\nrules=[{id="local",command="git status",effect="deny"}]', deny_only=True
+    )
+    action = Bash(command)
+    assert team.evaluate(action).verdict == "allow"
+    result = replace(team, personal=personal).evaluate(action)
+    assert (result.verdict, result.reason, result.rule_id) == ("deny", "personal_deny", "local")
+
+
+def test_personal_structure_from_baseline_and_v1_compatibility():
+    team = Policy.parse(b'revision="team"\nrules=[{id="ok",command="git  status",effect="allow"}]')
+    personal = Policy.parse(
+        b'revision="mine"\nrules=[{id="local",command="git status",effect="deny"}]', deny_only=True
+    )
+    legacy = replace(team, personal=personal)
+    action = Bash("git  status")
+    assert legacy.evaluate(action).verdict == "allow"
+    baseline = Policy.parse(b'version=3\nrevision="org"\nrules=[]', deny_only=True)
+    assert replace(legacy, baseline=baseline).evaluate(action).reason == "personal_deny"
+    veto = Policy.parse(
+        b'version=3\nrevision="org"\nrules=[{id="veto",argv=["git","status"],effect="deny"}]',
+        deny_only=True,
+    )
+    assert replace(legacy, baseline=veto).evaluate(action).reason == "organization_deny"
