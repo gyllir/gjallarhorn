@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .actions import Action, parse_action
 from .local import read_limited
-from .policy import Bash, Decision, JudgeRequest, Mode, Policy, Verdict, label
+from .policy import SHELL_WARNING, Bash, Decision, JudgeRequest, Mode, Policy, Verdict, label
 
 
 @dataclass(frozen=True)
@@ -182,6 +182,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
             if previous != proposed
             else {}
         ),
+        **({"shell_warning": SHELL_WARNING} if candidate.requires_shell_check else {}),
         "current": current.revision,
         "interventions": _interventions(results),
         "judge": {

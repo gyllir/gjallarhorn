@@ -1064,3 +1064,53 @@ def test_relative_wildcards_are_not_root():
         assert "file.system" not in categories(Bash(command))
     assert "file.system" in categories(Bash("rm /*"))
     assert restrictive(["timeout", "invalid", "pwd"]) is None
+
+
+@pytest.mark.parametrize("mode", ["observe", "advise", "explain", "delegate"])
+def test_required_shell_check_rejects_incompatible_mode(tmp_path, mode):
+    from gjallarhorn.policy import Mode, ShellModeError
+    from gjallarhorn.simulation import simulate
+
+    path = config(tmp_path, mode)
+    candidate = 'shell_check="tree-sitter-bash"\n' + POLICY
+    (tmp_path / "policy.toml").write_text(candidate)
+    result = attempt(path, "pwd")
+    assert (result["response"], result["reason"]) == ("block", "minimum_mode")
+    with pytest.raises(ShellModeError, match="observe"):
+        simulate(Policy("", ()), Policy.parse(candidate.encode()), [], Mode(mode))
+
+
+def test_required_shell_check_inherited_preview_and_unclassified(tmp_path, monkeypatch):
+    from gjallarhorn import shell_check
+    from gjallarhorn.local import Config
+    from gjallarhorn.policy import Mode
+    from gjallarhorn.simulation import simulate
+
+    path = config(tmp_path)
+    baseline = Policy.parse(
+        b'version=3\nrevision="org"\nshell_check="tree-sitter-bash"\nrules=[]', deny_only=True
+    )
+    policy = replace(Policy.parse(POLICY.encode()), baseline=baseline)
+    report = simulate(Policy("", ()), policy, [], Mode.GUARD)
+    assert "guard or enforce" in report["shell_warning"]
+    monkeypatch.setattr(Config, "load_policy", lambda self: policy)
+    monkeypatch.setattr(Policy, "exception_mode", lambda self, reason: "outage")
+    monkeypatch.setattr(shell_check, "compare", lambda text: "local_reject")
+    result = attempt(path, 'pwd && echo "$HOME"')
+    assert result["reason"] == "engine_failure" and result["response"] == "block"
+    assert "confirmation" not in result
+
+
+@pytest.mark.parametrize("outage", ["elevated", "block"])
+def test_simulation_uses_unavailable_judge(outage):
+    from gjallarhorn.policy import Mode, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    candidate = Policy.parse((f'judge_outage="{outage}"\n' + ESCALATE).encode())
+    preview = simulate(
+        Policy("", ()), candidate, [Case("miss", Bash("git status -s"), Verdict.DENY)], Mode.GUARD
+    )
+    result = preview["results"][0]
+    assert result["after_reason"] == "judge_outage"
+    assert result["after_response"] == "block"
+    assert preview["summary"]["mismatches"] == 0

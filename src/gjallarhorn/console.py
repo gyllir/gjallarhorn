@@ -16,7 +16,7 @@ from .canary import Canary
 from .client import Client, Rejected
 from .json_input import decode_json
 from .planning import plan_bytes, state_digest
-from .policy import Mode, Policy, label
+from .policy import Mode, Policy, ShellModeError, label
 
 ASSETS = {
     "/": ("console.html", "text/html"),
@@ -288,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.deadline = 0
                 return self._send(200, {"closed": True})
             result = dispatch(self.server.client, data)
+        except ShellModeError as exc:
+            return self._send(422, {"shell_warning": str(exc)})
         except Rejected as exc:
             return self._send(exc.status, upstream=True)
         except (ValueError, TypeError, AttributeError, KeyError, RecursionError, OverflowError):

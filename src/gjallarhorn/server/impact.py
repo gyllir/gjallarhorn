@@ -8,7 +8,7 @@ from dataclasses import asdict, replace
 import psycopg
 
 from ..bundle import encoded
-from ..policy import Policy, Verdict, label
+from ..policy import SHELL_WARNING, Policy, Verdict, label
 from ..simulation import subjects
 from .approvals import settings
 
@@ -147,6 +147,7 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
             if candidate.version == 3 or (current and current.version == 3)
             else {}
         ),
+        **({"shell_warning": SHELL_WARNING} if candidate.requires_shell_check else {}),
         "organization": org,
         "generation": expected,
         "review": review,

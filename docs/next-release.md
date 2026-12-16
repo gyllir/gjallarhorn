@@ -70,3 +70,5 @@ This alpha requires schema 34. Rehearse the upgrade with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.
+A required parser blocks all actions outside `guard` and `enforce`, even on
+observation clients. [Check affected devices first](guardrails.md#require-a-second-shell-parser).
