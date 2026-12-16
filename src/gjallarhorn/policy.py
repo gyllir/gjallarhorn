@@ -19,6 +19,16 @@ class MinimumError(ValueError):
     pass
 
 
+class ShellModeError(MinimumError):
+    """Fixed public diagnostic for a required parser in an incompatible mode."""
+
+
+SHELL_WARNING = (
+    "Required Bash cross-check blocks every action in observe, advise, explain and delegate. "
+    "Install the shell-check extra and verify guard or enforce on affected clients before rollout."
+)
+
+
 class Mode(StrEnum):
     EXPLAIN = "explain"
     ADVISE = "advise"
@@ -199,6 +209,9 @@ class Policy:
         return "all" in modes or ("elevated" in modes and (verdict == "deny" or factor))
 
     def exception_mode(self, reason: str) -> str:
+        # Syntax agreement cannot establish that the policy classified the action.
+        if reason == "unclassified" and self.requires_shell_check:
+            return "block"
         if (
             not self.baseline
             or not self.judge
@@ -529,7 +542,7 @@ class Policy:
 
     def check_mode(self, mode: Mode):
         if self.requires_shell_check and mode not in (Mode.GUARD, Mode.ENFORCE):
-            raise MinimumError("Shell cross-check requires enforcement")
+            raise ShellModeError(SHELL_WARNING)
         if mode not in (Mode.GUARD, Mode.ENFORCE) and any(rule.confirmation for rule in self.rules):
             raise MinimumError("Restricted rules require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):

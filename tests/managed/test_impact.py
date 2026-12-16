@@ -104,4 +104,5 @@ def test_outage_and_parser_constraints(database, server, tmp_path):
         b'version=3\nrevision="one"\nrules=[]\njudge_outage="block"\nshell_check="tree-sitter-bash"',
     )
     assert plan["constraints"]["after"]["judge_outage"] == "block"
+    assert "observe" in plan["shell_warning"]
     assert plan["constraints"]["after"]["shell_check"] == "tree-sitter-bash"

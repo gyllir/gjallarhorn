@@ -1086,3 +1086,101 @@ def test_additional_policy_is_not_an_access_grant(database, server, tmp_path):
     a.sync()
     assert a.invoke("one", "deny", False)["reason"] == "organization_deny"
     assert upload(a.device, a.config) == 3
+
+
+def test_judge_outage_confirmation_through_intake(database, server, tmp_path, monkeypatch):
+    """Use a synthetic reviewer and authenticator, real hook and central receipt validation."""
+    import hashlib
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from fido2.webauthn import CollectedClientData
+
+    from gjallarhorn import factor
+    from gjallarhorn.confirmation import Reviewer, statement
+
+    org = "outageintake"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(
+        team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\n'
+    )
+    reviewer = Ed25519PrivateKey.generate()
+    pub = reviewer.public_key().public_bytes_raw().hex()
+    security_key = ec.generate_private_key(ec.SECP256R1())
+    pin = security_key.public_key().public_bytes(Encoding.X962, PublicFormat.CompressedPoint).hex()
+    team.path.write_text(
+        team.path.read_text() + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{pub}"\n'
+    )
+
+    def baseline(generation, mode):
+        raw = f"""version=3
+revision="org{generation}"
+rules=[]
+judge_outage="{mode}"
+reviewer_keys=["{pub}"]
+[confirmation]
+review="fido2"
+deny="standard"
+[factors]
+"{pub}"="{pin}"
+"""
+        publish_baseline(database, org, raw.encode(), generation)
+        team.sync()
+
+    def answer(self, event, action, details, count):
+        assert details["security_key"] == pin
+        digest = hashlib.sha256(event["request_id"].encode()).digest()
+        message = statement(digest, event, "confirmed", count)
+        signature = reviewer.sign(message)
+        data = CollectedClientData.create(
+            type="webauthn.get",
+            challenge=factor.challenge(message + signature),
+            origin=factor.ORIGIN,
+        )
+        auth = hashlib.sha256(factor.RP.encode()).digest() + bytes([5]) + bytes(4)
+        return {
+            "outcome": "confirmed",
+            "count": count,
+            "reviewer": pub,
+            "challenge": digest.hex(),
+            "signature": signature.hex(),
+            "factor": pin
+            + auth.hex()
+            + security_key.sign(auth + data.hash, ec.ECDSA(hashes.SHA256())).hex(),
+        }
+
+    monkeypatch.setattr(Reviewer, "ask", answer)
+
+    def receipt(mode, count):
+        result = evaluate(team, "git status -s")
+        assert result["reason"] == mode and result["response"] == "continue"
+        row = json.loads(team.config.audit.read_text().splitlines()[-1])
+        assert row["confirmation"]["count"] == count
+        return row
+
+    baseline(0, "review")
+    earlier = receipt("judge_review", 1)
+    baseline(1, "elevated")
+    reject(422, team.device.request, "POST", "/v1/events", earlier)
+    elevated = receipt("judge_outage", 2)
+    proof = elevated["confirmation"].pop("factor")
+    reject(422, team.device.request, "POST", "/v1/events", elevated)
+    elevated["confirmation"]["factor"] = proof
+    team.device.request("POST", "/v1/events", elevated)
+    pending = receipt("judge_outage", 2)
+    baseline(2, "block")
+    reject(422, team.device.request, "POST", "/v1/events", pending)
+    result = evaluate(team, "git status -s")
+    assert result["response"] == "block"
+    blocked = json.loads(team.config.audit.read_text().splitlines()[-1])
+    assert "confirmation" not in blocked
+    reject(
+        422,
+        team.device.request,
+        "POST",
+        "/v1/events",
+        dict(blocked, confirmation={"outcome": "unavailable", "count": 0}),
+    )
+    team.device.request("POST", "/v1/events", blocked)

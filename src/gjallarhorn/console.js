@@ -145,6 +145,10 @@ async function rpc(op, params = {}) {
       413: "Input too large. Keep each file below 1 MiB.",
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
+    if (response.status === 422 && (op === "preview" || op === "apply")) {
+      const detail = await response.json().catch(() => null);
+      if (detail?.shell_warning) messages[422] = detail.shell_warning;
+    }
     if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
     if (op === "updateFinding") {
       messages[409] = "Another analyst updated this finding. Reopen it to review their changes.";
@@ -779,6 +783,7 @@ function editor(state, row = null) {
     const judge = (x) => (x ? x.profile + " / " + x.share + (x.escalate ? " / escalate unknown actions" : "") + (x.required ? " / required on unmatched actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
     results.append(
       title("Simulation · " + result.candidate),
+      ...(result.shell_warning ? [txt(result.shell_warning)] : []),
       ...(result.confirmation ? [txt("Team confirmations · " + JSON.stringify(result.confirmation.before) + " → " + JSON.stringify(result.confirmation.after))] : []),
       txt(
         [

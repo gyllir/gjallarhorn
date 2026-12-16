@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID
 
 from .local import Config, private_file, read_limited
-from .policy import Mode, label
+from .policy import Mode, ShellModeError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
 
@@ -1061,7 +1061,7 @@ def main(argv):
     except ImportError:
         print("Install the managed or server extra", file=sys.stderr)
         return 1
-    except (CachedSnapshotError, MissingEndpoint, Rejected) as exc:
+    except (CachedSnapshotError, MissingEndpoint, Rejected, ShellModeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary

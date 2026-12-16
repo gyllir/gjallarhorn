@@ -172,8 +172,22 @@ def test_archive_retirement_requires_explicit_plan_and_released_holds(database, 
         args.release = False
         for args.case in ("one", "two"):
             manage(database, args)
+        release = """UPDATE decision_holds SET released_by=%s, released_at=now()
+                     WHERE organization=%s AND request_id=%s AND case_id='two'"""
+        with psycopg.connect(database) as db:
+            actor = db.execute("SELECT session_user").fetchone()[0]
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege, match="Invalid hold release"),
+            psycopg.connect(database) as db,
+        ):
+            db.execute(release, (actor + "-other", org, uid))
         args.release = True
         manage(database, args)
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege, match="Invalid hold release"),
+            psycopg.connect(database) as db,
+        ):
+            db.execute(release, (actor, org, uid))
         assert retire(database, org, "A", cutoff, include_archives=True)["held"] == 1
         with pytest.raises(ValueError):
             retire(database, org, "A", cutoff, plan["plan"], include_archives=True)

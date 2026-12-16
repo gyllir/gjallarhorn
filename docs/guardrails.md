@@ -748,6 +748,14 @@ publishing this top-level setting in a version 3 organization or team policy.
 shell_check = "tree-sitter-bash"
 ```
 
+**Check client modes before publishing.** A mandatory parser requires
+`guard` or `enforce`. In `observe`, `advise`, `explain` and `delegate` the
+hook blocks **every action**, including file operations and ordinary allows,
+with `minimum_mode`. This also applies to an inherited requirement. Keep
+observation pilots on a compatible policy. Test the parser and the intended
+enforcement mode on a separate pilot before expanding the rollout.
+A policy preview cannot establish which clients have the worker installed.
+
 In guard and enforce modes the hook requires agreement on literal words,
 command boundaries and operators before a shell action can proceed. A
 required worker that fails, times out after two seconds, or disagrees causes
