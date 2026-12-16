@@ -45,7 +45,7 @@ def test_skill_inventory_and_replay(tmp_path, profile):
     assert invoke()["cli"] == "absent"
     assert not invoke("--probe", code=1)["isolated_probe"]
     (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
-    assert invoke("--probe")["isolated_probe"]
+    assert invoke("--probe")["verified_responses"] == {"pwd": "continue", "git status": "block"}
     assert invoke("--probe")["isolated_probe"]
     assert {f.name: f.read_bytes() for f in state.iterdir()} == original
 
@@ -89,7 +89,17 @@ def test_standalone_diagnosis_is_local_and_redacted(tmp_path):
     policy.write_text("invalid")
     result = subprocess.run(command, capture_output=True, check=False)
     assert result.returncode == 1 and not result.stderr
-    assert json.loads(result.stdout) == {"configuration": "validation_failed"}
+    assert json.loads(result.stdout) == {
+        "configuration": "validation_failed",
+        "reason": "invalid_toml",
+    }
+    policy.unlink()
+    missing = subprocess.run(command, capture_output=True, check=False)
+    assert missing.returncode == 1
+    assert json.loads(missing.stdout) == {
+        "configuration": "validation_failed",
+        "reason": "missing_file",
+    }
     assert not (tmp_path / "events.jsonl").exists()
     for extra in (["--probe"], ["--url", "https://example.invalid"]):
         assert subprocess.run([*command, *extra], capture_output=True, check=False).returncode == 2

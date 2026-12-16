@@ -29,6 +29,15 @@ checks the snapshot and samples up to 100 pending records. Exit 0 means
 these checks passed, 1 means a warning or failed validation, and 2 means
 the check could not run reliably. A pending queue can still return 0.
 The separate `--probe` uses temporary data and tests only the CLI.
+On success `verified_responses` shows the two synthetic decisions checked
+against the temporary audit. These are unrelated to the installed policy.
+
+A failed standalone check exits 1. Read the exit status directly before
+piping output through any filter. New clients may include a safe reason.
+For `missing_file`, check the configured paths. For `file_permissions`,
+check file and directory ownership, links and write permissions.
+For `invalid_toml`, check syntax. For `shell_rule_format`, use an argv
+array in v2/v3 shell rules. Older clients may only say `validation_failed`.
 
 ## Interpret the result
 
