@@ -1,8 +1,23 @@
-# Gjallarhorn v0.4.0a2 — Onboarding and policy checks
+# Gjallarhorn v0.4.0a3 — Shell policy and host compatibility
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.4.0a1
+## Changes since v0.4.0a2
+
+- Restrictive action classes recognize additional tool-specific option
+  forms and aliases. The catalog remains a bounded lexical check.
+- Personal v1 denials inherit structured shell matching from v2/v3 team
+  and organization policies. Rehearse affected decisions before rollout.
+- The [Kiro adapter](kiro-replay.md) accepts validated shell metadata
+  from Kiro CLI 3.11.0. Coverage includes one externally reported Linux
+  trial. Test failure handling and competing hooks before enforcement.
+- Regression tests use reconstructed events from Kiro CLI 3.11.0 and
+  Claude Code 2.1.345. The Claude decoder is unchanged.
+
+Schema 34 is unchanged from both earlier 0.4 alphas. Update clients as
+well as the central service to apply the local policy changes.
+
+## Changes in v0.4.0a2 since v0.4.0a1
 
 - When a second shell parser is mandatory, unclassified actions stay
   blocked even if the parsers agree. Check client modes in rollout previews.
@@ -75,7 +90,7 @@ publication record the reviewed commit, verify a signed annotated tag
 against an authorized release key and check that it resolves to that exact
 commit. Enable release immutability before publishing. Attach all required
 artifacts to the draft first. After verifying and pushing the signed tag,
-run `gh workflow run package.yml --ref v0.4.0a2`. Verify the resulting
+run `gh workflow run package.yml --ref v0.4.0a3`. Verify the resulting
 [package and attestation](packages.md#verify-and-install) against the tag
 and reviewed commit before attaching the ZIP to the draft. Verify the manifest attestation and downloaded
 assets independently after publication. If any gate is unavailable, keep the

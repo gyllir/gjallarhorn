@@ -15,7 +15,7 @@ can override.
 *Two devices. One got the memo.* The team console shows which devices
 still need a policy update. All screenshots use synthetic data.
 
-**v0.4.0a2** requires database schema 34. The published v0.3.0a1 uses schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
+**v0.4.0a3** requires database schema 34. The published v0.3.0a1 uses schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
 
 [First pilot day](docs/pilot-day.md) · [Voluntary trial worksheet](docs/field-trial.md)
 
@@ -204,7 +204,7 @@ Already enrolled? Try a local diagnosis.
 
 The assistant uses the operator's existing permissions. A refresh can upload
 audit records and needs a separate instruction. Personal confirmations and
-MFA remain with the reviewer. The v0.4.0a2 wheel includes the expanded skill
+MFA remain with the reviewer. The v0.4.0a3 wheel includes the expanded skill
 with operations and local diagnostics.
 
 ## Try the guardrails pilot
