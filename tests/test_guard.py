@@ -1168,3 +1168,20 @@ def test_reviewer_reports_occupied_socket_without_removing_it(tmp_path, live):
         finally:
             os.close(master)
             os.close(slave)
+
+
+def test_missing_factor_hint_is_local_and_blocks(tmp_path):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.hook import format_reason
+
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    path = config(tmp_path, extra=f'[reviewer]\nsocket_path="/unused.sock"\npublic_key="{key}"')
+    (tmp_path / "policy.toml").write_text(POLICY + '\n[confirmation]\ndeny="fido2"\n')
+    result = attempt(path, "git clean -fd")
+    assert result["response"] == "block"
+    assert result["confirmation"] == {"outcome": "unavailable", "count": 0}
+    assert "No matching factor" in format_reason(result)
+    assert key not in format_reason(result)
+    assert "missing_review_factor" not in (tmp_path / "events").read_text()

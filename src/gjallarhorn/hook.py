@@ -17,7 +17,16 @@ from .catalog import describe
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
-from .policy import Decision, JudgeEndpoint, MinimumError, Mode, Policy, Response, Verdict
+from .policy import (
+    Decision,
+    JudgeEndpoint,
+    MinimumError,
+    MissingReviewFactor,
+    Mode,
+    Policy,
+    Response,
+    Verdict,
+)
 
 type HookSource = Literal[
     "claude_code",
@@ -389,6 +398,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                     raise ValueError("Policy changed")
                 response = Response.CONTINUE
             event["confirmation"] = result
+        except MissingReviewFactor:
+            description = {**description, "missing_review_factor": True}
+            event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except Exception:  # noqa: BLE001 - malformed replies, invalid signatures and timeouts cannot grant
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
     event["response"] = response
@@ -465,7 +477,13 @@ def format_reason(result: dict) -> str:
         return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
-    if result.get("confirmation", {}).get("outcome") == "unavailable":
+    if result.get("explanation", {}).get("missing_review_factor"):
+        reason += " · " + (
+            "Gesperrt. Für diese Freigabe fehlt ein passender Faktor. Zuordnung prüfen und Richtlinie synchronisieren."
+            if result["explanation"].get("language") == "de"
+            else "Blocked. No matching factor enrolled for this reviewer. Check the factor mapping and sync policy."
+        )
+    elif result.get("confirmation", {}).get("outcome") == "unavailable":
         de = result.get("explanation", {}).get("language") == "de"
         reason += " · " + (
             "Freigabe fehlt. Prüfe den Freigabedienst, die Schlüsselzuordnung und das Zeitlimit."

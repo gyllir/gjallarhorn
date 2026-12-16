@@ -15,6 +15,10 @@ from .agent import Agent
 from .catalog import CATALOG, categories
 
 
+class MissingReviewFactor(ValueError):
+    """The selected reviewer has no suitable enrolled factor."""
+
+
 class ShellRuleFormatError(ValueError):
     """Fixed diagnostic for legacy command fields in structured policies."""
 
@@ -303,7 +307,7 @@ class Policy:
             return ""
         key = dict(self.baseline.factors).get(reviewer) if self.baseline else None
         if not key or ("fido2" in levels and key.startswith("ff")):
-            raise ValueError("Security key not enrolled")
+            raise MissingReviewFactor("Security key not enrolled")
         return key
 
     @classmethod

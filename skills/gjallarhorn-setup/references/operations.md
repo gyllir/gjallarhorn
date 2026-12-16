@@ -51,6 +51,11 @@ array in v2/v3 shell rules. Older clients may only say `validation_failed`.
 | Missing, unavailable or invalid queue | Check ownership, rotation and the cursor. Preserve the log, cursor and chain head together for recovery. Never truncate the queue, remove the cursor or reset the chain to clear an alert. |
 | Hook seems inactive | Verify host registration, tool coverage, active session, mode and executable path with endpoint management. Observe mode permits denials. Verify host behavior with an approved harmless test. Silence alone is inconclusive. |
 | Reviewer socket path in use | Check for a live reviewer. After an interrupted session use a fresh private socket path with the existing key and update the configuration with approval. Never delete an unknown socket. |
+| Diagnosis unavailable or isolated probe false | Check the CLI inventory and selected profile first. A local policy uses standalone diagnosis even when installed with managed dependencies. A managed diagnosis requires an enrolled configuration. |
+| Endpoint conflict | Compare the enrolled origin and certificate paths with the provisioning record. Omit conflicting overrides after verification. Never redirect a token to test another origin. |
+| Certificate verification failed | Verify the hostname, clock, issuing CA and served chain with the PKI operator. A successful curl request alone does not establish that the Python client accepts the certificate. Keep verification enabled. |
+| No matching factor | Verify the factor mapping for the assigned public key and the required method. Check the last successful sync. A standard confirmation can work while a hardware-required exception stays blocked. |
+| Approval unavailable before a prompt | Check the listener and current baseline reviewer list. For personal review verify device enrollment and reviewer binding use the same private subject reference. Keep that reference on the provisioning host. |
 | Confirmation fails | Check the assigned reviewer, policy revision, clock and configured factor. Leave the actual confirmation to the person. Never reduce the required factor. |
 
 ## Check the service and team

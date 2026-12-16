@@ -118,7 +118,11 @@ deploy a bundle trusting both issuers first, switch the server, verify a
 refresh, then retire the previous CA. Keep the client key private.
 
 Sync, refresh, status, audit and archive commands reuse the enrolled
-origin. Conflicting connection flags fail locally. Older configurations
+origin. For `control sync` and `control refresh`, explicitly pass
+`--token-file "$state/device.token"` even when `[managed.endpoint]`
+contains `token_file`. The latter supports hook activation and online
+receipts. Local `control status` needs no token. Conflicting connection
+flags fail locally. Older configurations
 without this section still require the operator's explicit `--url` and
 `--ca-file` for remote connections.
 
