@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID
 
 from .local import Config, private_file, read_limited
-from .policy import Mode, ShellModeError, label
+from .policy import Mode, ShellModeError, ShellRuleFormatError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
 
@@ -1060,6 +1060,11 @@ def main(argv):
             operator(args)
     except ImportError:
         print("Install the managed or server extra", file=sys.stderr)
+        return 1
+    except ShellRuleFormatError as exc:
+        from .local import validation_hint
+
+        print(f"{args.cmd} failed [{validation_hint(exc)}]", file=sys.stderr)
         return 1
     except (CachedSnapshotError, MissingEndpoint, Rejected, ShellModeError) as exc:
         print(str(exc), file=sys.stderr)

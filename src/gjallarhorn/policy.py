@@ -15,6 +15,10 @@ from .agent import Agent
 from .catalog import CATALOG, categories
 
 
+class ShellRuleFormatError(ValueError):
+    """Fixed diagnostic for legacy command fields in structured policies."""
+
+
 class MinimumError(ValueError):
     pass
 
@@ -157,6 +161,10 @@ def _action(version: int, fields: dict, effect: Verdict) -> Action:
         ):
             raise ValueError("Expected printable command")
         return Bash(fields["command"])
+    if "command" in fields:
+        raise ShellRuleFormatError(
+            "Shell rules in v2/v3 use argv or steps with operators, not command"
+        )
     if set(fields) == {"action"}:
         action = parse_action(fields["action"])
         if isinstance(action, Bash):

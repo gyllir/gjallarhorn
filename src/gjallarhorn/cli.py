@@ -10,7 +10,7 @@ from pathlib import Path
 from . import claude, hosts
 from .hook import HookSource, assess, format_reason, process
 from .json_input import MAX_EVENT
-from .local import Config
+from .local import Config, validation_hint
 from .policy import Mode, Response, ShellModeError
 
 
@@ -241,8 +241,10 @@ def main() -> int:
         except Exception:  # noqa: BLE001 - explicit deny even if the host ignores exit codes
             return hosts.emit(args.host, Response.BLOCK, "hook_failure", False)
     if args.command in ("validate", "claude-settings", "host-settings"):
+        stage = "configuration"
         try:
             config = Config.load(args.config)
+            stage = "policy"
             policy = config.load_policy()
             if args.command != "validate":
                 from .activation import fragment
@@ -255,8 +257,11 @@ def main() -> int:
                 )
                 print(json.dumps(settings_doc, indent=2))
                 return 0
-        except (OSError, ValueError, TypeError, RecursionError):
-            print("Invalid config or policy", file=sys.stderr)
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            if args.command == "validate":
+                print(f"Invalid {stage} [{validation_hint(exc)}]", file=sys.stderr)
+            else:
+                print("Invalid config or policy", file=sys.stderr)
             return 1
         print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
         if policy.baseline:

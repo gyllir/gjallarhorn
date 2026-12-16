@@ -23,6 +23,23 @@ if TYPE_CHECKING:
     from .incident import Recipients
 
 
+def validation_hint(error: Exception) -> str:
+    """Static categories only. Exception text may include inputs or secrets."""
+    from .policy import ShellRuleFormatError
+
+    if isinstance(error, ShellRuleFormatError):
+        return "shell_rule_format: use argv or steps with operators for v2/v3 shell rules"
+    if isinstance(error, FileNotFoundError):
+        return "missing_file: check the configured file and its parent directory"
+    if isinstance(error, PermissionError):
+        return (
+            "file_permissions: check ownership, access, links and group or other write permissions"
+        )
+    if isinstance(error, tomllib.TOMLDecodeError):
+        return "invalid_toml: check TOML syntax"
+    return "validation_failed: check the schema and required fields"
+
+
 def read_limited(path: Path, limit: int = 1024 * 1024, *, trusted: bool = False) -> bytes:
     flags = os.O_RDONLY | os.O_NONBLOCK
     if trusted:

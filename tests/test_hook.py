@@ -239,3 +239,55 @@ def test_reject_fifo_instead_of_waiting_for_a_writer(tmp_path):
         check=True,
     )
     assert outcome(result.stdout) == "deny"
+
+
+@pytest.mark.parametrize(
+    "reason", ["missing_file", "file_permissions", "invalid_toml", "shell_rule_format"]
+)
+def test_validate_safe_hints(tmp_path, monkeypatch, capsys, reason):
+    cfg = setup_config(tmp_path)
+    rules = tmp_path / "rules.toml"
+    if reason == "missing_file":
+        rules.unlink()
+    elif reason == "file_permissions":
+        rules.chmod(0o660)
+    elif reason == "invalid_toml":
+        rules.write_text("private-input = [")
+    else:
+        rules.write_text(
+            'version=3\nrevision="r1"\nrules=[{id="a",effect="review",command="private-input"}]'
+        )
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(cfg)])
+    assert cli.main() == 1
+    message = capsys.readouterr().err
+    assert f"Invalid policy [{reason}:" in message
+    assert "private-input" not in message and str(tmp_path) not in message
+
+
+def test_plan_explains_legacy_command_field(monkeypatch, capsys):
+    from gjallarhorn import control
+
+    def parse_candidate(args):
+        Policy.parse(
+            b'version=3\nrevision="r1"\nrules=[{id="a",effect="deny",command="private-input"}]'
+        )
+
+    monkeypatch.setattr(control, "remote", parse_candidate)
+    assert (
+        control.main(
+            [
+                "plan",
+                "--team",
+                "B",
+                "--policy",
+                "candidate",
+                "--cases",
+                "cases",
+                "--token-file",
+                "token",
+            ]
+        )
+        == 1
+    )
+    message = capsys.readouterr().err
+    assert "shell_rule_format" in message and "argv" in message and "private-input" not in message
