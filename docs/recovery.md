@@ -299,7 +299,8 @@ stable rules when the trial starts.
 
 ## Rehearse the public alpha upgrade
 
-With both published commits (v0.2.0a1 and v0.3.0a1) available in local Git history, run
+The pilot CI runs both upgrade paths on Python 3.13 and 3.14.
+To repeat the check locally, make sure both published commits (v0.2.0a1 and v0.3.0a1) are available in local Git history. Run
 the following in a trusted checkout using the server test environment.
 
 ```sh

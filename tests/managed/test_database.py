@@ -371,7 +371,28 @@ def test_restricted_database_login(postgres, tmp_path):
     # Even accidental table grants cannot turn the service into a history editor.
     with psycopg.connect(owner) as db:
         db.execute("GRANT UPDATE,DELETE,TRUNCATE ON audit_events TO pilot_runtime")
-        db.execute("GRANT TRUNCATE ON policy_reviews TO pilot_runtime")
+        db.execute("GRANT TRUNCATE ON policy_reviews,device_reports TO pilot_runtime")
+        db.execute("""GRANT UPDATE,DELETE,TRUNCATE ON baselines,finding_updates,
+                   decision_archives,decision_exports,decision_holds TO pilot_runtime""")
+    for table in (
+        "baselines",
+        "finding_updates",
+        "decision_archives",
+        "decision_exports",
+        "decision_holds",
+    ):
+        for query in (
+            "UPDATE {} SET organization='other' WHERE false",
+            "DELETE FROM {} WHERE false",
+            "TRUNCATE {}, device_reports" if table == "baselines" else "TRUNCATE {}",
+        ):
+            with (
+                pytest.raises(
+                    psycopg.errors.InsufficientPrivilege, match="Owner maintenance required"
+                ),
+                psycopg.connect(restricted) as db,
+            ):
+                db.execute(sql.SQL(query).format(sql.Identifier(table)))
     for statement in (
         "DELETE FROM audit_events WHERE false",
         "UPDATE audit_events SET event=NULL WHERE false",
