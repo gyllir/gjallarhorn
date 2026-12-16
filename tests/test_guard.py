@@ -1088,16 +1088,33 @@ def test_required_shell_check_inherited_preview_and_unclassified(tmp_path, monke
 
     path = config(tmp_path)
     baseline = Policy.parse(
-        b'version=3\nrevision="org"\nshell_check="tree-sitter-bash"\nrules=[]', deny_only=True
+        b"""version=3
+revision="org"
+rules=[]
+[exceptions]
+unclassified="outage"
+split_required="explained"
+[command_judge]
+profile="local"
+provider="ollama_chat"
+port=11434
+model="fake"
+""",
+        deny_only=True,
     )
-    policy = replace(Policy.parse(POLICY.encode()), baseline=baseline)
+    team = Policy.parse((POLICY + '\n[judge]\nprofile="local"\nshare="command"\n').encode())
+    assert replace(team, baseline=baseline).exception_mode("unclassified") == "outage"
+    policy = replace(team, baseline=replace(baseline, shell_check="tree-sitter-bash"))
     report = simulate(Policy("", ()), policy, [], Mode.GUARD)
     assert "guard or enforce" in report["shell_warning"]
+    assert policy.exception_mode("unclassified") == "block"
+    assert policy.exception_mode("split_required") == "explained"
+    with pytest.raises(ValueError, match="No authorized exceptional review"):
+        policy.verification("deny", "unused", "unclassified", "available")
     monkeypatch.setattr(Config, "load_policy", lambda self: policy)
-    monkeypatch.setattr(Policy, "exception_mode", lambda self, reason: "outage")
-    monkeypatch.setattr(shell_check, "compare", lambda text: "local_reject")
+    monkeypatch.setattr(shell_check, "compare", lambda text: "agree")
     result = attempt(path, 'pwd && echo "$HOME"')
-    assert result["reason"] == "engine_failure" and result["response"] == "block"
+    assert result["reason"] == "unclassified" and result["response"] == "block"
     assert "confirmation" not in result
 
 

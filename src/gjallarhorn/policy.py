@@ -209,6 +209,9 @@ class Policy:
         return "all" in modes or ("elevated" in modes and (verdict == "deny" or factor))
 
     def exception_mode(self, reason: str) -> str:
+        # Syntax agreement cannot establish that the policy classified the action.
+        if reason == "unclassified" and self.requires_shell_check:
+            return "block"
         if (
             not self.baseline
             or not self.judge
