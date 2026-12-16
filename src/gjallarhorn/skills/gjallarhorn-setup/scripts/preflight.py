@@ -74,7 +74,7 @@ def diagnose(cli: Path, config: Path, profile: str, url: str | None) -> tuple[di
         if profile == "standalone":
             if not result.returncode:
                 return {"configuration": "valid"}, 0
-            report = {"configuration": "validation_failed"}
+            failure = {"configuration": "validation_failed"}
             # Older clients may have no category. Never forward arbitrary CLI text.
             for code in ("missing_file", "file_permissions", "invalid_toml", "shell_rule_format"):
                 if result.stderr.startswith(
@@ -83,9 +83,9 @@ def diagnose(cli: Path, config: Path, profile: str, url: str | None) -> tuple[di
                         for stage in ("configuration", "policy")
                     )
                 ):
-                    report["reason"] = code
+                    failure["reason"] = code
                     break
-            return report, 1
+            return failure, 1
         if not result.stdout and b"Provide --url" in result.stderr:
             return {"error": "endpoint_required"}, 2
         data = json.loads(result.stdout)
