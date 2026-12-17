@@ -37,6 +37,12 @@ CATALOG = {
         "verified backup required",
         "Use an isolated disk image for a dry run",
     ),
+    "code.indirect": Explanation(
+        "Run a program that can load other code",
+        "Hooks, build scripts or tests could act with your permissions",
+        "depends on the code loaded",
+        "Review the project and run unfamiliar code in an isolated workspace",
+    ),
     "code.embedded": Explanation(
         "Run code passed to an interpreter",
         "The nested program can perform additional actions",
@@ -321,7 +327,7 @@ CATALOG = {
     ),
     "git.inspect": Explanation(
         "Inspect repository state",
-        "Local changes or history may be disclosed",
+        "Git can run hooks and disclose local changes or history",
         "disclosure cannot be undone",
         "Limit output to a reviewed scope",
     ),
@@ -375,6 +381,41 @@ def abbreviates(words: list[str], *names: str) -> bool:
         len(option) > 2 and any(name.startswith(option) for name in names)
         for option in (word.partition("=")[0] for word in words if word.startswith("--"))
     )
+
+
+# A conservative capability hint, independent of the requested subcommand.
+_PROJECT_TOOLS = frozenset(
+    {
+        "git",
+        "make",
+        "gmake",
+        "cmake",
+        "ninja",
+        "gradle",
+        "gradlew",
+        "mvn",
+        "mvnw",
+        "cargo",
+        "npm",
+        "npx",
+        "yarn",
+        "pnpm",
+        "node",
+        "deno",
+        "bun",
+        "uv",
+        "poetry",
+        "pytest",
+        "py.test",
+        "tox",
+        "ruby",
+        "perl",
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+    }
+)
 
 
 def detect(words: list[str]) -> list[str]:
@@ -590,6 +631,8 @@ def detect(words: list[str]) -> list[str]:
                 break
     for arg in args:
         result.extend(sorted(sensitive(arg)))
+    if tool in _PROJECT_TOOLS or re.fullmatch(r"python(?:[23](?:[.]\d+)?)?", tool):
+        result.append("code.indirect")
     return result
 
 

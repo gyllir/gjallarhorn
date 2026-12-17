@@ -794,3 +794,40 @@ corpus and emits counts only. It never issues approvals or runs commands.
 `not_shell`. A missing or failed worker stops the comparison with exit 1
 and an incomplete count. Agreement says nothing about whether an operation
 is safe in its intended environment.
+
+## Programs that load more code
+
+An allow for `git status` checks the command. Depending on the repository,
+Git can also run [hooks](https://git-scm.com/docs/githooks). A test runner
+can execute a test the agent just wrote. The original tool request does
+not describe every operation inside that process.
+
+Run `gjallarhorn validate --config /absolute/path/device.toml` or preview
+the candidate policy with `compare` or the team console. The warning
+identifies up to eight allow rules by ID, even when another restriction
+already applies. It never includes the arguments. There is no extra prompt
+for an ordinary allow unless you configure a restriction.
+
+For a team that wants to review these calls, try this version 3 example
+in observation first. It reviews even the exact Git allow below.
+
+```toml
+version = 3
+revision = "project-1"
+rules = [{id="status",effect="allow",argv=["git","status"]}]
+
+[classes]
+"code.indirect" = "review"
+```
+
+The class covers Git, common build tools, package managers, test runners,
+shells and interpreters by executable name. The [catalog](../src/gjallarhorn/catalog.py)
+lists the recognized names. This is intentionally broad across subcommands.
+It can include a help request and miss a renamed executable. A version 3
+organization baseline can use `deny` to veto the whole class. Evaluate
+the impact on normal work first. No additional policy is enabled on upgrade.
+
+A [control-file rule](action-contract.md#protect-control-files) covers
+selected direct writes. It cannot inspect code already in a project.
+Keep unfamiliar repositories and build jobs in an isolated environment
+with limited credentials and native tool restrictions.

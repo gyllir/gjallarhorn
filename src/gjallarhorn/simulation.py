@@ -182,6 +182,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
             if previous != proposed
             else {}
         ),
+        **({"indirect_warning": warning} if (warning := candidate.indirect_warning()) else {}),
         **({"shell_warning": SHELL_WARNING} if candidate.requires_shell_check else {}),
         "current": current.revision,
         "interventions": _interventions(results),

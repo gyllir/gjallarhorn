@@ -534,3 +534,14 @@ two such cases opposite labels and checks that the conflict is reported.
 Never infer permissions or sensitivity from the absence of a conflict.
 In **Evaluation Lab**, **Check inputs locally** checks the selected
 profiles against the operator's own synthetic examples before submission.
+
+### Project code classification in 0.4.0a4
+
+The [updated input comparison](evidence/overlap-indirect.json) includes
+`code.indirect`. With analysis alone, conflicting labels imply at least
+80 mismatches across 1,500 matrix cases, 1 across 20 development cases
+and 10 across 60 transfer cases. The previous figures were 140, 2 and
+14. Adding semantic hints still separates the conflicting examples in
+these sets. These counts describe the information in the inputs. No
+model was called and the counts do not measure prediction accuracy.
+Reproduce with `python -m scripts.analysis_overlap`.

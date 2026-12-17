@@ -784,6 +784,7 @@ function editor(state, row = null) {
     results.append(
       title("Simulation · " + result.candidate),
       ...(result.shell_warning ? [txt(result.shell_warning)] : []),
+      ...(result.indirect_warning ? [txt(result.indirect_warning)] : []),
       ...(result.confirmation ? [txt("Team confirmations · " + JSON.stringify(result.confirmation.before) + " → " + JSON.stringify(result.confirmation.after))] : []),
       txt(
         [

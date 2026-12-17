@@ -542,7 +542,7 @@ def test_restrictive_class_with_common_options(command, expected):
     ],
 )
 def test_option_abbreviations_leave_common_commands_unclassed(command):
-    assert set(categories(Bash(command))) <= {"shell.exec", "git.inspect"}
+    assert set(categories(Bash(command))) <= {"shell.exec", "git.inspect", "code.indirect"}
 
 
 def test_allow_listed_commands_stay_allowed_under_class_review():

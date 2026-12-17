@@ -21,6 +21,12 @@ DETAILS = {
         "geprüfte Sicherung nötig",
         "Mit einem isolierten Abbild testen",
     ),
+    "code.indirect": (
+        "Ein Programm starten, das weiteren Code laden kann",
+        "Hooks, Build-Skripte oder Tests können mit deinen Rechten handeln",
+        "Hängt vom geladenen Code ab",
+        "Projekt prüfen und fremden Code in einer isolierten Umgebung ausführen",
+    ),
     "code.embedded": (
         "Code an einen Interpreter übergeben",
         "Das Programm kann weitere Aktionen auslösen",
@@ -305,7 +311,7 @@ DETAILS = {
     ),
     "git.inspect": (
         "Git-Zustand prüfen",
-        "Ausgabe kann vertrauliche Inhalte enthalten",
+        "Git kann Hooks ausführen und vertrauliche Inhalte anzeigen",
         "Offenlegung endgültig",
         "Ausgabe auf nötige Pfade begrenzen",
     ),

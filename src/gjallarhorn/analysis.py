@@ -108,6 +108,10 @@ def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
         classes.append("shell.unsupported")
     if len(steps) > 1:
         classes.append("shell.chain")
+    # A generic capability must never obscure a specific effect later in a chain.
+    if "code.indirect" in classes:
+        classes.remove("code.indirect")
+        classes.append("code.indirect")
     classes.append("shell.exec")
 
     # Pipelines bind tighter than AND/OR, which bind tighter than a list.

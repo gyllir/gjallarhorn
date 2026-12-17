@@ -540,6 +540,24 @@ class Policy:
                     denied.setdefault(Bash(chain.render()), rule)
         return denied
 
+    def indirect_warning(self) -> str | None:
+        # Use rule IDs only. Command text may contain private material.
+        ids = [
+            rule.id
+            for rule in self.rules
+            if rule.effect is Verdict.ALLOW
+            and isinstance(rule.action, Bash)
+            and "code.indirect" in categories(rule.action)
+        ]
+        if not ids:
+            return None
+        shown = ", ".join(ids[:8])
+        more = f" (+{len(ids) - 8} more)" if len(ids) > 8 else ""
+        return (
+            f"Allow rules {shown}{more} name tools that can run hooks, scripts or tests. "
+            "Gjallarhorn checks the invocation only. Use a trusted project or isolate the process."
+        )
+
     def guidance_for(self, rule_id):
         return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
 

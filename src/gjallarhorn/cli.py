@@ -270,6 +270,8 @@ def main() -> int:
             else:
                 print("Invalid config or policy", file=sys.stderr)
             return 1
+        if warning := policy.indirect_warning():
+            print(warning, file=sys.stderr)
         print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
         if policy.baseline:
             print(
