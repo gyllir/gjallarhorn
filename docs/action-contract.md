@@ -43,7 +43,17 @@ Ignore any claimed identity, policy, mode or verdict in the host event.
 
 ## File and MCP tools
 
-Use an explicit tool list to generate dedicated handlers. Supplying
+Choose coverage for `claude-settings` or `control activate-hooks --host claude`.
+
+| Tool profile | Handlers | Typical use |
+| --- | --- | --- |
+| `--profile minimal` | Bash | Shell-only pilot or delegate mode |
+| `--profile standard` | Bash, Write, Edit | Recommended for a new pilot |
+| `--profile extended` | Bash, Write, Edit, Read, MCP | Observe file access and external tools too |
+
+Existing commands with neither flag keep Bash only and print a reminder
+on stderr. Existing registrations stay unchanged. Choose a profile or
+an explicit tool list. Supplying
 `--tool` replaces the default selection. Include `--tool Bash` to keep Bash.
 Use `observe` in an isolated workspace before switching to `enforce`.
 The generator only prints settings. Upgrade the managed API and clients

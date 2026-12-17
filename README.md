@@ -421,12 +421,14 @@ the agent workspace. Start with `mode = "observe"` in a disposable project.
 For a managed client, complete the [initial setup](#start-here) before generating settings.
 
 ```sh
-gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
+gjallarhorn claude-settings --profile standard --config "$HOME/.config/gjallarhorn/device.toml"
 ```
 
-This prints a Bash-only JSON fragment after validating the configuration
-and policy. To select all supported handlers, add `--tool Bash --tool Read
---tool Write --tool Edit --tool MCP` in observation or enforcement mode.
+For a new pilot, **standard** checks Bash, Write and Edit. A Bash hook
+alone misses direct file changes. **Extended** adds Read and MCP.
+Existing scripts without a profile keep Bash only (`minimal`). Choose
+[tool coverage](docs/action-contract.md#file-and-mcp-tools) before rollout.
+The generator validates the policy and prints a JSON fragment.
 It leaves existing settings untouched. Review the paths and combine the
 fragment with the existing hooks. Keep the host permission rules. Regenerate
 and review the fragment after moving the executable or changing modes.

@@ -56,3 +56,36 @@ def test_invalid_config_never_emits_fragment(tmp_path):
     assert result.returncode and not result.stdout
     result = settings(Path("examples/local.toml"))
     assert result.returncode and not result.stdout
+
+
+@pytest.mark.parametrize(
+    "profile,expected",
+    [
+        ("minimal", ["^Bash$"]),
+        ("standard", ["^Bash$", "^Write$", "^Edit$"]),
+        ("extended", ["^Bash$", "^Write$", "^Edit$", "^Read$", "^mcp__"]),
+    ],
+)
+def test_claude_profiles(profile, expected):
+    cmd = [CLI, "claude-settings", "--config", EXAMPLES / "local.toml"]
+    raw = subprocess.check_output([*cmd, "--profile", profile])
+    rows = json.loads(raw)["hooks"]["PreToolUse"]
+    assert [row["matcher"] for row in rows] == expected
+    assert all(row["hooks"][0]["onFailure"] == "block" for row in rows)
+    if profile == "minimal":
+        legacy = subprocess.run(cmd, check=True, capture_output=True)
+        assert raw == legacy.stdout
+        assert b"Bash only" in legacy.stderr
+
+
+def test_no_profile_downgrade_or_ambiguous_selection(tmp_path):
+    path = tmp_path / "device.toml"
+    path.write_text('mode="delegate"\npolicy="policy.toml"\naudit="events"\n')
+    (tmp_path / "policy.toml").write_text((EXAMPLES / "team-b.toml").read_text())
+    for args in (["standard"], ["extended"], ["unknown"], ["minimal", "--tool", "Bash"]):
+        result = subprocess.run(
+            [CLI, "claude-settings", "--config", path, "--profile", *args],
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode and not result.stdout

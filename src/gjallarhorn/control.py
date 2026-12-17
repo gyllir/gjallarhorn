@@ -350,6 +350,7 @@ def parser():
         if cmd == "git-plan":
             op.add_argument("--apply", metavar="PLAN")
             op.add_argument("--proposal", type=UUID)
+    from .activation import add_selection
     from .hosts import HOSTS
 
     activate = sub.add_parser(
@@ -358,9 +359,7 @@ def parser():
     activate.add_argument("--config", type=Path, required=True)
     activate.add_argument("--host", choices=("claude", *HOSTS), required=True)
     activate.add_argument("--output", type=Path, required=True)
-    activate.add_argument(
-        "--tool", choices=("Bash", "Read", "Write", "Edit", "MCP"), action="append"
-    )
+    add_selection(activate)
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url")

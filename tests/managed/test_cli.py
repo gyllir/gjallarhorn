@@ -120,6 +120,15 @@ public_key="{public_key}"
         assert json.loads(control(*activation))["created"]
         assert not json.loads(control(*activation))["created"]
         assert len(json.loads(target.read_text())["hooks"]["PreToolUse"]) == 1
+        before = target.read_bytes()
+        control(*activation, "--profile", "standard", expected=1)
+        assert target.read_bytes() == before
+        alternate = tmp_path / "standard.json"
+        standard = [*activation[:-1], alternate, "--profile", "standard"]
+        assert json.loads(control(*standard))["created"]
+        assert not json.loads(control(*standard))["created"]
+        rows = json.loads(alternate.read_text())["hooks"]["PreToolUse"]
+        assert [row["matcher"] for row in rows] == ["^Bash$", "^Write$", "^Edit$"]
         target.write_text("{}")
         control(*activation, expected=1)
         assert target.read_text() == "{}"

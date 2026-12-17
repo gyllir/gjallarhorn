@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Publish a separate host registration only after a fresh managed sync."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -13,8 +14,30 @@ from pathlib import Path
 from . import claude, hosts
 from .local import Config, read_limited
 
+PROFILES = {
+    "minimal": ("Bash",),
+    "standard": ("Bash", "Write", "Edit"),
+    "extended": ("Bash", "Write", "Edit", "Read", "MCP"),
+}
 
-def fragment(config, path, host, tools):
+
+def add_selection(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--profile",
+        choices=PROFILES,
+        help="Claude Code: minimal (Bash), standard (+Write/Edit), extended (+Read/MCP). "
+        "Omitting both options keeps Bash only.",
+    )
+    group.add_argument(
+        "--tool",
+        choices=PROFILES["extended"],
+        action="append",
+        help="Select individual Claude Code handlers. Repeat to include each tool.",
+    )
+
+
+def fragment(config, path, host, tools, profile=None):
     binary = Path(sys.argv[0]).absolute()
     timeout = 5 + (config.reviewer.timeout if config.reviewer else 0)
     if config.endpoint and config.endpoint.token_file:
@@ -22,10 +45,13 @@ def fragment(config, path, host, tools):
     if config.judge and config.judge.explain:
         timeout += (config.judge.timeout_ms + 999) // 1000
     if host == "claude":
-        return claude.hook_settings(
-            binary, path, config.mode, tools=tuple(tools or ["Bash"]), timeout=timeout
-        )
-    if tools:
+        if profile and tools:
+            raise ValueError("Choose a profile or individual tools")
+        if not profile and not tools:
+            print("Bash only. Use --profile standard to include Write and Edit.", file=sys.stderr)
+        selected = tuple(tools) if tools else PROFILES[profile or "minimal"]
+        return claude.hook_settings(binary, path, config.mode, tools=selected, timeout=timeout)
+    if tools or profile:
         raise ValueError("Tool selection only applies to Claude Code")
     return hosts.settings(host, binary, path, config.mode, timeout)
 
@@ -63,6 +89,8 @@ def activate(args):
     from .control import _credential
     from .integrity import _pins, fingerprint
 
+    if args.host != "claude" and (args.profile or args.tool):
+        raise ValueError("Tool selection only applies to Claude Code")
     path = args.config.absolute()
     config = Config.load(path)
     endpoint = config.endpoint
@@ -79,7 +107,9 @@ def activate(args):
         )
     ):
         raise ValueError("Missing installation trust")
-    content = (json.dumps(fragment(config, path, args.host, args.tool), indent=2) + "\n").encode()
+    content = (
+        json.dumps(fragment(config, path, args.host, args.tool, args.profile), indent=2) + "\n"
+    ).encode()
     if config.manifest:
         registered: set[str] = set()
         pins = _pins(config.manifest, config.integrity_signer, registered)
