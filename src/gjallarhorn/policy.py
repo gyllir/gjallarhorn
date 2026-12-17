@@ -674,7 +674,10 @@ class Policy:
                 if veto and veto.effect is Verdict.DENY:
                     return Decision(Verdict.DENY, reason, veto.id)
 
-        if review:
+        # A broader class match must not replace escalation (including an
+        # outage block) for actions without an explicit rule. Matched actions
+        # still receive at least the class restriction.
+        if review and (review.reason == "review_rule" or not (self.judge and self.judge.escalate)):
             return review
         if isinstance(action, Bash) and structured:
             assert chain is not None
@@ -683,8 +686,10 @@ class Policy:
                 if action.cwd is not None:
                     scoped = self._index.get(Bash(key.command, action.cwd))
                     if scoped:
-                        return Decision(scoped.effect, "matched", scoped.id)
+                        return review or Decision(scoped.effect, "matched", scoped.id)
         match = self._index.get(key)
+        if review and match:
+            return review
         if match and match.effect is Verdict.REVIEW:
             return Decision(Verdict.REVIEW, "review_rule", match.id)
         if match:

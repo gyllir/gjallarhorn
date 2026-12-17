@@ -345,6 +345,10 @@ escalate = true
 ```
 
 This opt-in changes only unmatched actions on live hooks and local checks.
+A review class by itself does not cancel escalation for an otherwise
+unmatched action. This preserves required-judge and outage handling when
+a catalog upgrade recognizes additional option spellings. A class denial
+still blocks, and a class review still restricts an explicit allow.
 In guard, enforce and **advise**, even a low-risk recommendation requires
 one signed confirmation. A validated high-risk recommendation requires two
 steps by the same reviewer. Without a reviewer the action stays blocked.

@@ -1305,3 +1305,35 @@ def test_personal_structure_from_baseline_and_v1_compatibility():
         deny_only=True,
     )
     assert replace(legacy, baseline=veto).evaluate(action).reason == "organization_deny"
+
+
+def test_restrictive_prefix_keeps_unmatched_judge_floor(tmp_path):
+    cfg = config(tmp_path, "advise")
+    raw = 'judge_outage="block"\n' + ESCALATE.replace(
+        "[classes]", '[classes]\n"git.force"="review"'
+    )
+    path = tmp_path / "policy.toml"
+    path.write_text(raw)
+    action = "git push --force-w origin main"
+    result = attempt(cfg, action)
+    assert (result["reason"], result["response"]) == ("judge_outage", "block")
+    policy = Policy.parse(raw.encode())
+    decision = policy.evaluate(Bash(action))
+    assert policy.route(decision, high=True).reason == "judge_escalation"
+    assert policy.route(decision, unavailable=False).reason == "judge_review"
+    path.write_text(raw.replace("escalate=true", "escalate=true\nrequired=true"))
+    assert attempt(cfg, action)["reason"] == "judge_required"
+    path.write_text(raw.replace('"git.force"="review"', '"git.force"="deny"'))
+    assert attempt(cfg, action)["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("effect", ["allow", "review"])
+def test_class_review_still_restricts_exact_matches(effect):
+    policy = Policy.parse(
+        ESCALATE.replace("[classes]", '[classes]\n"git.inspect"="review"')
+        .replace('effect="review", argv=["git"', f'effect="{effect}", argv=["git"')
+        .encode()
+    )
+    decision = policy.evaluate(Bash("git status"))
+    assert decision.verdict == "review"
+    assert decision.reason == ("review_rule" if effect == "review" else "class_rule")
