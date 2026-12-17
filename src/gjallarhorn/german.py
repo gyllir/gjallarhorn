@@ -3,6 +3,12 @@
 """Reviewed German explanations for the fixed action categories."""
 
 DETAILS = {
+    "file.control": (
+        "Eine Steuerdatei für Git, einen Agenten oder Gjallarhorn ändern",
+        "Spätere Befehle könnten anderen Code ausführen oder eine Prüfung auslassen",
+        "Vertrauenswürdige Konfiguration wiederherstellen und spätere Aktionen prüfen",
+        "Die Änderung separat durch den Betreiber prüfen lassen",
+    ),
     "file.system": (
         "Systemdateien oder große Verzeichnisbäume ändern",
         "Rechner oder Konto können unbrauchbar werden",

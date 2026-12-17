@@ -19,6 +19,12 @@ class Explanation:
 
 # Only these constants may leave the device as semantic hints.
 CATALOG = {
+    "file.control": Explanation(
+        "Change a file that can control Git, an agent or Gjallarhorn",
+        "Later commands could run different code or skip a required check",
+        "restore the trusted configuration and check subsequent actions",
+        "Ask the operator to review the change separately",
+    ),
     "file.system": Explanation(
         "Modify system files or a broad directory tree",
         "A machine or account can become unusable",
@@ -587,6 +593,31 @@ def detect(words: list[str]) -> list[str]:
     return result
 
 
+def _change_classes(path: str) -> set[str]:
+    """Recognize conventional control paths without reading the agent workspace."""
+    result = sensitive(path)
+    normalized = path.lower() + "/"
+    parts = normalized[:-1].split("/")
+    if (
+        {".git", ".claude", ".codex", ".kiro", ".gjallarhorn"} & set(parts)
+        or parts[-1]
+        in {".gitconfig", ".gitmodules", ".gitattributes", ".mcp.json", "gjallarhorn.toml"}
+        or any(
+            root in normalized
+            for root in (
+                "/.config/git/",
+                "/.config/gjallarhorn/",
+                "/.local/share/gjallarhorn/",
+                "/etc/gjallarhorn/",
+                "/etc/claude-code/",
+                "/.github/hooks/",
+            )
+        )
+    ):
+        result.add("file.control")
+    return result
+
+
 def categories(action: Action) -> tuple[str, ...]:
     if isinstance(action, Bash):
         from .analysis import analyze
@@ -595,8 +626,10 @@ def categories(action: Action) -> tuple[str, ...]:
     if isinstance(action, HttpRequest):
         return ("http.request",)
     if isinstance(action, FilePatch):
-        return (*sorted({c for path in action.paths for c in sensitive(path)}), action.kind)
-    if isinstance(action, (FileRead, FileEdit, FileWrite)):
+        return (*sorted({c for path in action.paths for c in _change_classes(path)}), action.kind)
+    if isinstance(action, (FileEdit, FileWrite)):
+        return (*sorted(_change_classes(action.path)), action.kind)
+    if isinstance(action, FileRead):
         return (*sorted(sensitive(action.path)), action.kind)
     return (action.kind,)
 

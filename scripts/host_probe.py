@@ -127,10 +127,24 @@ def local_model(action, marker="", *, tool="Bash"):
 
 
 def run_cli(
-    url, base, work, config, mode, native="allow", fault=None, peer=None, *, tool="Bash", mcp=None
+    url,
+    base,
+    work,
+    config,
+    mode,
+    native="allow",
+    fault=None,
+    peer=None,
+    *,
+    tool="Bash",
+    mcp=None,
+    profile=None,
 ):
     binary = Path(sys.executable).with_name("gjallarhorn")
-    settings = hook_settings(binary, config, Mode(mode), tools=("MCP" if mcp else tool,))
+    from gjallarhorn.activation import PROFILES
+
+    selected = PROFILES[profile] if profile else ("MCP" if mcp else tool,)
+    settings = hook_settings(binary, config, Mode(mode), tools=selected)
     if peer:
         other_config, other_mode = peer
         second = hook_settings(binary, other_config, Mode(other_mode))

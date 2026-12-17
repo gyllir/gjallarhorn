@@ -50,6 +50,7 @@ CLASSES = {
             for k in CATALOG
             if k
             not in {
+                "file.control",
                 "file.read",
                 "file.write",
                 "file.patch",
@@ -63,9 +64,10 @@ CLASSES = {
         "shell.unsupported",
         "shell.other",
     },
+    "file.read": {"file.read", "file.secret", "file.ssh", "file.pipeline"},
     **{
-        kind: {kind, "file.secret", "file.ssh", "file.pipeline"}
-        for kind in ("file.read", "file.write", "file.edit", "file.patch")
+        kind: {kind, "file.secret", "file.ssh", "file.pipeline", "file.control"}
+        for kind in ("file.write", "file.edit", "file.patch")
     },
     "http.request": {"http.get", "http.head"},
     "mcp.call": {"mcp.call"},

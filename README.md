@@ -428,6 +428,8 @@ For a new pilot, **standard** checks Bash, Write and Edit. A Bash hook
 alone misses direct file changes. **Extended** adds Read and MCP.
 Existing scripts without a profile keep Bash only (`minimal`). Choose
 [tool coverage](docs/action-contract.md#file-and-mcp-tools) before rollout.
+Use a [control-file rule](docs/action-contract.md#protect-control-files)
+to restrict changes to Git metadata, agent settings and Gjallarhorn files.
 The generator validates the policy and prints a JSON fragment.
 It leaves existing settings untouched. Review the paths and combine the
 fragment with the existing hooks. Keep the host permission rules. Regenerate

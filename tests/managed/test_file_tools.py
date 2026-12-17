@@ -63,3 +63,38 @@ action={{ {target} }}
             if allowed:
                 assert path.read_text() == marker
     assert upload(team.device, team.config) == 2
+
+
+@pytest.mark.skipif(
+    os.getenv("GJALLARHORN_HOST_TEST") != "1", reason="Requires isolated Claude Code host probe"
+)
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_standard_profile_control_file(database, server, tmp_path, tool):
+    team = Team(database, server, tmp_path, "profile-files", tool)
+    path = team.work / ".config" / "gjallarhorn" / "pilot.toml"
+    path.parent.mkdir(parents=True)
+    marker = secrets.token_hex(16)
+    payload = {"file_path": str(path)}
+    if tool == "Edit":
+        payload.update(old_string="", new_string=marker)
+    else:
+        payload["content"] = marker
+    publish(
+        team.admin,
+        tool,
+        'version=3\nrevision="profile1"\nrules=[]\n[classes]\n"file.control"="deny"',
+    )
+    team.sync()
+    base = team.root / "host"
+    base.mkdir()
+    with local_model(payload, marker, tool=tool) as (origin, model):
+        run_cli(origin, base, team.work, team.path, "enforce", tool=tool, profile="standard")
+        assert model.got_result
+    assert not path.exists()
+    audit = team.config.audit.read_text()
+    assert marker not in audit and str(path) not in audit
+    record = json.loads(audit)
+    assert record["rule_id"] == record["action_class"] == "file.control"
+    assert record["source"] == "claude_" + tool.lower()
+    assert record["response"] == "block"
+    assert upload(team.device, team.config) == 1
