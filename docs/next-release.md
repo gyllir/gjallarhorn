@@ -1,8 +1,29 @@
-# Gjallarhorn v0.4.0a3 — Shell policy and host compatibility
+# Gjallarhorn v0.4.0a4 — File controls and policy warnings
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.4.0a2
+## Changes since v0.4.0a3
+
+- New Claude Code pilots can select [standard coverage](action-contract.md#file-and-mcp-tools)
+  for Bash, Write and Edit. Existing registrations and commands with no
+  selection keep Bash only. Regenerate and approve a new registration
+  to expand coverage. Recheck any signed installation manifest.
+- Use `file.control` for direct changes to conventional control files.
+  Use `code.indirect` to restrict programs that may load other code.
+  Neither restriction is active by default. Allow-rule previews flag
+  indirect execution. Keep native permissions and endpoint controls.
+- The catalog recognizes abbreviated long options for selected Git and
+  system tools. Matching can overestimate risk for a filename or option
+  value that resembles a switch. Check your rollout preview.
+- With judge escalation enabled, a class review alone no longer displaces
+  escalation for an unmatched action. Rehearse judge outages and required
+  judge settings before deployment.
+
+Schema 34 is unchanged. Upgrade the central service and reviewers first,
+then clients. Older readers may reject new audit categories. Use a staged
+minimum client version before publishing policies with new classes.
+
+## Changes in v0.4.0a3 since v0.4.0a2
 
 - Restrictive action classes recognize additional tool-specific option
   forms and aliases. The catalog remains a bounded lexical check.

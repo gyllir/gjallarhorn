@@ -182,7 +182,7 @@ index even when only one platform was scanned. Never infer coverage of
 other platforms from a matching index digest. Sign or approve the image
 inventory separately and repeat the scan after rebuilding an image.
 
-## Verify the v0.4.0a3 tag
+## Verify the v0.4.0a4 tag
 
 Use the [release signer](release-signers) from a trusted copy. Confirm the
 Ed25519 fingerprint through an independent channel before trusting the file.
@@ -193,7 +193,7 @@ merge commit and check both the signature and the target.
 
 ```sh
 set -eu
-tag=v0.4.0a3
+tag=v0.4.0a4
 git -c gpg.ssh.allowedSignersFile="$PWD/docs/release-signers" verify-tag "$tag"
 test "$(git rev-parse "$tag^{commit}")" = "${approved_commit:?}"
 ```

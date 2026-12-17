@@ -278,7 +278,7 @@ place. Manage changes and removal through the endpoint platform.
 ## Supervised setup skill
 
 Start with [loading the agent skill and example requests](../skills/README.md).
-The v0.4.0a3 wheel includes operations and troubleshooting. The
+The v0.4.0a4 wheel includes operations and troubleshooting. The
 v0.4.0a1 package contains the earlier setup instructions without `--diagnose`.
 
 The optional [setup skill](../skills/gjallarhorn-setup/SKILL.md)
