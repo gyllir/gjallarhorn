@@ -44,6 +44,10 @@ key enrollment and signer choices with the human.
 - Solo: use **Local policy** only on a fresh installation. Observation
   permits denied actions. Explain this before testing. Keep native host
   permissions enabled.
+- For Claude Code, recommend `--profile standard` for Bash, Write and Edit
+  on new observation pilots. Check coverage with the operator before
+  enforcement. Preserve existing tool choices when regenerating settings.
+  Delegate supports only Bash. Extended includes Read and MCP.
 - Managed: require a healthy central service first. Verify TLS using
   the provisioned CA. Check personal enrollment and expected team, run
   `control sync` using the provisioned token file, and compare the

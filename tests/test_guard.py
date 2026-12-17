@@ -522,6 +522,42 @@ def test_restrictive_class_with_common_options(command, expected):
     assert expected in categories(Bash(command))
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git status",
+        "git log --oneline",
+        "git diff --stat",
+        "ls -la",
+        "git clean -n",
+        "git clean --dry-run",
+        "git push --dry-run origin main",
+        "git push --set-upstream origin topic",
+        "git branch --list",
+        "git branch --detach",
+        "git reset --help",
+        "git reset --soft HEAD",
+        "chmod --reference=a b",
+        "chmod 644 file",
+    ],
+)
+def test_option_abbreviations_leave_common_commands_unclassed(command):
+    assert set(categories(Bash(command))) <= {"shell.exec", "git.inspect", "code.indirect"}
+
+
+def test_allow_listed_commands_stay_allowed_under_class_review():
+    policy = Policy.parse(
+        b'version = 3\nrevision = "t"\n'
+        b'rules = [{id="a", effect="allow", argv=["git","push","--dry-run","origin","main"]},'
+        b' {id="b", effect="allow", argv=["git","status"]}]\n'
+        b'[classes]\n"git.force" = "review"\n"git.discard" = "review"\n'
+    )
+    assert policy.evaluate(Bash("git push --dry-run origin main")).verdict == "allow"
+    assert policy.evaluate(Bash("git status")).verdict == "allow"
+    decision = policy.evaluate(Bash("git push --force-w origin main"))
+    assert (decision.verdict, decision.reason) == ("review", "class_rule")
+
+
 def test_private_review_page_escapes_all_action_text_and_cleans_up(tmp_path):
     import time
 
@@ -985,6 +1021,25 @@ def test_wrapped_literal_is_never_an_allow_key(prefix):
         ("git branch -vD demo", "git.delete_ref"),
         ("git reset --ha HEAD", "git.discard"),
         ("git push --mirr origin", "git.force"),
+        ("git push --mi origin", "git.force"),
+        ("git push --force-w=origin/main origin main", "git.force"),
+        ("wipefs --a demo.img", "disk.write"),
+        ("iptables --fl", "firewall.clear"),
+        ("git push --repo -- --force origin main", "git.force"),
+        ("git push --repo -- --mirror origin", "git.force"),
+        ("git push --repo -- --delete origin main", "git.delete_ref"),
+        ("git branch --sort -- --delete topic", "git.delete_ref"),
+        ("git reset --pathspec-from-file -- --hard HEAD~1", "git.discard"),
+        ("chmod --reference -- --recursive d", "permissions.recursive"),
+        ("chown --reference -- --recursive d", "ownership.recursive"),
+        ("git push --force-with-leas origin main", "git.force"),
+        ("git push --force-w origin main", "git.force"),
+        ("git push --delet origin topic", "git.delete_ref"),
+        ("git branch --dele topic", "git.delete_ref"),
+        ("git tag --delet v1", "git.delete_ref"),
+        ("git reset --h HEAD~1", "git.discard"),
+        ("chmod --recu 777 /srv", "permissions.recursive"),
+        ("chown --recurs user /srv", "ownership.recursive"),
         ("chmod -Rv 777 /srv", "permissions.recursive"),
         ("chown -vR user /srv", "ownership.recursive"),
         ("terraform apply -destroy=true", "infra.destroy"),
@@ -1250,3 +1305,35 @@ def test_personal_structure_from_baseline_and_v1_compatibility():
         deny_only=True,
     )
     assert replace(legacy, baseline=veto).evaluate(action).reason == "organization_deny"
+
+
+def test_restrictive_prefix_keeps_unmatched_judge_floor(tmp_path):
+    cfg = config(tmp_path, "advise")
+    raw = 'judge_outage="block"\n' + ESCALATE.replace(
+        "[classes]", '[classes]\n"git.force"="review"'
+    )
+    path = tmp_path / "policy.toml"
+    path.write_text(raw)
+    action = "git push --force-w origin main"
+    result = attempt(cfg, action)
+    assert (result["reason"], result["response"]) == ("judge_outage", "block")
+    policy = Policy.parse(raw.encode())
+    decision = policy.evaluate(Bash(action))
+    assert policy.route(decision, high=True).reason == "judge_escalation"
+    assert policy.route(decision, unavailable=False).reason == "judge_review"
+    path.write_text(raw.replace("escalate=true", "escalate=true\nrequired=true"))
+    assert attempt(cfg, action)["reason"] == "judge_required"
+    path.write_text(raw.replace('"git.force"="review"', '"git.force"="deny"'))
+    assert attempt(cfg, action)["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("effect", ["allow", "review"])
+def test_class_review_still_restricts_exact_matches(effect):
+    policy = Policy.parse(
+        ESCALATE.replace("[classes]", '[classes]\n"git.inspect"="review"')
+        .replace('effect="review", argv=["git"', f'effect="{effect}", argv=["git"')
+        .encode()
+    )
+    decision = policy.evaluate(Bash("git status"))
+    assert decision.verdict == "review"
+    assert decision.reason == ("review_rule" if effect == "review" else "class_rule")

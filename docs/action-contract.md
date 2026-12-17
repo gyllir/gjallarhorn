@@ -43,7 +43,17 @@ Ignore any claimed identity, policy, mode or verdict in the host event.
 
 ## File and MCP tools
 
-Use an explicit tool list to generate dedicated handlers. Supplying
+Choose coverage for `claude-settings` or `control activate-hooks --host claude`.
+
+| Tool profile | Handlers | Typical use |
+| --- | --- | --- |
+| `--profile minimal` | Bash | Shell-only pilot or delegate mode |
+| `--profile standard` | Bash, Write, Edit | Recommended for a new pilot |
+| `--profile extended` | Bash, Write, Edit, Read, MCP | Observe file access and external tools too |
+
+Existing commands with neither flag keep Bash only and print a reminder
+on stderr. Existing registrations stay unchanged. Choose a profile or
+an explicit tool list. Supplying
 `--tool` replaces the default selection. Include `--tool Bash` to keep Bash.
 Use `observe` in an isolated workspace before switching to `enforce`.
 The generator only prints settings. Upgrade the managed API and clients
@@ -113,6 +123,47 @@ used a local [stdio fixture](../tests/managed/mcp_fixture.py). Only the
 allowed arguments produced a receipt and the matching result. The tests
 also uploaded the decisions to an isolated API. These exercises cover
 print mode, one local tool namespace and simple text files.
+
+### Protect control files
+
+The standard profile registers handlers. Your policy determines their
+effect. To veto changes to conventional control files across teams, merge
+the following restriction into a version 3 organization baseline. Update
+collectors, reviewers and clients first. Use a fresh revision.
+
+```toml
+version = 3
+revision = "control-files-1"
+minimum_mode = "guard"
+rules = []
+
+[classes]
+"file.control" = "deny"
+```
+
+A team can instead choose `review` or `deny` within the organization
+baseline. Check the [confirmation settings](guardrails.md) for that team.
+In observation, inspect the verdict and the host result separately.
+
+The class checks **Write, Edit and every declared path in a file patch**.
+It leaves reads alone. It recognizes whole path components `.git`,
+`.claude`, `.codex`, `.kiro`, `.gjallarhorn`, directories under
+`.config/git`, `.config/gjallarhorn`, `.local/share/gjallarhorn`,
+`etc/gjallarhorn`, `etc/claude-code`, `.github/hooks`, and filenames
+`.gitconfig`, `.gitmodules`, `.gitattributes`, `.mcp.json` and
+`gjallarhorn.toml`. Comparisons ignore case. A match can include an
+ordinary file inside one of these directories.
+
+Test a disposable path such as `/workspace/.config/gjallarhorn/pilot.toml`
+and a normal project file. Check for the expected source, rule and
+actual file result. Claude Code 2.1.346 with scripted local responses
+blocked Write and Edit to a new control file under a team denial and
+the isolated server accepted both audit events.
+
+These are lexical checks. Custom locations, links, an unregistered tool
+and writes inside a shell program require independent host protection.
+Keep the hook registration, installation and policy outside the agent's
+write access. A hook cannot protect its own removal.
 
 ## What the decision means
 

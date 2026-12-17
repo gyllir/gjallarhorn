@@ -178,11 +178,16 @@ before ongoing use.
 
 ## Try one Claude Code session
 
-Generate and inspect a Bash-only settings file. This command leaves
+For a new session use the standard Claude tool profile for Bash, Write
+and Edit. Package profiles and tool profiles are independent. In
+enforcement, a policy with only shell rules can block every file change
+without a reviewer. Start in observation with disposable data and check
+the [available profiles](action-contract.md#file-and-mcp-tools).
+This command leaves
 your existing Claude Code configuration untouched.
 
 ```sh
-"$gj" claude-settings --config "$state/device.toml" > "$state/session.json"
+"$gj" claude-settings --profile standard --config "$state/device.toml" > "$state/session.json"
 cat "$state/session.json"
 ```
 
@@ -251,7 +256,7 @@ can run the following command. Set `token_file` in `[managed.endpoint]`.
 Use a dedicated absolute path inside a trusted directory.
 
 ```sh
-"$gj" control activate-hooks --config "$state/device.toml" --host claude \
+"$gj" control activate-hooks --config "$state/device.toml" --host claude --profile standard \
   --output "$state/session.json"
 ```
 
@@ -262,8 +267,9 @@ using the existing settings generator. Include the exact generated file
 bytes and path in the [approved manifest](guardrails.md#sign-expected-hook-registrations).
 Other pinned files must be present. Keep the executable path stable.
 
-Choose `claude`, `codex`, `copilot` or `kiro`. Claude defaults to Bash.
-Use repeated `--tool` flags to select adapters. This writes a standalone
+Choose `claude`, `codex`, `copilot` or `kiro`. Only Claude supports
+`--profile` and repeated `--tool` flags. Use the same selection when
+staging and activating a signed registration. Omitting both keeps Bash only. This writes a standalone
 fragment. Configure the host or software distribution to load it and check
 a real invocation. An identical file returns `created: false`. A conflicting
 file fails without replacement. Failed refreshes leave previous files in
@@ -272,7 +278,7 @@ place. Manage changes and removal through the endpoint platform.
 ## Supervised setup skill
 
 Start with [loading the agent skill and example requests](../skills/README.md).
-The v0.4.0a3 wheel includes operations and troubleshooting. The
+The v0.4.0a4 wheel includes operations and troubleshooting. The
 v0.4.0a1 package contains the earlier setup instructions without `--diagnose`.
 
 The optional [setup skill](../skills/gjallarhorn-setup/SKILL.md)

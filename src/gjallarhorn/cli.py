@@ -91,12 +91,9 @@ def main() -> int:
         "Edit": "claude_edit",
         "MCP": "claude_mcp",
     }
-    settings.add_argument(
-        "--tool",
-        choices=tools,
-        action="append",
-        help="Repeat for each desired handler. Default is Bash.",
-    )
+    from .activation import add_selection
+
+    add_selection(settings)
     for name in ("host-hook", "host-settings"):
         host = sub.add_parser(name)
         host.add_argument("--host", choices=hosts.HOSTS, required=True)
@@ -263,6 +260,7 @@ def main() -> int:
                     args.config,
                     getattr(args, "host", "claude"),
                     getattr(args, "tool", None),
+                    getattr(args, "profile", None),
                 )
                 print(json.dumps(settings_doc, indent=2))
                 return 0
@@ -272,6 +270,8 @@ def main() -> int:
             else:
                 print("Invalid config or policy", file=sys.stderr)
             return 1
+        if warning := policy.indirect_warning():
+            print(warning, file=sys.stderr)
         print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
         if policy.baseline:
             print(

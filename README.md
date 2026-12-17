@@ -15,7 +15,7 @@ can override.
 *Two devices. One got the memo.* The team console shows which devices
 still need a policy update. All screenshots use synthetic data.
 
-**v0.4.0a3** requires database schema 34. The published v0.3.0a1 uses schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
+**v0.4.0a4** requires database schema 34. The published v0.3.0a1 uses schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
 
 [First pilot day](docs/pilot-day.md) · [Voluntary trial worksheet](docs/field-trial.md)
 
@@ -204,7 +204,7 @@ Already enrolled? Try a local diagnosis.
 
 The assistant uses the operator's existing permissions. A refresh can upload
 audit records and needs a separate instruction. Personal confirmations and
-MFA remain with the reviewer. The v0.4.0a3 wheel includes the expanded skill
+MFA remain with the reviewer. The v0.4.0a4 wheel includes the expanded skill
 with operations and local diagnostics.
 
 ## Try the guardrails pilot
@@ -421,12 +421,19 @@ the agent workspace. Start with `mode = "observe"` in a disposable project.
 For a managed client, complete the [initial setup](#start-here) before generating settings.
 
 ```sh
-gjallarhorn claude-settings --config "$HOME/.config/gjallarhorn/device.toml"
+gjallarhorn claude-settings --profile standard --config "$HOME/.config/gjallarhorn/device.toml"
 ```
 
-This prints a Bash-only JSON fragment after validating the configuration
-and policy. To select all supported handlers, add `--tool Bash --tool Read
---tool Write --tool Edit --tool MCP` in observation or enforcement mode.
+For a new pilot, **standard** checks Bash, Write and Edit. A Bash hook
+alone misses direct file changes. **Extended** adds Read and MCP.
+Existing scripts without a profile keep Bash only (`minimal`). Choose
+[tool coverage](docs/action-contract.md#file-and-mcp-tools) before rollout.
+Use a [control-file rule](docs/action-contract.md#protect-control-files)
+to restrict changes to Git metadata, agent settings and Gjallarhorn files.
+An allowed command can still run project code. See [warnings for Git,
+builds and tests](docs/guardrails.md#programs-that-load-more-code).
+
+The generator validates the policy and prints a JSON fragment.
 It leaves existing settings untouched. Review the paths and combine the
 fragment with the existing hooks. Keep the host permission rules. Regenerate
 and review the fragment after moving the executable or changing modes.

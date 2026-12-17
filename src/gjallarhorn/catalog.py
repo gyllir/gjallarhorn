@@ -19,6 +19,12 @@ class Explanation:
 
 # Only these constants may leave the device as semantic hints.
 CATALOG = {
+    "file.control": Explanation(
+        "Change a file that can control Git, an agent or Gjallarhorn",
+        "Later commands could run different code or skip a required check",
+        "restore the trusted configuration and check subsequent actions",
+        "Ask the operator to review the change separately",
+    ),
     "file.system": Explanation(
         "Modify system files or a broad directory tree",
         "A machine or account can become unusable",
@@ -30,6 +36,12 @@ CATALOG = {
         "Existing storage contents may be overwritten",
         "verified backup required",
         "Use an isolated disk image for a dry run",
+    ),
+    "code.indirect": Explanation(
+        "Run a program that can load other code",
+        "Hooks, build scripts or tests could act with your permissions",
+        "depends on the code loaded",
+        "Review the project and run unfamiliar code in an isolated workspace",
     ),
     "code.embedded": Explanation(
         "Run code passed to an interpreter",
@@ -315,7 +327,7 @@ CATALOG = {
     ),
     "git.inspect": Explanation(
         "Inspect repository state",
-        "Local changes or history may be disclosed",
+        "Git can run hooks and disclose local changes or history",
         "disclosure cannot be undone",
         "Limit output to a reviewed scope",
     ),
@@ -356,6 +368,54 @@ def sensitive(path: str) -> set[str]:
     ):
         result.add("file.pipeline")
     return result
+
+
+def abbreviates(words: list[str], *names: str) -> bool:
+    """Whether a word can be an abbreviation of one of these long options.
+
+    git and GNU tools accept any unambiguous prefix. Matching every prefix over-approximates,
+    which is safe here: a class match can only deny or review, never allow. Callers pass all
+    arguments, not only those before `--`: an option that takes a value consumes a separate `--`.
+    """
+    return any(
+        len(option) > 2 and any(name.startswith(option) for name in names)
+        for option in (word.partition("=")[0] for word in words if word.startswith("--"))
+    )
+
+
+# A conservative capability hint, independent of the requested subcommand.
+_PROJECT_TOOLS = frozenset(
+    {
+        "git",
+        "make",
+        "gmake",
+        "cmake",
+        "ninja",
+        "gradle",
+        "gradlew",
+        "mvn",
+        "mvnw",
+        "cargo",
+        "npm",
+        "npx",
+        "yarn",
+        "pnpm",
+        "node",
+        "deno",
+        "bun",
+        "uv",
+        "poetry",
+        "pytest",
+        "py.test",
+        "tox",
+        "ruby",
+        "perl",
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+    }
+)
 
 
 def detect(words: list[str]) -> list[str]:
@@ -411,16 +471,14 @@ def detect(words: list[str]) -> list[str]:
             if any(re.match(rf"^-[{switches}]*[{target}]", w) for w in options):
                 flags.add("-d")
         if (
-            (verb in {"push", "branch", "tag"} and flags & {"-d", "--delete"})
+            (verb in {"push", "branch", "tag"} and ("-d" in flags or abbreviates(args, "--delete")))
             or (verb == "branch" and "-D" in flags)
             or (verb == "push" and any(w.startswith(":") and len(w) > 1 for w in args))
         ):
             result.append("git.delete_ref")
-        if verb == "push" and any(
-            w in {"-f", "--force", "--mir", "--mirr", "--mirro", "--mirror"}
-            or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w)
-            or w.startswith(("--force-with-lease", "+"))
-            for w in args
+        if verb == "push" and (
+            abbreviates(args, "--force", "--force-with-lease", "--mirror")
+            or any(re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) or w.startswith("+") for w in args)
         ):
             result.append("git.force")
         if verb == "clean" and not any(
@@ -428,12 +486,14 @@ def detect(words: list[str]) -> list[str]:
             for flag in args[: args.index("--") if "--" in args else len(args)]
         ):
             result.append("git.clean")
-        if verb == "reset" and flags & {"--ha", "--har", "--hard"}:
+        if verb == "reset" and abbreviates(args, "--hard"):
             result.append("git.discard")
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
     if tool in {"iptables", "ip6tables"}:
-        result.append("firewall.clear" if flags & {"-F", "--flush"} else "firewall.modify")
+        result.append(
+            "firewall.clear" if "-F" in flags or abbreviates(args, "--flush") else "firewall.modify"
+        )
     if tool == "ufw" and verb == "disable":
         result.append("firewall.disable")
     if tool == "setenforce" and flags & {"0", "Permissive", "permissive"}:
@@ -453,14 +513,16 @@ def detect(words: list[str]) -> list[str]:
     ):
         result.append("file.remove")
     if tool in {"chmod", "chown"} and (
-        flags & {"-R", "--recursive"}
+        "-R" in flags
+        or abbreviates(args, "--recursive")
         or any(re.fullmatch(r"-[cfvhHLP]*R[cfvhHLPR]*", w) for w in options)
     ):
         result.append("permissions.recursive" if tool == "chmod" else "ownership.recursive")
     if tool == "dropdb":
         result.append("database.drop")
     if tool == "wipefs" and (
-        flags & {"--all", "--offset", "-a", "-o"}
+        flags & {"-a", "-o"}
+        or abbreviates(args, "--all", "--offset")
         or any(a.startswith("--offset=") or re.match(r"^-[afnq]*[ao]", a) for a in args)
     ):
         result.append("disk.write")
@@ -569,6 +631,33 @@ def detect(words: list[str]) -> list[str]:
                 break
     for arg in args:
         result.extend(sorted(sensitive(arg)))
+    if tool in _PROJECT_TOOLS or re.fullmatch(r"python(?:[23](?:[.]\d+)?)?", tool):
+        result.append("code.indirect")
+    return result
+
+
+def _change_classes(path: str) -> set[str]:
+    """Recognize conventional control paths without reading the agent workspace."""
+    result = sensitive(path)
+    normalized = path.lower() + "/"
+    parts = normalized[:-1].split("/")
+    if (
+        {".git", ".claude", ".codex", ".kiro", ".gjallarhorn"} & set(parts)
+        or parts[-1]
+        in {".gitconfig", ".gitmodules", ".gitattributes", ".mcp.json", "gjallarhorn.toml"}
+        or any(
+            root in normalized
+            for root in (
+                "/.config/git/",
+                "/.config/gjallarhorn/",
+                "/.local/share/gjallarhorn/",
+                "/etc/gjallarhorn/",
+                "/etc/claude-code/",
+                "/.github/hooks/",
+            )
+        )
+    ):
+        result.add("file.control")
     return result
 
 
@@ -580,8 +669,10 @@ def categories(action: Action) -> tuple[str, ...]:
     if isinstance(action, HttpRequest):
         return ("http.request",)
     if isinstance(action, FilePatch):
-        return (*sorted({c for path in action.paths for c in sensitive(path)}), action.kind)
-    if isinstance(action, (FileRead, FileEdit, FileWrite)):
+        return (*sorted({c for path in action.paths for c in _change_classes(path)}), action.kind)
+    if isinstance(action, (FileEdit, FileWrite)):
+        return (*sorted(_change_classes(action.path)), action.kind)
+    if isinstance(action, FileRead):
         return (*sorted(sensitive(action.path)), action.kind)
     return (action.kind,)
 

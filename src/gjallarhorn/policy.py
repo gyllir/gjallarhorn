@@ -540,6 +540,24 @@ class Policy:
                     denied.setdefault(Bash(chain.render()), rule)
         return denied
 
+    def indirect_warning(self) -> str | None:
+        # Use rule IDs only. Command text may contain private material.
+        ids = [
+            rule.id
+            for rule in self.rules
+            if rule.effect is Verdict.ALLOW
+            and isinstance(rule.action, Bash)
+            and "code.indirect" in categories(rule.action)
+        ]
+        if not ids:
+            return None
+        shown = ", ".join(ids[:8])
+        more = f" (+{len(ids) - 8} more)" if len(ids) > 8 else ""
+        return (
+            f"Allow rules {shown}{more} name tools that can run hooks, scripts or tests. "
+            "Gjallarhorn checks the invocation only. Use a trusted project or isolate the process."
+        )
+
     def guidance_for(self, rule_id):
         return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
 
@@ -674,7 +692,10 @@ class Policy:
                 if veto and veto.effect is Verdict.DENY:
                     return Decision(Verdict.DENY, reason, veto.id)
 
-        if review:
+        # A broader class match must not replace escalation (including an
+        # outage block) for actions without an explicit rule. Matched actions
+        # still receive at least the class restriction.
+        if review and (review.reason == "review_rule" or not (self.judge and self.judge.escalate)):
             return review
         if isinstance(action, Bash) and structured:
             assert chain is not None
@@ -683,8 +704,10 @@ class Policy:
                 if action.cwd is not None:
                     scoped = self._index.get(Bash(key.command, action.cwd))
                     if scoped:
-                        return Decision(scoped.effect, "matched", scoped.id)
+                        return review or Decision(scoped.effect, "matched", scoped.id)
         match = self._index.get(key)
+        if review and match:
+            return review
         if match and match.effect is Verdict.REVIEW:
             return Decision(Verdict.REVIEW, "review_rule", match.id)
         if match:

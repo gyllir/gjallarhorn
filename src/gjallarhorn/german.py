@@ -3,6 +3,12 @@
 """Reviewed German explanations for the fixed action categories."""
 
 DETAILS = {
+    "file.control": (
+        "Eine Steuerdatei für Git, einen Agenten oder Gjallarhorn ändern",
+        "Spätere Befehle könnten anderen Code ausführen oder eine Prüfung auslassen",
+        "Vertrauenswürdige Konfiguration wiederherstellen und spätere Aktionen prüfen",
+        "Die Änderung separat durch den Betreiber prüfen lassen",
+    ),
     "file.system": (
         "Systemdateien oder große Verzeichnisbäume ändern",
         "Rechner oder Konto können unbrauchbar werden",
@@ -14,6 +20,12 @@ DETAILS = {
         "Bestehende Daten können überschrieben werden",
         "geprüfte Sicherung nötig",
         "Mit einem isolierten Abbild testen",
+    ),
+    "code.indirect": (
+        "Ein Programm starten, das weiteren Code laden kann",
+        "Hooks, Build-Skripte oder Tests können mit deinen Rechten handeln",
+        "Hängt vom geladenen Code ab",
+        "Projekt prüfen und fremden Code in einer isolierten Umgebung ausführen",
     ),
     "code.embedded": (
         "Code an einen Interpreter übergeben",
@@ -299,7 +311,7 @@ DETAILS = {
     ),
     "git.inspect": (
         "Git-Zustand prüfen",
-        "Ausgabe kann vertrauliche Inhalte enthalten",
+        "Git kann Hooks ausführen und vertrauliche Inhalte anzeigen",
         "Offenlegung endgültig",
         "Ausgabe auf nötige Pfade begrenzen",
     ),
