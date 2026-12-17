@@ -358,6 +358,19 @@ def sensitive(path: str) -> set[str]:
     return result
 
 
+def abbreviates(words: list[str], *names: str) -> bool:
+    """Whether a word can be an abbreviation of one of these long options.
+
+    git and GNU tools accept any unambiguous prefix. Matching every prefix over-approximates,
+    which is safe here: a class match can only deny or review, never allow. Callers pass all
+    arguments, not only those before `--`: an option that takes a value consumes a separate `--`.
+    """
+    return any(
+        len(option) > 2 and any(name.startswith(option) for name in names)
+        for option in (word.partition("=")[0] for word in words if word.startswith("--"))
+    )
+
+
 def detect(words: list[str]) -> list[str]:
     from .literal_tools import restrictive
 
@@ -411,16 +424,14 @@ def detect(words: list[str]) -> list[str]:
             if any(re.match(rf"^-[{switches}]*[{target}]", w) for w in options):
                 flags.add("-d")
         if (
-            (verb in {"push", "branch", "tag"} and flags & {"-d", "--delete"})
+            (verb in {"push", "branch", "tag"} and ("-d" in flags or abbreviates(args, "--delete")))
             or (verb == "branch" and "-D" in flags)
             or (verb == "push" and any(w.startswith(":") and len(w) > 1 for w in args))
         ):
             result.append("git.delete_ref")
-        if verb == "push" and any(
-            w in {"-f", "--force", "--mir", "--mirr", "--mirro", "--mirror"}
-            or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w)
-            or w.startswith(("--force-with-lease", "+"))
-            for w in args
+        if verb == "push" and (
+            abbreviates(args, "--force", "--force-with-lease", "--mirror")
+            or any(re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) or w.startswith("+") for w in args)
         ):
             result.append("git.force")
         if verb == "clean" and not any(
@@ -428,12 +439,14 @@ def detect(words: list[str]) -> list[str]:
             for flag in args[: args.index("--") if "--" in args else len(args)]
         ):
             result.append("git.clean")
-        if verb == "reset" and flags & {"--ha", "--har", "--hard"}:
+        if verb == "reset" and abbreviates(args, "--hard"):
             result.append("git.discard")
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
     if tool in {"iptables", "ip6tables"}:
-        result.append("firewall.clear" if flags & {"-F", "--flush"} else "firewall.modify")
+        result.append(
+            "firewall.clear" if "-F" in flags or abbreviates(args, "--flush") else "firewall.modify"
+        )
     if tool == "ufw" and verb == "disable":
         result.append("firewall.disable")
     if tool == "setenforce" and flags & {"0", "Permissive", "permissive"}:
@@ -453,14 +466,16 @@ def detect(words: list[str]) -> list[str]:
     ):
         result.append("file.remove")
     if tool in {"chmod", "chown"} and (
-        flags & {"-R", "--recursive"}
+        "-R" in flags
+        or abbreviates(args, "--recursive")
         or any(re.fullmatch(r"-[cfvhHLP]*R[cfvhHLPR]*", w) for w in options)
     ):
         result.append("permissions.recursive" if tool == "chmod" else "ownership.recursive")
     if tool == "dropdb":
         result.append("database.drop")
     if tool == "wipefs" and (
-        flags & {"--all", "--offset", "-a", "-o"}
+        flags & {"-a", "-o"}
+        or abbreviates(args, "--all", "--offset")
         or any(a.startswith("--offset=") or re.match(r"^-[afnq]*[ao]", a) for a in args)
     ):
         result.append("disk.write")
