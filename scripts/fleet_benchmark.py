@@ -164,13 +164,16 @@ public_key = "{pin}"
                 import psycopg
 
                 with psycopg.connect(dsn) as db:
-                    events, blocked_count, approved = db.execute(
+                    counts = db.execute(
                         """SELECT count(*),
                         count(*) FILTER(WHERE event->>'response'='block'),
                         count(*) FILTER(WHERE event->>'response'='approve')
                         FROM audit_events WHERE organization='bench' AND team=%s""",
                         (team,),
                     ).fetchone()
+                    if counts is None:
+                        raise RuntimeError("Missing fleet totals")
+                    events, blocked_count, approved = counts
                 blocked = blocked_b if team == "B" else per_team * BATCH * int(frozen)
                 if (
                     report["devices"]["current"] != per_team
