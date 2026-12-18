@@ -22,16 +22,22 @@ before provisioning a managed client.
 Use a fresh directory outside any agent workspace. In a Bash shell, point
 `package` at the directory containing `build.json`, `SHA256SUMS` and one
 wheel. Obtain the verifier separately from your trusted operator or a
-reviewed checkout. Use the approved commit and manifest digest from your
-operator or [verify release provenance](packages.md#verify-and-install).
+reviewed checkout. For signed releases, use GitHub CLI and
+[independently supplied roots](packages.md#verify-and-install). Set
+`tag` and `approved_commit` from your approved release record. The
+installer verifies provenance before it starts installation.
 Running an installer supplied inside an untrusted package is unsafe.
 
 ```sh
 package="$HOME/Downloads/gjallarhorn-pilot"
 verifier="$HOME/provisioning/verify_package.py"
 : "${approved_commit:?Set the trusted full commit ID}"
-: "${approved_manifest_sha256:?Set the trusted manifest digest}"
+trust=(--tag "${tag:?Set the approved release tag}" --bundle "$package/../manifest.sigstore.json" --trusted-root /trusted/trusted_root.jsonl)
 ```
+
+For an unsigned private build only, replace the `trust=(...)` line above with
+`trust=(--manifest-sha256 "${approved_manifest_sha256:?Set an independently approved digest}")`.
+Never use an unsigned pin as a fallback for failed release verification.
 
 Choose **one** profile below. Set `profile=managed`
 for a team device or local signed confirmations. The managed package
@@ -49,7 +55,7 @@ uv venv --python 3.14 "$app/venv"
 py="$app/venv/bin/python"
 gj="$app/venv/bin/gjallarhorn"
 python3 -I "$verifier" --package "$package" --commit "$approved_commit" \
-  --manifest-sha256 "$approved_manifest_sha256" --profile "$profile" --install-python "$py"
+  "${trust[@]}" --profile "$profile" --install-python "$py"
 "$gj" --help
 ```
 

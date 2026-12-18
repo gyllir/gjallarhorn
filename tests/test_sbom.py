@@ -259,3 +259,62 @@ def test_install_verifies_private_copy_and_selects_exact_wheel(bundle, monkeypat
     extra.unlink()
     verify_package.install(bundle, checksum, COMMIT, Path(sys.executable), "managed")
     assert len(calls) == 3 and "--require-hashes" in calls[0] and "--no-deps" in calls[1]
+
+
+def test_release_verifier_pins_checked_bytes_before_install(bundle, monkeypatch, tmp_path):
+    attestation = tmp_path / "proof"
+    roots = tmp_path / "roots"
+    for f in (attestation, roots):
+        f.write_text("fixture")
+    manifest_file = bundle / "SHA256SUMS"
+    calls = []
+
+    def run(args, **kw):
+        calls.append(args[0])
+        assert kw["check"]
+        assert args[:3] == ["gh", "attestation", "verify"]
+        assert args[4:] == [
+            "--repo",
+            "gyllir/gjallarhorn",
+            "--signer-workflow",
+            "gyllir/gjallarhorn/.github/workflows/package.yml",
+            "--source-ref",
+            "refs/tags/v1.0",
+            "--source-digest",
+            COMMIT,
+            "--bundle",
+            str(attestation),
+            "--custom-trusted-root",
+            str(roots),
+        ]
+        assert Path(args[3]).parent != bundle
+        assert Path(args[3]).read_bytes() == manifest_file.read_bytes()
+        manifest_file.write_text("changed")
+
+    monkeypatch.setattr(verify_package.subprocess, "run", run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "verify",
+            "--package",
+            str(bundle),
+            "--bundle",
+            str(attestation),
+            "--trusted-root",
+            str(roots),
+            "--commit",
+            COMMIT,
+            "--tag",
+            "v1.0",
+            "--install-python",
+            sys.executable,
+            "--profile",
+            "standalone",
+        ],
+    )
+    assert verify_package.main() == 1
+    assert calls == ["gh"]
+    monkeypatch.setattr(sys, "argv", sys.argv + ["--manifest-sha256", HASH])
+    with pytest.raises(SystemExit):
+        verify_package.main()

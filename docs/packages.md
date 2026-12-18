@@ -105,18 +105,14 @@ lack these attestations.
 An operator can prepare an offline verifier by running
 `gh attestation trusted-root > trusted_root.jsonl` on a trusted connected
 machine and transferring the current roots independently. Set `tag` and
-`approved_commit` from the approved release record. From the extracted
-artifact directory, run the following in Bash with GitHub CLI installed.
-
-```sh
-set -euo pipefail
-package="$PWD/package"
-gh attestation verify "$package/SHA256SUMS" --repo gyllir/gjallarhorn \
-  --signer-workflow gyllir/gjallarhorn/.github/workflows/package.yml \
-  --source-ref "refs/tags/${tag:?}" --source-digest "${approved_commit:?}" \
-  --bundle manifest.sigstore.json --custom-trusted-root /trusted/trusted_root.jsonl
-approved_manifest_sha256=$(sha256sum "$package/SHA256SUMS" | cut -d" " -f1)
-```
+`approved_commit` from the approved release record. The installer accepts the bundle next to
+the package directory. The [installation command](install.md#install-the-cli)
+runs `gh attestation verify` on a private copy of SHA256SUMS and checks the
+repository, package workflow, exact tag and commit against the local roots.
+A missing tool, invalid attestation or timeout stops the install. For an
+offline standalone installation set `UV_OFFLINE=1` and have Python and uv
+available locally. Other profiles require the locked dependency wheels in
+the offline cache as well. To verify only, omit both installation flags.
 
 With either source of trust use the [verified installer](install.md#install-the-cli)
 from a trusted checkout. It rejects unexpected files and verifies a private

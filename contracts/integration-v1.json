@@ -38,13 +38,16 @@
       }
     },
     "device": {
+      "control login-sync": {"credential": "token_file", "stdout": "json"},
       "control sync": {"credential": "token_file", "stdout": "json"},
       "control refresh": {"credential": "token_file", "stdout": "json", "max_events": 100},
       "control status": {"credential": null, "stdout": "json", "offline": true}
     }
   },
   "api": {
-    "database_schema": 34,
+    "database_schema": 37,
+    "integrity": ["GET /v1/teams/{team}/integrity"],
+    "budget": ["POST /v1/teams/{team}/budget-grants"],
     "snapshot_max_seconds": 3600,
     "authentication": "bearer",
     "optional_client_tls": true,
