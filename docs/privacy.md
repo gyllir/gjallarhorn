@@ -40,6 +40,13 @@ For each enabled flow assign a named owner and deadlines using the
 | Request method, route, outcome, timing and infrastructure logs | Service operation and authentication monitoring. Restricted operations staff. | Service, proxy and platform logs including possible IP addresses. Set rotation at each destination. |
 | Finding, case status, disposition, export and hold history | Document an investigation. Authorized responders and case custodians. | Database history, downstream tickets and evidence copies. Review independently of event retirement. |
 
+The [operational summary](managed-pilot.md) publishes only the previous
+UTC day when all populated hourly outcome groups meet the minimum.
+The integrity credential can list the team’s device status and timestamps.
+Keep it with endpoint operations. The budget endpoint uses a signed group
+claim or a dedicated secret. It records a digest identifying the delegate
+along with the ticket and any earlier expiry. Treat the digest as linkable.
+
 The broad pilot roles can expose more detail. Use separated services and
 specialist access for restricted deployments. A group threshold reduces
 disclosure. It cannot guarantee anonymity against auxiliary knowledge,

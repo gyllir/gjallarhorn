@@ -15,6 +15,12 @@ can override.
 *Two devices. One got the memo.* The team console shows which devices
 still need a policy update. All screenshots use synthetic data.
 
+**Development checkout** requires schema 37. Before upgrading a managed server,
+[back up and migrate](docs/recovery.md#upgrade-an-existing-pilot), then
+[apply split grants](docs/managed-pilot.md#separate-the-database-roles).
+The CLI and chart start the operations service by default. Start reports
+separately with a team-scoped login. Standalone workstations need no database.
+
 **v0.4.0a4** requires database schema 34. The published v0.3.0a1 uses schema 31. See the [upgrade and evaluation gates](docs/next-release.md) before deploying an existing pilot. The published v0.2.0a1 has a different feature set.
 
 [First pilot day](docs/pilot-day.md) · [Voluntary trial worksheet](docs/field-trial.md)

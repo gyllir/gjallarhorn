@@ -21,6 +21,7 @@ from .support import A, B, docker, publish, reject
 ALPHAS = [
     ("dc40b7bffcbcbba2f1f8b55422660ad42d83c824", 20),
     ("6ef6338a0793ce2865bac86a07b69ec20df5218e", 31),
+    ("dc5b55bac04f4740f1370e6fc462e0a965125909", 34),
 ]
 
 

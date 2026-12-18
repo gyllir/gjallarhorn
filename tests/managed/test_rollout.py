@@ -301,29 +301,37 @@ def test_access_failure_logs_only_route_and_outcome(server, caplog):
     assert messages == ["http event=authentication_failed method=GET route=fleet status=401"]
 
 
-def test_closed_metrics_require_distinct_people_in_every_cell(database, server, tmp_path):
+@pytest.mark.parametrize("policy,revision,verdict", [(A, "A1", "allow"), (B, "B1", "deny")])
+def test_closed_metrics_require_distinct_people_in_every_cell(
+    database, server, tmp_path, policy, revision, verdict
+):
     from gjallarhorn.dashboard import render
+    from gjallarhorn.server.learning import report as learning_report
     from gjallarhorn.server.store import enroll
 
-    org = "metric-groups"
+    org = f"metric-groups-{verdict}"
     t = Team(database, server, tmp_path, org, "A")
     reader = Client(server[0], enroll(database, org, "A", "read", "reader"))
-    publish(t.admin, "A", A)
+    publish(t.admin, "A", policy)
     t.sync()
-    t.invoke("A1", "allow", True)
+    t.invoke(revision, verdict, verdict == "allow")
     upload(t.device, t.config)
 
-    def verify(expected=None):
+    def verify(expected=None, *, aggregate=None):
         data = reader.request("GET", "/v1/teams/A/metrics")
         report = t.admin.request("GET", "/v1/teams/A/report")
         assert report["events"] == [] and report["metrics"] == data
+        # Learning exports cover all hours and only include relevant denials here.
+        count = expected if aggregate is None else aggregate
+        groups = learning_report(database, org)["groups"]
+        assert [g["attempts"] for g in groups] == ([count] if count and verdict == "deny" else [])
         window = data["last_24h"]
         assert window["events"] == expected
         assert ("Previous UTC day hidden" in render("A", report)) == (expected is None)
         if expected is None:
             assert window["hours"] == [None] * 24 and window["verdicts"] is None
         else:
-            assert window["verdicts"]["allow"] == expected
+            assert window["verdicts"][verdict] == expected
             assert sum(h["total"] for h in window["hours"]) == expected
             assert "latest_receipt" not in window
 
@@ -352,4 +360,4 @@ def test_closed_metrics_require_distinct_people_in_every_cell(database, server, 
     add(7, 6)
     verify(7)
     add(8, 7, 2)
-    verify()
+    verify(aggregate=8)

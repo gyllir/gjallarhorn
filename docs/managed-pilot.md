@@ -347,8 +347,10 @@ generation to the current target. A download alone leaves a device
 unreported until it acknowledges the installed snapshot. If the report
 fails after installation, the local file stays in place. Retry sync.
 
-A device reports its public signing key and expiry alongside the installed
-generations. Check `last_report` as well. A client can go offline after
+A device reports the signer’s public key and expiry alongside the installed
+generations. The API compares the additional team generations in assignment
+order. A team-scoped reports process can lack access to a peer target.
+Use operations to check that device before promotion. Check `last_report` as well. A client can go offline after
 reporting. The report is a client claim and cannot prove enforcement.
 
 | Status | Meaning |
@@ -356,10 +358,10 @@ reporting. The report is a client claim and cannot prove enforcement.
 | `revoked` | Operator disabled this credential |
 | `unreported` | No installation report received |
 | `expired` | Last reported snapshot reached its expiry |
-| `unverified` | Legacy report missing signature metadata |
+| `unverified` | Legacy report missing signature metadata or a peer target is unavailable |
 | `old_key` | Last reported key differs from the active server key |
-| `behind` | Team or organization generation is behind target |
-| `current` | Both generations and signing key match, expiry is in the future |
+| `behind` | Team, additional team or organization generation differs from its target |
+| `current` | All required generations and the signing key match, expiry is in the future |
 
 ## Monitor one team
 
@@ -730,7 +732,7 @@ do not limit the number of simultaneous connections.
   Refresh the file before its one-hour expiry. Expired policies block in
   enforcement and delegation and produce an error event in observation.
 - The pilot uploads events from a private JSONL file and the server
-  accepts identical retries. The list shows the latest 100 events. Use
+  accepts identical retries. The separate events endpoint lists up to 100 recent events. Use
   [trace](#trace-one-decision) to find an older retained event.
   Event claims come from the client. For rule matches the server recovers
   the action from the reported rule ID and re-evaluates the reported team
