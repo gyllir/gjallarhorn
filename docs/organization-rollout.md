@@ -434,8 +434,11 @@ Organization vetoes remain binding. The most restrictive confirmation,
 receipt, exception and length settings apply. The event records additional
 generations in sorted team order. Peer rule references use an opaque digest
 of team, revision and rule ID. Historical checks use the original generation
-even after a new policy is published. The fleet installation report currently
-tracks home team and baseline generations only. To change membership revoke
+even after a new policy is published. From schema 36, a current installation
+and canary confirmation also require the ordered generations of all additional
+teams. Reapply both grant files and any team scopes before starting services.
+Older reports with multiple memberships remain behind until a new client
+syncs. A scoped database reader unable to verify another team sees unverified. To change membership revoke
 the previous credential and provision a fresh device ID and snapshot location.
 Do not leave a second, less restrictive enrollment active.
 

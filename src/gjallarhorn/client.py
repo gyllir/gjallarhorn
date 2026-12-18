@@ -168,13 +168,17 @@ class Client:
         snapshot = activate(config, envelope)
         # Report only after the new file is durable and visible to local readers.
         # A failed report never rolls the local client back.
-        report = {
+        report: dict = {
             "baseline_generation": snapshot.baseline_generation,
             "signer": snapshot.signer,
             "expires": snapshot.expires,
             "generation": snapshot.generation,
             "revision": snapshot.policy.revision,
         }
+        if snapshot.policy.memberships:
+            report["peer_generations"] = [
+                generation for _, generation in snapshot.policy.memberships
+            ]
         self.request("POST", "/v1/installed", report)
         return snapshot
 

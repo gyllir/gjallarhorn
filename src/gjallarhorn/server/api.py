@@ -54,6 +54,7 @@ class Installed(BaseModel):
     signer: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     expires: int | None = Field(default=None, ge=1, le=253402300799)
     baseline_generation: int = Field(default=0, ge=0, le=2**63 - 1)
+    peer_generations: list[int] = Field(default_factory=list, max_length=8)
 
 
 def create_app(
@@ -532,6 +533,8 @@ def create_app(
         canary.lock_reports(db, scope, shared=True)
         if (report.signer is None) != (report.expires is None):
             raise HTTPException(422, "Incomplete signature metadata")
+        if any(not 1 <= gen < 2**63 for gen in report.peer_generations):
+            raise HTTPException(422, "Invalid peer generation")
         if report.signer and report.signer != public_key:
             raise HTTPException(409, "Retired signing key")
         if report.expires and report.expires > int(time.time()) + LIFETIME + 30:
@@ -545,8 +548,8 @@ def create_app(
         ):
             raise HTTPException(409, "Unknown baseline")
         row = db.execute(
-            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation,signer,expires_at)
-               SELECT organization,team,%s,generation,%s,%s,to_timestamp(%s) FROM revisions
+            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation,peer_generations,signer,expires_at)
+               SELECT organization,team,%s,generation,%s,%s::bigint[],%s,to_timestamp(%s) FROM revisions
                WHERE organization=%s AND team=%s AND generation=%s AND revision=%s
                AND NOT EXISTS (
                  SELECT 1 FROM limited_revisions c
@@ -555,7 +558,7 @@ def create_app(
                )
                ON CONFLICT (organization,team,device) DO UPDATE
                SET generation=EXCLUDED.generation,last_report=now(),
-                   baseline_generation=EXCLUDED.baseline_generation,
+                   baseline_generation=EXCLUDED.baseline_generation, peer_generations=EXCLUDED.peer_generations,
                    signer=EXCLUDED.signer,expires_at=EXCLUDED.expires_at
                WHERE device_reports.generation<=EXCLUDED.generation
                  AND (device_reports.expires_at IS NULL OR device_reports.expires_at<=EXCLUDED.expires_at)
@@ -564,6 +567,7 @@ def create_app(
             (
                 principal["id"],
                 report.baseline_generation or None,
+                report.peer_generations,
                 report.signer,
                 report.expires,
                 *scope,

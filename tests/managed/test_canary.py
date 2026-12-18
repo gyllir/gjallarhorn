@@ -350,3 +350,25 @@ def test_promotion_still_waits_for_uncommitted_installations(database, server, t
         lock_reports(db, (org, "A"), shared=True)
         reject(503, team.admin.request, "POST", path, {"decision": "promoted"})
     assert team.admin.request("POST", path, {"decision": "promoted"})["revision"] == "B2"
+
+
+def test_peer_change_blocks_promotion_until_next_sync(database, server, tmp_path):
+    org = "peer-canary"
+    a = Team(database, server, tmp_path, org, "A")
+    b = Team(database, server, tmp_path, org, "B")
+    v = 'version=3\nrevision="one"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
+    publish(a.admin, "A", v)
+    publish(b.admin, "B", v)
+    a.device = Client(server[0], enroll(database, org, "A", "joint", "device", policy_teams=("B",)))
+    a.path.write_text(a.path.read_text().replace('device="client"', 'device="joint"'))
+    a.sync()
+    spec = body(a.admin, ["joint"], v.replace("one", "rollback"))
+    spec["policy"] = v.replace("one", "two")
+    result = a.admin.request("PUT", ROOT + "/policy", spec)
+    path = ROOT + "/rollout/" + result["rollout_id"]
+    a.sync()
+    assert a.admin.request("GET", ROOT + "/rollout")["ready"]
+    publish(b.admin, "B", v.replace("one", "two").replace("allow", "deny"), 1)
+    reject(409, a.admin.request, "POST", path, {"decision": "promoted"})
+    a.sync()
+    assert a.admin.request("POST", path, {"decision": "promoted"})["decision"] == "promoted"

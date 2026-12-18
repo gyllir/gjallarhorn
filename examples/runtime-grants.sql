@@ -35,7 +35,7 @@ ON public.baselines TO :"runtime_role";
 GRANT INSERT ON public.canary_rollouts, public.canary_decisions TO :"runtime_role";
 GRANT INSERT ON public.policy_proposals, public.policy_reviews, public.revisions, public.audit_events, public.device_reports
 TO :"runtime_role";
-GRANT UPDATE (generation, baseline_generation, signer, expires_at, last_report)
+GRANT UPDATE (generation, baseline_generation, peer_generations, signer, expires_at, last_report)
 ON public.device_reports TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE ON public.audit_heads, public.audit_rates TO :"runtime_role";
 GRANT SELECT, INSERT ON public.budget_grants TO :"runtime_role";

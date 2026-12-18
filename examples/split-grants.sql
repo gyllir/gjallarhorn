@@ -7,7 +7,7 @@ GRANT USAGE ON SCHEMA public TO :"reports_role";
 GRANT SELECT ON public.gjallarhorn_migrations, public.principals, public.revisions,
     public.agent_registrations, public.audit_events, public.audit_heads,
     public.report_subjects, public.report_thresholds, public.device_reports,
-    public.active_canaries, public.canary_rollouts, public.canary_decisions,
+    public.device_layers, public.limited_revisions, public.active_canaries, public.canary_rollouts, public.canary_decisions,
     public.review_settings, public.policy_reviews, public.organizations,
     public.judge_usage, public.finding_updates TO :"reports_role";
 GRANT SELECT (organization, generation, revision, policy, created_at)

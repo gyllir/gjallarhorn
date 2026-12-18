@@ -2,7 +2,23 @@
 # SPDX-License-Identifier: MPL-2.0
 """Shared rollout status and bounded-cardinality team metrics."""
 
-ROLLOUT = """
+# Same full-team targets as memberships.active. Scoped readers that
+# cannot inspect another team's revision must not certify its freshness.
+PEER_TARGET = """
+LEFT JOIN LATERAL (
+    SELECT ARRAY(
+        SELECT (SELECT v.generation FROM revisions v
+                LEFT JOIN limited_revisions l USING (organization,team,generation)
+                WHERE v.organization=m.organization AND v.team=m.peer AND l.devices IS NULL
+                ORDER BY v.generation DESC LIMIT 1)
+        FROM device_layers m
+        WHERE (m.organization,m.team,m.device)=(p.organization,p.team,p.id)
+        ORDER BY m.peer COLLATE "C"
+    ) AS generations
+) peer ON true
+"""
+
+ROLLOUT = f"""
 WITH latest AS (
     SELECT max(generation) AS target FROM revisions
     WHERE organization=%s AND team=%s
@@ -20,11 +36,13 @@ SELECT p.id,p.active,r.generation,r.last_report,v.revision,
             WHEN r.expires_at<=now() THEN 'expired'
             WHEN r.signer IS NULL THEN 'unverified'
             WHEN r.signer<>%s THEN 'old_key'
-            WHEN r.generation<>CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
+            WHEN array_position(peer.generations,NULL) IS NOT NULL THEN 'unverified'
+            WHEN r.peer_generations<>peer.generations OR r.generation<>CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
                                       THEN latest.target ELSE latest.target-1 END
               OR coalesce(r.baseline_generation,0)<org.baseline_target THEN 'behind'
             ELSE 'current' END AS status
 FROM principals p CROSS JOIN latest CROSS JOIN org
+{PEER_TARGET}
 LEFT JOIN active_canaries c ON (c.organization,c.team,c.generation)=(p.organization,p.team,latest.target)
 LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
 LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)

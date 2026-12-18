@@ -19,7 +19,7 @@ WITH scopes AS (
  WHEN tab IN ('baselines','report_thresholds') THEN format('organization=%L',:'organization')
  ELSE format('organization=%L AND team=%L',:'organization',:'team') END AS predicate
  FROM unnest(ARRAY['principals','revisions','agent_registrations','audit_events',
-    'audit_heads','report_subjects','report_thresholds','device_reports',
+    'device_layers','audit_heads','report_subjects','report_thresholds','device_reports',
     'canary_rollouts','canary_decisions','review_settings','policy_reviews',
     'organizations','judge_usage','finding_updates','baselines']) AS tab
 )

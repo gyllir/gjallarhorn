@@ -1069,14 +1069,22 @@ def test_additional_policy_is_not_an_access_grant(database, server, tmp_path):
     a.path.write_text(a.path.read_text().replace('device="client"', 'device="joint"'))
     reject(409, a.sync)
     publish(b.admin, "B", allow.replace("allow", "deny"))
+
+    def status():
+        rows = a.admin.request("GET", "/v1/teams/A/devices")
+        return next(r["status"] for r in rows if r["id"] == "joint")
+
     original = a.sync()
+    assert status() == "current"
     event = a.invoke("one", "deny", False)
     assert event["peer_generations"] == [1]
     assert event["rule_id"].startswith("peer-")
     reject(403, a.device.request, "GET", "/v1/teams/B/events")
     reject(422, a.device.request, "POST", "/v1/events", dict(event, peer_generations=None))
     publish(b.admin, "B", allow.replace("one", "two"), 1)
+    assert status() == "behind"
     updated = a.sync()
+    assert status() == "current"
     assert not original.supersedes(updated, None)
     a.invoke("one", "allow", True)
     assert upload(a.device, a.config) == 2

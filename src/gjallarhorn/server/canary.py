@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ..canary import Canary, check_devices
 from ..policy import Policy
+from .reporting import PEER_TARGET
 
 
 class Finish(BaseModel):
@@ -94,12 +95,13 @@ def status(db, scope, signer):
     if not row:
         return {"active": False}
     members = db.execute(
-        """SELECT p.id,p.active,r.generation,r.last_report,r.expires_at,
+        f"""SELECT p.id,p.active,r.generation,r.last_report,r.expires_at,
            coalesce(p.active AND r.generation=c.generation
              AND coalesce(r.baseline_generation,0)=c.baseline_generation
-             AND r.expires_at>clock_timestamp() AND r.signer=%s,false) AS confirmed
+             AND r.peer_generations=peer.generations AND r.expires_at>clock_timestamp() AND r.signer=%s,false) AS confirmed
         FROM active_canaries c JOIN principals p
           ON (p.organization,p.team)=(c.organization,c.team) AND p.id=ANY(c.devices)
+        {PEER_TARGET}
         LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
         WHERE c.organization=%s AND c.team=%s ORDER BY p.id""",
         (signer, *scope),
