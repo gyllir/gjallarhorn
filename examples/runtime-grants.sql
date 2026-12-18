@@ -1,5 +1,5 @@
 -- Dedicated PostgreSQL database. Supply two dedicated login names.
--- Without organization and team the reader sees no team rows.
+-- Without organization and team each service sees no team rows.
 \set ON_ERROR_STOP on
 \if :{?combined_pilot}
 \else
@@ -91,29 +91,120 @@ SELECT 1 / (NOT (has_any_column_privilege(:'runtime_role','public.audit_events',
     \echo 'Set organization and team together.'
     SELECT 1/0;
   \endif
-  \echo 'No team supplied. Reporting will remain locked.'
+  \echo 'No team supplied. Both services will remain locked.'
   \set organization ''
   \set team ''
 \endif
 ALTER VIEW public.active_canaries SET (security_invoker=true);
 
--- Only the explicitly named service roles receive policies here. The owner
--- retains maintenance access. Additional direct SQL readers require review.
-WITH scopes AS (
+-- Only the database owner maintains these bindings. Use the role OID so a
+-- dropped and recreated login cannot inherit a former service assignment.
+CREATE TABLE IF NOT EXISTS public.gj_service_scopes (
+    login oid PRIMARY KEY, organization text NOT NULL, team text NOT NULL
+);
+REVOKE ALL ON public.gj_service_scopes FROM PUBLIC;
+INSERT INTO public.gj_service_scopes
+ SELECT oid, :'organization', :'team' FROM pg_roles
+ WHERE rolname IN (:'runtime_role',:'reports_role')
+ ON CONFLICT (login) DO UPDATE SET organization=excluded.organization,team=excluded.team;
+
+-- Owner views and exact-match functions also need a boundary. The functions
+-- run as the owner, so use the authenticated login inside those functions.
+CREATE OR REPLACE VIEW public.assigned_reviewers WITH (security_barrier=true) AS
+ SELECT d.organization,d.team,d.device,r.reviewer
+ FROM public.report_subjects d JOIN public.reviewer_owners r USING (organization,subject)
+ JOIN public.gj_service_scopes s USING (organization,team)
+ LEFT JOIN public.revoked_bindings b ON (b.organization,b.binding)=(d.organization,d.subject)
+ WHERE b.binding IS NULL AND s.login=current_user::regrole;
+
+CREATE OR REPLACE FUNCTION public.receipt_matches(text,text,text,uuid,jsonb)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+ SELECT EXISTS (SELECT FROM public.audit_events JOIN public.gj_service_scopes USING (organization,team)
+   WHERE login=session_user::regrole AND organization=$1 AND team=$2 AND device=$3 AND request_id=$4 AND event=$5)
+$$;
+CREATE OR REPLACE FUNCTION public.challenge_matches(text,text,text,uuid,text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+ SELECT EXISTS (SELECT FROM public.audit_events JOIN public.gj_service_scopes USING (organization,team)
+   WHERE login=session_user::regrole AND organization=$1 AND team=$2 AND device=$3 AND request_id=$4
+   AND event->'confirmation'->>'challenge'=$5)
+$$;
+
+-- Optional organization-wide reporting. These owner views expose closed
+-- aggregate cells only. Neither underlying table gets a broader RLS policy.
+CREATE OR REPLACE VIEW public.gj_org_signals WITH (security_barrier=true) AS
+ SELECT e.organization,event->>'action_class' AS name,event->>'verdict' AS detail,
+   event->>'reason' AS basis,coalesce(event->'confirmation'->>'outcome','unanswered') AS outcome
+ FROM public.audit_events e JOIN public.report_subjects USING(organization,team,device)
+ JOIN public.gj_service_scopes s USING(organization)
+ LEFT JOIN public.report_thresholds t USING(organization)
+ CROSS JOIN (SELECT date_bin(interval '720 hours',transaction_timestamp(),
+    timestamptz '2026-01-01 00:00:00+00') AS stamp) w
+ WHERE s.login=current_user::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
+   AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+   AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
+ GROUP BY 1,2,3,4,5,t.minimum HAVING count(DISTINCT subject)>=coalesce(t.minimum,5);
+CREATE OR REPLACE VIEW public.gj_org_lengths WITH (security_barrier=true) AS
+ SELECT organization,band,attempts FROM (
+   SELECT e.organization,event->>'length_band' AS band,count(*) AS attempts,
+      bool_and(count(DISTINCT subject)>=coalesce(t.minimum,5)) OVER () AS permitted
+   FROM public.audit_events e JOIN public.report_subjects USING(organization,team,device)
+   JOIN public.gj_service_scopes s USING(organization)
+   LEFT JOIN public.report_thresholds t USING(organization)
+   CROSS JOIN (SELECT date_bin(interval '720 hours',transaction_timestamp(),
+      timestamptz '2026-01-01 00:00:00+00') AS stamp) w
+   WHERE s.login=current_user::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
+     AND event->>'kind'='shell.exec' AND event->>'source'<>'kiro_replay' AND event->>'length_band' IS NOT NULL
+   GROUP BY 1,2,t.minimum
+ ) cells WHERE permitted;
+REVOKE ALL ON public.gj_org_signals,public.gj_org_lengths FROM PUBLIC, :"reports_role";
+\if :{?organization_reports}
+  \if :organization_reports
+    GRANT SELECT ON public.gj_org_signals,public.gj_org_lengths TO :"reports_role";
+  \endif
+\endif
+
+-- A peer's staged revisions and device cohort must stay private. Project
+-- only the generations available for full-team assignment.
+CREATE OR REPLACE VIEW public.gj_peer_generations WITH (security_barrier=true) AS
+ SELECT DISTINCT l.organization,l.peer,v.generation
+ FROM public.gj_service_scopes s
+ JOIN public.device_layers l USING(organization,team)
+ JOIN public.principals p ON (p.organization,p.team,p.id)=(l.organization,l.team,l.device)
+ JOIN public.revisions v ON (v.organization,v.team)=(l.organization,l.peer)
+ LEFT JOIN public.canary_rollouts c ON (c.organization,c.team,c.generation)=(v.organization,v.team,v.generation)
+ LEFT JOIN public.canary_decisions d ON (d.organization,d.team,d.generation)=(v.organization,v.team,v.generation)
+ WHERE s.login=current_user::regrole AND p.active AND p.kind='device'
+   AND (c.generation IS NULL OR d.decision='promoted');
+GRANT SELECT ON public.gj_peer_generations TO :"runtime_role";
+
+-- Organization budgets and model governance need shared totals and catalog
+-- history. An active membership additionally permits reading peer policies.
+WITH bounds AS (
+ SELECT format('organization=%L',:'organization') AS org,
+        format('organization=%L AND team=%L',:'organization',:'team') AS own,
+        '(organization,team,generation) IN (SELECT organization,peer,generation FROM public.gj_peer_generations)' AS peer
+), scopes AS (
  SELECT tab,
  CASE WHEN :'organization'='' THEN 'false'
  WHEN tab='organizations' THEN format('id=%L',:'organization')
- WHEN tab IN ('baselines','report_thresholds') THEN format('organization=%L',:'organization')
- ELSE format('organization=%L AND team=%L',:'organization',:'team') END AS predicate
- FROM unnest(ARRAY['principals','revisions','agent_registrations','audit_events',
+ WHEN tab IN ('baselines','report_thresholds','teams') THEN org
+ WHEN tab='model_decisions' THEN format('organization=%L AND reviewer_team=%L',:'organization',:'team')
+ ELSE own END AS predicate,
+ CASE WHEN :'organization'='' THEN 'false'
+ WHEN tab IN ('judge_catalogs','model_proposals','model_decisions','judge_usage','budget_grants') THEN org
+ WHEN tab='revisions' THEN format('(%s) OR (%s)',own,peer)
+ END AS shared
+ FROM bounds,unnest(ARRAY['principals','revisions','agent_registrations','audit_events',
     'device_layers','audit_heads','report_subjects','report_thresholds','device_reports',
     'canary_rollouts','canary_decisions','review_settings','policy_reviews',
-    'organizations','judge_usage','finding_updates','baselines']) AS tab
+    'organizations','judge_usage','finding_updates','baselines','teams','audit_rates',
+    'judge_catalogs','model_proposals','model_decisions','budget_grants','judge_device_usage',
+    'judge_failover','judge_comparisons','policy_proposals','decision_archives']) AS tab
 )
 SELECT format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',tab),
  format('DROP POLICY IF EXISTS %I ON public.%I','ops_'||substr(encode(sha256(convert_to(:'runtime_role','UTF8')),'hex'),1,40),tab),
- format('CREATE POLICY %I ON public.%I TO %I USING (true) WITH CHECK (true)',
-     'ops_'||substr(encode(sha256(convert_to(:'runtime_role','UTF8')),'hex'),1,40),tab,:'runtime_role'),
+ format('CREATE POLICY %I ON public.%I TO %I USING (%s) WITH CHECK (%s)',
+     'ops_'||substr(encode(sha256(convert_to(:'runtime_role','UTF8')),'hex'),1,40),tab,:'runtime_role',coalesce(shared,predicate),predicate),
  format('DROP POLICY IF EXISTS %I ON public.%I','team_'||substr(encode(sha256(convert_to(:'reports_role','UTF8')),'hex'),1,40),tab),
  format('CREATE POLICY %I ON public.%I TO %I USING (%s) WITH CHECK (%s)',
      'team_'||substr(encode(sha256(convert_to(:'reports_role','UTF8')),'hex'),1,40),tab,:'reports_role',predicate,predicate)

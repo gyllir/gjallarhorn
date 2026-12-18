@@ -124,7 +124,7 @@ replicas and operator writers before migrating to schema 37. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
-for each reporting login and start both services. Schema 35 adds the
+for each team login pair and start both services. Retire the earlier shared operations login. Schema 35 adds the
 team integrity credential. Schema 36 records the peer generation list.
 Sync clients with additional teams before relying on rollout status.
 Schema 37 supports earlier expiry for budget approvals. Existing grants

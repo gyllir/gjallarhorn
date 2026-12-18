@@ -241,7 +241,10 @@ CA mount configuration or other startup secrets still require a rollout.
 
 ## Split deployments in Kubernetes
 
-Use separate release names, Secrets, login credentials and service
+Deploy one pair per team, for example ops-a and reports-a behind one
+team-specific origin and ops-b and reports-b behind another. Use a fresh
+[database login pair](managed-pilot.md#restrict-a-reporting-process-to-one-team)
+for each. Use separate release names, Secrets, login credentials and service
 identities for [operations and reports](managed-pilot.md#split-audit-access-across-services).
 Set the following values in addition to the deployment-specific image,
 network, trust and federation settings. The public verification key is

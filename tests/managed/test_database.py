@@ -540,19 +540,33 @@ def test_offboard_all_devices_and_block_delayed_grants(database, server, tmp_pat
     enroll(database, org, "B", "delayed", "device", subject=secrets.token_bytes(32))
 
 
-def test_split_access(postgres, tmp_path, signing_key, tls_files):
+def test_split_access(postgres, tmp_path, signing_key, tls_files, monkeypatch):
+    import os
+    import subprocess
+
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
+
+    from gjallarhorn.server import store
 
     from .support import replica
 
     url, container = postgres
     owner = url.rsplit("/", 1)[0] + "/split"
     docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "split")
-    migrate(owner)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "MIGRATIONS", store.MIGRATIONS[:34])
+        migrate(owner)
     dsns = []
-    enroll(owner, "split", "A", "bootstrap", "admin")
-    for role in ("opslimited", "reportslimited", "replacement"):
+    for role in (
+        "opslimited",
+        "reportslimited",
+        "replacement",
+        "ops_b",
+        "reports_b",
+        "ops_next",
+        "summary_a",
+    ):
         pwd = secrets.token_urlsafe(32)
         with psycopg.connect(owner) as db:
             db.execute(
@@ -561,26 +575,58 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
                 )
             )
         dsns.append(make_conninfo(owner, user=role, password=pwd))
-    docker(
-        "exec",
-        "-i",
-        container,
-        "psql",
-        "-X",
-        "-U",
-        "postgres",
-        "-d",
-        "split",
-        "-v",
-        "runtime_role=opslimited",
-        "-v",
-        "reports_role=reportslimited",
-        "-v",
-        "organization=split",
-        "-v",
-        "team=A",
-        input=(EXAMPLES / "runtime-grants.sql").read_text(),
-    )
+    if os.getenv("GJALLARHORN_ALPHA_TEST") == "1":
+        release = "dc5b55bac04f4740f1370e6fc462e0a965125909"
+        for filename in ("runtime-grants.sql", "split-grants.sql"):
+            previous = subprocess.check_output(
+                ["git", "show", f"{release}:examples/{filename}"], text=True
+            )
+            docker(
+                "exec",
+                "-i",
+                container,
+                "psql",
+                "-X",
+                "-U",
+                "postgres",
+                "-d",
+                "split",
+                "-v",
+                "runtime_role=opslimited",
+                "-v",
+                "reports_role=reportslimited",
+                input=previous,
+            )
+    migrate(owner)
+    enroll(owner, "split", "A", "bootstrap", "admin")
+    enroll(owner, "split", "B", "bootstrap", "admin")
+
+    def apply_grants(login, scope, runtime="opslimited", summary=False):
+        docker(
+            "exec",
+            "-i",
+            container,
+            "psql",
+            "-X",
+            "-U",
+            "postgres",
+            "-d",
+            "split",
+            "-v",
+            f"runtime_role={runtime}",
+            "-v",
+            f"organization_reports={str(summary).lower()}",
+            "-v",
+            f"reports_role={login}",
+            "-v",
+            "organization=split",
+            "-v",
+            f"team={scope}",
+            input=(EXAMPLES / "runtime-grants.sql").read_text(),
+        )
+
+    apply_grants("reportslimited", "A")
+    apply_grants("reports_b", "B", "ops_b")
     for dsn, query in [
         (dsns[0], "SELECT event FROM audit_events"),
         (dsns[1], "DELETE FROM audit_events"),
@@ -594,7 +640,10 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         running_server(dsns[1], key=key, service="reports") as reports,
     ):
         team = Team(owner, ops, tmp_path, "split", "A")
-        publish(team.admin, "A", A)
+        policy = (
+            'version=3\nrevision="A1"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
+        )
+        publish(team.admin, "A", policy)
         team.sync()
         team.invoke("A1", "allow", True)
         for _ in range(2):
@@ -654,47 +703,25 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
                 assert client.request("GET", "/v1/teams/A/report")["team"] == "A"
             else:
                 reject(status, client.request, "GET", "/v1/teams/A/events")
-    with running_server(dsns[0], key=key, service="operations") as ops:
+    with running_server(dsns[3], key=key, service="operations") as ops:
         other = Team(owner, ops, tmp_path, "split", "B")
-        publish(other.admin, "B", A)
+        publish(other.admin, "B", policy)
         other.sync()
         other.invoke("A1", "allow", True)
         upload(other.device, other.config)
     migrate(owner)
-
-    def apply_grants(login, scope):
-        docker(
-            "exec",
-            "-i",
-            container,
-            "psql",
-            "-X",
-            "-U",
-            "postgres",
-            "-d",
-            "split",
-            "-v",
-            "runtime_role=opslimited",
-            "-v",
-            f"reports_role={login}",
-            "-v",
-            "organization=split",
-            "-v",
-            f"team={scope}",
-            input=(EXAMPLES / "runtime-grants.sql").read_text(),
-        )
 
     from psycopg.conninfo import conninfo_to_dict
 
     from gjallarhorn.server.database import switch_login
 
     current, candidate = tmp_path / "live", tmp_path / "next"
-    for credential, dsn in zip((current, candidate), dsns[1:], strict=True):
+    for credential, dsn in zip((current, candidate), dsns[1:3], strict=True):
         params = conninfo_to_dict(dsn)
         credential.write_text(json.dumps({key: params.pop(key) for key in ("user", "password")}))
         credential.chmod(0o600)
     apply_grants("reportslimited", "A")
-    apply_grants("replacement", "B")
+    apply_grants("replacement", "B", "ops_b")
     with pytest.raises(ValueError, match="privileges differ"):
         switch_login(make_conninfo(**params), current, candidate, False)
     assert json.loads(current.read_text())["user"] == "reportslimited"
@@ -714,6 +741,100 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         reject(403, reader.request, "GET", "/v1/teams/A/events")
         denied = Client(reports[0], enroll(owner, "split", "B", "excluded", "reader"))
         reject(401, denied.request, "GET", "/v1/teams/B/events")
+
+    for dsn, scope in [(dsns[0], "A"), (dsns[3], "B"), (dsns[4], "B")]:
+        with psycopg.connect(dsn) as db:
+            for table in ("principals", "revisions", "device_reports"):
+                assert db.execute(
+                    sql.SQL("SELECT DISTINCT team FROM {}").format(sql.Identifier(table))
+                ).fetchall() == [(scope,)]
+    for index in (0, 3, 5):
+        if index == 5:
+            apply_grants("replacement", "A", "ops_next")
+        params = conninfo_to_dict(dsns[index])
+        path = candidate if index else current
+        path.write_text(json.dumps({key: params.pop(key) for key in ("user", "password")}))
+        path.chmod(0o600)
+        if index == 3:
+            with pytest.raises(ValueError, match="privileges differ"):
+                switch_login(make_conninfo(**params), current, candidate, False)
+    switch_login(make_conninfo(**params), current, candidate, False)
+    with psycopg.connect(owner) as db:
+        db.execute("ALTER ROLE opslimited NOLOGIN")
+    with running_server(dsns[5], key=key, service="operations") as writer:
+        reject(
+            401,
+            Client(writer[0], enroll(owner, "split", "B", "foreign", "reader")).request,
+            "GET",
+            "/v1/teams/B/devices",
+        )
+        assert Client(writer[0], token).request("GET", "/v1/teams/A/devices")
+        # An authorized peer contributes policy only. The other team's
+        # devices and canary cohort remain invisible.
+        team.device = Client(
+            writer[0], enroll(owner, "split", "A", "joint", "device", policy_teams=("B",))
+        )
+        old_config = team.path.read_text()
+        team.path = tmp_path / "joint" / "config.toml"
+        team.path.parent.mkdir()
+        team.path.write_text(old_config.replace('device="client"', 'device="joint"'))
+        team.sync()
+        team.invoke("A1", "allow", True)
+        assert upload(team.device, team.config) == 1
+        with psycopg.connect(dsns[5]) as db:
+            assert db.execute("SELECT DISTINCT team FROM principals").fetchall() == [("A",)]
+            assert db.execute("SELECT DISTINCT team FROM revisions ORDER BY team").fetchall() == [
+                ("A",),
+                ("B",),
+            ]
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                db.execute(
+                    "INSERT INTO audit_heads(organization,team,device) VALUES ('split','B','client')"
+                )
+    apply_grants("summary_a", "A", "ops_next", summary=True)
+    _check_split_summary(owner, dsns[2], dsns[6], key)
+
+
+def _check_split_summary(owner, scoped, summary, key):
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import learning
+
+    grants = (("split", "A", "security"),)
+    token = enroll(owner, "split", "A", "security", "policy")
+    route = "/v1/teams/A/organization-intelligence"
+
+    def read(dsn, denied=False):
+        with running_server(
+            dsn, key=key, service="reports", specialists_only=True, security_readers=grants
+        ) as app:
+            client = Client(app[0], token)
+            if denied:
+                return reject(403, client.request, "GET", route)
+            return client.request("GET", route)
+
+    read(scoped, True)
+    for i in range(5):
+        team = "A" if i < 2 else "B"
+        name = f"subject{i}"
+        enroll(owner, "split", team, name, "device", subject=bytes([i]) * 32)
+        with psycopg.connect(owner) as db:
+            db.execute(
+                """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+              SELECT organization,team,%s,gen_random_uuid(),
+               event || jsonb_build_object('verdict','deny','action_class','git.clean','length_band','short'),
+               date_bin(interval '720 hours',transaction_timestamp(),timestamptz '2026-01-01 00:00:00+00')-interval '1 hour'
+               FROM audit_events WHERE organization='split' AND team=%s AND device='client'""",
+                (name, team),
+            )
+        if i == 3:
+            assert not read(summary)["actions"]
+    with psycopg.connect(owner, row_factory=dict_row) as db:
+        expected = learning.closed_signals(db, "split")
+    assert expected["actions"] and expected["length_estimates"]
+    assert read(summary) == expected
+    with psycopg.connect(summary) as db:
+        assert db.execute("SELECT DISTINCT team FROM audit_events").fetchall() == [("A",)]
 
 
 def _check_integrity_exports(rows, root, tls_files):

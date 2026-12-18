@@ -198,7 +198,7 @@ membership, ownership or inherited grants. Enroll the first team as owner,
 then provision both logins together. Use the same command after upgrading.
 
 ```sh
-psql -X -v runtime_role=gj_ops -v reports_role=gj_reports_a -v organization=pilot -v team=A -f examples/runtime-grants.sql
+psql -X -v runtime_role=gj_ops_a -v reports_role=gj_reports_a -v organization=pilot -v team=A -f examples/runtime-grants.sql
 ```
 
 [Start both services](#split-audit-access-across-services) with their own
@@ -772,7 +772,7 @@ guarantee that the database retains the record indefinitely.
 
 For a small installation use the same schema with two dedicated logins.
 The original combined service remains available for an existing pilot.
-For a split installation the service manager runs two isolated processes.
+For a split installation the service manager runs two isolated processes per team.
 Keep their database credentials, secret mounts and service identities
 separate. Only the operations instance receives the private signing key.
 
@@ -782,7 +782,7 @@ are stopped. Repeat the grant command after upgrades. Apply the
 optional archive ingest grants only to the operations login.
 
 ```sh
-psql -X -v runtime_role=gj_ops -v reports_role=gj_reports \
+psql -X -v runtime_role=gj_ops_a -v reports_role=gj_reports_a \
   -v organization=pilot -v team=A -f examples/runtime-grants.sql
 ```
 
@@ -806,7 +806,7 @@ organization-intelligence   intelligence   findings   metrics   report
 events                      audit          incident
 ```
 
-Each reports login is scoped to one team. Omitting both scope parameters locks the reader.
+Both logins are scoped to one organization and team. Omitting both scope parameters locks both services.
 Each API still authenticates requests and checks team membership.
 The operations login can ask whether a supplied payload matches a known ID.
 Protect it from untrusted direct SQL clients. Keep the function owner and
@@ -816,28 +816,38 @@ publish or insert events.
 
 ### Restrict a reporting process to one team
 
-In a dedicated split database, PostgreSQL 16 row policies can restrict
-direct SQL access by reporting login. Enroll the teams first. Give each
-reporting service a fresh dedicated login with no role memberships,
+In a dedicated split database, PostgreSQL 16 row policies restrict
+direct SQL access. Enroll the teams first. Give each
+service a fresh dedicated login with no role memberships,
 ownership, superuser or row-security bypass rights. Apply both grants and scope in a single transaction as database owner during maintenance.
 
 ```sh
-psql -X -v runtime_role=gj_ops -v reports_role=gj_reports_a \
+psql -X -v runtime_role=gj_ops_a -v reports_role=gj_reports_a \
   -v organization=pilot -v team=A \
   -f examples/runtime-grants.sql
 ```
 
-Repeat for each reporting login and each rotation replacement. Use a
-dedicated database without other row policies. The script grants the
-named operations login cross-team access within its existing SQL grants.
-Its assignments must contain every applicable team's rules. Reports see
-one team's rows and the corresponding organization defaults. Other
-non-owner readers without policies can lose access, including existing
-export jobs. Review and test their grants before rollout. Keep backup and
-migration credentials separate. The application never sets a SQL team
-variable. Configure trusted routing to the correct reporting process.
-Avoid an organization-wide dashboard on a scoped reporting instance.
-Membership discovery on operations remains subject to API authorization.
+Repeat for each team with a fresh pair of roles and its own service URL.
+For team B, substitute gj_ops_b, gj_reports_b and B. Use distinct origins
+because assignment and heartbeat paths carry no team name. Configure
+provisioning with that team's origin. Scope discovery to that origin.
+Reapply the grants to replacement roles before credential rotation.
+Retire obsolete broad logins and sessions during migration.
+
+Both services see only local principals and device records. To apply all
+policies, operations can also read revisions eligible for full rollout in
+an active device's additional teams. Peer canary cohorts stay private.
+Organization defaults, model governance history, the team directory and
+cost accounting remain shared within an organization for consistent
+limits and approvals. Operations writes stay bound to the assigned team.
+
+To enable [central reporting](audit-learning.md#central-security-console)
+add `-v organization_reports=true` to the grant command for the designated
+pair. Repeat the flag on rotation. Without it the organization endpoint
+rejects the request even for an application security reader. The grants
+create owner-managed views and a private login binding table. Back up
+the grants and reapply them after restoring roles to refresh role IDs.
+Review access for other non-owner jobs before enabling row policies.
 Test as the actual login after every migration, including an unfiltered
 query on audit events. Owners and privileged database administrators
 remain trusted. Row policies cannot assure confidentiality against them.

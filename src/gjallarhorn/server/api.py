@@ -285,6 +285,12 @@ def create_app(
         org, _ = check(principal, team, "reader", "admin", "policy")
         if not security_reader(principal):
             raise HTTPException(403, "Organization reporting grant required")
+        if service == "reports":
+            access = db.execute("""SELECT has_table_privilege(
+                to_regclass('public.gj_org_signals'),'SELECT') AS permitted""").fetchone()
+            if not access or not access["permitted"]:
+                raise HTTPException(403, "Organization reporting requires aggregate views")
+            return learning.closed_signals(db, org, aggregate_views=True)
         if specialists_only or principal["kind"] == "policy":
             return learning.closed_signals(db, org)
         return learning.intelligence(db, org)

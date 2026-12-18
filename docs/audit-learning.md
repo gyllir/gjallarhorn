@@ -58,7 +58,7 @@ For example, five distinct people could produce this result.
 }
 ```
 
-The report counts retained attempts across the organization for each
+The report counts attempts received during the previous complete UTC day for each
 combination of [fixed action class](../src/gjallarhorn/action_class.py),
 verdict and response. Older rows without a class and retired rows drop
 out. A class like `git.status.other` groups multiple spellings. Unrecognized
@@ -251,8 +251,8 @@ gjallarhorn control policy-learning --org pilot --dashboard security.html
 ```
 
 Open the file locally. Choose a new path for each export. This command
-does not overwrite a file. The report covers the current UTC date and
-the preceding six dates by server receipt time. It excludes observe,
+does not overwrite a file. The report covers the last completed seven-day period by server receipt time,
+aligned to 1 January 2026 at 00:00 UTC. It excludes observe,
 Kiro replay and allow verdicts. Before computing any totals, the server groups
 events by UTC day, class, verdict, response, confirmation outcome and
 escalation status. Only combinations meeting the minimum distinct-person
@@ -319,7 +319,7 @@ can come from one person. Advice comparisons do not measure accuracy.
 where every relevant receipt is a confirmed, unmatched review. The check
 includes rows too small to display. One decline, unanswered attempt, explicit
 rule match, escalation or error in that class prevents a draft. The older
-`--suggest` report uses its own lifetime window and explicit vote criteria.
+`--suggest` report uses the previous complete UTC day and explicit vote criteria.
 
 Enter a specific working directory. Receipts omit the directory, so the
 possible match count ranges from zero to the full group size. The console
@@ -330,6 +330,13 @@ and follow the normal approval process. No change is applied by the report.
 
 ### Central security console
 
+In split deployments grant the designated team pair the aggregate views
+with `-v organization_reports=true` in [runtime grants](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+Reports can then read qualifying signals and length bands from the
+organization's last completed 720-hour period. The views keep raw audit
+rows team-scoped. The application requires an explicit grant as well.
+Use a policy specialist in specialist-only deployments.
+
 An operator can add `--security-reader pilot Security analyst` to
 `gjallarhorn control serve` for an existing human membership. Repeat the
 option for each organization, team and principal triple. With Helm use
@@ -337,11 +344,10 @@ option for each organization, team and principal triple. With Helm use
 Use the same settings on all replicas. Remove obsolete entries before
 reusing names. Revoking the membership stops subsequent access.
 
-A designated reader or admin selects the named team and opens
+A designated reader, admin or policy specialist selects the named team and opens
 **Organization**. The aggregate API is
 `GET /v1/teams/{team}/organization-intelligence`. The credential
-determines the organization. The separate grant allows suppressed team
-evidence and organization counts only. It adds no access to individual
+determines the organization. In a combined demo the view can also include thresholded team counts. It adds no access to individual
 traces, findings, model settings or policy changes. The model demo
 includes this view for the Security lead.
 

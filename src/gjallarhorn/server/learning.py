@@ -316,7 +316,7 @@ def organization_intelligence(dsn: str, org: str) -> dict:
         return intelligence(db, org)
 
 
-def closed_signals(db, org: str, team: str | None = None) -> dict:
+def closed_signals(db, org: str, team: str | None = None, *, aggregate_views=False) -> dict:
     """Fixed disjoint windows and a single population threshold per signal."""
     end = db.execute(
         """SELECT date_bin(interval '720 hours',transaction_timestamp(),
@@ -328,20 +328,21 @@ def closed_signals(db, org: str, team: str | None = None) -> dict:
         raise ValueError("Unknown organization")
     stamp = end["boundary"]
     minimum = _minimum(db, org)
-    rows = db.execute(
-        """SELECT event->>'action_class' AS name,event->>'verdict' AS detail,
-          event->>'reason' AS basis,coalesce(event->'confirmation'->>'outcome','unanswered') AS outcome
-        FROM audit_events JOIN report_subjects USING(organization,team,device)
-        WHERE organization=%s AND (%s::text IS NULL OR team=%s)
-          AND received_at >= %s::timestamptz - interval '720 hours' AND received_at < %s
-          AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
-          AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
-        GROUP BY 1,2,3,4 HAVING count(DISTINCT subject)>=%s
-        ORDER BY 1,2,3,4 LIMIT 101""",
-        (org, team, team, stamp, stamp, minimum),
-    ).fetchall()
+    if aggregate_views:
+        rows = db.execute(
+            """SELECT name,detail,basis,outcome FROM public.gj_org_signals
+               WHERE organization=%s ORDER BY 1,2,3,4 LIMIT 101""",
+            (org,),
+        ).fetchall()
+        sizes = _percentages(
+            db.execute(
+                "SELECT band,attempts FROM public.gj_org_lengths WHERE organization=%s", (org,)
+            ).fetchall()
+        )
+    else:
+        sizes = length_estimates(db, org, stamp, minimum) if team is None else []
+        rows = _signal_rows(db, org, team, stamp, minimum)
     known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
-    sizes = length_estimates(db, org, stamp, minimum) if team is None else []
     return {
         "length_estimates": sizes,
         "as_of": stamp.isoformat(),
@@ -357,6 +358,21 @@ def closed_signals(db, org: str, team: str | None = None) -> dict:
     }
 
 
+def _signal_rows(db, org, team, stamp, minimum):
+    return db.execute(
+        """SELECT event->>'action_class' AS name,event->>'verdict' AS detail,
+          event->>'reason' AS basis,coalesce(event->'confirmation'->>'outcome','unanswered') AS outcome
+        FROM audit_events JOIN report_subjects USING(organization,team,device)
+        WHERE organization=%s AND (%s::text IS NULL OR team=%s)
+          AND received_at >= %s::timestamptz - interval '720 hours' AND received_at < %s
+          AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+          AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
+        GROUP BY 1,2,3,4 HAVING count(DISTINCT subject)>=%s
+        ORDER BY 1,2,3,4 LIMIT 101""",
+        (org, team, team, stamp, stamp, minimum),
+    ).fetchall()
+
+
 def length_estimates(db, org, end, minimum):
     """One closed org window. Suppress every estimate if any populated cell is small."""
     rows = db.execute(
@@ -370,6 +386,12 @@ def length_estimates(db, org, end, minimum):
         (org, end, end),
     ).fetchall()
     if not rows or any(row["people"] < minimum for row in rows):
+        return []
+    return _percentages(rows)
+
+
+def _percentages(rows):
+    if not rows:
         return []
     bins = {r["band"]: r["attempts"] for r in rows}
     total = sum(bins.values())
