@@ -185,7 +185,7 @@ def create_app(
             return rows
         selected = []
         for row in rows:
-            if row["kind"] in ("policy", "responder", "device"):
+            if row["kind"] in ("policy", "responder", "device", "integrity"):
                 selected.append(row)
             elif models and models.manages(row):
                 selected.append(dict(row, kind="models"))
@@ -236,7 +236,7 @@ def create_app(
 
     @app.get("/v1/memberships")
     def list_teams(rows=memberships):
-        if rows[0]["kind"] == "device":
+        if rows[0]["kind"] in ("device", "integrity"):
             raise HTTPException(403, "Forbidden")
         return [
             {
@@ -653,7 +653,13 @@ def create_app(
 
     @app.get("/v1/teams/{team}/integrity")
     def fleet(team: str, principal=authenticated, db=connection):
-        return integrity.fleet(db, check(principal, team, "admin", "reader"))
+        rows = integrity.fleet(db, check(principal, team, "admin", "reader", "integrity"))
+        if principal["kind"] == "integrity":
+            return [
+                {k: row[k] for k in ("organization", "team", "id", "last_heartbeat", "status")}
+                for row in rows
+            ]
+        return rows
 
     def persist(event: Event, principal, db):
         scope = check(principal, principal["team"], "device")

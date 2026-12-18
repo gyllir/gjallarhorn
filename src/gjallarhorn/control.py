@@ -329,7 +329,7 @@ def parser():
             op.add_argument(
                 "--kind",
                 required=True,
-                choices=["admin", "reader", "policy", "responder", "device"],
+                choices=["admin", "reader", "policy", "responder", "device", "integrity"],
             )
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)

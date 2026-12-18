@@ -598,6 +598,32 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         assert reader.request("GET", "/v1/teams/A/report")["events"]
         reject(404, reader.request, "GET", "/v1/assignment")
         reject(404, publish, reader, "A", B, 1)
+    from io import BytesIO
+
+    from gjallarhorn.integrity import GENESIS
+    from gjallarhorn.siem import signals
+
+    with (
+        running_server(dsns[0], key=key, service="operations", specialists_only=True) as restricted,
+        running_server(dsns[1], key=key, service="reports", specialists_only=True) as read,
+    ):
+        token_feed = enroll(owner, "split", "A", "collector", "integrity")
+        feed = Client(restricted[0], token_feed)
+        pulse = Client(restricted[0], team.device.token)
+        pulse.request("POST", "/v1/heartbeat", {"number": 0, "digest": GENESIS, "state": "intact"})
+        rows = feed.request("GET", "/v1/teams/A/integrity")
+        assert set(rows[0]) == {"organization", "team", "id", "last_heartbeat", "status"}
+        (signal,) = signals(BytesIO(json.dumps(rows).encode()), "split", "A")
+        assert signal["status"] == "intact" and signal["device"] == "client"
+        reject(403, Client(restricted[0], reader.token).request, "GET", "/v1/teams/A/integrity")
+        for path in (
+            "/v1/teams/B/integrity",
+            "/v1/memberships",
+            "/v1/assignment",
+            "/v1/teams/A/devices",
+        ):
+            reject(403, feed.request, "GET", path)
+        reject(403, Client(read[0], token_feed).request, "GET", "/v1/teams/A/events")
     with running_server(owner, key=key, service="operations") as bad:
         reject(503, Client(bad[0], "test").request, "GET", "/health/ready")
     signer, public = signing_key
