@@ -77,7 +77,7 @@ gjallarhorn control migrate
 gjallarhorn control keygen --key "$state/signer.key" > "$state/public"
 gjallarhorn control enroll --org pilot --team A --kind admin --name lead --output "$state/lead.token"
 gjallarhorn control enroll --org pilot --team A --kind device --name laptop --output "$state/laptop.token"
-gjallarhorn control serve --key "$state/signer.key"
+gjallarhorn control serve --service combined --key "$state/signer.key"
 ```
 
 In a second shell in the checkout, set `state` to the directory printed
@@ -170,7 +170,7 @@ separate. Use an unencrypted PEM key protected by filesystem permissions
 and a certificate covering the hostname or IP address in the client URL.
 
 ```sh
-gjallarhorn control serve --key "$state/signer.key" --tls-cert "$state/api.pem" --tls-key "$state/api.key"
+gjallarhorn control serve --service combined --key "$state/signer.key" --tls-cert "$state/api.pem" --tls-key "$state/api.key"
 ```
 
 In a separate shell, use a trusted CA file for a private certificate chain.
@@ -190,33 +190,22 @@ setting does not configure a firewall, rate limiting or public ingress.
 
 ## Separate the database roles
 
-For a pilot that lasts beyond the demo, use a dedicated database and a
-separate login for the API process. The operator owns the database and
-runs migrations, enrollments, revocations and baseline changes. Keep
-operator credentials outside the API environment.
-
-The [grant script](../examples/runtime-grants.sql) assumes PostgreSQL 16,
-tables in `public` and an existing runtime login with database connection
-rights, no object ownership and no inherited administrative roles. Check
-[effective privileges](https://www.postgresql.org/docs/16/sql-grant.html)
-and [schema permissions](https://www.postgresql.org/docs/16/ddl-schemas.html#DDL-SCHEMAS-PRIV)
-first, especially on upgraded databases. The script replaces table-wide
-baseline read access with column grants. Check other existing or inherited
-rights separately.
-
-After migration, run the following in the operator shell with the normal
-PostgreSQL connection settings pointing to the dedicated pilot database.
+Standalone clients use local files. For **both Home and Enterprise servers**,
+use a dedicated PostgreSQL 16 database with the public schema, one operations
+login and one reporting login per team. Keep migration, enrollment and
+revocation credentials separate. Create fresh unprivileged logins without
+membership, ownership or inherited grants. Enroll the first team as owner,
+then provision both logins together. Use the same command after upgrading.
 
 ```sh
-psql -X -v runtime_role=pilot_runtime -f examples/runtime-grants.sql
+psql -X -v runtime_role=gj_ops -v reports_role=gj_reports_a -v organization=pilot -v team=A -f examples/runtime-grants.sql
 ```
 
-Set `GJALLARHORN_DATABASE_URL` for `control serve` to the runtime login.
-It can read the tables required by the API, append proposals, reviews,
-team revisions and audit rows, and insert or refresh device reports. It has no grant to
-modify existing policy text, update principals, publish baselines, change
-the schema or delete audit rows. The service remains trusted across all
-organizations in its database. The application enforces team boundaries.
+[Start both services](#split-audit-access-across-services) with their own
+credentials. The CLI and chart now default to operations. Existing disposable
+combined pilots must explicitly use both `-v combined_pilot=true` when granting
+a single runtime login and `--service combined` when serving. Keep these
+pilots in a separate database. A split installation will reject those grants.
 
 Before upgrading, stop all old API instances. This version serializes
 publications with a transaction advisory lock for each team. Previous
@@ -454,7 +443,7 @@ server schema with `control migrate` before using the updated software.
 2. Distribute the printed lowercase public key via the same trusted channel
    as the original pin. Add it as `next_public_key` under `[managed]` on
    each client. Keep `public_key` in place. Validate the existing cache.
-3. Restart the API with `control serve --key "$state/next.key"`. A client
+3. Restart the API with `control serve --service combined --key "$state/next.key"`. A client
    without the new pin keeps its old cache until it expires. Run `sync` on
    updated clients and check `devices` for the expected signer.
 4. After a successful refresh, move the new value to `public_key` and remove
@@ -778,12 +767,12 @@ separate. Only the operations instance receives the private signing key.
 
 Provision two **fresh**, unprivileged PostgreSQL logins. As owner in the
 dedicated database, after migration, run the following while the services
-are stopped. Repeat both grant files in order after upgrades. Apply the
+are stopped. Repeat the grant command after upgrades. Apply the
 optional archive ingest grants only to the operations login.
 
 ```sh
 psql -X -v runtime_role=gj_ops -v reports_role=gj_reports \
-  -f examples/runtime-grants.sql -f examples/split-grants.sql
+  -v organization=pilot -v team=A -f examples/runtime-grants.sql
 ```
 
 | Instance | Additional serve arguments | Access |
@@ -806,7 +795,7 @@ organization-intelligence   intelligence   findings   metrics   report
 events                      audit          incident
 ```
 
-The reports login is trusted across teams unless further restricted.
+Each reports login is scoped to one team. Omitting both scope parameters locks the reader.
 Each API still authenticates requests and checks team membership.
 The operations login can ask whether a supplied payload matches a known ID.
 Protect it from untrusted direct SQL clients. Keep the function owner and
@@ -819,13 +808,12 @@ publish or insert events.
 In a dedicated split database, PostgreSQL 16 row policies can restrict
 direct SQL access by reporting login. Enroll the teams first. Give each
 reporting service a fresh dedicated login with no role memberships,
-ownership, superuser or row-security bypass rights. Apply split grants
-then the scope script as database owner during maintenance.
+ownership, superuser or row-security bypass rights. Apply both grants and scope in a single transaction as database owner during maintenance.
 
 ```sh
 psql -X -v runtime_role=gj_ops -v reports_role=gj_reports_a \
   -v organization=pilot -v team=A \
-  -f examples/split-grants.sql -f examples/team-reports.sql
+  -f examples/runtime-grants.sql
 ```
 
 Repeat for each reporting login and each rotation replacement. Use a

@@ -76,7 +76,7 @@ from importlib.resources import files
 skill = files("gjallarhorn").joinpath("skills", "gjallarhorn-setup")
 for asset in ("SKILL.md", "agents/openai.yaml", "scripts/preflight.py", "references/operations.md"):
     assert skill.joinpath(asset).read_bytes()
-os.execvp("gjallarhorn",["gjallarhorn","control","serve","--key","/keys/signer.key",
+os.execvp("gjallarhorn",["gjallarhorn","control","serve","--service","combined","--key","/keys/signer.key",
     "--tls-key","/keys/tls.key","--tls-cert","/keys/tls.crt"])
 """
     )

@@ -78,6 +78,8 @@ public_key="{public_key}"
             cli_path,
             "control",
             "serve",
+            "--service",
+            "combined",
             "--key",
             "sign.key",
             "--port",

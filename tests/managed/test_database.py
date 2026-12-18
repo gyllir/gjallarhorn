@@ -253,6 +253,8 @@ def test_restricted_database_login(postgres, tmp_path):
         "limited",
         "-v",
         "runtime_role=pilot_runtime",
+        "-v",
+        "combined_pilot=true",
         input=(EXAMPLES / "runtime-grants.sql").read_text()
         + (EXAMPLES / "archive-ingest-grants.sql").read_text(),
     )
@@ -549,7 +551,8 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
     docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "split")
     migrate(owner)
     dsns = []
-    for role in ("opslimited", "reportslimited"):
+    enroll(owner, "split", "A", "bootstrap", "admin")
+    for role in ("opslimited", "reportslimited", "replacement"):
         pwd = secrets.token_urlsafe(32)
         with psycopg.connect(owner) as db:
             db.execute(
@@ -572,8 +575,11 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         "runtime_role=opslimited",
         "-v",
         "reports_role=reportslimited",
-        input=(EXAMPLES / "runtime-grants.sql").read_text()
-        + (EXAMPLES / "split-grants.sql").read_text(),
+        "-v",
+        "organization=split",
+        "-v",
+        "team=A",
+        input=(EXAMPLES / "runtime-grants.sql").read_text(),
     )
     for dsn, query in [
         (dsns[0], "SELECT event FROM audit_events"),
@@ -645,7 +651,9 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         other.sync()
         other.invoke("A1", "allow", True)
         upload(other.device, other.config)
-    for _ in range(2):
+    migrate(owner)
+
+    def apply_grants(login, scope):
         docker(
             "exec",
             "-i",
@@ -659,19 +667,39 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
             "-v",
             "runtime_role=opslimited",
             "-v",
-            "reports_role=reportslimited",
+            f"reports_role={login}",
             "-v",
             "organization=split",
             "-v",
-            "team=A",
-            input=(EXAMPLES / "team-reports.sql").read_text(),
+            f"team={scope}",
+            input=(EXAMPLES / "runtime-grants.sql").read_text(),
         )
-    with psycopg.connect(dsns[1]) as db:
+
+    from psycopg.conninfo import conninfo_to_dict
+
+    from gjallarhorn.server.database import switch_login
+
+    current, candidate = tmp_path / "live", tmp_path / "next"
+    for credential, dsn in zip((current, candidate), dsns[1:], strict=True):
+        params = conninfo_to_dict(dsn)
+        credential.write_text(json.dumps({key: params.pop(key) for key in ("user", "password")}))
+        credential.chmod(0o600)
+    apply_grants("reportslimited", "A")
+    apply_grants("replacement", "B")
+    with pytest.raises(ValueError, match="privileges differ"):
+        switch_login(make_conninfo(**params), current, candidate, False)
+    assert json.loads(current.read_text())["user"] == "reportslimited"
+    apply_grants("replacement", "A")
+    switch_login(make_conninfo(**params), current, candidate, False)
+    assert json.loads(current.read_text())["user"] == "replacement"
+    with psycopg.connect(owner) as db:
+        db.execute("ALTER ROLE reportslimited NOLOGIN")
+    with psycopg.connect(dsns[2]) as db:
         for table in ("principals", "revisions", "audit_events", "device_reports"):
             assert db.execute(
                 sql.SQL("SELECT DISTINCT team FROM {}").format(sql.Identifier(table))
             ).fetchall() == [("A",)]
-    with running_server(dsns[1], key=key, service="reports") as reports:
+    with running_server(dsns[2], key=key, service="reports") as reports:
         reader = Client(reports[0], token)
         assert reader.request("GET", "/v1/teams/A/report")["events"] == []
         assert len(reader.request("GET", "/v1/teams/A/events")) == 1

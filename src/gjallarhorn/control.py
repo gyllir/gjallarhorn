@@ -252,7 +252,7 @@ def parser():
     serve.add_argument("--events-per-minute", type=int, default=DEFAULT_EVENTS_PER_MINUTE)
     serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument(
-        "--service", choices=("combined", "operations", "reports"), default="combined"
+        "--service", choices=("combined", "operations", "reports"), default="operations"
     )
     keys = serve.add_mutually_exclusive_group(required=True)
     keys.add_argument("--key", type=Path)

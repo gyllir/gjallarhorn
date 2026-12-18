@@ -62,7 +62,7 @@ has agreed on data retention, access, acceptable errors and recovery.
 ## Initialize the service
 
 **Database operator.** Provision a dedicated database and an unprivileged
-login named `pilot_runtime` with connection rights. Supply the owner
+login for each service (`pilot_runtime` and `pilot_reports_b`) with connection rights. Supply the owner
 connection through `GJALLARHORN_DATABASE_URL` using your secret manager.
 Configure `psql` separately for the **same database and owner**. Check
 its connection before granting privileges. From the matching checkout run
@@ -70,9 +70,9 @@ its connection before granting privileges. From the matching checkout run
 ```sh
 psql -X -c '\conninfo'
 "$gj" control migrate
-psql -X -v runtime_role=pilot_runtime -f examples/runtime-grants.sql
 "$gj" control enroll --org pilot --team B --kind admin --name author --output "$state/author.token"
 "$gj" control enroll --org pilot --team B --kind admin --name reviewer --output "$state/reviewer.token"
+psql -X -v runtime_role=pilot_runtime -v reports_role=pilot_reports_b -v organization=pilot -v team=B -f examples/runtime-grants.sql
 "$gj" control review-mode --org pilot --team B --expected-generation 0 --mode independent
 ```
 
@@ -108,6 +108,10 @@ Choose one deployment path.
 "$gj" control serve --listen "$listen_ip" --port 8765 \
   --key "$state/signer.key" --tls-cert "$state/tls.crt" --tls-key "$state/tls.key"
 ```
+
+Start [reports separately and route its paths](managed-pilot.md#split-audit-access-across-services)
+using `pilot_reports_b` and the public key. Send team B requests to that
+reporting instance. The operations login cannot read audit entries.
 
 **Both team admins.** Replace the example origin below. Give admins
 `ca.pem` and their own token as `admin.token` in their respective

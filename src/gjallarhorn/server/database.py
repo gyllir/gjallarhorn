@@ -98,10 +98,23 @@ def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
                 FROM pg_roles WHERE rolname=current_user""").fetchone()
             if not role or role["elevated"] or role["login"] != decode_json(raw)["user"]:
                 raise ValueError("Expected unprivileged service login")
-            if db.execute(
-                "SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace AND relrowsecurity LIMIT 1"
-            ).fetchone():
-                raise ValueError("Use scoped credential rotation for row policies")
+            # Compare the built-in per-login policies as well as object grants.
+            # Do not infer equivalence for custom policies or inherited roles.
+            policies = db.execute("""SELECT c.relname, p.polcmd, p.polpermissive,
+                    pg_get_expr(p.polqual,c.oid) AS predicate,
+                    pg_get_expr(p.polwithcheck,c.oid) AS checked,
+                    p.polname IN ('team_'||suffix,'ops_'||suffix)
+                    AND p.polroles=ARRAY[r.oid] AND NOT EXISTS
+                      (SELECT FROM pg_auth_members WHERE member=r.oid) AS dedicated
+                FROM pg_class c CROSS JOIN pg_roles r
+                CROSS JOIN LATERAL (SELECT substr(encode(sha256(convert_to(r.rolname,'UTF8')),'hex'),1,40) AS suffix) AS role_hash
+                LEFT JOIN pg_policy p ON p.polrelid=c.oid AND
+                    (r.oid=ANY(p.polroles) OR 0=ANY(p.polroles))
+                WHERE c.relnamespace='public'::regnamespace AND c.relrowsecurity
+                  AND r.rolname=current_user
+                ORDER BY c.relname,p.polname""").fetchall()
+            if any(not entry["dedicated"] for entry in policies):
+                raise ValueError("Use scoped credential rotation for custom row policies")
             db.execute("SELECT id FROM public.principals LIMIT 0")
             extra = db.execute("""SELECT 'column' AS kind,c.oid,a.attnum,v.p,
                  has_column_privilege(c.oid,a.attnum,v.p) AS allowed
@@ -118,7 +131,8 @@ def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
                  FROM pg_namespace WHERE nspname='public'
                  ORDER BY 1,2,3,4""").fetchall()
             return (
-                extra
+                policies
+                + extra
                 + db.execute("""SELECT c.relname,v.privilege,has_table_privilege(c.oid,v.privilege) AS allowed
                  FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS v(privilege)
                  WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','v','p')
