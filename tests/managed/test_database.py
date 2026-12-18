@@ -559,6 +559,15 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
         migrate(owner)
     previous_token = enroll(owner, "split", "A", "bootstrap", "admin")
     enroll(owner, "split", "B", "bootstrap", "admin")
+    revoked_token = enroll(owner, "split", "A", "retired", "device")
+    store.revoke(owner, "split", "A", "retired")
+    policy = 'version=3\nrevision="A1"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
+    with psycopg.connect(owner) as db:
+        db.execute(
+            """INSERT INTO revisions(organization,team,generation,revision,policy,author)
+                      VALUES ('split','A',1,'A1',%s,'bootstrap')""",
+            (policy,),
+        )
     dsns = []
     for role in (
         "opslimited",
@@ -644,10 +653,8 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
             Client(ops[0], previous_token).request("GET", "/v1/memberships")[0]["id"] == "bootstrap"
         )
         team = Team(owner, ops, tmp_path, "split", "A")
-        policy = (
-            'version=3\nrevision="A1"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
-        )
-        publish(team.admin, "A", policy)
+        assert team.admin.request("GET", "/v1/teams/A/policy")["policy"] == policy
+        reject(401, Client(ops[0], revoked_token).request, "GET", "/v1/assignment")
         team.sync()
         team.invoke("A1", "allow", True)
         for _ in range(2):
@@ -796,11 +803,11 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
                     "INSERT INTO audit_heads(organization,team,device) VALUES ('split','B','client')"
                 )
     apply_grants("summary_a", "A", "ops_next", summary=True)
-    _check_split_identity(owner, dsns[5], dsns[3], key, issuer)
+    _check_split_identity(owner, dsns[5], dsns[3], dsns[2], key, issuer)
     _check_split_summary(owner, dsns[2], dsns[6], key)
 
 
-def _check_split_identity(owner, a_dsn, b_dsn, key, issuer):
+def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
     from dataclasses import replace
 
     from gjallarhorn.server.providers import Registry
@@ -830,10 +837,19 @@ def _check_split_identity(owner, a_dsn, b_dsn, key, issuer):
         "federation": config,
         "models": models,
     }
-    with running_server(a_dsn, **options) as a, running_server(b_dsn, **options) as b:
+    with (
+        running_server(a_dsn, **options) as a,
+        running_server(b_dsn, **options) as b,
+        running_server(
+            reports_dsn, key=key, federation=config, service="reports", specialists_only=True
+        ) as reports,
+    ):
         actor = Client(a[0], issue(sub="dual", scope="gjallarhorn:policy"))
         reject(403, actor.request, "GET", "/v1/memberships")
+        reader = Client(reports[0], actor.token)
+        reject(403, reader.request, "GET", "/v1/memberships")
         revoke(owner, "split", "B", "other-duty")
+        assert reader.request("GET", "/v1/memberships")[0]["kind"] == "policy"
         assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"
         author = Client(a[0], issue(sub="writer"))
         alias = Client(b[0], issue(sub="writer"))
