@@ -108,6 +108,51 @@ INSERT INTO public.gj_service_scopes
  WHERE rolname IN (:'runtime_role',:'reports_role')
  ON CONFLICT (login) DO UPDATE SET organization=excluded.organization,team=excluded.team;
 
+-- RLS hides foreign identities. Return only the local conflict bit and
+-- the relationship of a local administrator to an open proposal.
+CREATE OR REPLACE VIEW public.gj_duty_conflicts WITH (security_barrier=true) AS
+ SELECT p.organization,p.team,p.id
+ FROM public.principals p JOIN public.gj_service_scopes s USING (organization,team)
+ WHERE s.login=current_user::regrole AND p.active AND EXISTS (
+   SELECT FROM public.principals other WHERE other.organization=p.organization
+   AND other.external_subject=p.external_subject AND other.active AND other.kind<>p.kind);
+GRANT SELECT ON public.gj_duty_conflicts TO :"runtime_role", :"reports_role";
+
+CREATE OR REPLACE VIEW public.gj_model_review WITH (security_barrier=true) AS
+ SELECT p.organization,p.id,b.team AS reviewer_team,b.id AS reviewer,
+        a.active AND a.kind='admin' AS active,
+        a.external_subject IS NOT NULL AND a.external_subject=b.external_subject AS same_subject
+ FROM public.gj_service_scopes s
+ JOIN public.principals b ON (b.organization,b.team)=(s.organization,s.team)
+ JOIN public.model_proposals p ON p.organization=s.organization
+ JOIN public.principals a ON (a.organization,a.team,a.id)=(p.organization,p.team,p.author)
+ WHERE s.login=current_user::regrole AND b.active AND b.kind='admin'
+ AND NOT EXISTS (SELECT FROM public.model_decisions d
+                 WHERE (d.organization,d.id)=(p.organization,p.id));
+GRANT SELECT ON public.gj_model_review TO :"runtime_role";
+-- The trigger repeats the identity check at insertion under the table owner.
+ALTER FUNCTION public.check_model_vote() SET search_path = pg_catalog;
+ALTER FUNCTION public.check_model_vote() SECURITY DEFINER;
+REVOKE ALL ON FUNCTION public.check_model_vote() FROM PUBLIC;
+
+-- Revalidate only canary IDs named in the current or proposed catalog.
+-- Do not expose a directory or a general device lookup across teams.
+CREATE OR REPLACE VIEW public.gj_proposed_canaries WITH (security_barrier=true) AS
+ WITH named AS (
+   SELECT p.organization,p.config FROM public.gj_model_review r
+   JOIN public.model_proposals p USING (organization,id)
+   UNION ALL
+   (SELECT c.organization,c.config FROM public.judge_catalogs c
+    JOIN public.gj_service_scopes s USING (organization)
+    WHERE s.login=current_user::regrole ORDER BY c.generation DESC LIMIT 1)
+ )
+ SELECT DISTINCT p.organization,t.key AS team,device.id FROM named p
+ CROSS JOIN LATERAL jsonb_each(p.config->'teams') t
+ CROSS JOIN LATERAL jsonb_array_elements_text(t.value->'devices') device(id)
+ JOIN public.principals d ON (d.organization,d.team,d.id)=(p.organization,t.key,device.id)
+ WHERE d.active AND d.kind='device';
+GRANT SELECT ON public.gj_proposed_canaries TO :"runtime_role";
+
 -- Owner views and exact-match functions also need a boundary. The functions
 -- run as the owner, so use the authenticated login inside those functions.
 CREATE OR REPLACE VIEW public.assigned_reviewers WITH (security_barrier=true) AS

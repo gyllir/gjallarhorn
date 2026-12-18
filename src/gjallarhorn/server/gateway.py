@@ -200,17 +200,30 @@ def _paused(db, registry, record):
     return not approval or approval["registry_digest"] != _digest(registry)
 
 
+def _team_scoped(db):
+    return db.execute("SELECT row_security_active('public.principals') AS scoped").fetchone()[
+        "scoped"
+    ]
+
+
 def _pending(db, registry, principal, generation):
-    row = db.execute(
-        """SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
-        p.registry_digest,a.active,a.external_subject IS NOT NULL AND a.external_subject=b.external_subject AS same_subject
-        FROM model_proposals p
-        JOIN principals a ON (a.organization,a.team,a.id)=(p.organization,p.team,p.author)
-        JOIN principals b ON (b.organization,b.team,b.id)=(p.organization,%s,%s)
-        LEFT JOIN model_decisions d ON (d.organization,d.id)=(p.organization,p.id)
-        WHERE p.organization=%s AND d.id IS NULL ORDER BY p.created_at DESC LIMIT 1""",
-        (principal["team"], principal["id"], registry.organization),
-    ).fetchone()
+    if _team_scoped(db):
+        query = """SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
+            p.registry_digest,r.active,r.same_subject FROM model_proposals p
+            JOIN public.gj_model_review r USING (organization,id)
+            WHERE r.reviewer_team=%s AND r.reviewer=%s AND p.organization=%s
+            ORDER BY p.created_at DESC LIMIT 1"""
+    else:
+        query = """SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
+            p.registry_digest,a.active AND a.kind='admin' AS active,
+            a.external_subject IS NOT NULL AND a.external_subject=b.external_subject AS same_subject
+            FROM model_proposals p
+            JOIN principals a ON (a.organization,a.team,a.id)=(p.organization,p.team,p.author)
+            JOIN principals b ON (b.organization,b.team,b.id)=(p.organization,%s,%s)
+            LEFT JOIN model_decisions d ON (d.organization,d.id)=(p.organization,p.id)
+            WHERE p.organization=%s AND b.active AND b.kind='admin' AND d.id IS NULL
+            ORDER BY p.created_at DESC LIMIT 1"""
+    row = db.execute(query, (principal["team"], principal["id"], registry.organization)).fetchone()
     if not row:
         return None
     digest = row.pop("registry_digest")
@@ -317,6 +330,13 @@ def validate_catalog(db, registry: Registry, config: Catalog):
             (org,),
         )
     }
+    if any(a.devices for a in config.teams.values()) and _team_scoped(db):
+        devices.update(
+            (r["team"], r["id"])
+            for r in db.execute(
+                "SELECT team,id FROM public.gj_proposed_canaries WHERE organization=%s", (org,)
+            )
+        )
     if any((t, d) not in devices for t, a in config.teams.items() for d in a.devices):
         raise HTTPException(422, "Unknown canary device")
 
@@ -371,12 +391,14 @@ def decide(db, registry, principal, proposal, decision):
             | {t for t, a in update.config.teams.items() if a.devices}
         ):
             lock_team(db, (org, team))
-        for team, name in [(principal["team"], principal["id"]), (row["team"], row["author"])]:
-            if not db.execute(
-                "SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s AND active AND kind='admin'",
-                (org, team, name),
-            ).fetchone():
-                raise HTTPException(409, "Model administrator revoked")
+        checked = _pending(db, registry, principal, gen)
+        if (
+            not checked
+            or checked["id"] != proposal
+            or checked["stale"]
+            or not checked["independent"]
+        ):
+            raise HTTPException(409, "Model administrator revoked or proposal changed")
         _validate(db, registry, update)
         generation = _publish(db, org, principal, update, gen)["generation"]
     db.execute(

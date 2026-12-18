@@ -841,6 +841,14 @@ Organization defaults, model governance history, the team directory and
 cost accounting remain shared within an organization for consistent
 limits and approvals. Operations writes stay bound to the assigned team.
 
+Reapply the current grants for each service pair before starting the
+new servers. Specialist logins check conflicting duties across teams.
+The check returns only the affected local IDs. Model reviewers can see
+whether a proposal author is still active and whether both accounts
+represent the same person. They can revalidate devices named in the
+current model catalog or an open proposal. Introduce a new model canary
+from the device's team. No other team's device directory is required.
+
 To enable [central reporting](audit-learning.md#central-security-console)
 add `-v organization_reports=true` to the grant command for the designated
 pair. Repeat the flag on rotation. Without it the organization endpoint

@@ -540,7 +540,7 @@ def test_offboard_all_devices_and_block_delayed_grants(database, server, tmp_pat
     enroll(database, org, "B", "delayed", "device", subject=secrets.token_bytes(32))
 
 
-def test_split_access(postgres, tmp_path, signing_key, tls_files, monkeypatch):
+def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkeypatch):
     import os
     import subprocess
 
@@ -557,6 +557,8 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(store, "MIGRATIONS", store.MIGRATIONS[:34])
         migrate(owner)
+    previous_token = enroll(owner, "split", "A", "bootstrap", "admin")
+    enroll(owner, "split", "B", "bootstrap", "admin")
     dsns = []
     for role in (
         "opslimited",
@@ -598,8 +600,6 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files, monkeypatch):
                 input=previous,
             )
     migrate(owner)
-    enroll(owner, "split", "A", "bootstrap", "admin")
-    enroll(owner, "split", "B", "bootstrap", "admin")
 
     def apply_grants(login, scope, runtime="opslimited", summary=False):
         docker(
@@ -639,6 +639,9 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files, monkeypatch):
         running_server(dsns[0], key=key, service="operations") as ops,
         running_server(dsns[1], key=key, service="reports") as reports,
     ):
+        assert (
+            Client(ops[0], previous_token).request("GET", "/v1/memberships")[0]["id"] == "bootstrap"
+        )
         team = Team(owner, ops, tmp_path, "split", "A")
         policy = (
             'version=3\nrevision="A1"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
@@ -792,7 +795,74 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files, monkeypatch):
                     "INSERT INTO audit_heads(organization,team,device) VALUES ('split','B','client')"
                 )
     apply_grants("summary_a", "A", "ops_next", summary=True)
+    _check_split_identity(owner, dsns[5], dsns[3], key, issuer)
     _check_split_summary(owner, dsns[2], dsns[6], key)
+
+
+def _check_split_identity(owner, a_dsn, b_dsn, key, issuer):
+    from dataclasses import replace
+
+    from gjallarhorn.server.providers import Registry
+    from gjallarhorn.server.store import bind, revoke
+
+    from .test_model_gateway import CONFIG, registry
+
+    config, issue, _ = issuer
+    config = replace(config, organization="split")
+    admins = [
+        {"team": "A", "id": "owner"},
+        {"team": "B", "id": "alias"},
+        {"team": "B", "id": "peer"},
+    ]
+    models = Registry.model_validate(
+        dict(registry("split").model_dump(), admins=admins, independent_review=True)
+    )
+    for admin in admins:
+        subject = "peer" if admin["id"] == "peer" else "writer"
+        bind(owner, "split", admin["team"], admin["id"], config.binding(subject))
+    bind(owner, "split", "A", "dual", config.binding("dual"), "policy")
+    bind(owner, "split", "B", "other-duty", config.binding("dual"), "responder")
+    options = {
+        "key": key,
+        "service": "operations",
+        "specialists_only": True,
+        "federation": config,
+        "models": models,
+    }
+    with running_server(a_dsn, **options) as a, running_server(b_dsn, **options) as b:
+        actor = Client(a[0], issue(sub="dual", scope="gjallarhorn:policy"))
+        reject(403, actor.request, "GET", "/v1/memberships")
+        revoke(owner, "split", "B", "other-duty")
+        assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"
+        author = Client(a[0], issue(sub="writer"))
+        alias = Client(b[0], issue(sub="writer"))
+        peer = Client(b[0], issue(sub="peer"))
+        root = "/v1/teams/B/models"
+        catalog = dict(
+            CONFIG, teams={"A": dict(CONFIG["teams"]["A"], candidate="primary", devices=["joint"])}
+        )
+        proposal = author.request(
+            "POST", "/v1/teams/A/models/proposals", {"expected_generation": 0, "config": catalog}
+        )["proposal"]
+        pending = peer.request("GET", root)["pending"]
+        assert pending and pending["independent"]
+        assert not alias.request("GET", root)["pending"]["independent"]
+        path = f"{root}/proposals/{proposal}/decision"
+        approve = {"decision": "approved"}
+        reject(403, alias.request, "POST", path, approve)
+        assert peer.request("POST", path, approve)["generation"] == 1
+        with psycopg.connect(b_dsn) as db:
+            assert db.execute("SELECT team,id FROM public.gj_proposed_canaries").fetchall() == [
+                ("A", "joint")
+            ]
+            assert not db.execute("SELECT id FROM principals WHERE team='A'").fetchall()
+        second = peer.request(
+            "POST", root + "/proposals", {"expected_generation": 1, "config": catalog}
+        )["proposal"]
+        revoke(owner, "split", "B", "peer")
+        reject(
+            409, author.request, "POST", f"/v1/teams/A/models/proposals/{second}/decision", approve
+        )
 
 
 def _check_split_summary(owner, scoped, summary, key):

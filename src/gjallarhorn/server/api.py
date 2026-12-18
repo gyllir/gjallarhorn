@@ -214,7 +214,20 @@ def create_app(
                      AND external_subject=%s ORDER BY team""",
                 (federation.organization, access.binding),
             ).fetchall()
-            if specialists_only and len({row["kind"] for row in rows}) > 1:
+            if (
+                specialists_only
+                and rows
+                and (
+                    len({row["kind"] for row in rows}) > 1
+                    or (
+                        service != "combined"
+                        and db.execute(
+                            "SELECT 1 FROM public.gj_duty_conflicts WHERE organization=%s AND team=%s AND id=%s",
+                            (rows[0]["organization"], rows[0]["team"], rows[0]["id"]),
+                        ).fetchone()
+                    )
+                )
+            ):
                 raise HTTPException(403, "Conflicting duties")
             allowed = [access.specialist] if access.specialist else ["admin", "reader"]
             rows = [row for row in rows if row["kind"] in allowed]
