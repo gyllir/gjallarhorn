@@ -1,5 +1,5 @@
 # Deploy separate Helm releases and database logins for operations and reports.
-serviceMode: combined
+serviceMode: operations
 # Only reports accepts the public verification key (64 lowercase hex characters).
 verificationKey: ""
 # Enterprise requires split services and enables DB TLS and specialist duties.

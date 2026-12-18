@@ -50,7 +50,11 @@ def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     WORK.mkdir(mode=0o700)
-    with database() as dsn, running_server(dsn) as server, ExitStack() as stack:
+    with (
+        database() as dsn,
+        running_server(dsn, synthetic_audit=True) as server,
+        ExitStack() as stack,
+    ):
         team, clients = sample(dsn, server, WORK)
         (WORK / "device.json").write_text(json.dumps([server[0], team.device.token]))
         print("Gjallarhorn demo · synthetic data · private session codes expire in 15 minutes")

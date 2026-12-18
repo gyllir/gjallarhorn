@@ -120,11 +120,19 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 34. Older
+replicas and operator writers before migrating to schema 37. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
-and start the new API. Schema 12 preserves previous organization
+for each team login pair and start both services. Retire the earlier shared operations login. Schema 35 adds the
+team integrity credential. Schema 36 records the peer generation list.
+Sync clients with additional teams before relying on rollout status.
+Schema 37 supports earlier expiry for budget approvals. Existing grants
+keep their previous deadlines. Test both direct SQL visibility and the
+team endpoints after the switch. Restore the complete backup and matching
+service versions if rollback is necessary.
+
+Schema 12 preserves previous organization
 policies in direct mode and adds [optional two-key review](organization-review.md).
 Regenerate any outstanding baseline plans. Migrations serialize on an
 advisory lock and run in a single transaction. An unexpected or missing
@@ -299,8 +307,8 @@ stable rules when the trial starts.
 
 ## Rehearse the public alpha upgrade
 
-The pilot CI runs both upgrade paths on Python 3.13 and 3.14.
-To repeat the check locally, make sure both published commits (v0.2.0a1 and v0.3.0a1) are available in local Git history. Run
+The pilot CI runs all three upgrade paths on Python 3.13 and 3.14.
+To repeat the check locally, make sure the published commits for v0.2.0a1, v0.3.0a1 and v0.4.0a4 are available in local Git history. Run
 the following in a trusted checkout using the server test environment.
 
 ```sh
@@ -309,7 +317,7 @@ GJALLARHORN_ALPHA_TEST=1 GJALLARHORN_POSTGRES_TEST=1 \
 ```
 
 The drill runs each pinned alpha source with the current test dependencies
-in a child process. It creates a schema 20 or 31 database, publishes an initial
+in a child process. It creates a schema 20, 31 or 34 database, publishes an initial
 revision and revokes a device. The current service migrates twice and
 checks read-only access, denial for the revoked credential and a new
 publication. Also rehearse your own packages, PostgreSQL roles, existing

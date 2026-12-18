@@ -95,7 +95,8 @@ def test_reader_grants_are_team_scoped_and_only_return_metadata(database, server
     with running_server(database, federation=config) as (origin, _):
 
         def read_only(client):
-            for metadata in ("devices", "history", "events", "metrics", "report"):
+            reject(403, client.request, "GET", "/v1/teams/Readers/events")
+            for metadata in ("devices", "history", "metrics", "report"):
                 result = client.request("GET", f"/v1/teams/Readers/{metadata}")
                 assert "git status" not in json.dumps(result)
                 reject(403, client.request, "GET", f"/v1/teams/Other/{metadata}")
@@ -251,7 +252,7 @@ def test_specialists_only_disallows_legacy_grants(database, tmp_path, issuer):
         assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"
 
 
-def test_directory_delivery(database, tmp_path, issuer):
+def test_directory_delivery(database, tmp_path, issuer, tls_files):
     import secrets
     from dataclasses import replace
 
@@ -343,7 +344,68 @@ def test_directory_delivery(database, tmp_path, issuer):
         assert "B" in one.request("GET", "/v1/assignment")["payload"]["peers"]
         reader = Client(server[0], issue(sub="directory-user", scope="gjallarhorn:read"))
         assert reader.request("GET", "/v1/memberships")[0]["kind"] == "reader"
-        moved = deliver(3, ["platform", "read"], ["first"])
+        # Model the organization's delivery step on two isolated workstations.
+        with running_server(database, tls=tls_files) as secure:
+
+            def login(asset, grant, *, ok=True):
+                root = tmp_path / asset
+                if not root.exists():
+                    root.mkdir(mode=0o700)
+                    device = root / "device.token"
+                    device.write_bytes((tmp_path / (grant["id"] + ".token")).read_bytes())
+                    device.chmod(0o600)
+                    (root / "device.toml").write_text(f'''mode="enforce"
+policy="snapshot.json"
+audit="audit.jsonl"
+[managed]
+organization="{org}"
+team="{grant["team"]}"
+device="{grant["id"]}"
+public_key="{secure[1]}"
+[managed.endpoint]
+url="{secure[0]}"
+ca_file="{tls_files[0]}"
+token_file="device.token"
+''')
+                    (root / "login.toml").write_bytes(
+                        (Path(__file__).parents[2] / "examples" / "login.toml").read_bytes()
+                    )
+                cmd = [
+                    Path(sys.executable).with_name("gjallarhorn"),
+                    "control",
+                    "login-sync",
+                    "--plan",
+                    root / "login.toml",
+                ]
+                if os.getenv("GJALLARHORN_SYSTEMD_TEST") == "1":
+                    cmd = [
+                        "systemd-run",
+                        "--user",
+                        "--pipe",
+                        "--wait",
+                        "--collect",
+                        "--quiet",
+                        "-p",
+                        "NoNewPrivileges=yes",
+                        "-p",
+                        "UMask=0077",
+                        *cmd,
+                    ]
+                run = subprocess.run(cmd, capture_output=True, check=False)
+                assert (root / "device.token").read_bytes().strip() not in run.stdout + run.stderr
+                assert (run.returncode == 0) is ok, run.stderr
+                if ok:
+                    assert (root / "claude.json").is_file() and (root / "codex.json").is_file()
+                    return json.loads(run.stdout)["created"]
+
+            for asset in ("first", "second"):
+                grant = second["grants"]["device." + asset]
+                assert login(asset, grant)
+                assert not login(asset, grant)
+            saved = (tmp_path / "second" / "codex.json").read_bytes()
+            moved = deliver(3, ["platform", "read"], ["first"])
+            login("second", grant, ok=False)
+            assert saved == (tmp_path / "second" / "codex.json").read_bytes()
         assert moved["revoked"] == 2 and moved["issued"] == 1
         for old in (one, two):
             reject(401, old.request, "GET", "/v1/assignment")

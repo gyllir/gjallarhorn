@@ -2,7 +2,23 @@
 # SPDX-License-Identifier: MPL-2.0
 """Shared rollout status and bounded-cardinality team metrics."""
 
-ROLLOUT = """
+# Same full-team targets as memberships.active. Scoped readers that
+# cannot inspect another team's revision must not certify its freshness.
+PEER_TARGET = """
+LEFT JOIN LATERAL (
+    SELECT ARRAY(
+        SELECT (SELECT v.generation FROM revisions v
+                LEFT JOIN limited_revisions l USING (organization,team,generation)
+                WHERE v.organization=m.organization AND v.team=m.peer AND l.devices IS NULL
+                ORDER BY v.generation DESC LIMIT 1)
+        FROM device_layers m
+        WHERE (m.organization,m.team,m.device)=(p.organization,p.team,p.id)
+        ORDER BY m.peer COLLATE "C"
+    ) AS generations
+) peer ON true
+"""
+
+ROLLOUT = f"""
 WITH latest AS (
     SELECT max(generation) AS target FROM revisions
     WHERE organization=%s AND team=%s
@@ -20,11 +36,13 @@ SELECT p.id,p.active,r.generation,r.last_report,v.revision,
             WHEN r.expires_at<=now() THEN 'expired'
             WHEN r.signer IS NULL THEN 'unverified'
             WHEN r.signer<>%s THEN 'old_key'
-            WHEN r.generation<>CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
+            WHEN array_position(peer.generations,NULL) IS NOT NULL THEN 'unverified'
+            WHEN r.peer_generations<>peer.generations OR r.generation<>CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
                                       THEN latest.target ELSE latest.target-1 END
               OR coalesce(r.baseline_generation,0)<org.baseline_target THEN 'behind'
             ELSE 'current' END AS status
 FROM principals p CROSS JOIN latest CROSS JOIN org
+{PEER_TARGET}
 LEFT JOIN active_canaries c ON (c.organization,c.team,c.generation)=(p.organization,p.team,latest.target)
 LEFT JOIN device_reports r ON (r.organization,r.team,r.device)=(p.organization,p.team,p.id)
 LEFT JOIN revisions v ON (v.organization,v.team,v.generation)=(r.organization,r.team,r.generation)
@@ -48,35 +66,63 @@ def devices(db, scope, public_key):
 
 
 def metrics(db, scope, public_key):
+    """Release one complete UTC day or no decision statistics at all."""
+    from .learning import _minimum
+
+    minimum = _minimum(db, scope[0])
+    boundary = db.execute(
+        "SELECT date_trunc('day',transaction_timestamp(),'UTC') AS stamp"
+    ).fetchone()["stamp"]
+    report, smallest = _measure(db, scope, public_key, boundary)
+    report["minimum_people"] = minimum
+    if smallest < minimum:
+        report["last_24h"] = {
+            "suppressed": True,
+            "events": None,
+            "hours": [None] * 24,
+            "verdicts": None,
+        }
+    else:
+        report["last_24h"].pop("latest_receipt")
+    return report
+
+
+def _measure(db, scope, public_key, boundary):
+    from .learning import _minimum
+
     # Use one statement so counts describe the same database snapshot.
     row = db.execute(
         f"""
-        WITH fleet AS ({ROLLOUT}),
+        WITH fleet AS ({ROLLOUT}), boundary AS (SELECT %s::timestamptz AS stamp),
         recent AS (
-            SELECT received_at, event->>'source' AS source, event->>'verdict' AS verdict,
+            SELECT received_at,subject, event->>'action_class' AS class, event->>'source' AS source, event->>'verdict' AS verdict,
                    event->>'response' AS response, event->>'mode' AS mode,
                    event->>'reason' AS reason,event->>'judge_delay' AS judge_delay,
                    event->'advice'->>'status' AS advice,event->>'denial_explanation' AS explanation,
                    event->'confirmation'->>'outcome' AS answer,
                    event->'confirmation'->>'count' AS steps
-            FROM audit_events
+            FROM audit_events LEFT JOIN report_subjects USING(organization,team,device), boundary
             WHERE organization=%s AND team=%s
               AND event IS NOT NULL
-              AND received_at >= transaction_timestamp() - interval '24 hours'
-              AND received_at <= transaction_timestamp()
+              AND received_at >= stamp - interval '24 hours'
+              AND received_at < stamp
         ), hourly AS (
-            SELECT least(23, floor(extract(epoch FROM transaction_timestamp()-received_at)/3600)::int) AS age,
+            SELECT least(23, floor(extract(epoch FROM (SELECT stamp FROM boundary)-received_at-interval '1 microsecond')/3600)::int) AS age,
                    count(*) AS total,count(*) FILTER (WHERE response='block') AS blocked
             FROM recent GROUP BY 1
         )
-        SELECT transaction_timestamp() AS as_of,
-               (SELECT jsonb_object_agg(purpose,jsonb_build_object(
-                    'calls',calls,'successes',successes,'reserved_micros',units)) FROM (
-                    SELECT purpose,sum(calls) calls,sum(successes) successes,sum(units) units
-                    FROM judge_usage WHERE organization=%s AND team=%s
-                        AND day=(transaction_timestamp() AT TIME ZONE 'UTC')::date
-                    GROUP BY purpose
-                ) usage) AS gateway_today,
+        SELECT (SELECT stamp FROM boundary) AS as_of,
+               (SELECT coalesce(min(people),0) FROM (
+                   SELECT CASE WHEN bool_and(subject IS NOT NULL)
+                     THEN count(DISTINCT subject) ELSE 0 END AS people
+                   FROM recent GROUP BY date_trunc('hour',received_at,'UTC'),class,source,verdict,
+                   response,mode,reason,judge_delay,advice,explanation,answer,steps
+               ) cells) AS smallest,
+               (SELECT min(people) FROM (
+                   SELECT CASE WHEN bool_and(subject IS NOT NULL)
+                     THEN count(DISTINCT subject) ELSE 0 END AS people
+                   FROM recent GROUP BY (verdict='error')
+               ) error_cells) AS error_minimum,
                (SELECT jsonb_agg(jsonb_build_object('total',coalesce(h.total,0),
                      'blocked',coalesce(h.blocked,0)) ORDER BY n DESC)
                 FROM generate_series(0,23) n LEFT JOIN hourly h ON h.age=n) AS hours,
@@ -105,12 +151,14 @@ def metrics(db, scope, public_key):
                count(*) FILTER (WHERE response='approve') AS approved,
                count(*) FILTER (WHERE verdict='deny' AND mode='observe') AS observed_denials
         FROM recent""",
-        (*scope, scope[0], public_key, *scope, *scope, *scope),
+        (*scope, scope[0], public_key, *scope, boundary, *scope),
     ).fetchone()
     counts = row["devices"] or {}
     return {
         "as_of": row["as_of"],
-        "gateway_today_utc": row["gateway_today"] or {},
+        "error_rate_pct": round(100 * row["errors"] / row["events"])
+        if row["events"] and (row["error_minimum"] or 0) >= _minimum(db, scope[0])
+        else None,
         "devices": {
             status: counts.get(status, 0)
             for status in (
@@ -158,7 +206,7 @@ def metrics(db, scope, public_key):
             },
             "observed_denials": row["observed_denials"],
         },
-    }
+    }, row["smallest"]
 
 
 def trace(db, scope, device, request_id):

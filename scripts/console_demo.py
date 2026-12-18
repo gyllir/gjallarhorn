@@ -63,21 +63,47 @@ def main():
     with (
         tempfile.TemporaryDirectory() as work,
         database() as dsn,
-        running_server(dsn) as server,
+        running_server(dsn, synthetic_audit=True) as server,
         ExitStack() as stack,
     ):
         team, clients = sample(dsn, server, Path(work))
         sessions = []
-        for role, client in zip(("Author", "Reviewer", "Reader"), clients, strict=True):
+
+        def open_session(client):
             console = stack.enter_context(Console(client))
             thread = Thread(target=console.serve_forever, daemon=True)
             thread.start()
             stack.callback(thread.join, 2)
             stack.callback(console.shutdown)
+            return console
+
+        for role, client in zip(("Author", "Reviewer", "Reader"), clients, strict=True):
+            console = open_session(client)
             sessions.append({"origin": console.origin, "code": console.key})
             if not args.browser_test:
                 print(f"{role}  {console.origin}/  session code  {console.key}", flush=True)
         if args.browser_test:
+            standard, _ = stack.enter_context(running_server(dsn))
+            with psycopg.connect(dsn) as db:
+                receipt = db.execute(
+                    "SELECT device,request_id FROM audit_events WHERE organization='demo' AND team='Platform' LIMIT 1"
+                ).fetchone()
+                assert receipt is not None
+                device, request_id = receipt
+            team.admin.request(
+                "POST",
+                f"{team.base}/findings/{device}/{request_id}",
+                {
+                    "expected_version": 0,
+                    "owner": "lead",
+                    "state": "open",
+                    "priority": "medium",
+                    "note": "Fixture for the standard console.",
+                },
+            )
+            admin = open_session(Client(standard, team.admin.token))
+            reader = open_session(Client(standard, clients[-1].token))
+            normal = {"origin": reader.origin, "code": reader.key}
             output = None
             if args.screenshots:
                 args.screenshots.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -99,7 +125,15 @@ def main():
             subprocess.run(
                 ["node", "scripts/test-console.cjs"],
                 cwd=ROOT,
-                input=json.dumps({"sessions": sessions, "output": output, "sync": sync}).encode(),
+                input=json.dumps(
+                    {
+                        "sessions": sessions,
+                        "standard": normal,
+                        "standardAdmin": {"origin": admin.origin, "code": admin.key},
+                        "output": output,
+                        "sync": sync,
+                    }
+                ).encode(),
                 timeout=100,
                 check=True,
             )

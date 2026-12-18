@@ -22,16 +22,22 @@ before provisioning a managed client.
 Use a fresh directory outside any agent workspace. In a Bash shell, point
 `package` at the directory containing `build.json`, `SHA256SUMS` and one
 wheel. Obtain the verifier separately from your trusted operator or a
-reviewed checkout. Use the approved commit and manifest digest from your
-operator or [verify release provenance](packages.md#verify-and-install).
+reviewed checkout. For signed releases, use GitHub CLI and
+[independently supplied roots](packages.md#verify-and-install). Set
+`tag` and `approved_commit` from your approved release record. The
+installer verifies provenance before it starts installation.
 Running an installer supplied inside an untrusted package is unsafe.
 
 ```sh
 package="$HOME/Downloads/gjallarhorn-pilot"
 verifier="$HOME/provisioning/verify_package.py"
 : "${approved_commit:?Set the trusted full commit ID}"
-: "${approved_manifest_sha256:?Set the trusted manifest digest}"
+trust=(--tag "${tag:?Set the approved release tag}" --bundle "$package/../manifest.sigstore.json" --trusted-root /trusted/trusted_root.jsonl)
 ```
+
+For an unsigned private build only, replace the `trust=(...)` line above with
+`trust=(--manifest-sha256 "${approved_manifest_sha256:?Set an independently approved digest}")`.
+Never use an unsigned pin as a fallback for failed release verification.
 
 Choose **one** profile below. Set `profile=managed`
 for a team device or local signed confirmations. The managed package
@@ -49,7 +55,7 @@ uv venv --python 3.14 "$app/venv"
 py="$app/venv/bin/python"
 gj="$app/venv/bin/gjallarhorn"
 python3 -I "$verifier" --package "$package" --commit "$approved_commit" \
-  --manifest-sha256 "$approved_manifest_sha256" --profile "$profile" --install-python "$py"
+  "${trust[@]}" --profile "$profile" --install-python "$py"
 "$gj" --help
 ```
 
@@ -265,7 +271,12 @@ and mode before publishing the settings file. If installation pins are
 configured, prepare them on a staging system with matching absolute paths
 using the existing settings generator. Include the exact generated file
 bytes and path in the [approved manifest](guardrails.md#sign-expected-hook-registrations).
-Other pinned files must be present. Keep the executable path stable.
+For multiple hosts add `--also codex="$state/codex.json"` (repeat per host).
+One invocation checks all requested outputs before writing. Each file is
+created without replacement. Rerun after interruption. Separate invocations
+can leave missing signed registrations pending. Check `pending_registrations`
+for zero before enabling the hosts. Runtime checks still cover every file.
+All other pinned files must be present. Keep the executable path stable.
 
 Choose `claude`, `codex`, `copilot` or `kiro`. Only Claude supports
 `--profile` and repeated `--tool` flags. Use the same selection when
@@ -278,7 +289,7 @@ place. Manage changes and removal through the endpoint platform.
 ## Supervised setup skill
 
 Start with [loading the agent skill and example requests](../skills/README.md).
-The v0.4.0a4 wheel includes operations and troubleshooting. The
+The v0.4.0a5 wheel includes operations and troubleshooting. The
 v0.4.0a1 package contains the earlier setup instructions without `--diagnose`.
 
 The optional [setup skill](../skills/gjallarhorn-setup/SKILL.md)

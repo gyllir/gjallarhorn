@@ -78,7 +78,7 @@ const { origin, code, output, reviewer, exportPath } = JSON.parse(fs.readFileSyn
     await p.getByText("Scoped example", { exact: true }).waitFor();
     assert.match(await p.locator(".editor textarea").nth(1).inputValue(), /subdirectory/);
     await click("AI & Models");
-    await p.getByText("Live routing", {exact:true}).waitFor();
+    await p.getByText("Model routing", {exact:true}).waitFor();
     await click("Add profile");
     const modal = p.locator("dialog");
     await modal.getByLabel("Profile name").fill("critical");
@@ -171,12 +171,13 @@ const { origin, code, output, reviewer, exportPath } = JSON.parse(fs.readFileSyn
     );
     await shot("lab");
     await click("Overview");
-    await p.getByText("Model gateway · today UTC").waitFor();
-    await p.getByRole("cell", { name: "evaluation", exact: true }).waitFor();
+    await p.getByText(/Previous UTC day hidden. Each group/).waitFor();
+    assert.equal(await p.getByText("Model gateway · today UTC").count(), 0);
     await shot("usage");
     await click("AI & Models");
     await p.locator("#refresh").click();
-    await p.getByText("evaluation", { exact: true }).last().waitFor();
+    await p.getByText(/Live activity and exact spending are private/).waitFor();
+    assert.equal(await p.getByText(/Usage today|Shadow comparisons|No pending fallback/).count(), 0);
     await shot("models");
     for (const width of [1380, 390]) {
       await p.setViewportSize({ width, height: 900 });

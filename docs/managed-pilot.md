@@ -77,7 +77,7 @@ gjallarhorn control migrate
 gjallarhorn control keygen --key "$state/signer.key" > "$state/public"
 gjallarhorn control enroll --org pilot --team A --kind admin --name lead --output "$state/lead.token"
 gjallarhorn control enroll --org pilot --team A --kind device --name laptop --output "$state/laptop.token"
-gjallarhorn control serve --key "$state/signer.key"
+gjallarhorn control serve --service combined --key "$state/signer.key"
 ```
 
 In a second shell in the checkout, set `state` to the directory printed
@@ -170,7 +170,7 @@ separate. Use an unencrypted PEM key protected by filesystem permissions
 and a certificate covering the hostname or IP address in the client URL.
 
 ```sh
-gjallarhorn control serve --key "$state/signer.key" --tls-cert "$state/api.pem" --tls-key "$state/api.key"
+gjallarhorn control serve --service combined --key "$state/signer.key" --tls-cert "$state/api.pem" --tls-key "$state/api.key"
 ```
 
 In a separate shell, use a trusted CA file for a private certificate chain.
@@ -190,33 +190,22 @@ setting does not configure a firewall, rate limiting or public ingress.
 
 ## Separate the database roles
 
-For a pilot that lasts beyond the demo, use a dedicated database and a
-separate login for the API process. The operator owns the database and
-runs migrations, enrollments, revocations and baseline changes. Keep
-operator credentials outside the API environment.
-
-The [grant script](../examples/runtime-grants.sql) assumes PostgreSQL 16,
-tables in `public` and an existing runtime login with database connection
-rights, no object ownership and no inherited administrative roles. Check
-[effective privileges](https://www.postgresql.org/docs/16/sql-grant.html)
-and [schema permissions](https://www.postgresql.org/docs/16/ddl-schemas.html#DDL-SCHEMAS-PRIV)
-first, especially on upgraded databases. The script replaces table-wide
-baseline read access with column grants. Check other existing or inherited
-rights separately.
-
-After migration, run the following in the operator shell with the normal
-PostgreSQL connection settings pointing to the dedicated pilot database.
+Standalone clients use local files. For **both Home and Enterprise servers**,
+use a dedicated PostgreSQL 16 database with the public schema, one operations
+login and one reporting login per team. Keep migration, enrollment and
+revocation credentials separate. Create fresh unprivileged logins without
+membership, ownership or inherited grants. Enroll the first team as owner,
+then provision both logins together. Use the same command after upgrading.
 
 ```sh
-psql -X -v runtime_role=pilot_runtime -f examples/runtime-grants.sql
+psql -X -v runtime_role=gj_ops_a -v reports_role=gj_reports_a -v organization=pilot -v team=A -f examples/runtime-grants.sql
 ```
 
-Set `GJALLARHORN_DATABASE_URL` for `control serve` to the runtime login.
-It can read the tables required by the API, append proposals, reviews,
-team revisions and audit rows, and insert or refresh device reports. It has no grant to
-modify existing policy text, update principals, publish baselines, change
-the schema or delete audit rows. The service remains trusted across all
-organizations in its database. The application enforces team boundaries.
+[Start both services](#split-audit-access-across-services) with their own
+credentials. The CLI and chart now default to operations. Existing disposable
+combined pilots must explicitly use both `-v combined_pilot=true` when granting
+a single runtime login and `--service combined` when serving. Keep these
+pilots in a separate database. A split installation will reject those grants.
 
 Before upgrading, stop all old API instances. This version serializes
 publications with a transaction advisory lock for each team. Previous
@@ -233,7 +222,7 @@ enrollment, role grants, revocation, inventory and organization rules.
 
 | Operation | Reader | Admin | Device |
 | --- | --- | --- | --- |
-| View rollout, event metadata and revision history | Yes | Yes | No |
+| View rollout and revision history | Yes | Yes | No |
 | Open the team console or generate a dashboard | Yes | Yes | No |
 | Inspect grants, policy content and review proposals | No | Yes | No |
 | Submit team rules and approve another admin's proposal | No | Yes | No |
@@ -358,8 +347,10 @@ generation to the current target. A download alone leaves a device
 unreported until it acknowledges the installed snapshot. If the report
 fails after installation, the local file stays in place. Retry sync.
 
-A device reports its public signing key and expiry alongside the installed
-generations. Check `last_report` as well. A client can go offline after
+A device reports the signer’s public key and expiry alongside the installed
+generations. The API compares the additional team generations in assignment
+order. A team-scoped reports process can lack access to a peer target.
+Use operations to check that device before promotion. Check `last_report` as well. A client can go offline after
 reporting. The report is a client claim and cannot prove enforcement.
 
 | Status | Meaning |
@@ -367,10 +358,16 @@ reporting. The report is a client claim and cannot prove enforcement.
 | `revoked` | Operator disabled this credential |
 | `unreported` | No installation report received |
 | `expired` | Last reported snapshot reached its expiry |
-| `unverified` | Legacy report missing signature metadata |
+| `unverified` | Legacy report missing signature metadata or a peer target is unavailable |
 | `old_key` | Last reported key differs from the active server key |
-| `behind` | Team or organization generation is behind target |
-| `current` | Both generations and signing key match, expiry is in the future |
+| `behind` | Team, additional team or organization generation differs from its target |
+| `current` | All required generations and the signing key match, expiry is in the future |
+
+With specialist access, use the team's integrity credential against
+`GET /v1/teams/{team}/device-status` on Operations. It returns device IDs and
+rollout states only. A membership change requires revocation and a new device
+grant. Check for `revoked` on the old identity and `current` on the replacement
+after its first successful sync.
 
 ## Monitor one team
 
@@ -379,22 +376,22 @@ gjallarhorn control metrics --url http://127.0.0.1:8765 --team A --token-file "$
 ```
 
 The authenticated `GET /v1/teams/A/metrics` response includes database
-time, counts for every rollout status and a rolling 24-hour event summary.
-It omits identity and rule fields. The window uses server receipt times,
-so delayed uploads can cause a spike. Identical retries count once. Counts
-include all receipts in the window, even when the dashboard timeline has
-reached its 100-entry limit. Treat these values as gauges.
+time at the start of today (UTC), current rollout counts and, when safe,
+decision totals for the previous UTC day. The field name `last_24h` is
+retained for compatibility. Counts use receipt time and include delayed
+uploads and replays. Identical retries count once.
 
-The team overview and `gateway_today_utc` in the metrics response show
-gateway reservations since midnight UTC. Each present purpose (`live`,
-`shadow`, `evaluation`) includes `calls`, `successes` and `reserved_micros`
-in millionths of a US dollar. An empty object means no reservations for
-that team today. A request can cause several attempts, including retries
-and fallback. An unfinished or failed call consumes its reservation.
-Successful calls count valid assessments regardless of whether the
-assessment was correct. Evaluation usage belongs to the administrator's
-team. These estimates use configured rates. Reconcile invoices separately.
-The totals span revisions and omit profile names and command details.
+The API withholds the entire daily summary unless every populated combination
+of hour, source, verdict, response, mode, reason and review or model outcome
+meets the organization's minimum (at least five distinct registered people).
+An unmapped device or empty day also yields `suppressed: true` and null counts.
+Never interpret suppression as zero activity. A rounded `error_rate_pct` is available
+independently when each populated error and non-error group qualifies
+over that day. Use the authorized budget view for spending. The report
+returns an empty `events` list and omits sequence counters. General readers
+and admins have no receipt, search or trace access by default. Only disposable
+combined demonstrations with synthetic data may opt into broad receipt
+inspection with `--synthetic-audit`. Split or specialist services reject it.
 
 Check expired devices, old signers, review volume and errors. A rise in
 denials with few blocks can come from observation. Check
@@ -405,12 +402,12 @@ remaining disk space and service diagnostics before drawing conclusions.
 ## Trace one decision
 
 Take the request ID from a hook diagnostic or the local audit record. Use
-a reader or admin credential for the device's team. This works beyond
-the latest 100 events after a successful upload.
+responder credentials on Reports for a specific non-allow decision
+in the authorized team. Obtain the device ID from the case record.
 
 ```sh
 gjallarhorn control trace --url http://127.0.0.1:8765 --team A --device laptop --request-id "$request_id" \
-  --token-file "$state/reader.token"
+  --token-file "$state/responder.token"
 ```
 
 Check the reported source, device mode, verdict and response against
@@ -438,13 +435,9 @@ this client. A single authenticated request to `/v1/teams/{team}/report`
 reads devices, history, retained events and metrics from one read-only
 PostgreSQL snapshot. The displayed UTC timestamp comes from the server.
 
-The cards count active devices and all retained responses received over
-the last 24 hours. The verdict bar shows the same window. A denial in
-observation mode contributes a denial verdict and a continue response.
-Replay records are included and their subtotal is shown. The timeline
-separately lists up to 100 recent events, which may extend beyond the
-window or omit older entries within a busy day. Policy history lists up
-to 100 revisions. Use [trace](#trace-one-decision) for an older event.
+The cards show current devices and, when available, the previous UTC day's
+responses. Observation denials can have a continue response. Replays are
+included. Policy history lists up to 100 revisions. Use [trace](#trace-one-decision) for an older event.
 
 The page contains no scripts, external resources, authentication credentials,
 signing keys or command fields. It contains device names, timestamps, rule
@@ -461,7 +454,7 @@ server schema with `control migrate` before using the updated software.
 2. Distribute the printed lowercase public key via the same trusted channel
    as the original pin. Add it as `next_public_key` under `[managed]` on
    each client. Keep `public_key` in place. Validate the existing cache.
-3. Restart the API with `control serve --key "$state/next.key"`. A client
+3. Restart the API with `control serve --service combined --key "$state/next.key"`. A client
    without the new pin keeps its old cache until it expires. Run `sync` on
    updated clients and check `devices` for the expected signer.
 4. After a successful refresh, move the new value to `public_key` and remove
@@ -748,7 +741,7 @@ do not limit the number of simultaneous connections.
   Refresh the file before its one-hour expiry. Expired policies block in
   enforcement and delegation and produce an error event in observation.
 - The pilot uploads events from a private JSONL file and the server
-  accepts identical retries. The list shows the latest 100 events. Use
+  accepts identical retries. The separate events endpoint lists up to 100 recent events. Use
   [trace](#trace-one-decision) to find an older retained event.
   Event claims come from the client. For rule matches the server recovers
   the action from the reported rule ID and re-evaluates the reported team
@@ -779,18 +772,18 @@ guarantee that the database retains the record indefinitely.
 
 For a small installation use the same schema with two dedicated logins.
 The original combined service remains available for an existing pilot.
-For a split installation the service manager runs two isolated processes.
+For a split installation the service manager runs two isolated processes per team.
 Keep their database credentials, secret mounts and service identities
 separate. Only the operations instance receives the private signing key.
 
 Provision two **fresh**, unprivileged PostgreSQL logins. As owner in the
 dedicated database, after migration, run the following while the services
-are stopped. Repeat both grant files in order after upgrades. Apply the
+are stopped. Repeat the grant command after upgrades. Apply the
 optional archive ingest grants only to the operations login.
 
 ```sh
-psql -X -v runtime_role=gj_ops -v reports_role=gj_reports \
-  -f examples/runtime-grants.sql -f examples/split-grants.sql
+psql -X -v runtime_role=gj_ops_a -v reports_role=gj_reports_a \
+  -v organization=pilot -v team=A -f examples/runtime-grants.sql
 ```
 
 | Instance | Additional serve arguments | Access |
@@ -813,7 +806,7 @@ organization-intelligence   intelligence   findings   metrics   report
 events                      audit          incident
 ```
 
-The reports login is trusted across teams unless further restricted.
+Both logins are scoped to one organization and team. Omitting both scope parameters locks both services.
 Each API still authenticates requests and checks team membership.
 The operations login can ask whether a supplied payload matches a known ID.
 Protect it from untrusted direct SQL clients. Keep the function owner and
@@ -823,29 +816,46 @@ publish or insert events.
 
 ### Restrict a reporting process to one team
 
-In a dedicated split database, PostgreSQL 16 row policies can restrict
-direct SQL access by reporting login. Enroll the teams first. Give each
-reporting service a fresh dedicated login with no role memberships,
-ownership, superuser or row-security bypass rights. Apply split grants
-then the scope script as database owner during maintenance.
+In a dedicated split database, PostgreSQL 16 row policies restrict
+direct SQL access. Enroll the teams first. Give each
+service a fresh dedicated login with no role memberships,
+ownership, superuser or row-security bypass rights. Apply both grants and scope in a single transaction as database owner during maintenance.
 
 ```sh
-psql -X -v runtime_role=gj_ops -v reports_role=gj_reports_a \
+psql -X -v runtime_role=gj_ops_a -v reports_role=gj_reports_a \
   -v organization=pilot -v team=A \
-  -f examples/split-grants.sql -f examples/team-reports.sql
+  -f examples/runtime-grants.sql
 ```
 
-Repeat for each reporting login and each rotation replacement. Use a
-dedicated database without other row policies. The script grants the
-named operations login cross-team access within its existing SQL grants.
-Its assignments must contain every applicable team's rules. Reports see
-one team's rows and the corresponding organization defaults. Other
-non-owner readers without policies can lose access, including existing
-export jobs. Review and test their grants before rollout. Keep backup and
-migration credentials separate. The application never sets a SQL team
-variable. Configure trusted routing to the correct reporting process.
-Avoid an organization-wide dashboard on a scoped reporting instance.
-Membership discovery on operations remains subject to API authorization.
+Repeat for each team with a fresh pair of roles and its own service URL.
+For team B, substitute gj_ops_b, gj_reports_b and B. Use distinct origins
+because assignment and heartbeat paths carry no team name. Configure
+provisioning with that team's origin. Scope discovery to that origin.
+Reapply the grants to replacement roles before credential rotation.
+Retire obsolete broad logins and sessions during migration.
+
+Both services see only local principals and device records. To apply all
+policies, operations can also read revisions eligible for full rollout in
+an active device's additional teams. Peer canary cohorts stay private.
+Organization defaults, model governance history, the team directory and
+cost accounting remain shared within an organization for consistent
+limits and approvals. Operations writes stay bound to the assigned team.
+
+Reapply the current grants for each service pair before starting the
+new servers. Specialist logins check conflicting duties across teams.
+The check returns only the affected local IDs. Model reviewers can see
+whether a proposal author is still active and whether both accounts
+represent the same person. They can revalidate devices named in the
+current model catalog or an open proposal. Introduce a new model canary
+from the device's team. No other team's device directory is required.
+
+To enable [central reporting](audit-learning.md#central-security-console)
+add `-v organization_reports=true` to the grant command for the designated
+pair. Repeat the flag on rotation. Without it the organization endpoint
+rejects the request even for an application security reader. The grants
+create owner-managed views and a private login binding table. Back up
+the grants and reapply them after restoring roles to refresh role IDs.
+Review access for other non-owner jobs before enabling row policies.
 Test as the actual login after every migration, including an unfiltered
 query on audit events. Owners and privileged database administrators
 remain trusted. Row policies cannot assure confidentiality against them.

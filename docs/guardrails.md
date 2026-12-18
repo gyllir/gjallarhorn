@@ -215,7 +215,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 34 and
+Upgrade operators, database, API replicas and readers to schema 37 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -447,7 +447,7 @@ Timing covers the local advice call including setup and validation.
 Cache hits, disabled profiles, exhausted budgets and open circuits have
 no timing. The reviewer signs this field when answering a challenge.
 It excludes human response time. Team reports count measurements and
-the subset taking at least three seconds over the last 24 hours.
+the subset taking at least three seconds over the previous UTC day.
 
 ## Scope a frequent operation
 

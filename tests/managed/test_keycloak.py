@@ -140,6 +140,27 @@ def provider(tmp_path, tls_files):
             ],
         }
     )
+    fixture["clientScopes"].append(
+        {
+            "name": "gjallarhorn:budget",
+            "protocol": "openid-connect",
+            "attributes": {"include.in.token.scope": "true"},
+            "protocolMappers": [
+                {
+                    "name": "finance membership",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-group-membership-mapper",
+                    "config": {
+                        "claim.name": "groups",
+                        "full.path": "true",
+                        "access.token.claim": "true",
+                        "id.token.claim": "false",
+                    },
+                }
+            ],
+        }
+    )
+    fixture["clients"][0]["optionalClientScopes"].append("gjallarhorn:budget")
     fixture["groups"] = [{"name": "engineers", "id": "3dbdfd39-0182-485d-a3f3-4986bf060606"}]
     fixture["users"][0]["groups"] = ["/engineers"]
     fixture["clients"].append(
@@ -184,7 +205,8 @@ def provider(tmp_path, tls_files):
         }
     )
     inputs = tmp_path / "issuer"
-    inputs.mkdir(mode=0o755)
+    inputs.mkdir()
+    inputs.chmod(0o755)  # Allow the disposable non-root container to traverse its mount.
     for name, value in {
         "trial-realm.json": json.dumps(fixture).encode(),
         "cert.pem": cert.read_bytes(),
@@ -215,7 +237,8 @@ def provider(tmp_path, tls_files):
         addr = docker("port", instance, "8443/tcp")
         issuer = f"https://{addr}/realms/trial"
         context = ssl.create_default_context(cafile=root)
-        for _ in range(120):
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
             try:
                 jwks = _json(issuer + "/protocol/openid-connect/certs", context)
                 break
@@ -238,6 +261,8 @@ audience="{AUD}"
 client_id="{CLIENT}"
 key_id="{signing["kid"]}"
 public_key_file="issuer.pem"
+[budget_groups]
+A="/engineers"
 ''')
         spki = (
             x509.load_pem_x509_certificate(cert.read_bytes())
@@ -271,6 +296,8 @@ def login(provider, scope, user="pilot"):
         "--scope",
         scope,
     ]
+    if scope == "budget":
+        command.extend(["--team", "A"])
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     try:
         with selectors.DefaultSelector() as selector:
@@ -335,6 +362,50 @@ def test_browser_to_team(database, server, tmp_path, provider):
             == expected
         )
     team = Team(database, server, tmp_path, config.organization, "A")
+    from datetime import UTC, datetime
+
+    from .test_model_gateway import CONFIG, ROOT, registry
+
+    with running_server(database, federation=config, models=registry(config.organization)) as (
+        origin,
+        _,
+    ):
+        allocation = dict(
+            CONFIG, monthly_micros=30, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=10)}
+        )
+        Client(origin, team.admin.token).request(
+            "PUT", ROOT, {"expected_generation": 0, "config": allocation}
+        )
+        budget_token = login(provider, "budget")
+        reject(401, Client(origin, budget_token).request, "GET", "/v1/memberships")
+        grant = {
+            "ticket": "approved-1",
+            "amount_micros": 5,
+            "generation": 1,
+            "month": datetime.now(UTC).strftime("%Y-%m"),
+        }
+        request = tmp_path / "approval.json"
+        request.write_text(json.dumps(grant))
+        request.chmod(0o600)
+        result = subprocess.run(
+            [
+                Path(sys.executable).with_name("gjallarhorn"),
+                "control",
+                "budget-grant",
+                "--team",
+                "A",
+                "--url",
+                origin,
+                "--request",
+                request,
+                "--token-file",
+                tmp_path / "pilot-budget.token",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        assert json.loads(result.stdout) == grant
+        assert budget_token.encode() not in result.stdout + result.stderr
     bind(database, config.organization, "A", "pilot", config.binding(SUBJECT), "admin")
     with running_server(database, federation=config) as (origin, _):
         reader = Client(origin, login(provider, "read"))

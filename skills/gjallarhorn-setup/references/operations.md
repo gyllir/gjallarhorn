@@ -76,8 +76,11 @@ and certificate validity. Never disable verification. For 401 check enrollment
 and expiry. For 403 check team and role. For 426 check the minimum client
 version and plan an approved client upgrade.
 
-For a requested team health check use `control metrics` with the team's
-reader credential. Use `control rollout` with the authorized rollout role
+For a requested team health check use `control metrics` only with an
+authorized reporting credential. A suppressed previous UTC day is unknown.
+Avoid retrying with broader rights. Use the operations endpoint and a
+team integrity token for `control integrity`. Missing heartbeats alone
+do not establish an incident. Use `control rollout` with the authorized rollout role
 to check canary progress. Supply `--team`, `--url`, `--token-file` and the
 deployment's TLS options. Report aggregate counts only. Consult
 `docs/canary.md` before proposing promotion or rollback. For judge outages,

@@ -13,7 +13,7 @@ from gjallarhorn.server.store import enroll
 from scripts.demo import Team
 from scripts.model_demo import seed_reviews
 
-from .support import reject
+from .support import backdate, reject
 
 
 def test_intelligence_visibility_and_dissent(database, server, tmp_path):
@@ -43,11 +43,13 @@ def test_intelligence_visibility_and_dissent(database, server, tmp_path):
               jsonb_set(event,'{confirmation,outcome}','"declined"')
           FROM audit_events WHERE organization='demo' AND team='Intelligence'
           AND event->>'action_class'='git.status.s' LIMIT 1""")
+    assert team.admin.request("GET", route) == report
+    backdate(database, "demo", 720)
     changed = team.admin.request("GET", route)
     assert changed["actions"] == report["actions"]
     assert changed["drafts"] == []
     with psycopg.connect(database) as db:
-        db.execute("""UPDATE audit_events SET received_at=now()-interval '31 days'
+        db.execute("""UPDATE audit_events SET received_at=now()-interval '61 days'
             WHERE organization='demo' AND team='Intelligence' AND device='pilot-2'""")
     archived = team.admin.request("GET", route)
     assert not archived["actions"] and not archived["rules"] and not archived["drafts"]
@@ -80,7 +82,7 @@ def test_closed_reports_have_no_differencing_totals(database, server, tmp_path):
     from datetime import datetime, timedelta
 
     team = Team("Closed", database, server, tmp_path)
-    seed_reviews(team, database)
+    seed_reviews(team, database, closed=False)
     client = Client(server[0], enroll(database, "demo", "Closed", "editor", "policy"))
     route = team.base + "/intelligence"
     before = client.request("GET", route)
@@ -148,7 +150,9 @@ def test_suppressed_slice_does_not_contribute_to_other_totals(database, server, 
     seed_reviews(team, database)
     route = team.base + "/intelligence"
     before = team.admin.request("GET", route)
+    backdate(database, "demo", 168)
     summary = overview(database, "demo")
+    backdate(database, "demo", 720)
     assert before["actions"] and summary["decisions"]
     with psycopg.connect(database) as db:
         assert db.execute("""INSERT INTO audit_events (organization,team,device,request_id,event)
@@ -156,9 +160,11 @@ def test_suppressed_slice_does_not_contribute_to_other_totals(database, server, 
               jsonb_set(event,'{confirmation,outcome}','"declined"')
           FROM audit_events WHERE organization='demo' AND team='Partitions'
           AND event->>'reason'='review_rule' LIMIT 1 RETURNING device""").fetchone()
+    backdate(database, "demo", 720)
     after = team.admin.request("GET", route)
     for name in ("rules", "actions", "judge"):
         assert after[name] == before[name]
+    backdate(database, "demo", 168)
     changed = overview(database, "demo")
     for name in ("answers", "days", "escalations", "decisions"):
         assert changed[name] == summary[name]

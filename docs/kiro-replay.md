@@ -57,9 +57,10 @@ it on to a model.
 The local audit source is `kiro_replay`. Use a separate test directory.
 A managed configuration writes to its normal queue. An uploader may
 forward those records later. Keep trial data in a dedicated team and
-upgrade the server first so the new source is accepted. Dashboard
-totals and 24-hour counts include replays. The report displays the source
-and the metrics include a `kiro_replays` subtotal. All sources are claims
+upgrade the server first so the new source is accepted. When the
+previous UTC day meets the reporting threshold, its counts include a
+`kiro_replays` subtotal. Authorized investigators can check individual
+sources in the audit view. All sources are claims
 from a device.
 
 ## What still needs a host test

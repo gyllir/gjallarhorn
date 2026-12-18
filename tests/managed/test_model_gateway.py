@@ -44,6 +44,48 @@ ANSWER = {
 }
 
 
+def _accounting(database, org):
+    import psycopg
+
+    with psycopg.connect(database) as db:
+        return {
+            purpose: {"calls": calls, "successes": successes, "reserved_micros": units}
+            for purpose, calls, successes, units in db.execute(
+                "SELECT purpose,sum(calls),sum(successes),sum(units) FROM judge_usage WHERE organization=%s AND team='A' GROUP BY purpose",
+                (org,),
+            )
+        }
+
+
+def _reserve_left(database, org):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import budget, gateway
+
+    with psycopg.connect(database, row_factory=dict_row) as db:
+        head = gateway._head(db, org)
+        config = head["config"]
+        day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+        return budget.available(
+            config["monthly_micros"],
+            config["teams"],
+            budget.extra(db, org, head["generation"], day),
+            budget.totals(db, org, day),
+        )
+
+
+def _private_catalog(client, route=ROOT):
+    data = client.request("GET", route)
+    assert not {"usage", "comparisons", "failover"}.intersection(data)
+    if monthly := data["monthly"]:
+        assert set(monthly) == {"month", "rows"}
+        for row in monthly["rows"]:
+            assert set(row) == {"team", "warning", "projected_warning"}
+            assert {row["warning"], row["projected_warning"]} <= {0, 80, 95, 100}
+    return data
+
+
 def registry(org):
     return Registry.model_validate(
         {
@@ -126,7 +168,8 @@ def test_catalog_scope_and_version(database, tmp_path):
                 "command": "echo simulated",
             },
         )
-        assert not team.admin.request("GET", ROOT)["usage"]
+        _private_catalog(team.admin)
+        assert not _accounting(database, org)
 
 
 def test_parallel_reservations(database, tmp_path, monkeypatch):
@@ -154,7 +197,7 @@ def test_parallel_reservations(database, tmp_path, monkeypatch):
 
         with ThreadPoolExecutor(6) as pool:
             assert sorted(pool.map(send, range(6))) == [200] * 3 + [429] * 3
-        assert team.admin.request("GET", ROOT)["usage"][0]["micros"] == 30
+        assert _accounting(database, org)["evaluation"]["reserved_micros"] == 30
         team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": cfg})
         assert send(1) == 409
 
@@ -243,7 +286,7 @@ max_cost_per_day_micros=0
         assert 0 < timeouts[0] <= 2.125 and 0 < timeouts[1] <= 4.25
         assert "selection=retry" in caplog.text and "echo private" not in caplog.text
         assert "private" not in (tmp_path / "log").read_text()
-        assert sum(r["micros"] for r in admin.request("GET", ROOT)["usage"]) == 20
+        assert _accounting(database, org)["live"]["reserved_micros"] == 20
         admin.request("PUT", ROOT, {"expected_generation": 1, "config": dict(cfg, teams={})})
         assert assess(path, raw, source="action_json")["reason"] == "judge_review"
         assert len(calls) == 2
@@ -333,7 +376,15 @@ shadow=true
         finally:
             release.set()
         for _ in range(50):
-            results = team.admin.request("GET", ROOT)["comparisons"]
+            import psycopg
+            from psycopg.rows import dict_row
+
+            with psycopg.connect(database, row_factory=dict_row) as db:
+                results = db.execute(
+                    """SELECT team,generation,primary_profile,shadow_profile,
+                    primary_verdict,shadow_verdict,attempts FROM judge_comparisons WHERE organization=%s""",
+                    (org,),
+                ).fetchall()
             if results:
                 break
             time.sleep(0.04)
@@ -354,13 +405,16 @@ shadow=true
         assert calls.count("other") == 1
         metrics = "/v1/teams/A/metrics"
         reader = Client(server[0], enroll(database, org, "A", "reader", "reader"))
-        assert reader.request("GET", metrics)["gateway_today_utc"] == {
+        assert reader.request("GET", metrics).get("gateway_today_utc") is None
+        assert _accounting(database, org) == {
             "live": {"calls": 5, "successes": 5, "reserved_micros": 50},
             "shadow": {"calls": 1, "successes": 1, "reserved_micros": 10},
         }
         other = Team(database, server, tmp_path, org, "B")
-        assert other.admin.request("GET", "/v1/teams/B/metrics")["gateway_today_utc"] == {}
-        assert sum(u["micros"] for u in team.admin.request("GET", ROOT)["usage"]) == 60
+        assert other.admin.request("GET", "/v1/teams/B/metrics").get("gateway_today_utc") is None
+        _private_catalog(team.admin)
+        _private_catalog(team.admin, ROOT + "?generation=1")
+        assert sum(r["reserved_micros"] for r in _accounting(database, org).values()) == 60
 
 
 @pytest.mark.parametrize(
@@ -394,8 +448,9 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
         assert result["assessment"] == {"status": status}
         assert result["micros"] == 10 and result["latency_ms"] >= 0
         assert "sensitive" not in json.dumps(result)
-        assert team.admin.request("GET", ROOT)["usage"][0]["successes"] == 0
-        assert team.admin.request("GET", "/v1/teams/A/metrics")["gateway_today_utc"] == {
+        _private_catalog(team.admin)
+        assert team.admin.request("GET", "/v1/teams/A/metrics").get("gateway_today_utc") is None
+        assert _accounting(database, org) == {
             "evaluation": {"calls": 1, "successes": 0, "reserved_micros": 10}
         }
 
@@ -469,7 +524,8 @@ def test_independent_model_review(database, tmp_path, monkeypatch):
         assert check(database, models)["issues"] == ["approval_required"]
         sample = {"generation": 1, "profile": "primary", "command": "echo test"}
         reject(409, peer.request, "POST", ROOT + "/evaluate", sample)
-        assert not peer.request("GET", ROOT)["usage"]
+        _private_catalog(peer)
+        assert not _accounting(database, org)
         update["expected_generation"] = 1
         peer.request("POST", submit(), approve)
         assert not peer.request("GET", ROOT)["paused"]
@@ -560,9 +616,11 @@ def test_shared_failover_window(database, tmp_path):
 
     with running_server(database, models=registry(org)) as server:
         reader = Client(server[0], team.admin.token)
-        assert reader.request("GET", ROOT)["failover"] == [
-            {"team": "A", "profile": "primary", "remaining": 5}
-        ]
+        _private_catalog(reader)
+        with psycopg.connect(database) as db:
+            assert db.execute(
+                "SELECT team,profile,remaining FROM judge_failover WHERE organization=%s", (org,)
+            ).fetchall() == [("A", "primary", 5)]
 
     def use(_):
         with psycopg.connect(database) as db:
@@ -592,11 +650,12 @@ def test_monthly_limits_survive_catalog_changes(database, tmp_path, monkeypatch)
         run = {"generation": 1, "profile": "primary", "command": "echo simulated"}
         for _ in range(2):
             team.admin.request("POST", ROOT + "/evaluate", run)
-        status = team.admin.request("GET", ROOT)["monthly"]
-        assert status["reserve"] == 30
+        status = _private_catalog(team.admin)["monthly"]
+        assert _reserve_left(database, org) == 30
         assert status["rows"][1]["warning"] == 100
-        assert status["rows"][0]["spent"] == 20
-        assert status["rows"][0]["forecast"] >= 20
+        assert status["rows"][0]["warning"] == 0
+        assert status["rows"][1]["projected_warning"] == 100
+        assert _accounting(database, org)["evaluation"]["reserved_micros"] == 20
         team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
         reject(429, team.admin.request, "POST", ROOT + "/evaluate", dict(run, generation=2))
 
@@ -631,7 +690,7 @@ def test_delegated_reserve(database, tmp_path, monkeypatch):
         for _ in range(2):
             assert workflow.request("POST", path, grant) == grant
         reject(409, workflow.request, "POST", path, dict(grant, amount_micros=1))
-        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 10
+        assert _reserve_left(database, org) == 10
 
         def issue(ticket):
             try:
@@ -648,7 +707,7 @@ def test_delegated_reserve(database, tmp_path, monkeypatch):
         reject(429, team.admin.request, "POST", ROOT + "/evaluate", run)
         team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": config})
         reject(409, workflow.request, "POST", path, grant)
-        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 0
+        assert _reserve_left(database, org) == 0
 
 
 def test_device_daily_cap_shared_by_replicas(database, tmp_path):
@@ -712,4 +771,58 @@ def test_expired_retry_reports_previous_charge(database, tmp_path, monkeypatch):
         )
         assert len(calls) == 2
         assert result["assessment"] == {"status": "timeout"}
-        assert result["micros"] == team.admin.request("GET", ROOT)["usage"][0]["micros"] == 10
+        assert result["micros"] == _accounting(database, org)["evaluation"]["reserved_micros"] == 10
+
+
+def test_signed_budget_group_and_deadline(database, tmp_path, issuer):
+    from datetime import UTC, datetime, timedelta
+    from time import sleep
+
+    from gjallarhorn.server.federation import Federation
+
+    _, issue, path = issuer
+    path.write_text(path.read_text().replace("federated", "budget-groups"))
+    path.write_text(path.read_text() + '[budget_groups]\nA="/finance/alpha"\n')
+    federation = Federation.load(path)
+    org = federation.organization
+    group = ["/finance/alpha"]
+    scope = "gjallarhorn:budget"
+    with running_server(database, models=registry(org), federation=federation) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        config = dict(
+            CONFIG, monthly_micros=30, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=10)}
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+        endpoint = "/v1/teams/A/budget-grants"
+        now = datetime.now(UTC)
+        body = {
+            "generation": 1,
+            "ticket": "REQ-44",
+            "month": now.strftime("%Y-%m"),
+            "amount_micros": 5,
+        }
+        for claims in (
+            {"groups": group},
+            {"scope": scope},
+            {"scope": scope, "groups": group[0]},
+            {"scope": scope, "groups": ["/finance/beta"]},
+            {"scope": scope + " gjallarhorn:admin", "groups": group},
+            {"scope": scope, "groups": group, "aud": "another"},
+        ):
+            reject(401, Client(server[0], issue(**claims)).request, "POST", endpoint, body)
+        client = Client(server[0], issue(scope=scope, groups=group))
+        reject(401, client.request, "GET", ROOT)
+        reject(401, client.request, "POST", endpoint.replace("/A/", "/B/"), body)
+        reject(422, client.request, "POST", endpoint, dict(body, expires_at="invalid"))
+        reject(409, client.request, "POST", endpoint, dict(body, expires_at="2000-01-01T00:00:00Z"))
+        until = datetime.now(UTC) + timedelta(seconds=3)
+        if until.month != now.month:
+            pytest.skip("UTC month rollover")
+        grant = dict(body, expires_at=until.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        for _ in range(2):
+            assert client.request("POST", endpoint, grant) == grant
+        reject(409, client.request, "POST", endpoint, body)
+        assert _reserve_left(database, org) == 15
+        sleep(max(0, (until - datetime.now(UTC)).total_seconds()))
+        assert _reserve_left(database, org) == 20
+        reject(409, client.request, "POST", endpoint, grant)

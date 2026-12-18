@@ -76,7 +76,7 @@ from importlib.resources import files
 skill = files("gjallarhorn").joinpath("skills", "gjallarhorn-setup")
 for asset in ("SKILL.md", "agents/openai.yaml", "scripts/preflight.py", "references/operations.md"):
     assert skill.joinpath(asset).read_bytes()
-os.execvp("gjallarhorn",["gjallarhorn","control","serve","--key","/keys/signer.key",
+os.execvp("gjallarhorn",["gjallarhorn","control","serve","--service","combined","--key","/keys/signer.key",
     "--tls-key","/keys/tls.key","--tls-cert","/keys/tls.crt"])
 """
     )
@@ -117,8 +117,11 @@ for _ in range(50):
         with urllib.request.urlopen("https://127.0.0.1:8765/health/ready",context=ctx,timeout=2) as res:
             print(res.read().decode())
             break
-    except OSError:
+    except OSError as exc:
+        last = (type(exc).__name__, getattr(exc, "code", None), type(getattr(exc, "reason", None)).__name__)
         time.sleep(0.1)
+else:
+    raise SystemExit(f"Readiness failed after 50 attempts. Last error {last}")
 """
         if mutual:
             verify = verify.replace(
@@ -154,6 +157,6 @@ for _ in range(50):
             "--team",
             "A",
         )
-        assert json.loads(report)["last_24h"]["events"] == 0
+        assert json.loads(report)["last_24h"]["suppressed"]
     finally:
         docker("rm", "-f", container)

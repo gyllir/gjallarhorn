@@ -21,7 +21,7 @@ from gjallarhorn.reconcile import reconcile
 from gjallarhorn.server.export import export_events
 from gjallarhorn.server.learning import report
 
-from .support import B, Team, publish, reject
+from .support import B, Team, backdate, publish, reject
 
 
 def control(dsn, *args, fail=False):
@@ -159,8 +159,10 @@ def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, s
             for _ in range(5):
                 attempt(team, "private-detail")
         upload(team.device, team.config)
+        backdate(database, org)
         if name == "blue":
             assert not report(database, org)["groups"]
+    backdate(database, org, 168)
     target = tmp_path / "security.html"
     args = ("policy-learning", "--org", org, "--dashboard", target)
     control(database, *args)
@@ -171,6 +173,7 @@ def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, s
     assert "git status" not in html and "request_id" not in html
     assert 'data-label="Attempts">10' in html
     control(database, *args, fail=True)
+    backdate(database, org, 720)
     report_path = tmp_path / "intelligence.html"
     control(database, "policy-learning", "--org", org, "--intelligence-dashboard", report_path)
     intelligence = report_path.read_text()
@@ -180,6 +183,7 @@ def test_aggregate_across_teams_excludes_identifiers_and_small_cells(database, s
     assert not json.loads(control(database, "policy-learning", "--org", org, "--intelligence"))[
         "teams"
     ]
+    backdate(database, org)
     data = json.loads(control(database, "policy-learning", "--org", org))
     assert data == {
         "minimum_people_per_group": 5,
@@ -308,6 +312,7 @@ def test_privacy_threshold_counts_people_across_memberships(database, server, tm
         team.sync()
         attempt(team, "git status -s")
         upload(team.device, team.config)
+        backdate(database, org)
         if i < 6:
             assert not report(database, org)["groups"]
     data = report(database, org)

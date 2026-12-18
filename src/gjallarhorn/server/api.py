@@ -54,6 +54,7 @@ class Installed(BaseModel):
     signer: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     expires: int | None = Field(default=None, ge=1, le=253402300799)
     baseline_generation: int = Field(default=0, ge=0, le=2**63 - 1)
+    peer_generations: list[int] = Field(default_factory=list, max_length=8)
 
 
 def create_app(
@@ -66,6 +67,7 @@ def create_app(
     database_credentials: Path | None = None,
     require_database_tls: bool = False,
     decision_vault: bool = False,
+    synthetic_audit: bool = False,
     specialists_only: bool = False,
     events_per_minute: int = DEFAULT_EVENTS_PER_MINUTE,
     models: Registry | None = None,
@@ -78,6 +80,8 @@ def create_app(
         raise ValueError("Invalid deployment controls")
     if specialists_only and models and not models.independent_review:
         raise ValueError("Model management requires independent review")
+    if synthetic_audit and (service != "combined" or specialists_only):
+        raise ValueError("Synthetic audit is limited to disposable combined demos")
     central = frozenset(
         (label(org), label(team), label(name)) for org, team, name in security_readers
     )
@@ -185,7 +189,7 @@ def create_app(
             return rows
         selected = []
         for row in rows:
-            if row["kind"] in ("policy", "responder", "device"):
+            if row["kind"] in ("policy", "responder", "device", "integrity"):
                 selected.append(row)
             elif models and models.manages(row):
                 selected.append(dict(row, kind="models"))
@@ -210,7 +214,20 @@ def create_app(
                      AND external_subject=%s ORDER BY team""",
                 (federation.organization, access.binding),
             ).fetchall()
-            if specialists_only and len({row["kind"] for row in rows}) > 1:
+            if (
+                specialists_only
+                and rows
+                and (
+                    len({row["kind"] for row in rows}) > 1
+                    or (
+                        service != "combined"
+                        and db.execute(
+                            "SELECT 1 FROM public.gj_duty_conflicts WHERE organization=%s AND team=%s AND id=%s",
+                            (rows[0]["organization"], rows[0]["team"], rows[0]["id"]),
+                        ).fetchone()
+                    )
+                )
+            ):
                 raise HTTPException(403, "Conflicting duties")
             allowed = [access.specialist] if access.specialist else ["admin", "reader"]
             rows = [row for row in rows if row["kind"] in allowed]
@@ -236,11 +253,16 @@ def create_app(
 
     @app.get("/v1/memberships")
     def list_teams(rows=memberships):
-        if rows[0]["kind"] == "device":
+        if rows[0]["kind"] in ("device", "integrity"):
             raise HTTPException(403, "Forbidden")
         return [
             {
                 **row,
+                **(
+                    {"synthetic_audit": True}
+                    if synthetic_audit and row["kind"] in ("reader", "admin")
+                    else {}
+                ),
                 **({"model_admin": True} if models and models.manages(row) else {}),
                 **({"security_reader": True} if security_reader(row) else {}),
             }
@@ -276,6 +298,12 @@ def create_app(
         org, _ = check(principal, team, "reader", "admin", "policy")
         if not security_reader(principal):
             raise HTTPException(403, "Organization reporting grant required")
+        if service == "reports":
+            access = db.execute("""SELECT has_table_privilege(
+                to_regclass('public.gj_org_signals'),'SELECT') AS permitted""").fetchone()
+            if not access or not access["permitted"]:
+                raise HTTPException(403, "Organization reporting requires aggregate views")
+            return learning.closed_signals(db, org, aggregate_views=True)
         if specialists_only or principal["kind"] == "policy":
             return learning.closed_signals(db, org)
         return learning.intelligence(db, org)
@@ -340,24 +368,24 @@ def create_app(
     def delegated(team: str, request: Request):
         values = request.headers.getlist("authorization")
         scheme, _, key = values[0].partition(" ") if len(values) == 1 else ("", "", "")
-        expected = models.budget_delegates.get(team) if models else None
-        if (
-            not expected
-            or scheme.lower() != "bearer"
-            or not 32 <= len(key) <= MAX_TOKEN
-            or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), expected)
-        ):
-            raise HTTPException(401, "Invalid budget credential")
-        return models
+        if models and scheme.lower() == "bearer" and 32 <= len(key) <= MAX_TOKEN:
+            expected = models.budget_delegates.get(team)
+            if expected and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), expected):
+                return expected
+            if federation and federation.organization == models.organization:
+                access = federation.authenticate(key, budget_team=team)
+                if access:
+                    return access.binding.hex()
+        raise HTTPException(401, "Invalid budget credential")
 
     delegate = Depends(delegated)
     grant_body = Depends(validated_body(gateway.budget.Grant, 2048, delegate))
 
     @app.post("/v1/teams/{team}/budget-grants")
     def grant_budget(
-        team: str, body: gateway.budget.Grant = grant_body, registry=delegate, db=connection
+        team: str, body: gateway.budget.Grant = grant_body, identity=delegate, db=connection
     ):
-        return gateway.grant(db, registry, team, body)
+        return gateway.grant(db, models, team, body, identity)
 
     def model_access(team, principal):
         check(principal, team, "admin", "models")
@@ -532,6 +560,8 @@ def create_app(
         canary.lock_reports(db, scope, shared=True)
         if (report.signer is None) != (report.expires is None):
             raise HTTPException(422, "Incomplete signature metadata")
+        if any(not 1 <= gen < 2**63 for gen in report.peer_generations):
+            raise HTTPException(422, "Invalid peer generation")
         if report.signer and report.signer != public_key:
             raise HTTPException(409, "Retired signing key")
         if report.expires and report.expires > int(time.time()) + LIFETIME + 30:
@@ -545,8 +575,8 @@ def create_app(
         ):
             raise HTTPException(409, "Unknown baseline")
         row = db.execute(
-            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation,signer,expires_at)
-               SELECT organization,team,%s,generation,%s,%s,to_timestamp(%s) FROM revisions
+            """INSERT INTO device_reports (organization,team,device,generation,baseline_generation,peer_generations,signer,expires_at)
+               SELECT organization,team,%s,generation,%s,%s::bigint[],%s,to_timestamp(%s) FROM revisions
                WHERE organization=%s AND team=%s AND generation=%s AND revision=%s
                AND NOT EXISTS (
                  SELECT 1 FROM limited_revisions c
@@ -555,7 +585,7 @@ def create_app(
                )
                ON CONFLICT (organization,team,device) DO UPDATE
                SET generation=EXCLUDED.generation,last_report=now(),
-                   baseline_generation=EXCLUDED.baseline_generation,
+                   baseline_generation=EXCLUDED.baseline_generation, peer_generations=EXCLUDED.peer_generations,
                    signer=EXCLUDED.signer,expires_at=EXCLUDED.expires_at
                WHERE device_reports.generation<=EXCLUDED.generation
                  AND (device_reports.expires_at IS NULL OR device_reports.expires_at<=EXCLUDED.expires_at)
@@ -564,6 +594,7 @@ def create_app(
             (
                 principal["id"],
                 report.baseline_generation or None,
+                report.peer_generations,
                 report.signer,
                 report.expires,
                 *scope,
@@ -581,6 +612,14 @@ def create_app(
         scope = check(principal, team, "admin", "reader")
         return reporting.devices(db, scope, public_key)
 
+    @app.get("/v1/teams/{team}/device-status")
+    def device_status(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "integrity")
+        return [
+            {"id": row["id"], "status": row["status"]}
+            for row in reporting.devices(db, scope, public_key)
+        ]
+
     @app.get("/v1/teams/{team}/metrics")
     def metrics(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
@@ -590,8 +629,6 @@ def create_app(
     def team_report(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
         devices = reporting.devices(db, scope, public_key)
-        records = reporting.events(db, scope)
-        reporting.attach_guidance(db, scope, records)
         for device in devices:
             device.pop("signer", None)
         return {
@@ -601,7 +638,7 @@ def create_app(
             "integrity": integrity.fleet(db, scope),
             "history": reporting.history(db, scope),
             "rollout": canary.status(db, scope, public_key),
-            "events": records,
+            "events": [],  # Raw receipts belong to the separate audit view.
             "metrics": reporting.metrics(db, scope, public_key),
         }
 
@@ -653,7 +690,8 @@ def create_app(
 
     @app.get("/v1/teams/{team}/integrity")
     def fleet(team: str, principal=authenticated, db=connection):
-        return integrity.fleet(db, check(principal, team, "admin", "reader"))
+        rows = integrity.fleet(db, check(principal, team, "admin", "reader", "integrity"))
+        return rows
 
     def persist(event: Event, principal, db):
         scope = check(principal, principal["team"], "device")
@@ -751,9 +789,14 @@ def create_app(
             {"request_ids": [persist(event, principal, db) for event in body.events]},
         )
 
+    def demo_reader(principal, team):
+        if not synthetic_audit:
+            raise HTTPException(403, "Use a responder credential and a case request ID")
+        return check(principal, team, "admin", "reader")
+
     @app.get("/v1/teams/{team}/events")
     def events(team: str, principal=authenticated, db=connection):
-        scope = check(principal, team, "admin", "reader")
+        scope = demo_reader(principal, team)
         return reporting.events(db, scope)
 
     @app.get("/v1/teams/{team}/audit")
@@ -771,7 +814,7 @@ def create_app(
         principal=authenticated,
         db=connection,
     ):
-        scope = check(principal, team, "admin", "reader")
+        scope = demo_reader(principal, team)
         cursor = None
         if before or last_device or last_id:
             if not (before and before.tzinfo and last_device and last_id):
@@ -807,7 +850,11 @@ def create_app(
     def trace(
         team: str, device: Identifier, request_id: UUID, principal=authenticated, db=connection
     ):
-        scope = check(principal, team, "admin", "reader", "responder")
+        scope = (
+            check(principal, team, "responder")
+            if principal["kind"] == "responder"
+            else demo_reader(principal, team)
+        )
         found = reporting.trace(db, scope, device, request_id)
         if not found or (principal["kind"] == "responder" and found["event"]["verdict"] == "allow"):
             raise HTTPException(404, "Event unavailable")

@@ -17,7 +17,7 @@ from gjallarhorn.server.learning import proposals
 from gjallarhorn.server.store import publish_baseline
 from gjallarhorn.siem import forward
 
-from .support import Team, publish, reject
+from .support import Team, backdate, publish, reject, unpublished_counts
 
 POLICY = """version=3
 revision="guard1"
@@ -71,7 +71,13 @@ def test_integrity_delivery_and_tamper(database, server, tmp_path, bands):
         )["status"]
         == "pending"
     )
-    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["reported_position"] == 3
+    row = team.admin.request("GET", "/v1/teams/A/integrity")[0]
+    assert "reported_position" not in row and "position" not in row
+    with psycopg.connect(database) as db:
+        assert db.execute(
+            "SELECT reported_position FROM audit_heads WHERE organization=%s",
+            (f"sequence{int(bands)}",),
+        ).fetchone() == (3,)
     original = config.audit.read_bytes()
     events = list(map(json.loads, original.splitlines()))
     assert [row["chain"]["number"] for row in events] == [1, 2, 3]
@@ -154,6 +160,7 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
             422, team.device.request, "POST", "/v1/events", dict(row, action_class="git.status.s")
         )
         assert upload(team.device, team.config) == 1
+        backdate(database, org)
         if name != "blue":
             assert not proposals(database, org)["proposals"]
     data = proposals(database, org)
@@ -383,7 +390,7 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
     assert calls == [2, 1]
     assert upload(team.device, team.config) == 7
-    activity = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]["review_activity"]
+    activity = unpublished_counts(database, org, server[1])["last_24h"]["review_activity"]
     assert activity["confirmed"] == 2 and activity["exceptions"] == 1
     assert activity["unavailable"] == 3 and activity["declined"] == 0
     assert evaluate(team, "git status")["response"] == "continue"
@@ -426,9 +433,10 @@ def test_historical_rule_guidance(database, server, tmp_path):
     publish(team.admin, "A", policy.replace("guard1", "guard2").replace("Old", "New"), 1)
     report = team.admin.request("GET", "/v1/teams/A/report")
     trace = team.admin.request("GET", "/v1/teams/A/events/client/" + result["request_id"])
-    assert trace["guidance"] == report["events"][0]["guidance"]
+    assert report["events"] == []
+    assert "Old" not in render("A", report)
     assert trace["guidance"]["rationale"] == "Old <reason>"
-    assert "Old &lt;reason&gt;" in render("A", report)
+    assert "Old &lt;reason&gt;" not in render("A", dict(report, events=[trace]))
 
 
 def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeypatch):
@@ -474,10 +482,13 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
         monkeypatch.setattr(Reviewer, "ask", agree)
         assert evaluate(team, "git status -s")["response"] == "continue"
         assert upload(team.device, team.config) == 1
+        backdate(database, org)
         if len(teams) < 5:
             with pytest.raises(ValueError):
                 scoped_example(database, org, "git.status.s", "/workspace")
+    backdate(database, org, 168)
     assert overview(database, org)["answers"] == [("git.status.s", "confirmed", 5)]
+    backdate(database, org)
     for name, directory in [
         ("shell.other", "/repo"),
         ("git.status.s", "/"),
@@ -579,6 +590,8 @@ max_cost_per_day_micros=0
     assert denied["org1"]["denial_explanation"] == "disabled"
     assert "private-model-text" not in json.dumps(rows)
     metrics = team.admin.request("GET", "/v1/teams/A/metrics")
+    assert metrics["last_24h"]["suppressed"]
+    metrics = unpublished_counts(database, org, server[1])
     assert metrics["last_24h"]["denial_explanations"] == {"requested": 2, "available": 1}
     for base, status in [
         (event, "available"),
@@ -988,7 +1001,7 @@ def test_online_release_needs_verified_receipt(database, tls_files, tmp_path, mo
         }
 
     monkeypatch.setattr(Reviewer, "ask", agree)
-    with running_server(database, tls=tls_files) as (url, signer):
+    with running_server(database, tls=tls_files, synthetic_audit=True) as (url, signer):
         admin = Client(url, enroll(database, org, "A", "operator", "admin"), ca_file=tls_files[0])
         token = enroll(database, org, "A", "client", "device")
         device = Client(url, token, ca_file=tls_files[0])
@@ -1069,14 +1082,22 @@ def test_additional_policy_is_not_an_access_grant(database, server, tmp_path):
     a.path.write_text(a.path.read_text().replace('device="client"', 'device="joint"'))
     reject(409, a.sync)
     publish(b.admin, "B", allow.replace("allow", "deny"))
+
+    def status():
+        rows = a.admin.request("GET", "/v1/teams/A/devices")
+        return next(r["status"] for r in rows if r["id"] == "joint")
+
     original = a.sync()
+    assert status() == "current"
     event = a.invoke("one", "deny", False)
     assert event["peer_generations"] == [1]
     assert event["rule_id"].startswith("peer-")
     reject(403, a.device.request, "GET", "/v1/teams/B/events")
     reject(422, a.device.request, "POST", "/v1/events", dict(event, peer_generations=None))
     publish(b.admin, "B", allow.replace("one", "two"), 1)
+    assert status() == "behind"
     updated = a.sync()
+    assert status() == "current"
     assert not original.supersedes(updated, None)
     a.invoke("one", "allow", True)
     assert upload(a.device, a.config) == 2
@@ -1184,3 +1205,48 @@ deny="standard"
         dict(blocked, confirmation={"outcome": "unavailable", "count": 0}),
     )
     team.device.request("POST", "/v1/events", blocked)
+
+
+def test_specialist_status_across_peer_join_and_leave(database, tmp_path):
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import enroll, revoke
+    from scripts.demo import running_server
+
+    org = "membership-changes"
+    with running_server(database) as bootstrap:
+        for name, effect in (("A", "allow"), ("B", "deny")):
+            policy = f'version=3\nrevision="one"\nrules=[{{id="check",effect="{effect}",argv=["git","status"]}}]'
+            publish(
+                Client(bootstrap[0], enroll(database, org, name, "author", "policy")), name, policy
+            )
+    with running_server(database, specialists_only=True) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        feed = Client(server[0], enroll(database, org, "A", "feed", "integrity"))
+
+        def states():
+            rows = feed.request("GET", "/v1/teams/A/device-status")
+            assert all(set(r) == {"id", "status"} for r in rows)
+            return {r["id"]: r["status"] for r in rows}
+
+        reject(403, feed.request, "GET", "/v1/teams/B/device-status")
+        team.sync()
+        assert states() == {"client": "current"}
+        previous = "client"
+        for name, peers in (("joined", ("B",)), ("left", ())):
+            revoke(database, org, "A", previous)
+            reject(401, team.sync)
+            team.device = Client(
+                server[0], enroll(database, org, "A", name, "device", policy_teams=peers)
+            )
+            team.path.write_text(
+                team.path.read_text()
+                .replace(f'device="{previous}"', f'device="{name}"')
+                .replace('policy="', 'policy="new-')
+            )
+            assert states()[previous] == "revoked" and states()[name] == "unreported"
+            team.sync()
+            assert states()[name] == "current"
+            assert bool(
+                team.device.request("GET", "/v1/assignment")["payload"].get("peers")
+            ) == bool(peers)
+            previous = name

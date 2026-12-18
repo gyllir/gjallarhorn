@@ -205,6 +205,7 @@ function nav() {
   const bar = $("nav");
   bar.replaceChildren();
   for (const [name, path] of Object.entries(icons)) {
+    if (name === "Audit" && !member.synthetic_audit) continue;
     if (name === "Organization" && !member.security_reader) continue;
     if (name === "AI & Models" && !member.model_admin) continue;
     if (member.kind === "policy" && !["Intelligence", "Policies", "Reviews", "Organization"].includes(name)) continue;
@@ -289,6 +290,9 @@ $("#login").onsubmit = (e) => {
   });
 };
 function activity(metrics) {
+  if (metrics.last_24h.suppressed) return panel("Decision activity", "", txt(
+    "Previous UTC day hidden. Each group needs at least " + metrics.minimum_people + " distinct people with verified assignments."
+  ));
   const hours = metrics.last_24h.hours,
     max = Math.max(1, ...hours.map((h) => h.total));
   const graph = svg("svg", {
@@ -330,7 +334,7 @@ function activity(metrics) {
   return panel(
     "Decision activity",
     legend,
-    metrics.last_24h.events ? graph : div("empty", txt("No decisions received in the last 24 hours.")),
+    metrics.last_24h.events ? graph : div("empty", txt("No decisions received on the previous UTC day.")),
     div("axis", ...labels.map((t) => el("span", "", t))),
     small("Hourly receipts · UTC · Peak " + count(Math.max(...hours.map((h) => h.total))) + " / hour"),
   );
@@ -498,7 +502,7 @@ function onboarding(report) {
     txt("2 · Publish team rules and check organization vetoes. Register personal reviewer keys before allowing exceptions."),
     div("tools", badge(current ? "synced" : "pending"), btn("Check devices", () => go("Devices"))),
     txt("3 · Enroll a test device. Verify its first signed sync before installing hooks. Check registration independently."),
-    div("tools", badge(report.metrics.last_24h.events ? "receipts_received" : "pending"), btn("Inspect receipts", () => go("Audit"))),
+    div("tools", badge(report.metrics.last_24h.suppressed ? "private" : report.metrics.last_24h.events ? "receipts_received" : "pending"), ...(member.synthetic_audit ? [btn("Inspect receipts", () => go("Audit"))] : [])),
     txt("4 · Try one permitted and one blocked action. Compare the host result with each receipt before expanding. A current device report alone cannot verify enforcement."),
   );
   return box;
@@ -510,13 +514,13 @@ async function overview() {
     return div("panel stat", el("span", "", label), el("strong", "", value), small(note));
   }
   const latest = r.history[0], reviews = m.review_activity;
-  const usage = Object.entries(r.metrics.gateway_today_utc || {});
   root.append(
     div(
       "stats",
-      card("Decisions · 24h", count(m.events), count(m.kiro_replays) + " Kiro replays"),
-      card("Blocked · 24h", count(m.responses.block), count(m.verdicts.deny) + " deny verdicts"),
-      card("Review · 24h", count(m.verdicts.review), count(m.verdicts.error) + " errors"),
+      ...(m.suppressed ? [card("Decisions", "Private", "Previous UTC day hidden")] : [
+      card("Decisions · UTC yesterday", count(m.events), count(m.kiro_replays) + " Kiro replays"),
+      card("Blocked · UTC yesterday", count(m.responses.block), count(m.verdicts.deny) + " deny verdicts"),
+      card("Review · UTC yesterday", count(m.verdicts.review), count(m.verdicts.error) + " errors")]),
       card(
         r.rollout?.active ? "Stable policy" : "Team policy",
         r.rollout?.stable_revision || latest?.revision || "—",
@@ -524,36 +528,25 @@ async function overview() {
           latest ? "Generation " + latest.generation : "No published revision",
       ),
     ),
+    ...(r.metrics.error_rate_pct != null && m.suppressed ? [txt("Previous UTC day · error rate " + r.metrics.error_rate_pct + "%")] : []),
     ...(admin() ? [onboarding(r)] : []),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
-    ...(m.denial_explanations?.requested ? [txt("Policy denials · model text available for " + count(m.denial_explanations.available) + " of " + count(m.denial_explanations.requested) + " explanation requests in 24 hours.")] : []),
+    ...(m.denial_explanations?.requested ? [txt("Policy denials · model text available for " + count(m.denial_explanations.available) + " of " + count(m.denial_explanations.requested) + " explanation requests on the previous UTC day.")] : []),
     ...(m.judge_timing?.measured ? [txt("Unmatched requests · " + count(m.judge_timing.at_least_3s) + " of " + count(m.judge_timing.measured) + " measured assessments took at least 3 seconds.")] : []),
     ...(reviews ? [
       div("stats",
-        card("Confirmed · 24h", count(reviews.confirmed), count(reviews.exceptions) + " confirmed twice"),
-        card("Declined · 24h", count(reviews.declined), count(reviews.unavailable) + " reviewer unavailable"),
-        card("Hook assessments · 24h", count(reviews.assessed), "Valid advice incl. cache · " + count(reviews.fallback) + " without usable advice"),
-        card("Escalated · 24h", count(reviews.escalations), "High model risk, including observation"),
+        card("Confirmed · previous UTC day", count(reviews.confirmed), count(reviews.exceptions) + " confirmed twice"),
+        card("Declined · previous UTC day", count(reviews.declined), count(reviews.unavailable) + " reviewer unavailable"),
+        card("Hook assessments · previous UTC day", count(reviews.assessed), "Valid advice incl. cache · " + count(reviews.fallback) + " without usable advice"),
+        card("Escalated · previous UTC day", count(reviews.escalations), "High model risk, including observation"),
       ),
     ] : []),
-    ...(usage.length ? [panel(
-      "Model gateway · today UTC",
-      "",
-      table(
-        ["Purpose", "Reserved calls", "Valid assessments", "Reserved USD"],
-        usage.map(([purpose, data]) => [
-          purpose, count(data.calls), count(data.successes),
-          "$" + (data.reserved_micros / 1000000).toFixed(6),
-        ]),
-      ),
-      small("Includes retries and unfinished attempts. Reservations use configured rates. Actual charges may differ."),
-    )] : []),
-    panel(
-      "Recent decisions",
+    ...(member.synthetic_audit ? [panel(
+      "Audit",
       btn("Decision log →", () => go("Audit"), "text"),
-      decisions(r.events.slice(0, 7)),
-    ),
+      small("Synthetic receipts from the demo."),
+    )] : []),
   );
 }
 async function devices() {
@@ -1046,7 +1039,7 @@ async function reviews() {
 
 async function models() {
   const state = await rpc("models");
-  const { sources, generation, history, usage } = state;
+  const { sources, generation, history } = state;
   let draft = structuredClone(
     state.config || { route: "managed", daily_micros: 0, default: null, profiles: {}, teams: {} },
   );
@@ -1852,7 +1845,9 @@ async function models() {
       draft.default = def.value || null;
       mark();
     };
-    const used = usage.reduce((sum, x) => sum + x.micros, 0);
+    const band = (level) => ({
+      0: "Below 80%", 80: "80% to under 95%", 95: "95% to under 100%", 100: "100% or more",
+    })[level] ?? "Unavailable";
     root.replaceChildren(
       panel(
         "Organization · " + member.organization,
@@ -1921,61 +1916,18 @@ async function models() {
         ),
       ),
       panel(
-        "Live routing",
+        "Model routing",
         small("Active generation " + generation),
         txt(state.paused ? "Gateway paused. Review the registry before resuming." :
-          "Recent routing decisions for profiles with a fallback. This view does not probe providers."),
-        table(["Team", "Primary profile", "Next attempt"], (state.failover || []).map((r) =>
-          [r.team, r.profile, r.remaining ? "Fallback for " + r.remaining + " more requests" : "Retry primary after a failure"]),
-          "No pending fallback or retry."),
+          "Live activity and exact spending are private. The gateway enforces each configured limit."),
       ),
       ...(state.monthly ? [panel(
         "Monthly budget · " + state.monthly.month + " UTC",
-        small("Unallocated reserve · " + money(state.monthly.reserve)),
-        table(["Scope", "Reserved", "Limit", "Projected month end", "Threshold"],
-          state.monthly.rows.map((r) => [r.team ?? "Organization", money(r.spent), money(r.limit), money(r.forecast), r.warning ? r.warning + "%" : "—"])),
-        small("Projection uses spending through the current UTC day. Daily limits still apply."),
+        small("Share of the active allocation"),
+        table(["Scope", "Current band", "Projected month end"],
+          state.monthly.rows.map((r) => [r.team ?? "Organization", band(r.warning), band(r.projected_warning)])),
+        small("Projection includes the partial UTC day. Daily limits still apply."),
       )] : []),
-      panel(
-        "Usage today · UTC",
-        small(money(used) + " reserved"),
-        table(
-          ["Team", "Profile", "Purpose", "Calls", "Completed", "Mean latency", "Reserved"],
-          usage.map((r) => [
-            r.team,
-            r.profile,
-            r.purpose,
-            r.calls,
-            r.successes,
-            Math.round(r.elapsed_ms / r.calls) + " ms",
-            money(r.micros),
-          ]),
-          "No attempts today.",
-        ),
-        txt(
-          "Amounts use configured cost per attempt and include failures. Refresh for current usage.",
-        ),
-      ),
-      panel(
-        "Shadow comparisons · UTC",
-        small("Today · latest 100 groups"),
-        txt(
-          "Only the primary answer reaches the hook. Disagreements are candidates for review. Neither answer is a ground truth label.",
-        ),
-        table(
-          ["Revision", "Team", "Primary", "Answer", "Shadow", "Answer", "Attempts"],
-          (state.comparisons || []).map((r) => [
-            r.generation,
-            r.team,
-            r.primary_profile,
-            badge(r.primary_verdict),
-            r.shadow_profile,
-            badge(r.shadow_verdict),
-            r.attempts,
-          ]),
-          "No comparisons today. Configure a team assignment to reserve a comparison budget.",
-        ),
-      ),
       lab(),
       panel(
         "Revision history",
@@ -2011,7 +1963,7 @@ async function models() {
 async function intelligence(organization = false) {
   const data = await rpc(organization ? "organization-intelligence" : "intelligence");
   const limit = (k) =>
-    small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last 30 days");
+    small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last closed 30-day period");
   const empty = "No qualifying groups. Each row needs " + data.minimum + " distinct people.";
   const signal = (r) => {
     if (r.detail === "error") return "Check integration";
@@ -2149,7 +2101,7 @@ async function intelligence(organization = false) {
       small(ts(data.as_of)),
       txt(
         (organization ? "Organization" : "Team") +
-          " receipts from the last 30 days. Each row covers at least " +
+          " receipts from the last closed 30-day period. Each row covers at least " +
           data.minimum +
           " distinct people. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts.",
       ),
@@ -2280,7 +2232,7 @@ async function findings(before = null, view = "all") {
       txt(
         member.kind === "responder"
           ? "Review the decision trace before opening a finding. Saving an update assigns it to you."
-          : "Open a decision trace in Audit to start a finding. Risk acceptance records an analyst decision only. Hook rules stay in force.",
+          : "Ask a responder to look up a decision by request ID. Risk acceptance records an analyst decision only. Hook rules stay in force.",
       ),
       table(
         ["Updated", "Device", "Priority", "Owner", "Status", "Expires", ""],
@@ -2353,11 +2305,13 @@ async function finding(device, id) {
   modal(
     "Finding · " + device,
     small(id),
-    btn("View decision trace", async () => {
-      const record = await rpc("trace", { device, id });
-      dialog.close();
-      await trace({ ...record.event, device, request_id: id });
-    }),
+    ...(member.synthetic_audit || member.kind === "responder"
+      ? [btn("View decision trace", async () => {
+          const record = await rpc("trace", { device, id });
+          dialog.close();
+          await trace({ ...record.event, device, request_id: id });
+        })]
+      : [small("Give this request ID to an incident responder to investigate the decision.")]),
     div(
       "ai-grid",
       el("label", "", "Owner", owner),

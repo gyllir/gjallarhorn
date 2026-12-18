@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 34. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 37. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    directory owned by root or the server user. Both the registry and its
@@ -176,12 +176,12 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    again. Promote manually by selecting the candidate as the team profile
    and clearing the canary. To roll back, inspect a prior revision, restore
    it as a draft and publish a new revision. Concurrent stale edits fail.
-4. Check **Usage today**. One USD equals 1,000,000 micros. Set conservative
+4. Set the limits in **AI & Models**. One USD equals 1,000,000 micros. Set conservative
    per-attempt estimates at or above the source minimum. Every attempt,
    including retries, failures and live fallback, reserves the configured
    amount before inference. Zero daily limits stop spending. UTC totals
    span revisions. Evaluation uses organization and profile limits and
-   appears under the requesting admin's team. Live attempts also check
+   counts toward the requesting admin's team. Live attempts also check
    the team's limit. These counters measure reservations. Enforce actual
    billing limits with the provider.
 
@@ -265,11 +265,10 @@ The command itself is never eligible for this path.
    `share = "analysis"` under `[judge]`. Check the policy preview.
 3. On consenting managed devices set `allow_shadow = true` in the
    gateway judge table. Both flags default to false.
-4. Inspect **Shadow comparisons** for today's latest 100 groups by
-   revision, team, serving primary profile and comparison profile. Usage
-   shows reserved amounts, latency and completed comparisons. Check
-   disagreements against independently labeled cases in Evaluation Lab.
-   An agreement count alone cannot identify the better model.
+4. Use independently labeled cases in Evaluation Lab to compare models.
+   The gateway keeps live verdict pairs and attempt counts internal.
+   A single person's actions could otherwise be inferred from changes
+   in these counters.
 
 Allocations reduce the amount available to live requests and evaluations
 within the organization cap and to live requests within the team cap.
@@ -465,11 +464,16 @@ stops paid attempts. API clients use integer `monthly_micros` values
 (one USD equals one million units). Allocations may total less than the
 organization limit. The balance forms the reserve.
 
-The dashboard reports month-to-date reservations, current limits and the
-highest reached threshold (80%, 95% or 100%). The projection scales spend
-by calendar days including the partial current UTC day. It can understate
-demand early in the day. Refresh for new values. The amount is the
-configured charge per attempt, not an invoice.
+The console shows the current and projected month-end warning bands
+for each allocation. The API returns `warning` and `projected_warning`
+as the highest threshold reached (80, 95 or 100). Zero means below 80%.
+A zero limit always displays 100% because paid attempts are disabled.
+The forecast extrapolates reservations through the partial UTC day and
+can underestimate demand early in the day. The gateway uses exact
+reservations for enforcement. The model endpoint omits spending, remaining
+reserve, retry counters, usage and live comparisons, including when
+viewing older configurations. Operators can still see configured limits.
+A threshold crossing can reveal activity. Use provider billing for invoices.
 
 Every live, fallback, evaluation and comparison reservation counts toward
 the month's team and organization ceilings across catalog revisions.
@@ -508,7 +512,45 @@ even if a team is removed or its allocation lowered. Daily limits remain
 binding. The workflow token alone grants no read or configuration access.
 Anyone holding it can release the entire available reserve to that team.
 Use a dedicated workflow with restricted access and never reuse an API
-credential. Omit the mapping to disable delegated grants.
+credential. Omit both mappings to disable delegation.
+
+Alternatively map a team to an existing group in the server's trusted
+**federation.toml**. Keep the model registry and issuer in the same organization.
+
+```toml
+[budget_groups]
+A = "/finance/alpha"
+```
+
+The same endpoint accepts a verified access token with the dedicated
+`gjallarhorn:budget` scope and a signed `groups` array containing that exact
+string. Configure the issuer to populate groups from managed membership and
+to restrict the scope to the intended client. Never trust a user-editable
+claim. Do not mix it with read, admin, policy or responder scopes. The
+group grants no other API rights. Removal takes effect as issued tokens
+expire (maximum 15 minutes). Each member can allocate the remaining reserve
+to the mapped team. Use the external workflow instead for multistep approvals.
+
+For a browser approval, install the same public federation settings
+including the applicable group mapping on the approver's workstation.
+Save the approved JSON request above in a private directory. Use the
+current month and generation and a fresh token file.
+
+```sh
+gjallarhorn control login --federation "$state/federation.toml" --scope budget --team A --output "$state/budget.token"
+gjallarhorn control budget-grant --team A --url "$api" --token-file "$state/budget.token" --request "$state/approval.json"
+```
+
+Add the appropriate CA option to each command for private issuers or
+services. The requested team is checked at login. The server independently
+checks the target team against signed membership on each grant. A token
+can cover other teams mapped to groups that the caller belongs to.
+
+Either caller can specify an earlier UTC deadline as `expires_at`, for example
+`"2026-12-20T13:00:00Z"` within December 2026. A deadline must be in the
+future within the current UTC month. Expiry releases only unused capacity.
+Retries must match the delegate and deadline. An expired ticket cannot be
+extended or reused.
 
 Treat generated explanations as untrusted text. Display filtering can catch
 some links, controls and verbatim commands. It cannot establish accuracy,

@@ -20,21 +20,23 @@
 <div class="cards">
 <article><p class="eyebrow">Current devices</p><strong>$current <small>/ $active</small></strong><div class="track"><div style="width:$percent%"></div></div></article>
 <article><p class="eyebrow">Needs attention</p><strong>$attention</strong><p>Active devices off target</p></article>
-<article><p class="eyebrow">Responses · 24h</p><strong>$total</strong><p>$continued continued · $approved approved</p></article>
-<article><p class="eyebrow">Blocked · 24h</p><strong>$blocked</strong><p>Of $total responses</p></article>
+<!-- decision cards -->
+<article><p class="eyebrow">Responses · previous UTC day</p><strong>$total</strong><p>$continued continued · $approved approved</p></article>
+<article><p class="eyebrow">Blocked · previous UTC day</p><strong>$blocked</strong><p>Of $total responses</p></article>
 </div>
 <section id="verdicts">
-<div class="heading"><h2>Policy verdicts · Last 24 hours</h2><p>Denials in observe mode <b>$observed</b> · Kiro replays <b>$replays</b></p></div>
+<div class="heading"><h2>Policy verdicts · Previous UTC day</h2><p>Denials in observe mode <b>$observed</b> · Kiro replays <b>$replays</b></p></div>
 <div class="breakdown">
 <div class="bar" aria-hidden="true"><i class="allow" style="flex:$allow"></i><i class="deny" style="flex:$deny"></i><i class="review" style="flex:$review"></i><i class="error" style="flex:$error"></i></div>
 <div class="legend"><span><i class="allow"></i>Allow <b>$allow</b></span><span><i class="deny"></i>Deny <b>$deny</b></span><span><i class="review"></i>Review <b>$review</b></span><span><i class="error"></i>Error <b>$error</b></span></div>
 </div></section>
+<!-- end totals -->
 $activity
 $guidance
 <section id="devices"><div class="heading"><h2>Device rollout</h2><p>Installed generation / target generation · Devices needing attention first</p></div>
 <div class="scroll" tabindex="0" role="region" aria-label="Device rollout">
 $device_table</div></section>
-<section id="decisions"><div class="heading"><h2>Recent decisions</h2><p>Latest 100 events by receipt time, including replays · Observation leaves the host in charge.</p></div>
+<section id="decisions"><div class="heading"><h2>Recent decisions</h2><p>Individual receipts are in the separate audit view.</p></div>
 <div class="scroll" tabindex="0" role="region" aria-label="Recent decisions">
 $event_table</div></section>
 <section id="history"><div class="heading"><h2>Policy history</h2><p>Latest 100 team revisions</p></div>

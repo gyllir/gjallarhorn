@@ -69,7 +69,7 @@ for mode in operations reports; do
 done
 rendered=$("$helm_bin" template pilot "$chart" --set-json eventsPerMinute=0)
 grep -A1 -- '--events-per-minute' <<< "$rendered" | grep -Eq ' - "0"$'
-for invalid in enterprise=true serviceMode=reports "serviceMode=reports,verificationKey=$public_hex,decisionVault=true"; do
+for invalid in "enterprise=true,serviceMode=combined" serviceMode=reports "serviceMode=reports,verificationKey=$public_hex,decisionVault=true"; do
     if "$helm_bin" template pilot "$chart" --set "$invalid" >/dev/null 2>&1; then exit 1; fi
 done
 for count in 0 1.5 3; do

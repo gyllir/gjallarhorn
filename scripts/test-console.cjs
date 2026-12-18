@@ -19,7 +19,7 @@ function composeSessions() {
   });
   return { sessions, sync: ["docker", "compose", "exec", "-T", "demo", "python", "-m", "scripts.compose_demo", "sync"] };
 }
-const { sessions, output, sync } = process.argv[2] === "--compose"
+const { sessions, output, sync, standard, standardAdmin } = process.argv[2] === "--compose"
   ? composeSessions()
   : JSON.parse(fs.readFileSync(0, "utf8"));
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -38,7 +38,8 @@ async function enter(browser, session) {
   await page.goto(session.origin);
   await page.fill("#code", session.code);
   await click(page, "Open console →");
-  await page.waitForSelector(".chart");
+  await page.getByText(/Previous UTC day hidden. Each group/).waitFor();
+  assert.equal(await page.locator(".chart").count(), 0);
   return page;
 }
 async function shot(page, name) {
@@ -46,6 +47,20 @@ async function shot(page, name) {
 }
 async function check(browser) {
   const [author, reviewer, reader] = await Promise.all(sessions.map((s) => enter(browser, s)));
+  if (standard) {
+    const normal = await enter(browser, standard);
+    for (const label of ["Audit", "Inspect receipts", "Decision log →"]) {
+      assert.equal(await button(normal, label).count(), 0, label);
+    }
+    await normal.close();
+    const admin = await enter(browser, standardAdmin);
+    await click(admin, "Findings");
+    await click(admin, "Inspect");
+    await admin.getByLabel("Finding status").waitFor();
+    assert.equal(await button(admin, "View decision trace").count(), 0, "Admin trace link");
+    await admin.close();
+    console.log("Verified standard reader and admin finding without audit shortcuts");
+  }
   await shot(author, "overview");
   await author.getByText("Set up this team", { exact: true }).click();
   await author.getByText(/Enroll a test device/).waitFor();
@@ -57,6 +72,19 @@ async function check(browser) {
   await click(reader, "Policies");
   await reader.waitForSelector("table");
   assert.equal(await reader.locator("textarea").count(), 0);
+  // Exercise an eligible prior day without changing the audit fixtures.
+  await reader.route("**/rpc", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.metrics.last_24h = {
+      events: 5, kiro_replays: 0, responses: { block: 5 },
+      verdicts: { deny: 5, review: 0, error: 0 },
+      hours: Array.from({length: 24}, (_, h) => ({ total: h ? 0 : 5, blocked: h ? 0 : 5 })),
+    };
+    await route.fulfill({ json });
+  }, { times: 1 });
+  await click(reader, "Overview");
+  await reader.waitForSelector(".chart");
   await click(author, "Devices");
   await author.getByText("Installation reports").waitFor();
   // Simulate the device list before a team publishes its first revision.

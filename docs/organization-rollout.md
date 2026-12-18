@@ -62,7 +62,7 @@ has agreed on data retention, access, acceptable errors and recovery.
 ## Initialize the service
 
 **Database operator.** Provision a dedicated database and an unprivileged
-login named `pilot_runtime` with connection rights. Supply the owner
+login for each service (`pilot_runtime` and `pilot_reports_b`) with connection rights. Supply the owner
 connection through `GJALLARHORN_DATABASE_URL` using your secret manager.
 Configure `psql` separately for the **same database and owner**. Check
 its connection before granting privileges. From the matching checkout run
@@ -70,9 +70,9 @@ its connection before granting privileges. From the matching checkout run
 ```sh
 psql -X -c '\conninfo'
 "$gj" control migrate
-psql -X -v runtime_role=pilot_runtime -f examples/runtime-grants.sql
 "$gj" control enroll --org pilot --team B --kind admin --name author --output "$state/author.token"
 "$gj" control enroll --org pilot --team B --kind admin --name reviewer --output "$state/reviewer.token"
+psql -X -v runtime_role=pilot_runtime -v reports_role=pilot_reports_b -v organization=pilot -v team=B -f examples/runtime-grants.sql
 "$gj" control review-mode --org pilot --team B --expected-generation 0 --mode independent
 ```
 
@@ -108,6 +108,10 @@ Choose one deployment path.
 "$gj" control serve --listen "$listen_ip" --port 8765 \
   --key "$state/signer.key" --tls-cert "$state/tls.crt" --tls-key "$state/tls.key"
 ```
+
+Start [reports separately and route its paths](managed-pilot.md#split-audit-access-across-services)
+using `pilot_reports_b` and the public key. Send team B requests to that
+reporting instance. The operations login cannot read audit entries.
 
 **Both team admins.** Replace the example origin below. Give admins
 `ca.pem` and their own token as `admin.token` in their respective
@@ -338,7 +342,7 @@ for [token rotation](managed-pilot.md#replace-a-local-credential) and
 
 ## Require a minimum client version
 
-Set `minimum_client_version = "0.4.0a4"` at the top level of a version 3
+Set `minimum_client_version = "0.4.0a5"` at the top level of a version 3
 organization policy. Use three numeric components with an optional
 `aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
 software distribution channel before activating the requirement.
@@ -434,8 +438,11 @@ Organization vetoes remain binding. The most restrictive confirmation,
 receipt, exception and length settings apply. The event records additional
 generations in sorted team order. Peer rule references use an opaque digest
 of team, revision and rule ID. Historical checks use the original generation
-even after a new policy is published. The fleet installation report currently
-tracks home team and baseline generations only. To change membership revoke
+even after a new policy is published. From schema 36, a current installation
+and canary confirmation also require the ordered generations of all additional
+teams. Reapply both grant files and any team scopes before starting services.
+Older reports with multiple memberships remain behind until a new client
+syncs. A scoped database reader unable to verify another team sees unverified. To change membership revoke
 the previous credential and provision a fresh device ID and snapshot location.
 Do not leave a second, less restrictive enrollment active.
 
@@ -499,6 +506,61 @@ gjallarhorn control provision --federation "$state/federation.toml" \
   With directory state present it also finds the federated binding from
   the private subject reference. Legacy grants must be retired before
   switching to directory ownership. Do not mix the two provisioning paths.
+
+### Apply the registration plan on login
+
+Run this step on each provisioned Linux workstation under its user account.
+Start the central service first. Have the organization's authenticated
+delivery process place the device's own `device.toml`, token, CA and any
+signed installation manifest in a private directory. Pin the endpoint
+and token file as described in [installation](install.md). Place the
+[registration plan](../examples/login.toml) beside `device.toml`. Adjust
+the host list and use dedicated settings files. Relative paths start at
+the plan directory. Keep passwords and tokens out of the plan.
+
+```sh
+"$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn" control login-sync --plan "$HOME/.config/gjallarhorn/login.toml"
+```
+
+Invoke this command from the existing logon workflow after delivery.
+Alternatively install [the user unit](../examples/systemd/gjallarhorn-login.service)
+under `~/.config/systemd/user/` and run `systemctl --user daemon-reload`
+then `systemctl --user enable --now gjallarhorn-login.service`. It runs on
+user manager startup. With lingering or concurrent sessions this may
+differ from every login. The unit requires the installation path shown
+above. Keep the existing refresh timer for subsequent synchronization.
+
+A successful command verifies the current assignment and generates missing
+registrations. Identical files are left in place. Configure each host to
+load its dedicated file and complete any required interactive trust prompt.
+A missing credential, failed sync, incomplete signed set or conflicting
+file fails the command. Correct the cause and retry. A failed login sync
+does not remove previous registrations or invalidate an unexpired offline
+cache. Use the organization's endpoint controls for removal and urgent
+offboarding. This step neither collects OS credentials nor creates accounts.
+
+
+#### Verify delivery on a second workstation
+
+Install the managed wheel on each machine so the client can send its
+installed version. Start with a new user session on each workstation.
+Use different device grants for the same directory subject. Deliver the
+signed registration plan's inputs before the user manager starts. For a
+late delivery, trigger the unit after the files arrive.
+
+```sh
+systemctl --user show gjallarhorn-login.service -p Result -p ExecMainStatus
+journalctl --user -u gjallarhorn-login.service -b --no-pager
+systemctl --user start gjallarhorn-login.service
+```
+
+Look for a successful initial run with zero pending registrations and
+verify both destinations against the signed manifest. Repeating the unit
+should report `created: false`. Check the distinct device IDs using the
+[operations status route](managed-pilot.md#monitor-one-team). Revoke one
+grant in the directory, reconcile and repeat the sync on both machines.
+Only the remaining grant should succeed. Check the service log for a
+skipped condition as well as a nonzero exit status.
 
 ## Start a restricted enterprise pilot
 

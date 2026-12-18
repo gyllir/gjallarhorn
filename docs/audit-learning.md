@@ -58,13 +58,20 @@ For example, five distinct people could produce this result.
 }
 ```
 
-The report counts retained attempts across the organization for each
+The report counts attempts received during the previous complete UTC day for each
 combination of [fixed action class](../src/gjallarhorn/action_class.py),
 verdict and response. Older rows without a class and retired rows drop
 out. A class like `git.status.other` groups multiple spellings. Unrecognized
 programs share `shell.other`. No argument values enter the report.
 
-Each group needs at least five distinct people. Provision a private
+Each group needs at least five distinct people. The daily and weekly exports
+separate teams reaching five people from the remaining pooled teams for
+each UTC day. Each class, verdict, response, confirmation outcome and
+reason in each partition must reach the configured minimum independently.
+This prevents a small remainder from appearing by subtraction. Raising
+the minimum keeps the partition boundaries. Hidden votes prevent proposals.
+
+Provision a private
 random 32-byte value per person in your identity system. Use the same
 value for all their devices and memberships in this organization. Supply
 a private file containing its 64 hexadecimal digits to
@@ -102,7 +109,7 @@ gjallarhorn control policy-learning --org pilot --suggest
 ```
 
 The operator gets a proposal only for unanimous explicit signed responses
-from at least five distinct people among retained records.
+from at least five distinct people during the previous UTC day.
 Declines and confirmations count. Timeouts, observation, model scores and
 personal denials do not vote. A class rule uses the matching class as
 its grouping key. A known literal can nominate an argv rule. A broad
@@ -251,8 +258,8 @@ gjallarhorn control policy-learning --org pilot --dashboard security.html
 ```
 
 Open the file locally. Choose a new path for each export. This command
-does not overwrite a file. The report covers the current UTC date and
-the preceding six dates by server receipt time. It excludes observe,
+does not overwrite a file. The report covers the last completed seven-day period by server receipt time,
+aligned to 1 January 2026 at 00:00 UTC. It excludes observe,
 Kiro replay and allow verdicts. Before computing any totals, the server groups
 events by UTC day, class, verdict, response, confirmation outcome and
 escalation status. Only combinations meeting the minimum distinct-person
@@ -260,7 +267,7 @@ threshold contribute to any table. A dash or empty section can indicate suppress
 The report omits identities and raw actions. Restrict its circulation
 because comparing multiple exports can reveal changes in small groups.
 
-Use the team dashboard to see the last 24 hours of confirmed, declined
+Use the team dashboard to see the previous UTC day of confirmed, declined
 and unavailable reviews. Two-step confirmations are a subset of confirmed
 requests. A missing reviewer configuration produces no review attempt.
 Model totals distinguish valid assessments (including cache hits) from
@@ -297,7 +304,11 @@ The second command creates a private HTML file. Both outputs include team
 names for qualifying groups. Restrict access to security maintainers. The
 existing seven-day dashboard omits team names.
 
-Each view covers the last 720 hours by receipt time, excluding observation,
+Learning groups and suggestions use the previous complete UTC day.
+The dashboard and intelligence views use the previous completed seven-day
+and 30-day periods respectively, aligned to January 1, 2026 at 00:00 UTC.
+Current receipts first appear at the next boundary. Each intelligence
+view covers a closed 720-hour period by receipt time, excluding observation,
 Kiro replay and allow verdicts. Each row needs five distinct people. The largest 100 qualifying groups per table are shown. Every table counts the same eligible combinations of team, class, verdict,
 reason, answer, revision, rule and model advice. Teams below the minimum contribute only to an unnamed pool, without
 rule or revision. That pool must meet the same threshold independently.
@@ -315,7 +326,7 @@ can come from one person. Advice comparisons do not measure accuracy.
 where every relevant receipt is a confirmed, unmatched review. The check
 includes rows too small to display. One decline, unanswered attempt, explicit
 rule match, escalation or error in that class prevents a draft. The older
-`--suggest` report uses its own lifetime window and explicit vote criteria.
+`--suggest` report uses the previous complete UTC day and explicit vote criteria.
 
 Enter a specific working directory. Receipts omit the directory, so the
 possible match count ranges from zero to the full group size. The console
@@ -326,6 +337,13 @@ and follow the normal approval process. No change is applied by the report.
 
 ### Central security console
 
+In split deployments grant the designated team pair the aggregate views
+with `-v organization_reports=true` in [runtime grants](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+Reports can then read qualifying signals and length bands from the
+organization's last completed 720-hour period. The views keep raw audit
+rows team-scoped. The application requires an explicit grant as well.
+Use a policy specialist in specialist-only deployments.
+
 An operator can add `--security-reader pilot Security analyst` to
 `gjallarhorn control serve` for an existing human membership. Repeat the
 option for each organization, team and principal triple. With Helm use
@@ -333,11 +351,10 @@ option for each organization, team and principal triple. With Helm use
 Use the same settings on all replicas. Remove obsolete entries before
 reusing names. Revoking the membership stops subsequent access.
 
-A designated reader or admin selects the named team and opens
+A designated reader, admin or policy specialist selects the named team and opens
 **Organization**. The aggregate API is
 `GET /v1/teams/{team}/organization-intelligence`. The credential
-determines the organization. The separate grant allows suppressed team
-evidence and organization counts only. It adds no access to individual
+determines the organization. In a combined demo the view can also include thresholded team counts. It adds no access to individual
 traces, findings, model settings or policy changes. The model demo
 includes this view for the Security lead.
 

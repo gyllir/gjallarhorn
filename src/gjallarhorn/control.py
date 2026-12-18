@@ -247,12 +247,17 @@ def parser():
     serve.add_argument("--require-database-tls", action="store_true")
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
+    serve.add_argument(
+        "--synthetic-audit",
+        action="store_true",
+        help="Disposable combined demos only. Allow admin and reader access to synthetic receipts.",
+    )
     serve.add_argument("--specialists-only", action="store_true")
     serve.add_argument("--decision-vault", action="store_true")
     serve.add_argument("--events-per-minute", type=int, default=DEFAULT_EVENTS_PER_MINUTE)
     serve.add_argument("--client-ca-file", type=Path)
     serve.add_argument(
-        "--service", choices=("combined", "operations", "reports"), default="combined"
+        "--service", choices=("combined", "operations", "reports"), default="operations"
     )
     keys = serve.add_mutually_exclusive_group(required=True)
     keys.add_argument("--key", type=Path)
@@ -273,7 +278,10 @@ def parser():
     login.add_argument("--federation", type=Path, required=True)
     login.add_argument("--ca-file", type=Path)
     login.add_argument("--port", type=int, default=0)
-    login.add_argument("--scope", choices=("read", "admin", "policy", "responder"), default="read")
+    login.add_argument(
+        "--scope", choices=("read", "admin", "policy", "responder", "budget"), default="read"
+    )
+    login.add_argument("--team", help="Check mapped group membership for a budget login")
     login.add_argument("--output", type=Path, required=True)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
     for option in ("team", "name"):
@@ -329,7 +337,7 @@ def parser():
             op.add_argument(
                 "--kind",
                 required=True,
-                choices=["admin", "reader", "policy", "responder", "device"],
+                choices=["admin", "reader", "policy", "responder", "device", "integrity"],
             )
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
@@ -354,12 +362,22 @@ def parser():
     from .hosts import HOSTS
 
     activate = sub.add_parser(
-        "activate-hooks", help="Sync and create one dedicated managed host settings file"
+        "activate-hooks", help="Sync and create dedicated managed host settings files"
     )
     activate.add_argument("--config", type=Path, required=True)
     activate.add_argument("--host", choices=("claude", *HOSTS), required=True)
     activate.add_argument("--output", type=Path, required=True)
+    activate.add_argument(
+        "--also",
+        action="append",
+        metavar="HOST=PATH",
+        help="Additional dedicated registration in the same sync. Repeat per host.",
+    )
     add_selection(activate)
+    login_sync = sub.add_parser(
+        "login-sync", help="Refresh and register managed hosts from a private login plan"
+    )
+    login_sync.add_argument("--plan", type=Path, required=True)
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url")
@@ -392,6 +410,7 @@ def parser():
         "promote",
         "abort",
         "integrity",
+        "budget-grant",
     ):
         op = sub.add_parser(cmd)
         op.add_argument("--url")
@@ -407,6 +426,8 @@ def parser():
             op.add_argument("--scope", choices=("read", "admin", "policy", "responder"))
         else:
             op.add_argument("--token-file", type=Path, required=True)
+        if cmd == "budget-grant":
+            op.add_argument("--request", type=Path, required=True, help="Approved grant JSON file")
         if cmd == "archive-sync":
             op.add_argument("--limit", type=int, default=10)
         if cmd == "archive-upload":
@@ -708,6 +729,7 @@ def operator(args):
                 service_key,
                 federation,
                 service=args.service,
+                synthetic_audit=args.synthetic_audit,
                 verification_key=args.verification_key,
                 database_credentials=args.database_credentials,
                 require_database_tls=args.require_database_tls,
@@ -920,6 +942,14 @@ def remote(args):
         ):
             raise ValueError("Invalid finding counts")
         return {key: summary[key] for key in fields}
+    if args.cmd == "budget-grant":
+        from .json_input import decode_json
+
+        return client.request(
+            "POST",
+            path + "/budget-grants",
+            decode_json(read_limited(args.request, 2048, trusted=True)),
+        )
     if args.cmd == "integrity":
         return client.request("GET", path + "/integrity")
     if args.cmd in ("promote", "abort"):
@@ -994,6 +1024,11 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, MissingEndpoint, Rejected
 
+        if args.cmd == "login-sync":
+            from .activation import login_sync
+
+            print(json.dumps(login_sync(args.plan)))
+            return 0
         if args.cmd == "activate-hooks":
             from .activation import activate
 
@@ -1026,7 +1061,13 @@ def main(argv):
 
             if os.path.lexists(args.output):
                 raise FileExistsError(args.output)
-            token, _ = login(Federation.load(args.federation), args.scope, args.port, args.ca_file)
+            token, _ = login(
+                Federation.load(args.federation),
+                args.scope,
+                args.port,
+                args.ca_file,
+                budget_team=args.team,
+            )
             _write(args.output, token)
             print(json.dumps({"scope": args.scope, "output": str(args.output)}))
             return 0

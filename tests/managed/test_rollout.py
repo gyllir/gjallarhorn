@@ -11,7 +11,7 @@ import psycopg
 from gjallarhorn.client import Client, upload
 from scripts.demo import running_server
 
-from .support import EXAMPLES, A, B, Team, publish, reject
+from .support import EXAMPLES, A, B, Team, publish, reject, unpublished_counts
 
 
 def test_device_rollout(database, server, tmp_path):
@@ -171,7 +171,9 @@ def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
     b = Team(database, server, tmp_path, "metrics", "B")
 
     def counts(team):
-        return team.admin.request("GET", f"/v1/teams/{team.name}/metrics")
+        exposed = team.admin.request("GET", f"/v1/teams/{team.name}/metrics")
+        assert exposed["last_24h"]["suppressed"]
+        return unpublished_counts(database, "metrics", server[1], team.name)
 
     assert counts(a)["devices"]["unreported"] == 1
     assert counts(a)["last_24h"]["events"] == 0
@@ -230,7 +232,9 @@ def test_metrics_count_receipts_beyond_latest_page(database, server, tmp_path):
     from gjallarhorn.dashboard import render
 
     snapshot = a.admin.request("GET", "/v1/teams/A/report")
-    assert len(snapshot["events"]) == 100
+    assert snapshot["events"] == []
+    assert "Of 102 responses" not in render("A", snapshot)
+    snapshot["metrics"] = report
     assert "Of 102 responses" in render("A", snapshot)
     with psycopg.connect(database) as db:
         oldest = db.execute(
@@ -295,3 +299,109 @@ def test_access_failure_logs_only_route_and_outcome(server, caplog):
     reject(401, client.request, "GET", "/v1/teams/sensitive-team/integrity")
     messages = [r.getMessage() for r in caplog.records if r.name == "gjallarhorn.access"]
     assert messages == ["http event=authentication_failed method=GET route=fleet status=401"]
+
+
+@pytest.mark.parametrize("policy,revision,verdict", [(A, "A1", "allow"), (B, "B1", "deny")])
+def test_closed_metrics_require_distinct_people_in_every_cell(
+    database, server, tmp_path, policy, revision, verdict
+):
+    from gjallarhorn.dashboard import render
+    from gjallarhorn.server.learning import report as learning_report
+    from gjallarhorn.server.store import enroll
+
+    org = f"metric-groups-{verdict}"
+    t = Team(database, server, tmp_path, org, "A")
+    reader = Client(server[0], enroll(database, org, "A", "read", "reader"))
+    publish(t.admin, "A", policy)
+    t.sync()
+    t.invoke(revision, verdict, verdict == "allow")
+    upload(t.device, t.config)
+
+    def verify(expected=None, *, aggregate=None):
+        data = reader.request("GET", "/v1/teams/A/metrics")
+        report = t.admin.request("GET", "/v1/teams/A/report")
+        assert report["events"] == [] and report["metrics"] == data
+        # Learning exports cover all hours and only include relevant denials here.
+        count = expected if aggregate is None else aggregate
+        groups = learning_report(database, org)["groups"]
+        assert [g["attempts"] for g in groups] == ([count] if count and verdict == "deny" else [])
+        window = data["last_24h"]
+        assert window["events"] == expected
+        assert ("Previous UTC day hidden" in render("A", report)) == (expected is None)
+        if expected is None:
+            assert window["hours"] == [None] * 24 and window["verdicts"] is None
+        else:
+            assert window["verdicts"][verdict] == expected
+            assert sum(h["total"] for h in window["hours"]) == expected
+            assert "latest_receipt" not in window
+
+    def add(i, person, hour=1):
+        device = f"device{i}"
+        enroll(database, org, "A", device, "device", subject=bytes([person]) * 32)
+        with psycopg.connect(database) as db:
+            db.execute(
+                """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+              SELECT organization,team,%s,gen_random_uuid(),event,
+                date_trunc('day',now(),'UTC') - interval '24 hours' + %s*interval '1 hour'
+              FROM audit_events WHERE organization=%s AND device='client'""",
+                (device, hour, org),
+            )
+
+    for person in range(1, 5):
+        add(person, person)
+        verify()
+    add(5, 1)
+    verify()
+    add(6, 5)
+    verify(6)
+    # The complete organization export must not expose one small team's
+    # contribution by subtraction of the six visible receipts from A.
+    enroll(database, org, "B", "solo", "device", subject=b"x" * 32)
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+          SELECT organization,'B','solo',gen_random_uuid(),event,received_at
+          FROM audit_events WHERE organization=%s AND device='device1'""",
+            (org,),
+        )
+    verify(6)
+    with psycopg.connect(database) as db:
+        db.execute("INSERT INTO report_thresholds VALUES (%s,6)", (org,))
+    verify()
+    add(7, 6)
+    verify(7)
+    add(8, 7, 2)
+    verify(aggregate=8)
+    assert reader.request("GET", "/v1/teams/A/metrics")["error_rate_pct"] == 0
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+          SELECT organization,team,device,gen_random_uuid(),event,now()
+          FROM audit_events WHERE organization=%s AND device='device8'""",
+            (org,),
+        )
+    verify(aggregate=8)
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+          SELECT organization,team,device,gen_random_uuid(),
+            event || jsonb_build_object('verdict','error'), received_at
+          FROM audit_events WHERE organization=%s AND device='device1'""",
+            (org,),
+        )
+    assert reader.request("GET", "/v1/teams/A/metrics")["error_rate_pct"] is None
+
+
+def test_default_denies_raw_access_even_in_combined_mode(database, tmp_path):
+    with running_server(database) as server:
+        team = Team(database, server, tmp_path, "normal", "A")
+        from gjallarhorn.server.store import enroll
+
+        reader = Client(server[0], enroll(database, "normal", "A", "viewer", "reader"))
+        for principal in (team.admin, reader):
+            assert "synthetic_audit" not in principal.request("GET", "/v1/memberships")[0]
+            for name in ("audit", "events", "events/client/12345678-1234-1234-1234-123456789012"):
+                reject(403, principal.request, "GET", "/v1/teams/A/" + name)
+            report = principal.request("GET", "/v1/teams/A/report")
+            for row in [*report["integrity"], *principal.request("GET", "/v1/teams/A/integrity")]:
+                assert "position" not in row and "reported_position" not in row

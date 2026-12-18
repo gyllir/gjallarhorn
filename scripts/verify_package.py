@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
-"""Verify a private pilot directory offline using an independently supplied manifest digest."""
+"""Verify release provenance or a private manifest pin before installation."""
 
 import argparse
 import hashlib
@@ -79,10 +79,13 @@ def graph(bom: dict, expected: dict[str, set[str]]) -> None:
 
 def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> dict:
     manifest = directory / "SHA256SUMS"
-    if manifest.is_symlink() or not manifest.is_file() or digest(manifest) != manifest_sha256:
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("Invalid manifest")
+    raw = manifest.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != manifest_sha256:
         raise ValueError("Manifest digest mismatch")
     sums = {}
-    for line in manifest.read_text().splitlines():
+    for line in raw.decode().splitlines():
         checksum, name = line.split("  ", 1)
         if (
             not re.fullmatch(HASH, checksum)
@@ -101,7 +104,7 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
     version = info["version"]
     if (
         type(info["contract_version"]) is not int
-        or info["contract_version"] != 1
+        or info["contract_version"] not in (1, 2)
         or type(contract["contract_version"]) is not int
         or contract["contract_version"] != info["contract_version"]
         or contract["product"] != "gjallarhorn"
@@ -202,10 +205,62 @@ def install(directory: Path, checksum: str, commit: str, python: Path, profile: 
         return result
 
 
+def attested_digest(directory: Path, bundle: Path, roots: Path, tag: str, commit: str) -> str:
+    """Bind the install pin to exactly the bytes passed to the offline verifier."""
+    if not re.fullmatch(r"v[0-9][a-zA-Z0-9.+-]{0,80}", tag) or not re.fullmatch(
+        "[0-9a-f]{40}", commit
+    ):
+        raise ValueError("Invalid release identity")
+    manifest = directory / "SHA256SUMS"
+    if (
+        manifest.is_symlink()
+        or not manifest.is_file()
+        or not roots.is_file()
+        or not bundle.is_file()
+    ):
+        raise ValueError("Missing verification inputs")
+    with tempfile.TemporaryDirectory() as work:
+        snapshot = Path(work) / "SHA256SUMS"
+        raw = manifest.read_bytes()
+        snapshot.write_bytes(raw)
+        subprocess.run(
+            [
+                "gh",
+                "attestation",
+                "verify",
+                str(snapshot),
+                "--repo",
+                "gyllir/gjallarhorn",
+                "--signer-workflow",
+                "gyllir/gjallarhorn/.github/workflows/package.yml",
+                "--source-ref",
+                "refs/tags/" + tag,
+                "--source-digest",
+                commit,
+                "--bundle",
+                str(bundle.absolute()),
+                "--custom-trusted-root",
+                str(roots.absolute()),
+            ],
+            cwd=work,
+            stdin=subprocess.DEVNULL,
+            stdout=sys.stderr,
+            check=True,
+            timeout=60,
+        )
+        return hashlib.sha256(raw).hexdigest()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", required=True, type=Path)
-    parser.add_argument("--manifest-sha256", required=True)
+    trust = parser.add_mutually_exclusive_group(required=True)
+    trust.add_argument("--manifest-sha256", help="Independent pin for private builds")
+    trust.add_argument("--bundle", type=Path, help="Detached release attestation")
+    parser.add_argument(
+        "--trusted-root", type=Path, help="Independently provisioned Sigstore roots"
+    )
+    parser.add_argument("--tag", help="Expected release tag including v")
     parser.add_argument("--commit", help="Expected full Git commit ID")
     parser.add_argument("--install-python", type=Path)
     parser.add_argument("--profile", choices=PROFILES)
@@ -213,14 +268,22 @@ def main() -> int:
     if bool(args.install_python) != bool(args.profile) or (args.install_python and not args.commit):
         parser.error("Installation requires --install-python, --profile and --commit")
     try:
-        if args.install_python:
-            report = install(
-                args.package, args.manifest_sha256, args.commit, args.install_python, args.profile
+        if args.bundle:
+            if not (args.commit and args.tag and args.trusted_root):
+                parser.error("--bundle requires --commit, --tag and --trusted-root")
+            checksum = attested_digest(
+                args.package, args.bundle, args.trusted_root, args.tag, args.commit
             )
         else:
-            report = verify(args.package, args.manifest_sha256, args.commit)
+            if args.trusted_root is not None or args.tag is not None:
+                parser.error("Release verification requires --bundle")
+            checksum = args.manifest_sha256
+        if args.install_python:
+            report = install(args.package, checksum, args.commit, args.install_python, args.profile)
+        else:
+            report = verify(args.package, checksum, args.commit)
     except (
-        subprocess.CalledProcessError,
+        subprocess.SubprocessError,
         OSError,
         KeyError,
         TypeError,

@@ -1,7 +1,7 @@
-# Enterprise integration contract v1
+# Enterprise integration contract v2
 
 An organization can distribute Gjallarhorn with its existing software
-delivery system. Start with the [machine-readable contract](../contracts/integration-v1.json).
+delivery system. Start with the [machine-readable contract](../contracts/integration-v2.json).
 Each [private package](packages.md) includes the same file as
 `integration.json`. Read it before installing anything. The pilot has
 been exercised on Linux with Python 3.13 and 3.14. Device state relies
@@ -24,8 +24,9 @@ Qualify other environments separately.
    trusted release key. Keep signatures and other local files outside
    the package directory. The policy signing key belongs to the API.
 2. Run the [offline verifier](../scripts/verify_package.py) from a trusted
-   checkout or a separately approved copy. It requires only the Python
-   standard library. The directory must contain exactly the supplied
+   checkout or a separately approved copy. For [signed releases](packages.md#verify-and-install)
+   use the bundled attestation and GitHub CLI. The following private-build
+   path uses an independently pinned digest and the Python standard library. The directory must contain exactly the supplied
    files. Run it before installation and preserve the original directory.
 
 ```sh
@@ -96,6 +97,15 @@ invoke these commands directly.
   a test group and [rehearse recovery](recovery.md). Keep the previous
   environment and configuration together. Policy rollback requires a
   new revision. Restoring database state requires separate reconciliation.
+- Schema 37 separates operations and reporting by default. Allow for
+  `last_24h.suppressed` and null counts in team metrics. The reporting
+  window covers the previous complete UTC day. The optional error rate is
+  a rounded percentage. A team report contains no individual events or
+  device sequence counters. The model API reports monthly warning bands only.
+  See [budget fields](model-gateway.md#monthly-limits-and-forecast).
+  Use the responder route with a request ID for a specific investigation.
+  The package verifier also reads existing v1 artifacts. The HTTP prefix
+  stays /v1. Check contract_version before interpreting a response. See [metrics](managed-pilot.md#monitor-one-team).
 - This is a versioned pilot interface. Reject unknown contract versions.
   Consumers should tolerate additional JSON fields and reject unknown
   decision values. Match the package to its contract. The listed routes

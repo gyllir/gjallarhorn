@@ -160,16 +160,29 @@ public_key = "{pin}"
             totals = {}
             for team, admin in admins.items():
                 report = admin.request("GET", f"/v1/teams/{team}/metrics")
-                counters = report["last_24h"]
+                # This disposable fleet has no real participant bindings.
+                import psycopg
+
+                with psycopg.connect(dsn) as db:
+                    counts = db.execute(
+                        """SELECT count(*),
+                        count(*) FILTER(WHERE event->>'response'='block'),
+                        count(*) FILTER(WHERE event->>'response'='approve')
+                        FROM audit_events WHERE organization='bench' AND team=%s""",
+                        (team,),
+                    ).fetchone()
+                    if counts is None:
+                        raise RuntimeError("Missing fleet totals")
+                    events, blocked_count, approved = counts
                 blocked = blocked_b if team == "B" else per_team * BATCH * int(frozen)
                 if (
                     report["devices"]["current"] != per_team
-                    or counters["events"] != wave * per_team * BATCH
-                    or counters["responses"]["block"] != blocked
-                    or counters["responses"]["approve"] != 0
+                    or events != wave * per_team * BATCH
+                    or blocked_count != blocked
+                    or approved != 0
                 ):
                     raise RuntimeError("Unexpected fleet totals")
-                totals[team] = {"events": counters["events"], "blocked": blocked}
+                totals[team] = {"events": events, "blocked": blocked}
             waves.append(
                 {
                     "wave": wave,

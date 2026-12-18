@@ -224,8 +224,7 @@ Use mode 0600 or a dedicated service group with mode 0440. The file must
 belong to root or the service account. Protect all parent paths and any
 volume links. Keep the signer and the deployment DSN outside this file.
 
-1. Provision grants on a NOLOGIN role. Give the existing and replacement
-   logins membership in that same role. Verify the replacement against the
+1. Apply [scoped grants](managed-pilot.md#separate-the-database-roles) to the replacement login for the same team. Verify the replacement against the
    configured database using a private readiness check.
 2. Atomically replace the complete file or update the projected Secret.
    Every new API connection reads one credential pair. In-flight connections
@@ -242,7 +241,10 @@ CA mount configuration or other startup secrets still require a rollout.
 
 ## Split deployments in Kubernetes
 
-Use separate release names, Secrets, login credentials and service
+Deploy one pair per team, for example ops-a and reports-a behind one
+team-specific origin and ops-b and reports-b behind another. Use a fresh
+[database login pair](managed-pilot.md#restrict-a-reporting-process-to-one-team)
+for each. Use separate release names, Secrets, login credentials and service
 identities for [operations and reports](managed-pilot.md#split-audit-access-across-services).
 Set the following values in addition to the deployment-specific image,
 network, trust and federation settings. The public verification key is
@@ -281,8 +283,7 @@ Do not use the inherited rotation role pattern for those logins.
 
 ### Switch a small installation to a prepared login
 
-When using local private credential files and a database without row
-policies, provision the new PostgreSQL login with the same grants first.
+When using local private credential files and the supplied row policies, provision the new PostgreSQL login with the same grants first.
 Keep the old login valid. Use the same password-free runtime
 `GJALLARHORN_DATABASE_URL` as the service, with explicit host and dbname.
 Remote hosts require verified TLS. Run as the service account.
@@ -294,11 +295,11 @@ gjallarhorn control switch-database-login \
 
 Both files must already exist and be private. The command connects
 with both pairs, checks the schema and compares table, column, function and sequence
-permissions plus schema creation rights in the public schema before atomically replacing the current file.
+permissions, direct row policy expressions and schema creation rights in the public schema before atomically replacing the current file.
 Authentication failures leave the original in place. The command does
-not change PostgreSQL passwords, verify equivalent row policies or disable the previous login. Check readiness and application
+not change PostgreSQL passwords, validate arbitrary policy semantics or disable the previous login. Check readiness and application
 access before retiring it. Keep a protected rollback copy. Use your
-secret manager for projected volumes, scoped row policies or fleets.
+secret manager for projected volumes, custom row policies or fleets.
 
 ### Request admission
 
