@@ -1195,3 +1195,48 @@ deny="standard"
         dict(blocked, confirmation={"outcome": "unavailable", "count": 0}),
     )
     team.device.request("POST", "/v1/events", blocked)
+
+
+def test_specialist_status_across_peer_join_and_leave(database, tmp_path):
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import enroll, revoke
+    from scripts.demo import running_server
+
+    org = "membership-changes"
+    with running_server(database) as bootstrap:
+        for name, effect in (("A", "allow"), ("B", "deny")):
+            policy = f'version=3\nrevision="one"\nrules=[{{id="check",effect="{effect}",argv=["git","status"]}}]'
+            publish(
+                Client(bootstrap[0], enroll(database, org, name, "author", "policy")), name, policy
+            )
+    with running_server(database, specialists_only=True) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        feed = Client(server[0], enroll(database, org, "A", "feed", "integrity"))
+
+        def states():
+            rows = feed.request("GET", "/v1/teams/A/device-status")
+            assert all(set(r) == {"id", "status"} for r in rows)
+            return {r["id"]: r["status"] for r in rows}
+
+        reject(403, feed.request, "GET", "/v1/teams/B/device-status")
+        team.sync()
+        assert states() == {"client": "current"}
+        previous = "client"
+        for name, peers in (("joined", ("B",)), ("left", ())):
+            revoke(database, org, "A", previous)
+            reject(401, team.sync)
+            team.device = Client(
+                server[0], enroll(database, org, "A", name, "device", policy_teams=peers)
+            )
+            team.path.write_text(
+                team.path.read_text()
+                .replace(f'device="{previous}"', f'device="{name}"')
+                .replace('policy="', 'policy="new-')
+            )
+            assert states()[previous] == "revoked" and states()[name] == "unreported"
+            team.sync()
+            assert states()[name] == "current"
+            assert bool(
+                team.device.request("GET", "/v1/assignment")["payload"].get("peers")
+            ) == bool(peers)
+            previous = name

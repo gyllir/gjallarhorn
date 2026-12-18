@@ -363,6 +363,12 @@ reporting. The report is a client claim and cannot prove enforcement.
 | `behind` | Team, additional team or organization generation differs from its target |
 | `current` | All required generations and the signing key match, expiry is in the future |
 
+With specialist access, use the team's integrity credential against
+`GET /v1/teams/{team}/device-status` on Operations. It returns device IDs and
+rollout states only. A membership change requires revocation and a new device
+grant. Check for `revoked` on the old identity and `current` on the replacement
+after its first successful sync.
+
 ## Monitor one team
 
 ```sh

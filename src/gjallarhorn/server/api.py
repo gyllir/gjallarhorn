@@ -585,6 +585,14 @@ def create_app(
         scope = check(principal, team, "admin", "reader")
         return reporting.devices(db, scope, public_key)
 
+    @app.get("/v1/teams/{team}/device-status")
+    def device_status(team: str, principal=authenticated, db=connection):
+        scope = check(principal, team, "integrity")
+        return [
+            {"id": row["id"], "status": row["status"]}
+            for row in reporting.devices(db, scope, public_key)
+        ]
+
     @app.get("/v1/teams/{team}/metrics")
     def metrics(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")

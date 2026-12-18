@@ -46,7 +46,7 @@
   },
   "api": {
     "database_schema": 37,
-    "integrity": ["GET /v1/teams/{team}/integrity"],
+    "integrity": ["GET /v1/teams/{team}/integrity", "GET /v1/teams/{team}/device-status"],
     "budget": ["POST /v1/teams/{team}/budget-grants"],
     "snapshot_max_seconds": 3600,
     "authentication": "bearer",
