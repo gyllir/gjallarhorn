@@ -265,7 +265,12 @@ and mode before publishing the settings file. If installation pins are
 configured, prepare them on a staging system with matching absolute paths
 using the existing settings generator. Include the exact generated file
 bytes and path in the [approved manifest](guardrails.md#sign-expected-hook-registrations).
-Other pinned files must be present. Keep the executable path stable.
+For multiple hosts add `--also codex="$state/codex.json"` (repeat per host).
+One invocation checks all requested outputs before writing. Each file is
+created without replacement. Rerun after interruption. Separate invocations
+can leave missing signed registrations pending. Check `pending_registrations`
+for zero before enabling the hosts. Runtime checks still cover every file.
+All other pinned files must be present. Keep the executable path stable.
 
 Choose `claude`, `codex`, `copilot` or `kiro`. Only Claude supports
 `--profile` and repeated `--tool` flags. Use the same selection when

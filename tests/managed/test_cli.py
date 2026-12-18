@@ -219,3 +219,72 @@ public_key="{public_key}"
     finally:
         proc.terminate()
         proc.wait(timeout=8)
+
+
+def test_sibling_registrations(database, server, tmp_path, monkeypatch, tls_files):
+    from argparse import Namespace
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.activation import activate, fragment
+    from gjallarhorn.integrity import registration_check, seal, sign_installation
+    from scripts.demo import running_server
+
+    from .support import A, Team, publish
+
+    with running_server(database, tls=tls_files) as secure:
+        team = Team(database, server, tmp_path, "two-hosts", "A")
+        publish(team.admin, "A", A)
+        ca = tls_files[0]
+        key = Ed25519PrivateKey.generate()
+        signer = key.public_key().public_bytes_raw().hex()
+        priv = tmp_path / "signer"
+        priv.write_text(key.private_bytes_raw().hex())
+        priv.chmod(0o600)
+        token = team.root / "device.token"
+        token.write_text(team.device.token)
+        token.chmod(0o600)
+        team.path.write_text(
+            f'audit_chain=true\nintegrity_manifest="signed"\nintegrity_signer="{signer}"\n'
+            + team.path.read_text().replace(server[1], secure[1])
+            + f'\n[managed.endpoint]\nurl="{secure[0]}"\nca_file="{ca}"\ntoken_file="device.token"\n'
+        )
+        monkeypatch.setattr(sys, "argv", [str(Path(sys.executable).with_name("gjallarhorn"))])
+        regs = {host: team.root / (host + ".json") for host in ("claude", "codex")}
+        for host, path in regs.items():
+            path.write_text(
+                json.dumps(fragment(team.config, team.path, host, [], None), indent=2) + "\n"
+            )
+            path.chmod(0o600)
+        pins = tmp_path / "pins"
+        seal(pins, [team.path, *regs.values()])
+        sign_installation(pins, team.config.manifest, list(regs.values()), priv)
+        assert registration_check(team.config, team.path, {"signer": signer})
+
+        def run(host, also=None):
+            return activate(
+                Namespace(
+                    host=host, config=team.path, output=regs[host], tool=[], profile=None, also=also
+                )
+            )
+
+        for first, second in (("claude", "codex"), ("codex", "claude")):
+            for dest in regs.values():
+                dest.unlink()
+            assert run(first)["pending_registrations"] == 1
+            assert not registration_check(team.config, team.path, {"signer": signer})
+            assert not run(first)["created"]
+            assert run(second)["pending_registrations"] == 0
+            assert registration_check(team.config, team.path, {"signer": signer})
+        regs["claude"].unlink()
+        regs["codex"].write_text("{}")
+        both = [f"codex={regs['codex']}"]
+        with pytest.raises(ValueError, match="Conflicting"):
+            run("claude", both)
+        assert not regs["claude"].exists()
+        with pytest.raises(ValueError, match="Changed installation"):
+            run("claude")
+        regs["codex"].unlink()
+        assert run("claude", both)["created"]
+        assert not run("claude", both)["created"]
+        assert registration_check(team.config, team.path, {"signer": signer})

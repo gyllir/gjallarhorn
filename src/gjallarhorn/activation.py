@@ -56,7 +56,7 @@ def fragment(config, path, host, tools, profile=None):
     return hosts.settings(host, binary, path, config.mode, timeout)
 
 
-def _publish(target, content):
+def _check_destination(target):
     if not target.is_absolute():
         raise ValueError("Expected absolute target")
     parent = target.parent.lstat()
@@ -66,6 +66,10 @@ def _publish(target, content):
         or parent.st_mode & 0o022
     ):
         raise ValueError("Untrusted target directory")
+
+
+def _publish(target, content):
+    _check_destination(target)
     with tempfile.NamedTemporaryFile(dir=target.parent) as tmp:
         tmp.write(content)
         tmp.flush()
@@ -89,7 +93,17 @@ def activate(args):
     from .control import _credential
     from .integrity import _pins, fingerprint
 
-    if args.host != "claude" and (args.profile or args.tool):
+    outputs = {args.host: args.output}
+    for item in getattr(args, "also", None) or ():
+        host, _, target = item.partition("=")
+        if (
+            host not in ("claude", *hosts.HOSTS)
+            or host in outputs
+            or Path(target) in outputs.values()
+        ):
+            raise ValueError("Expected distinct hosts and destinations")
+        outputs[host] = Path(target)
+    if "claude" not in outputs and (args.profile or args.tool):
         raise ValueError("Tool selection only applies to Claude Code")
     path = args.config.absolute()
     config = Config.load(path)
@@ -107,21 +121,40 @@ def activate(args):
         )
     ):
         raise ValueError("Missing installation trust")
-    content = (
-        json.dumps(fragment(config, path, args.host, args.tool, args.profile), indent=2) + "\n"
-    ).encode()
+    planned = {}
+    for host, target in outputs.items():
+        _check_destination(target)
+        data = fragment(
+            config,
+            path,
+            host,
+            args.tool if host == "claude" else [],
+            args.profile if host == "claude" else None,
+        )
+        content = (json.dumps(data, indent=2) + "\n").encode()
+        if os.path.lexists(target) and read_limited(target, trusted=True) != content:
+            raise ValueError("Conflicting host settings")
+        planned[str(target)] = content
+    pending = 0
     if config.manifest:
         registered: set[str] = set()
         pins = _pins(config.manifest, config.integrity_signer, registered)
-        if (
-            str(path) not in pins
-            or str(path) in registered
-            or (config.integrity_signer and str(args.output) not in registered)
-            or pins.get(str(args.output)) != hashlib.sha256(content).hexdigest()
-        ):
-            raise ValueError("Unapproved registration")
+        if str(path) not in pins or str(path) in registered:
+            raise ValueError("Missing installation configuration pin")
+        for name, content in planned.items():
+            if (config.integrity_signer and name not in registered) or pins.get(
+                name
+            ) != hashlib.sha256(content).hexdigest():
+                raise ValueError("Unapproved registration")
         for name, value in pins.items():
-            if name != str(args.output) and fingerprint(Path(name)) != value:
+            if name in planned:
+                continue
+            # A signed sibling may still await its own activation. Runtime
+            # verification continues to enforce the complete manifest.
+            if name in registered and not os.path.lexists(name):
+                pending += 1
+                continue
+            if fingerprint(Path(name)) != value:
                 raise ValueError("Changed installation")
     if (
         Config.load(path) != config
@@ -129,4 +162,5 @@ def activate(args):
         or config.load_policy() != policy
     ):
         raise ValueError("Assignment changed")
-    return {"created": _publish(args.output, content), "revision": policy.revision}
+    created = [_publish(Path(name), value) for name, value in planned.items()]
+    return {"created": any(created), "revision": policy.revision, "pending_registrations": pending}

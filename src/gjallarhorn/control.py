@@ -354,11 +354,17 @@ def parser():
     from .hosts import HOSTS
 
     activate = sub.add_parser(
-        "activate-hooks", help="Sync and create one dedicated managed host settings file"
+        "activate-hooks", help="Sync and create dedicated managed host settings files"
     )
     activate.add_argument("--config", type=Path, required=True)
     activate.add_argument("--host", choices=("claude", *HOSTS), required=True)
     activate.add_argument("--output", type=Path, required=True)
+    activate.add_argument(
+        "--also",
+        action="append",
+        metavar="HOST=PATH",
+        help="Additional dedicated registration in the same sync. Repeat per host.",
+    )
     add_selection(activate)
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
