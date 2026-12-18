@@ -354,6 +354,17 @@ def test_closed_metrics_require_distinct_people_in_every_cell(
     verify()
     add(6, 5)
     verify(6)
+    # The complete organization export must not expose one small team's
+    # contribution by subtraction of the six visible receipts from A.
+    enroll(database, org, "B", "solo", "device", subject=b"x" * 32)
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+          SELECT organization,'B','solo',gen_random_uuid(),event,received_at
+          FROM audit_events WHERE organization=%s AND device='device1'""",
+            (org,),
+        )
+    verify(6)
     with psycopg.connect(database) as db:
         db.execute("INSERT INTO report_thresholds VALUES (%s,6)", (org,))
     verify()

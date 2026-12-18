@@ -18,6 +18,44 @@ def _minimum(db, org):
         return row[0] if row else 5
 
 
+# Team metrics can be subtracted from organization totals. Count a residual
+# pool only when it independently reaches the threshold for the same day
+# and outcome. Keep ineligible rows for the unanimity check on suggestions.
+_LEARNING_CELLS = """
+WITH raw AS (
+    SELECT team,subject,event,(received_at AT TIME ZONE 'UTC')::date AS day,
+        event->>'action_class' AS class,event->>'verdict' AS verdict,
+        event->>'response' AS response,event->'confirmation'->>'outcome' AS answer,
+        event->>'reason' AS reason
+    FROM audit_events JOIN report_subjects USING(organization,team,device)
+    WHERE organization=%s AND received_at >= %s AND received_at < %s
+        AND event->>'verdict' IN ('deny','review','error')
+        AND event->>'source'<>'kiro_replay' AND event->>'mode'<>'observe'
+), named AS (
+    -- Never pool a team that could be displayed at the minimum supported setting.
+    SELECT day,team FROM raw GROUP BY day,team HAVING count(DISTINCT subject) >= 5
+), classified AS (
+    SELECT r.*,jsonb_build_array(r.day,n.team,r.class,r.verdict,r.response,r.answer,r.reason) AS cell
+    FROM raw r LEFT JOIN named n USING(day,team)
+), eligible AS (
+    SELECT cell FROM classified GROUP BY cell HAVING count(DISTINCT subject) >= %s
+), marked AS (
+    SELECT c.*,e.cell IS NOT NULL AS visible FROM classified c LEFT JOIN eligible e USING(cell)
+)
+"""
+
+
+def _period(org, end, hours, minimum):
+    from datetime import timedelta
+
+    return org, end - timedelta(hours=hours), end, minimum
+
+
+def _yesterday(db, org, minimum):
+    end = db.execute("SELECT date_trunc('day',transaction_timestamp(),'UTC')").fetchone()[0]
+    return _period(org, end, 24, minimum)
+
+
 def report(dsn: str, org: str) -> dict:
     with psycopg.connect(dsn) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -25,14 +63,11 @@ def report(dsn: str, org: str) -> dict:
             raise ValueError("Unknown organization")
         minimum = _minimum(db, org)
         rows = db.execute(
-            """SELECT event->>'action_class',event->>'verdict',event->>'response',count(*)
-            FROM audit_events JOIN report_subjects USING(organization,team,device)
-            WHERE organization=%s AND event->>'verdict' IN ('deny','review','error')
-            AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '24 hours'
-            AND received_at < date_trunc('day',transaction_timestamp(),'UTC')
-            GROUP BY 1,2,3 HAVING count(DISTINCT subject) >= %s
-            ORDER BY count(*) DESC,1,2,3""",
-            (org, minimum),
+            _LEARNING_CELLS
+            + """
+            SELECT class,verdict,response,count(*) FROM marked WHERE visible
+            GROUP BY 1,2,3 ORDER BY count(*) DESC,1,2,3""",
+            _yesterday(db, org, minimum),
         )
         known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
         groups = [
@@ -56,19 +91,18 @@ def proposals(dsn: str, org: str) -> dict:
             raise ValueError("Unknown organization")
         minimum = _minimum(db, org)
         rows = db.execute(
-            """WITH votes AS (
-            SELECT subject,CASE WHEN event->>'reason'='class_rule' THEN event->>'rule_id'
-            ELSE event->>'action_class' END AS class,event->'confirmation'->>'outcome' AS answer
-            FROM audit_events JOIN report_subjects USING(organization,team,device) WHERE organization=%s AND event->>'verdict' IN ('review','deny')
-            AND event->>'reason' IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
-            AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '24 hours'
-            AND received_at < date_trunc('day',transaction_timestamp(),'UTC')
-            AND event->'confirmation'->>'outcome' IN ('confirmed','declined')
+            _LEARNING_CELLS
+            + """, votes AS (
+            SELECT visible,CASE WHEN reason='class_rule' THEN event->>'rule_id'
+            ELSE class END AS class,answer
+            FROM marked WHERE verdict IN ('review','deny')
+            AND reason IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
+            AND answer IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes
-        GROUP BY class HAVING count(DISTINCT subject) >= %s AND min(answer)=max(answer)
+        GROUP BY class HAVING bool_and(visible) AND min(answer)=max(answer)
         ORDER BY class""",
-            (org, minimum),
+            _yesterday(db, org, minimum),
         )
         for name, answer, count in rows:
             if name in names:
@@ -110,29 +144,18 @@ def overview(dsn: str, org: str) -> dict:
             raise ValueError("Unknown organization")
         minimum = _minimum(db, org)
         rows = db.execute(
-            """WITH recent AS (
-            SELECT (received_at AT TIME ZONE 'UTC')::date AS day,subject,
-                event->>'action_class' AS class,event->>'verdict' AS verdict,
-                event->>'response' AS response,event->'confirmation'->>'outcome' AS answer,
-                event->>'reason' AS reason
-            FROM audit_events JOIN report_subjects USING(organization,team,device) WHERE organization=%s
-            AND received_at >= date_bin(interval '168 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') - interval '168 hours'
-            AND received_at < date_bin(interval '168 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00')
-            AND event->>'source'<>'kiro_replay'
-            AND event->>'mode'<>'observe'
-            AND event->>'verdict' IN ('review','deny','error')
-            ), visible AS (
+            _LEARNING_CELLS
+            + """, shown AS (
                 SELECT day,class,verdict,response,answer,reason='judge_escalation' AS escalated,
                        count(*) AS attempts
-                FROM recent
+                FROM marked WHERE visible
                 GROUP BY 1,2,3,4,5,6
-                HAVING count(DISTINCT subject) >= %s
             )
             SELECT day,class,verdict,response,answer,escalated,sum(attempts)::bigint AS attempts
-            FROM visible
+            FROM shown
             GROUP BY GROUPING SETS ((day,response),(class,verdict,response),(class,answer),(escalated))
             ORDER BY day DESC NULLS LAST,attempts DESC,class,verdict,response,answer""",
-            (org, minimum),
+            _period(org, row[0], 168, minimum),
         )
         known = {name for names in CLASSES.values() for name in names} | {"unparsed"}
         decisions = []

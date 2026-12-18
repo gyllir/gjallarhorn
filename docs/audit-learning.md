@@ -64,7 +64,14 @@ verdict and response. Older rows without a class and retired rows drop
 out. A class like `git.status.other` groups multiple spellings. Unrecognized
 programs share `shell.other`. No argument values enter the report.
 
-Each group needs at least five distinct people. Provision a private
+Each group needs at least five distinct people. The daily and weekly exports
+separate teams reaching five people from the remaining pooled teams for
+each UTC day. Each class, verdict, response, confirmation outcome and
+reason in each partition must reach the configured minimum independently.
+This prevents a small remainder from appearing by subtraction. Raising
+the minimum keeps the partition boundaries. Hidden votes prevent proposals.
+
+Provision a private
 random 32-byte value per person in your identity system. Use the same
 value for all their devices and memberships in this organization. Supply
 a private file containing its 64 hexadecimal digits to
@@ -102,7 +109,7 @@ gjallarhorn control policy-learning --org pilot --suggest
 ```
 
 The operator gets a proposal only for unanimous explicit signed responses
-from at least five distinct people among retained records.
+from at least five distinct people during the previous UTC day.
 Declines and confirmations count. Timeouts, observation, model scores and
 personal denials do not vote. A class rule uses the matching class as
 its grouping key. A known literal can nominate an argv rule. A broad
