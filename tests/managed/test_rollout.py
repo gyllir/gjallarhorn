@@ -399,6 +399,7 @@ def test_default_denies_raw_access_even_in_combined_mode(database, tmp_path):
 
         reader = Client(server[0], enroll(database, "normal", "A", "viewer", "reader"))
         for principal in (team.admin, reader):
+            assert "synthetic_audit" not in principal.request("GET", "/v1/memberships")[0]
             for name in ("audit", "events", "events/client/12345678-1234-1234-1234-123456789012"):
                 reject(403, principal.request, "GET", "/v1/teams/A/" + name)
             report = principal.request("GET", "/v1/teams/A/report")

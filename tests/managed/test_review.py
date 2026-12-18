@@ -44,7 +44,7 @@ def test_team_authority_and_independent_approval(database, server, tmp_path):
     reader = other(database, server, org, "reader", "reader")
     outside = other(database, server, "other-review")
     assert peer.request("GET", "/v1/memberships") == [
-        {"id": "peer", "team": "A", "organization": org, "kind": "admin"}
+        {"id": "peer", "team": "A", "organization": org, "kind": "admin", "synthetic_audit": True}
     ]
     reject(403, team.device.request, "GET", "/v1/memberships")
     members = peer.request("GET", ROOT + "/members")
