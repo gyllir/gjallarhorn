@@ -67,7 +67,7 @@ def database(postgres):
 def server(database):
     from scripts.demo import running_server
 
-    with running_server(database) as instance:
+    with running_server(database, synthetic_audit=True) as instance:
         yield instance
 
 

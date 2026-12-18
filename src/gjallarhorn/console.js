@@ -205,6 +205,7 @@ function nav() {
   const bar = $("nav");
   bar.replaceChildren();
   for (const [name, path] of Object.entries(icons)) {
+    if (name === "Audit" && !member.synthetic_audit) continue;
     if (name === "Organization" && !member.security_reader) continue;
     if (name === "AI & Models" && !member.model_admin) continue;
     if (member.kind === "policy" && !["Intelligence", "Policies", "Reviews", "Organization"].includes(name)) continue;
@@ -501,7 +502,7 @@ function onboarding(report) {
     txt("2 · Publish team rules and check organization vetoes. Register personal reviewer keys before allowing exceptions."),
     div("tools", badge(current ? "synced" : "pending"), btn("Check devices", () => go("Devices"))),
     txt("3 · Enroll a test device. Verify its first signed sync before installing hooks. Check registration independently."),
-    div("tools", badge(report.metrics.last_24h.suppressed ? "private" : report.metrics.last_24h.events ? "receipts_received" : "pending"), btn("Inspect receipts", () => go("Audit"))),
+    div("tools", badge(report.metrics.last_24h.suppressed ? "private" : report.metrics.last_24h.events ? "receipts_received" : "pending"), ...(member.synthetic_audit ? [btn("Inspect receipts", () => go("Audit"))] : [])),
     txt("4 · Try one permitted and one blocked action. Compare the host result with each receipt before expanding. A current device report alone cannot verify enforcement."),
   );
   return box;
@@ -527,6 +528,7 @@ async function overview() {
           latest ? "Generation " + latest.generation : "No published revision",
       ),
     ),
+    ...(r.metrics.error_rate_pct != null && m.suppressed ? [txt("Previous UTC day · error rate " + r.metrics.error_rate_pct + "%")] : []),
     ...(admin() ? [onboarding(r)] : []),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
@@ -2002,7 +2004,7 @@ async function models() {
 async function intelligence(organization = false) {
   const data = await rpc(organization ? "organization-intelligence" : "intelligence");
   const limit = (k) =>
-    small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last 30 days");
+    small(data.truncated.includes(k) ? "Top 100 visible groups" : "Last closed 30-day period");
   const empty = "No qualifying groups. Each row needs " + data.minimum + " distinct people.";
   const signal = (r) => {
     if (r.detail === "error") return "Check integration";
@@ -2140,7 +2142,7 @@ async function intelligence(organization = false) {
       small(ts(data.as_of)),
       txt(
         (organization ? "Organization" : "Team") +
-          " receipts from the last 30 days. Each row covers at least " +
+          " receipts from the last closed 30-day period. Each row covers at least " +
           data.minimum +
           " distinct people. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts.",
       ),
@@ -2271,7 +2273,7 @@ async function findings(before = null, view = "all") {
       txt(
         member.kind === "responder"
           ? "Review the decision trace before opening a finding. Saving an update assigns it to you."
-          : "Open a decision trace in Audit to start a finding. Risk acceptance records an analyst decision only. Hook rules stay in force.",
+          : "Ask a responder to look up a decision by request ID. Risk acceptance records an analyst decision only. Hook rules stay in force.",
       ),
       table(
         ["Updated", "Device", "Priority", "Owner", "Status", "Expires", ""],

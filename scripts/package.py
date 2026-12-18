@@ -73,9 +73,9 @@ def export(source: Path, out: Path, env: dict[str, str], profile: str, build_inf
 def assemble(source: Path, out: Path, env: dict[str, str], commit: str) -> None:
     project = tomllib.loads((source / "pyproject.toml").read_text())["project"]
     packages = build(source, out, env)
-    shutil.copyfile(source / "contracts" / "integration-v1.json", out / "integration.json")
+    shutil.copyfile(source / "contracts" / "integration-v2.json", out / "integration.json")
     metadata = {
-        "contract_version": 1,
+        "contract_version": 2,
         "commit": commit,
         "version": project["version"],
         "requires_python": project["requires-python"],

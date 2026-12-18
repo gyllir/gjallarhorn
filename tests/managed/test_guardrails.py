@@ -17,7 +17,7 @@ from gjallarhorn.server.learning import proposals
 from gjallarhorn.server.store import publish_baseline
 from gjallarhorn.siem import forward
 
-from .support import Team, publish, reject, unpublished_counts
+from .support import Team, backdate, publish, reject, unpublished_counts
 
 POLICY = """version=3
 revision="guard1"
@@ -71,7 +71,13 @@ def test_integrity_delivery_and_tamper(database, server, tmp_path, bands):
         )["status"]
         == "pending"
     )
-    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["reported_position"] == 3
+    row = team.admin.request("GET", "/v1/teams/A/integrity")[0]
+    assert "reported_position" not in row and "position" not in row
+    with psycopg.connect(database) as db:
+        assert db.execute(
+            "SELECT reported_position FROM audit_heads WHERE organization=%s",
+            (f"sequence{int(bands)}",),
+        ).fetchone() == (3,)
     original = config.audit.read_bytes()
     events = list(map(json.loads, original.splitlines()))
     assert [row["chain"]["number"] for row in events] == [1, 2, 3]
@@ -154,6 +160,7 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
             422, team.device.request, "POST", "/v1/events", dict(row, action_class="git.status.s")
         )
         assert upload(team.device, team.config) == 1
+        backdate(database, org)
         if name != "blue":
             assert not proposals(database, org)["proposals"]
     data = proposals(database, org)
@@ -475,10 +482,13 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
         monkeypatch.setattr(Reviewer, "ask", agree)
         assert evaluate(team, "git status -s")["response"] == "continue"
         assert upload(team.device, team.config) == 1
+        backdate(database, org)
         if len(teams) < 5:
             with pytest.raises(ValueError):
                 scoped_example(database, org, "git.status.s", "/workspace")
+    backdate(database, org, 168)
     assert overview(database, org)["answers"] == [("git.status.s", "confirmed", 5)]
+    backdate(database, org)
     for name, directory in [
         ("shell.other", "/repo"),
         ("git.status.s", "/"),
@@ -991,7 +1001,7 @@ def test_online_release_needs_verified_receipt(database, tls_files, tmp_path, mo
         }
 
     monkeypatch.setattr(Reviewer, "ask", agree)
-    with running_server(database, tls=tls_files) as (url, signer):
+    with running_server(database, tls=tls_files, synthetic_audit=True) as (url, signer):
         admin = Client(url, enroll(database, org, "A", "operator", "admin"), ca_file=tls_files[0])
         token = enroll(database, org, "A", "client", "device")
         device = Client(url, token, ca_file=tls_files[0])

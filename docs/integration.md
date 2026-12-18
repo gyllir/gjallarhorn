@@ -1,7 +1,7 @@
-# Enterprise integration contract v1
+# Enterprise integration contract v2
 
 An organization can distribute Gjallarhorn with its existing software
-delivery system. Start with the [machine-readable contract](../contracts/integration-v1.json).
+delivery system. Start with the [machine-readable contract](../contracts/integration-v2.json).
 Each [private package](packages.md) includes the same file as
 `integration.json`. Read it before installing anything. The pilot has
 been exercised on Linux with Python 3.13 and 3.14. Device state relies
@@ -99,8 +99,12 @@ invoke these commands directly.
   new revision. Restoring database state requires separate reconciliation.
 - Schema 37 separates operations and reporting by default. Allow for
   `last_24h.suppressed` and null counts in team metrics. The reporting
-  window covers the previous complete UTC day. Use an authorized audit
-  endpoint for individual receipts. See [metrics](managed-pilot.md#monitor-one-team).
+  window covers the previous complete UTC day. The optional error rate is
+  a rounded percentage. A team report contains no individual events or
+  device sequence counters. Gateway usage belongs to model administration.
+  Use the responder route with a request ID for a specific investigation.
+  The package verifier also reads existing v1 artifacts. The HTTP prefix
+  stays /v1. Check contract_version before interpreting a response. See [metrics](managed-pilot.md#monitor-one-team).
 - This is a versioned pilot interface. Reject unknown contract versions.
   Consumers should tolerate additional JSON fields and reject unknown
   decision values. Match the package to its contract. The listed routes

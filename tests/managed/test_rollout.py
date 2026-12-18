@@ -361,3 +361,35 @@ def test_closed_metrics_require_distinct_people_in_every_cell(
     verify(7)
     add(8, 7, 2)
     verify(aggregate=8)
+    assert reader.request("GET", "/v1/teams/A/metrics")["error_rate_pct"] == 0
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+          SELECT organization,team,device,gen_random_uuid(),event,now()
+          FROM audit_events WHERE organization=%s AND device='device8'""",
+            (org,),
+        )
+    verify(aggregate=8)
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+          SELECT organization,team,device,gen_random_uuid(),
+            event || jsonb_build_object('verdict','error'), received_at
+          FROM audit_events WHERE organization=%s AND device='device1'""",
+            (org,),
+        )
+    assert reader.request("GET", "/v1/teams/A/metrics")["error_rate_pct"] is None
+
+
+def test_default_denies_raw_access_even_in_combined_mode(database, tmp_path):
+    with running_server(database) as server:
+        team = Team(database, server, tmp_path, "normal", "A")
+        from gjallarhorn.server.store import enroll
+
+        reader = Client(server[0], enroll(database, "normal", "A", "viewer", "reader"))
+        for principal in (team.admin, reader):
+            for name in ("audit", "events", "events/client/12345678-1234-1234-1234-123456789012"):
+                reject(403, principal.request, "GET", "/v1/teams/A/" + name)
+            report = principal.request("GET", "/v1/teams/A/report")
+            for row in [*report["integrity"], *principal.request("GET", "/v1/teams/A/integrity")]:
+                assert "position" not in row and "reported_position" not in row

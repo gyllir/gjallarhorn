@@ -63,7 +63,7 @@ def main():
     with (
         tempfile.TemporaryDirectory() as work,
         database() as dsn,
-        running_server(dsn) as server,
+        running_server(dsn, synthetic_audit=True) as server,
         ExitStack() as stack,
     ):
         team, clients = sample(dsn, server, Path(work))

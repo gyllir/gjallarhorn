@@ -35,7 +35,7 @@ def simulated(source, profile, job, timeout):
     }
 
 
-def seed_reviews(team, dsn, *, additional_keys=()):
+def seed_reviews(team, dsn, *, additional_keys=(), closed=True):
     """Drive real hooks and receipt verification with ephemeral simulated reviewers."""
     import psycopg
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -131,6 +131,16 @@ public_key="{key.public_key().public_bytes_raw().hex()}"
                 )
         if upload(client, config) != 3:
             raise RuntimeError("Missing pilot receipts")
+    if not closed:
+        return
+    # Publish synthetic data in the last completed reporting period.
+    with psycopg.connect(dsn) as db:
+        db.execute(
+            """UPDATE audit_events SET received_at=date_bin(
+          interval '720 hours', now(), timestamptz '2026-01-01 00:00:00+00')-interval '1 hour'
+          WHERE organization='demo' AND team=%s AND device LIKE 'pilot-%%'""",
+            (team.name,),
+        )
 
 
 def main():

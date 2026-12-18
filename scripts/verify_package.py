@@ -104,7 +104,7 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
     version = info["version"]
     if (
         type(info["contract_version"]) is not int
-        or info["contract_version"] != 1
+        or info["contract_version"] not in (1, 2)
         or type(contract["contract_version"]) is not int
         or contract["contract_version"] != info["contract_version"]
         or contract["product"] != "gjallarhorn"

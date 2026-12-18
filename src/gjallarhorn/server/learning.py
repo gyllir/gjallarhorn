@@ -28,6 +28,8 @@ def report(dsn: str, org: str) -> dict:
             """SELECT event->>'action_class',event->>'verdict',event->>'response',count(*)
             FROM audit_events JOIN report_subjects USING(organization,team,device)
             WHERE organization=%s AND event->>'verdict' IN ('deny','review','error')
+            AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '24 hours'
+            AND received_at < date_trunc('day',transaction_timestamp(),'UTC')
             GROUP BY 1,2,3 HAVING count(DISTINCT subject) >= %s
             ORDER BY count(*) DESC,1,2,3""",
             (org, minimum),
@@ -59,6 +61,8 @@ def proposals(dsn: str, org: str) -> dict:
             ELSE event->>'action_class' END AS class,event->'confirmation'->>'outcome' AS answer
             FROM audit_events JOIN report_subjects USING(organization,team,device) WHERE organization=%s AND event->>'verdict' IN ('review','deny')
             AND event->>'reason' IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
+            AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '24 hours'
+            AND received_at < date_trunc('day',transaction_timestamp(),'UTC')
             AND event->'confirmation'->>'outcome' IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes
@@ -99,7 +103,8 @@ def overview(dsn: str, org: str) -> dict:
     with psycopg.connect(dsn) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         row = db.execute(
-            "SELECT transaction_timestamp() FROM organizations WHERE id=%s", (label(org),)
+            "SELECT date_bin(interval '168 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') FROM organizations WHERE id=%s",
+            (label(org),),
         ).fetchone()
         if not row:
             raise ValueError("Unknown organization")
@@ -111,8 +116,8 @@ def overview(dsn: str, org: str) -> dict:
                 event->>'response' AS response,event->'confirmation'->>'outcome' AS answer,
                 event->>'reason' AS reason
             FROM audit_events JOIN report_subjects USING(organization,team,device) WHERE organization=%s
-            AND received_at >= date_trunc('day',transaction_timestamp(),'UTC') - interval '144 hours'
-            AND received_at <= transaction_timestamp()
+            AND received_at >= date_bin(interval '168 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') - interval '168 hours'
+            AND received_at < date_bin(interval '168 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00')
             AND event->>'source'<>'kiro_replay'
             AND event->>'mode'<>'observe'
             AND event->>'verdict' IN ('review','deny','error')
@@ -204,7 +209,8 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
     from ..action_class import LITERALS
 
     stamp = db.execute(
-        "SELECT transaction_timestamp() AS stamp FROM organizations WHERE id=%s", (label(org),)
+        "SELECT date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') AS stamp FROM organizations WHERE id=%s",
+        (label(org),),
     ).fetchone()
     if not stamp:
         raise ValueError("Unknown organization")
@@ -217,7 +223,8 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
                    event->'advice'->>'verdict' AS advice
             FROM audit_events JOIN report_subjects USING(organization,team,device)
             WHERE organization=%s AND (%s::text IS NULL OR team=%s)
-              AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
+              AND received_at >= date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') - interval '720 hours'
+              AND received_at < date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00')
               AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
               AND event->>'verdict' IN ('review','deny','error')
         ), named AS (
@@ -271,7 +278,8 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
     votes = db.execute(
         """SELECT event->>'action_class' AS name,count(*) AS attempts FROM audit_events JOIN report_subjects USING(organization,team,device)
         WHERE organization=%s AND (%s::text IS NULL OR team=%s)
-        AND received_at BETWEEN transaction_timestamp()-interval '720 hours' AND transaction_timestamp()
+        AND received_at >= date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') - interval '720 hours'
+              AND received_at < date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00')
         AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
         AND event->>'verdict' IN ('review','deny','error')
         GROUP BY 1 HAVING count(DISTINCT subject) >= %s

@@ -95,6 +95,7 @@ def running_server(
     specialists_only=False,
     database_credentials=None,
     service="combined",
+    synthetic_audit=False,
 ):
     key = key or Ed25519PrivateKey.generate()
     with socket.socket() as sock:
@@ -106,6 +107,7 @@ def running_server(
                     database,
                     key if service != "reports" else None,
                     service=service,
+                    synthetic_audit=synthetic_audit,
                     verification_key=key.public_key().public_bytes_raw().hex()
                     if service == "reports"
                     else None,
@@ -214,7 +216,11 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / ".local")
     args = parser.parse_args()
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as work, database() as dsn, running_server(dsn) as server:
+    with (
+        tempfile.TemporaryDirectory() as work,
+        database() as dsn,
+        running_server(dsn, synthetic_audit=True) as server,
+    ):
         a, b = [Team(name, dsn, server, Path(work)) for name in ("A", "B")]
         a.publish("team-a.toml")
         b.publish("team-b.toml")

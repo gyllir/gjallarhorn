@@ -297,7 +297,11 @@ The second command creates a private HTML file. Both outputs include team
 names for qualifying groups. Restrict access to security maintainers. The
 existing seven-day dashboard omits team names.
 
-Each view covers the last 720 hours by receipt time, excluding observation,
+Learning groups and suggestions use the previous complete UTC day.
+The dashboard and intelligence views use the previous completed seven-day
+and 30-day periods respectively, aligned to January 1, 2026 at 00:00 UTC.
+Current receipts first appear at the next boundary. Each intelligence
+view covers a closed 720-hour period by receipt time, excluding observation,
 Kiro replay and allow verdicts. Each row needs five distinct people. The largest 100 qualifying groups per table are shown. Every table counts the same eligible combinations of team, class, verdict,
 reason, answer, revision, rule and model advice. Teams below the minimum contribute only to an unnamed pool, without
 rule or revision. That pool must meet the same threshold independently.

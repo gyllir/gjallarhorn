@@ -129,7 +129,7 @@ def test_restore_to_fresh_database(postgres, tmp_path):
         assert db.execute(
             "SELECT case_id FROM decision_holds WHERE released_at IS NULL"
         ).fetchall() == [("case1",)]
-    with running_server(restored, key) as (origin, public_key):
+    with running_server(restored, key, synthetic_audit=True) as (origin, public_key):
         assert public_key == original[1]
         admin = Client(origin, a.admin.token)
         device = Client(origin, a.device.token)
@@ -263,7 +263,7 @@ def test_restricted_database_login(postgres, tmp_path):
         db.execute("SELECT fingerprint FROM decision_archives WHERE organization='limited'")
     from .test_model_gateway import CONFIG, registry
 
-    with running_server(restricted, models=registry("limited")) as server:
+    with running_server(restricted, synthetic_audit=True, models=registry("limited")) as server:
         team = Team(owner, server, tmp_path, "limited", "A")
         assert team.admin.request("GET", "/v1/teams/A/intelligence")["actions"] == []
         assert (
@@ -601,7 +601,10 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
             assert upload(team.device, team.config) == 1
         reject(404, team.admin.request, "GET", "/v1/teams/A/events")
         reader = Client(reports[0], enroll(owner, "split", "A", "viewer", "reader"))
-        assert len(reader.request("GET", "/v1/teams/A/events")) == 1
+        for path in ("events", "audit", "events/client/12345678-1234-1234-1234-123456789012"):
+            reject(403, reader.request, "GET", "/v1/teams/A/" + path)
+        with psycopg.connect(dsns[1]) as db:
+            assert db.execute("SELECT count(*) FROM audit_events").fetchone() == (1,)
         assert reader.request("GET", "/v1/teams/A/report")["events"] == []
         reject(404, reader.request, "GET", "/v1/assignment")
         reject(404, publish, reader, "A", B, 1)
@@ -647,7 +650,8 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         for (url, _proc), status in ((writer, 404), (reporter, 200)):
             client = Client(url, token, ca_file=tls_files[0])
             if status == 200:
-                assert len(client.request("GET", "/v1/teams/A/events")) == 1
+                reject(403, client.request, "GET", "/v1/teams/A/events")
+                assert client.request("GET", "/v1/teams/A/report")["team"] == "A"
             else:
                 reject(status, client.request, "GET", "/v1/teams/A/events")
     with running_server(dsns[0], key=key, service="operations") as ops:
@@ -707,7 +711,7 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
     with running_server(dsns[2], key=key, service="reports") as reports:
         reader = Client(reports[0], token)
         assert reader.request("GET", "/v1/teams/A/report")["events"] == []
-        assert len(reader.request("GET", "/v1/teams/A/events")) == 1
+        reject(403, reader.request, "GET", "/v1/teams/A/events")
         denied = Client(reports[0], enroll(owner, "split", "B", "excluded", "reader"))
         reject(401, denied.request, "GET", "/v1/teams/B/events")
 

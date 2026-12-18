@@ -80,6 +80,7 @@ public_key="{public_key}"
             "serve",
             "--service",
             "combined",
+            "--synthetic-audit",
             "--key",
             "sign.key",
             "--port",

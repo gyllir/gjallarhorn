@@ -247,6 +247,11 @@ def parser():
     serve.add_argument("--require-database-tls", action="store_true")
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)
+    serve.add_argument(
+        "--synthetic-audit",
+        action="store_true",
+        help="Disposable combined demos only. Allow admin and reader access to synthetic receipts.",
+    )
     serve.add_argument("--specialists-only", action="store_true")
     serve.add_argument("--decision-vault", action="store_true")
     serve.add_argument("--events-per-minute", type=int, default=DEFAULT_EVENTS_PER_MINUTE)
@@ -724,6 +729,7 @@ def operator(args):
                 service_key,
                 federation,
                 service=args.service,
+                synthetic_audit=args.synthetic_audit,
                 verification_key=args.verification_key,
                 database_credentials=args.database_credentials,
                 require_database_tls=args.require_database_tls,

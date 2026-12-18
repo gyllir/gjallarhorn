@@ -222,7 +222,7 @@ enrollment, role grants, revocation, inventory and organization rules.
 
 | Operation | Reader | Admin | Device |
 | --- | --- | --- | --- |
-| View rollout, event metadata and revision history | Yes | Yes | No |
+| View rollout and revision history | Yes | Yes | No |
 | Open the team console or generate a dashboard | Yes | Yes | No |
 | Inspect grants, policy content and review proposals | No | Yes | No |
 | Submit team rules and approve another admin's proposal | No | Yes | No |
@@ -385,10 +385,13 @@ The API withholds the entire daily summary unless every populated combination
 of hour, source, verdict, response, mode, reason and review or model outcome
 meets the organization's minimum (at least five distinct registered people).
 An unmapped device or empty day also yields `suppressed: true` and null counts.
-Never interpret suppression as zero activity. The compatibility field
-`gateway_today_utc` stays empty. Use the authorized budget view for spending.
-The report endpoint returns an empty `events` list. Keep the separate raw
-audit routes restricted to trusted operators in a combined pilot.
+Never interpret suppression as zero activity. A rounded `error_rate_pct` is available
+independently when each populated error and non-error group qualifies
+over that day. Use the authorized budget view for spending. The report
+returns an empty `events` list and omits sequence counters. General readers
+and admins have no receipt, search or trace access by default. Only disposable
+combined demonstrations with synthetic data may opt into broad receipt
+inspection with `--synthetic-audit`. Split or specialist services reject it.
 
 Check expired devices, old signers, review volume and errors. A rise in
 denials with few blocks can come from observation. Check
@@ -399,12 +402,12 @@ remaining disk space and service diagnostics before drawing conclusions.
 ## Trace one decision
 
 Take the request ID from a hook diagnostic or the local audit record. Use
-a reader or admin credential for the device's team. This works beyond
-the latest 100 events after a successful upload.
+responder credentials on Reports for a specific non-allow decision
+in the authorized team. Obtain the device ID from the case record.
 
 ```sh
 gjallarhorn control trace --url http://127.0.0.1:8765 --team A --device laptop --request-id "$request_id" \
-  --token-file "$state/reader.token"
+  --token-file "$state/responder.token"
 ```
 
 Check the reported source, device mode, verdict and response against

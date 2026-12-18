@@ -75,7 +75,7 @@ def metrics(db, scope, public_key):
     ).fetchone()["stamp"]
     report, smallest = _measure(db, scope, public_key, boundary)
     # Live spend and exact timestamps do not share the closed partition.
-    report["gateway_today_utc"] = {}
+    report.pop("gateway_today_utc")
     report["minimum_people"] = minimum
     if smallest < minimum:
         report["last_24h"] = {
@@ -90,13 +90,14 @@ def metrics(db, scope, public_key):
 
 
 def _measure(db, scope, public_key, boundary):
+    from .learning import _minimum
 
     # Use one statement so counts describe the same database snapshot.
     row = db.execute(
         f"""
         WITH fleet AS ({ROLLOUT}), boundary AS (SELECT %s::timestamptz AS stamp),
         recent AS (
-            SELECT received_at,subject, event->>'source' AS source, event->>'verdict' AS verdict,
+            SELECT received_at,subject, event->>'action_class' AS class, event->>'source' AS source, event->>'verdict' AS verdict,
                    event->>'response' AS response, event->>'mode' AS mode,
                    event->>'reason' AS reason,event->>'judge_delay' AS judge_delay,
                    event->'advice'->>'status' AS advice,event->>'denial_explanation' AS explanation,
@@ -116,9 +117,14 @@ def _measure(db, scope, public_key, boundary):
                (SELECT coalesce(min(people),0) FROM (
                    SELECT CASE WHEN bool_and(subject IS NOT NULL)
                      THEN count(DISTINCT subject) ELSE 0 END AS people
-                   FROM recent GROUP BY date_trunc('hour',received_at,'UTC'),source,verdict,
+                   FROM recent GROUP BY date_trunc('hour',received_at,'UTC'),class,source,verdict,
                    response,mode,reason,judge_delay,advice,explanation,answer,steps
                ) cells) AS smallest,
+               (SELECT min(people) FROM (
+                   SELECT CASE WHEN bool_and(subject IS NOT NULL)
+                     THEN count(DISTINCT subject) ELSE 0 END AS people
+                   FROM recent GROUP BY (verdict='error')
+               ) error_cells) AS error_minimum,
                (SELECT jsonb_object_agg(purpose,jsonb_build_object(
                     'calls',calls,'successes',successes,'reserved_micros',units)) FROM (
                     SELECT purpose,sum(calls) calls,sum(successes) successes,sum(units) units
@@ -159,6 +165,9 @@ def _measure(db, scope, public_key, boundary):
     counts = row["devices"] or {}
     return {
         "as_of": row["as_of"],
+        "error_rate_pct": round(100 * row["errors"] / row["events"])
+        if row["events"] and (row["error_minimum"] or 0) >= _minimum(db, scope[0])
+        else None,
         "gateway_today_utc": row["gateway_today"] or {},
         "devices": {
             status: counts.get(status, 0)

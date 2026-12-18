@@ -95,6 +95,11 @@ def render(team: str, report: dict) -> str:
             + "</div><p>Previous UTC day hidden. Each group needs at least "
             + str(_count(metrics["minimum_people"]))
             + " distinct people with verified assignments.</p>"
+            + (
+                f"<p>Previous UTC day · error rate {_count(metrics['error_rate_pct'])}%</p>"
+                if metrics.get("error_rate_pct") is not None
+                else ""
+            )
             + after
         )
     template = Template(layout)

@@ -27,8 +27,8 @@ def bundle(tmp_path, monkeypatch):
     (tmp_path / "pyproject.toml").write_text('[project]\nversion="1"\nrequires-python=">=3.13"')
     (tmp_path / "uv.lock").write_text("test")
     (tmp_path / "contracts").mkdir()
-    (tmp_path / "contracts/integration-v1.json").write_bytes(
-        (package.ROOT / "contracts/integration-v1.json").read_bytes()
+    (tmp_path / "contracts/integration-v2.json").write_bytes(
+        (package.ROOT / "contracts/integration-v2.json").read_bytes()
     )
     out = tmp_path / "package"
 
@@ -198,7 +198,7 @@ def test_image_scan_pins_local_id(monkeypatch, tmp_path):
 def test_unknown_contract_rejected(bundle):
     path = bundle / "integration.json"
     contract = json.loads(path.read_bytes())
-    contract["contract_version"] = 2
+    contract["contract_version"] = 3
     path.write_text(json.dumps(contract))
     with pytest.raises(ValueError):
         verify_package.verify(bundle, manifest(bundle))
@@ -223,7 +223,7 @@ def test_integration_contract_matches_runtime():
     from gjallarhorn.server.api import create_app
     from gjallarhorn.server.store import MIGRATIONS
 
-    contract = json.loads((package.ROOT / "contracts/integration-v1.json").read_bytes())
+    contract = json.loads((package.ROOT / "contracts/integration-v2.json").read_bytes())
     cli = contract["cli"]
     assert set(cli["config"]["modes"]) == set(Mode)
     check = cli["local"]["check"]

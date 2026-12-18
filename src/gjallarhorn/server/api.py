@@ -67,6 +67,7 @@ def create_app(
     database_credentials: Path | None = None,
     require_database_tls: bool = False,
     decision_vault: bool = False,
+    synthetic_audit: bool = False,
     specialists_only: bool = False,
     events_per_minute: int = DEFAULT_EVENTS_PER_MINUTE,
     models: Registry | None = None,
@@ -79,6 +80,8 @@ def create_app(
         raise ValueError("Invalid deployment controls")
     if specialists_only and models and not models.independent_review:
         raise ValueError("Model management requires independent review")
+    if synthetic_audit and (service != "combined" or specialists_only):
+        raise ValueError("Synthetic audit is limited to disposable combined demos")
     central = frozenset(
         (label(org), label(team), label(name)) for org, team, name in security_readers
     )
@@ -242,6 +245,11 @@ def create_app(
         return [
             {
                 **row,
+                **(
+                    {"synthetic_audit": True}
+                    if synthetic_audit and row["kind"] in ("reader", "admin")
+                    else {}
+                ),
                 **({"model_admin": True} if models and models.manages(row) else {}),
                 **({"security_reader": True} if security_reader(row) else {}),
             }
@@ -664,11 +672,6 @@ def create_app(
     @app.get("/v1/teams/{team}/integrity")
     def fleet(team: str, principal=authenticated, db=connection):
         rows = integrity.fleet(db, check(principal, team, "admin", "reader", "integrity"))
-        if principal["kind"] == "integrity":
-            return [
-                {k: row[k] for k in ("organization", "team", "id", "last_heartbeat", "status")}
-                for row in rows
-            ]
         return rows
 
     def persist(event: Event, principal, db):
@@ -767,9 +770,14 @@ def create_app(
             {"request_ids": [persist(event, principal, db) for event in body.events]},
         )
 
+    def demo_reader(principal, team):
+        if not synthetic_audit:
+            raise HTTPException(403, "Use a responder credential and a case request ID")
+        return check(principal, team, "admin", "reader")
+
     @app.get("/v1/teams/{team}/events")
     def events(team: str, principal=authenticated, db=connection):
-        scope = check(principal, team, "admin", "reader")
+        scope = demo_reader(principal, team)
         return reporting.events(db, scope)
 
     @app.get("/v1/teams/{team}/audit")
@@ -787,7 +795,7 @@ def create_app(
         principal=authenticated,
         db=connection,
     ):
-        scope = check(principal, team, "admin", "reader")
+        scope = demo_reader(principal, team)
         cursor = None
         if before or last_device or last_id:
             if not (before and before.tzinfo and last_device and last_id):
@@ -823,7 +831,11 @@ def create_app(
     def trace(
         team: str, device: Identifier, request_id: UUID, principal=authenticated, db=connection
     ):
-        scope = check(principal, team, "admin", "reader", "responder")
+        scope = (
+            check(principal, team, "responder")
+            if principal["kind"] == "responder"
+            else demo_reader(principal, team)
+        )
         found = reporting.trace(db, scope, device, request_id)
         if not found or (principal["kind"] == "responder" and found["event"]["verdict"] == "allow"):
             raise HTTPException(404, "Event unavailable")

@@ -92,7 +92,7 @@ def fleet(db, scope):
     settings = Policy.parse(row["policy"].encode(), deny_only=True).installation if row else None
     minutes = (settings or {}).get("stale_minutes", 10)
     return db.execute(
-        """SELECT p.organization, p.team, p.id, h.position, h.reported_position, h.last_heartbeat,
+        """SELECT p.organization, p.team, p.id, h.last_heartbeat,
         CASE WHEN h.last_heartbeat IS NULL THEN 'missing'
              WHEN h.last_heartbeat < clock_timestamp()-make_interval(mins => %s) THEN 'stale'
              ELSE h.reported_state END AS status
