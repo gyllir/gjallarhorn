@@ -13,7 +13,7 @@ from gjallarhorn.policy import Mode
 from gjallarhorn.server.impact import impact
 from gjallarhorn.server.store import publish_baseline
 
-from .support import EXAMPLES, Team, reject
+from .support import EXAMPLES, Team, reject, unpublished_counts
 
 
 def test_typed_plan_distribution_impact_and_receipts(database, server, tmp_path):
@@ -64,7 +64,8 @@ max_cost_per_day_micros=0
     rows = team.admin.request("GET", "/v1/teams/A/events")
     assert len(rows) == 4 and "workspace" not in json.dumps(rows)
     html = render("A", team.admin.request("GET", "/v1/teams/A/report"))
-    assert "file.read" in html and "disabled" in html
+    assert "Previous UTC day hidden" in html and "file.read" not in html
+    assert any(r["event"]["kind"] == "file.read" for r in rows)
     events = {r["event"]["verdict"]: r["event"] for r in rows}
     for forged in (
         dict(events["allow"], kind="file.write"),
@@ -143,6 +144,8 @@ max_cost_per_day_micros=0
     forged = dict(rows[0]["event"], request_id=str(uuid4()), reason="no_match", verdict="review")
     reject(422, team.device.request, "POST", "/v1/events", forged)
     report = team.admin.request("GET", "/v1/teams/A/report")
+    assert report["metrics"]["last_24h"]["suppressed"]
+    report["metrics"] = unpublished_counts(database, "routing", server[1])
     assert report["metrics"]["last_24h"]["judge_timing"]["measured"] == 2
     assert "of 2 measured assessments" in render("A", report)
     activity = report["metrics"]["last_24h"]["review_activity"]

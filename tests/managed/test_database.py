@@ -15,7 +15,7 @@ from gjallarhorn.client import Client, upload
 from gjallarhorn.server.store import enroll, migrate
 from scripts.demo import running_server
 
-from .support import EXAMPLES, A, B, Team, docker, publish, reject
+from .support import EXAMPLES, A, B, Team, docker, publish, reject, unpublished_counts
 
 
 def test_restore_to_fresh_database(postgres, tmp_path):
@@ -280,7 +280,8 @@ def test_restricted_database_login(postgres, tmp_path):
         assert upload(team.device, team.config) == 2
         assert upload(team.device, team.config) == 2
         stats = team.admin.request("GET", "/v1/teams/A/metrics")
-        assert stats["last_24h"]["events"] == 2
+        assert stats["last_24h"]["suppressed"]
+        assert unpublished_counts(owner, "limited", server[1])["last_24h"]["events"] == 2
         assert stats["devices"]["current"] == 1
         from gjallarhorn.planning import state_digest
         from gjallarhorn.server.store import set_review
@@ -595,7 +596,7 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         reject(404, team.admin.request, "GET", "/v1/teams/A/events")
         reader = Client(reports[0], enroll(owner, "split", "A", "viewer", "reader"))
         assert len(reader.request("GET", "/v1/teams/A/events")) == 1
-        assert reader.request("GET", "/v1/teams/A/report")["events"]
+        assert reader.request("GET", "/v1/teams/A/report")["events"] == []
         reject(404, reader.request, "GET", "/v1/assignment")
         reject(404, publish, reader, "A", B, 1)
     from io import BytesIO
@@ -672,6 +673,7 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
             ).fetchall() == [("A",)]
     with running_server(dsns[1], key=key, service="reports") as reports:
         reader = Client(reports[0], token)
-        assert len(reader.request("GET", "/v1/teams/A/report")["events"]) == 1
+        assert reader.request("GET", "/v1/teams/A/report")["events"] == []
+        assert len(reader.request("GET", "/v1/teams/A/events")) == 1
         denied = Client(reports[0], enroll(owner, "split", "B", "excluded", "reader"))
         reject(401, denied.request, "GET", "/v1/teams/B/events")

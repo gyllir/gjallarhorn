@@ -158,7 +158,7 @@ public_key="{public_key}"
         assert json.loads(control("history", *admin))[0]["author"] == "admin"
         metrics = json.loads(control("metrics", *admin))
         assert metrics["devices"]["current"] == 1
-        assert metrics["last_24h"]["responses"]["continue"] == 1
+        assert metrics["last_24h"]["suppressed"] and metrics["last_24h"]["events"] is None
         report = tmp_path / "dashboard.html"
         control("dashboard", *admin, "--output", report)
         assert report.stat().st_mode & 0o777 == 0o600

@@ -289,6 +289,9 @@ $("#login").onsubmit = (e) => {
   });
 };
 function activity(metrics) {
+  if (metrics.last_24h.suppressed) return panel("Decision activity", "", txt(
+    "Previous UTC day hidden. Each group needs at least " + metrics.minimum_people + " distinct people with verified assignments."
+  ));
   const hours = metrics.last_24h.hours,
     max = Math.max(1, ...hours.map((h) => h.total));
   const graph = svg("svg", {
@@ -330,7 +333,7 @@ function activity(metrics) {
   return panel(
     "Decision activity",
     legend,
-    metrics.last_24h.events ? graph : div("empty", txt("No decisions received in the last 24 hours.")),
+    metrics.last_24h.events ? graph : div("empty", txt("No decisions received on the previous UTC day.")),
     div("axis", ...labels.map((t) => el("span", "", t))),
     small("Hourly receipts · UTC · Peak " + count(Math.max(...hours.map((h) => h.total))) + " / hour"),
   );
@@ -498,7 +501,7 @@ function onboarding(report) {
     txt("2 · Publish team rules and check organization vetoes. Register personal reviewer keys before allowing exceptions."),
     div("tools", badge(current ? "synced" : "pending"), btn("Check devices", () => go("Devices"))),
     txt("3 · Enroll a test device. Verify its first signed sync before installing hooks. Check registration independently."),
-    div("tools", badge(report.metrics.last_24h.events ? "receipts_received" : "pending"), btn("Inspect receipts", () => go("Audit"))),
+    div("tools", badge(report.metrics.last_24h.suppressed ? "private" : report.metrics.last_24h.events ? "receipts_received" : "pending"), btn("Inspect receipts", () => go("Audit"))),
     txt("4 · Try one permitted and one blocked action. Compare the host result with each receipt before expanding. A current device report alone cannot verify enforcement."),
   );
   return box;
@@ -514,9 +517,10 @@ async function overview() {
   root.append(
     div(
       "stats",
-      card("Decisions · 24h", count(m.events), count(m.kiro_replays) + " Kiro replays"),
-      card("Blocked · 24h", count(m.responses.block), count(m.verdicts.deny) + " deny verdicts"),
-      card("Review · 24h", count(m.verdicts.review), count(m.verdicts.error) + " errors"),
+      ...(m.suppressed ? [card("Decisions", "Private", "Previous UTC day hidden")] : [
+      card("Decisions · UTC yesterday", count(m.events), count(m.kiro_replays) + " Kiro replays"),
+      card("Blocked · UTC yesterday", count(m.responses.block), count(m.verdicts.deny) + " deny verdicts"),
+      card("Review · UTC yesterday", count(m.verdicts.review), count(m.verdicts.error) + " errors")]),
       card(
         r.rollout?.active ? "Stable policy" : "Team policy",
         r.rollout?.stable_revision || latest?.revision || "—",
@@ -527,14 +531,14 @@ async function overview() {
     ...(admin() ? [onboarding(r)] : []),
     ...(r.rollout?.active ? [canaryPanel(r.rollout)] : []),
     div("split", activity(r.metrics), rollout(r)),
-    ...(m.denial_explanations?.requested ? [txt("Policy denials · model text available for " + count(m.denial_explanations.available) + " of " + count(m.denial_explanations.requested) + " explanation requests in 24 hours.")] : []),
+    ...(m.denial_explanations?.requested ? [txt("Policy denials · model text available for " + count(m.denial_explanations.available) + " of " + count(m.denial_explanations.requested) + " explanation requests on the previous UTC day.")] : []),
     ...(m.judge_timing?.measured ? [txt("Unmatched requests · " + count(m.judge_timing.at_least_3s) + " of " + count(m.judge_timing.measured) + " measured assessments took at least 3 seconds.")] : []),
     ...(reviews ? [
       div("stats",
-        card("Confirmed · 24h", count(reviews.confirmed), count(reviews.exceptions) + " confirmed twice"),
-        card("Declined · 24h", count(reviews.declined), count(reviews.unavailable) + " reviewer unavailable"),
-        card("Hook assessments · 24h", count(reviews.assessed), "Valid advice incl. cache · " + count(reviews.fallback) + " without usable advice"),
-        card("Escalated · 24h", count(reviews.escalations), "High model risk, including observation"),
+        card("Confirmed · previous UTC day", count(reviews.confirmed), count(reviews.exceptions) + " confirmed twice"),
+        card("Declined · previous UTC day", count(reviews.declined), count(reviews.unavailable) + " reviewer unavailable"),
+        card("Hook assessments · previous UTC day", count(reviews.assessed), "Valid advice incl. cache · " + count(reviews.fallback) + " without usable advice"),
+        card("Escalated · previous UTC day", count(reviews.escalations), "High model risk, including observation"),
       ),
     ] : []),
     ...(usage.length ? [panel(
@@ -550,9 +554,9 @@ async function overview() {
       small("Includes retries and unfinished attempts. Reservations use configured rates. Actual charges may differ."),
     )] : []),
     panel(
-      "Recent decisions",
+      "Audit",
       btn("Decision log →", () => go("Audit"), "text"),
-      decisions(r.events.slice(0, 7)),
+      small("Individual receipts are available separately to authorized investigators."),
     ),
   );
 }

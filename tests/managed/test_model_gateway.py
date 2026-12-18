@@ -12,7 +12,7 @@ from gjallarhorn.server.providers import Registry
 from gjallarhorn.server.store import enroll, publish_baseline
 from scripts.demo import running_server
 
-from .support import Team, publish, reject
+from .support import Team, publish, reject, unpublished_counts
 
 ROOT = "/v1/teams/A/models"
 PROFILE = {
@@ -354,7 +354,8 @@ shadow=true
         assert calls.count("other") == 1
         metrics = "/v1/teams/A/metrics"
         reader = Client(server[0], enroll(database, org, "A", "reader", "reader"))
-        assert reader.request("GET", metrics)["gateway_today_utc"] == {
+        assert reader.request("GET", metrics)["gateway_today_utc"] == {}
+        assert unpublished_counts(database, org, server[1])["gateway_today_utc"] == {
             "live": {"calls": 5, "successes": 5, "reserved_micros": 50},
             "shadow": {"calls": 1, "successes": 1, "reserved_micros": 10},
         }
@@ -395,7 +396,8 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
         assert result["micros"] == 10 and result["latency_ms"] >= 0
         assert "sensitive" not in json.dumps(result)
         assert team.admin.request("GET", ROOT)["usage"][0]["successes"] == 0
-        assert team.admin.request("GET", "/v1/teams/A/metrics")["gateway_today_utc"] == {
+        assert team.admin.request("GET", "/v1/teams/A/metrics")["gateway_today_utc"] == {}
+        assert unpublished_counts(database, org, server[1])["gateway_today_utc"] == {
             "evaluation": {"calls": 1, "successes": 0, "reserved_micros": 10}
         }
 

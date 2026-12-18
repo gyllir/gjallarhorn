@@ -292,7 +292,7 @@ reject unknown receipt fields.
 
 The field is absent on older receipts, in observation, on replays and
 when the device does not request denial explanations. The team overview
-counts requests and available text over 24 hours. An attempt to explain
+counts requests and available text for the previous UTC day. An attempt to explain
 a denial cannot change its verdict or count as a model escalation.
 
 ### Local response and context options

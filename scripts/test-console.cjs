@@ -38,7 +38,8 @@ async function enter(browser, session) {
   await page.goto(session.origin);
   await page.fill("#code", session.code);
   await click(page, "Open console →");
-  await page.waitForSelector(".chart");
+  await page.getByText(/Previous UTC day hidden. Each group/).waitFor();
+  assert.equal(await page.locator(".chart").count(), 0);
   return page;
 }
 async function shot(page, name) {
@@ -57,6 +58,19 @@ async function check(browser) {
   await click(reader, "Policies");
   await reader.waitForSelector("table");
   assert.equal(await reader.locator("textarea").count(), 0);
+  // Exercise an eligible prior day without changing the audit fixtures.
+  await reader.route("**/rpc", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.metrics.last_24h = {
+      events: 5, kiro_replays: 0, responses: { block: 5 },
+      verdicts: { deny: 5, review: 0, error: 0 },
+      hours: Array.from({length: 24}, (_, h) => ({ total: h ? 0 : 5, blocked: h ? 0 : 5 })),
+    };
+    await route.fulfill({ json });
+  }, { times: 1 });
+  await click(reader, "Overview");
+  await reader.waitForSelector(".chart");
   await click(author, "Devices");
   await author.getByText("Installation reports").waitFor();
   // Simulate the device list before a team publishes its first revision.

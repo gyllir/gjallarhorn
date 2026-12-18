@@ -149,3 +149,17 @@ def replica(dsn, signer, tls, *, port=None, service="combined", mutual_vault=Fal
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+
+
+def unpublished_counts(database, org, public_key, team="A"):
+    """Check receipt arithmetic on synthetic rows before the API privacy filter."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server.reporting import _measure
+
+    with psycopg.connect(database, row_factory=dict_row) as db:
+        end = db.execute("SELECT transaction_timestamp() AS stamp").fetchone()["stamp"]
+        from fastapi.encoders import jsonable_encoder
+
+        return jsonable_encoder(_measure(db, (org, team), public_key, end)[0])

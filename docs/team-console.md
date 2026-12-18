@@ -141,7 +141,7 @@ issuer access token also requires a fresh process.
   Device credentials have no console privileges. Role changes are
   checked on the API. Restart after a membership change to refresh the
   selector.
-- The overview counts the last 24 hours by server receipt time. The
+- The overview counts the previous UTC day by server receipt time. The
   audit view pages through retained records in groups of 50. Filters
   use exact matches. Counts can include observation and synthetic
   replays. A deny in observation mode still leaves the host in charge.

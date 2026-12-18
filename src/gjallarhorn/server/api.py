@@ -594,8 +594,6 @@ def create_app(
     def team_report(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
         devices = reporting.devices(db, scope, public_key)
-        records = reporting.events(db, scope)
-        reporting.attach_guidance(db, scope, records)
         for device in devices:
             device.pop("signer", None)
         return {
@@ -605,7 +603,7 @@ def create_app(
             "integrity": integrity.fleet(db, scope),
             "history": reporting.history(db, scope),
             "rollout": canary.status(db, scope, public_key),
-            "events": records,
+            "events": [],  # Raw receipts belong to the separate audit view.
             "metrics": reporting.metrics(db, scope, public_key),
         }
 

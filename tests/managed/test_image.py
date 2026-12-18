@@ -154,6 +154,6 @@ for _ in range(50):
             "--team",
             "A",
         )
-        assert json.loads(report)["last_24h"]["events"] == 0
+        assert json.loads(report)["last_24h"]["suppressed"]
     finally:
         docker("rm", "-f", container)

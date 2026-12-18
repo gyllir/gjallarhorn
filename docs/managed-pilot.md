@@ -379,22 +379,19 @@ gjallarhorn control metrics --url http://127.0.0.1:8765 --team A --token-file "$
 ```
 
 The authenticated `GET /v1/teams/A/metrics` response includes database
-time, counts for every rollout status and a rolling 24-hour event summary.
-It omits identity and rule fields. The window uses server receipt times,
-so delayed uploads can cause a spike. Identical retries count once. Counts
-include all receipts in the window, even when the dashboard timeline has
-reached its 100-entry limit. Treat these values as gauges.
+time at the start of today (UTC), current rollout counts and, when safe,
+decision totals for the previous UTC day. The field name `last_24h` is
+retained for compatibility. Counts use receipt time and include delayed
+uploads and replays. Identical retries count once.
 
-The team overview and `gateway_today_utc` in the metrics response show
-gateway reservations since midnight UTC. Each present purpose (`live`,
-`shadow`, `evaluation`) includes `calls`, `successes` and `reserved_micros`
-in millionths of a US dollar. An empty object means no reservations for
-that team today. A request can cause several attempts, including retries
-and fallback. An unfinished or failed call consumes its reservation.
-Successful calls count valid assessments regardless of whether the
-assessment was correct. Evaluation usage belongs to the administrator's
-team. These estimates use configured rates. Reconcile invoices separately.
-The totals span revisions and omit profile names and command details.
+The API withholds the entire daily summary unless every populated combination
+of hour, source, verdict, response, mode, reason and review or model outcome
+meets the organization's minimum (at least five distinct registered people).
+An unmapped device or empty day also yields `suppressed: true` and null counts.
+Never interpret suppression as zero activity. The compatibility field
+`gateway_today_utc` stays empty. Use the authorized budget view for spending.
+The report endpoint returns an empty `events` list. Keep the separate raw
+audit routes restricted to trusted operators in a combined pilot.
 
 Check expired devices, old signers, review volume and errors. A rise in
 denials with few blocks can come from observation. Check
@@ -438,13 +435,9 @@ this client. A single authenticated request to `/v1/teams/{team}/report`
 reads devices, history, retained events and metrics from one read-only
 PostgreSQL snapshot. The displayed UTC timestamp comes from the server.
 
-The cards count active devices and all retained responses received over
-the last 24 hours. The verdict bar shows the same window. A denial in
-observation mode contributes a denial verdict and a continue response.
-Replay records are included and their subtotal is shown. The timeline
-separately lists up to 100 recent events, which may extend beyond the
-window or omit older entries within a busy day. Policy history lists up
-to 100 revisions. Use [trace](#trace-one-decision) for an older event.
+The cards show current devices and, when available, the previous UTC day's
+responses. Observation denials can have a continue response. Replays are
+included. Policy history lists up to 100 revisions. Use [trace](#trace-one-decision) for an older event.
 
 The page contains no scripts, external resources, authentication credentials,
 signing keys or command fields. It contains device names, timestamps, rule

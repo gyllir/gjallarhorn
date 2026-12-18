@@ -10,7 +10,7 @@ import psycopg
 
 from gjallarhorn.client import Client, Rejected, activate, upload
 
-from .support import A, B, Team, publish, reject
+from .support import A, B, Team, publish, reject, unpublished_counts
 
 
 def test_two_team_pilot(database, server, tmp_path):
@@ -136,8 +136,10 @@ def test_replay_receipts_remain_identifiable(database, server, tmp_path):
     assert upload(team.device, team.config) == 2
     rows = team.admin.request("GET", "/v1/teams/A/events")
     assert len(rows) == 2
-    assert render("A", team.admin.request("GET", "/v1/teams/A/report")).count("kiro_replay") == 2
+    assert render("A", team.admin.request("GET", "/v1/teams/A/report")).count("kiro_replay") == 0
     stats = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]
+    assert stats["suppressed"]
+    stats = unpublished_counts(database, "replay", server[1])["last_24h"]
     assert stats["events"] == stats["kiro_replays"] == 2
     allowed = next(r["event"] for r in rows if r["event"]["verdict"] == "allow")
     denied = next(r["event"] for r in rows if r["event"]["verdict"] == "error")

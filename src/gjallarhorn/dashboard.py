@@ -71,12 +71,33 @@ def render(team: str, report: dict) -> str:
     history = report["history"]
     metrics = report["metrics"]
     recent = metrics["last_24h"]
+    hidden = recent.get("suppressed") is True
+    if hidden:
+        records = []
+        recent = {
+            "events": 0,
+            "responses": dict.fromkeys(("continue", "approve", "block"), 0),
+            "verdicts": dict.fromkeys(("allow", "deny", "review", "error"), 0),
+            "observed_denials": 0,
+            "kiro_replays": 0,
+        }
     total = _count(recent["events"])
     responses = {k: _count(recent["responses"][k]) for k in ("continue", "approve", "block")}
     verdicts = {k: _count(recent["verdicts"][k]) for k in ("allow", "deny", "review", "error")}
     if sum(responses.values()) != total or sum(verdicts.values()) != total:
         raise ValueError("Inconsistent report totals")
-    template = Template(files(__package__).joinpath("dashboard.html").read_text(encoding="utf-8"))
+    layout = files(__package__).joinpath("dashboard.html").read_text(encoding="utf-8")
+    if hidden:
+        before, _, _ = layout.partition("<!-- decision cards -->")
+        _, _, after = layout.partition("<!-- end totals -->")
+        layout = (
+            before
+            + "</div><p>Previous UTC day hidden. Each group needs at least "
+            + str(_count(metrics["minimum_people"]))
+            + " distinct people with verified assignments.</p>"
+            + after
+        )
+    template = Template(layout)
     active = [d for d in devices if d["active"]]
     current = sum(d["status"] == "current" for d in active)
     for record in records:
@@ -149,7 +170,7 @@ def render(team: str, report: dict) -> str:
     activity = ""
     if stats := recent.get("review_activity"):
         activity = (
-            "<section><h2>Human review and model assessments · 24h</h2>"
+            "<section><h2>Human review and model assessments · previous UTC day</h2>"
             + _table(
                 ("Measure", "Events"),
                 (
@@ -173,7 +194,7 @@ def render(team: str, report: dict) -> str:
         if available > requested:
             raise ValueError("Inconsistent denial explanations")
         if requested:
-            activity += f"<p>Policy denials · model text available for {available} of {requested} explanation requests in 24 hours.</p>"
+            activity += f"<p>Policy denials · model text available for {available} of {requested} explanation requests on the previous UTC day.</p>"
     if usage := metrics.get("gateway_today_utc"):
         reservations = []
         for purpose, row in sorted(usage.items()):

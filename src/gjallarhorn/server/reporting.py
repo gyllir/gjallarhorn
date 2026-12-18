@@ -66,28 +66,59 @@ def devices(db, scope, public_key):
 
 
 def metrics(db, scope, public_key):
+    """Release one complete UTC day or no decision statistics at all."""
+    from .learning import _minimum
+
+    minimum = _minimum(db, scope[0])
+    boundary = db.execute(
+        "SELECT date_trunc('day',transaction_timestamp(),'UTC') AS stamp"
+    ).fetchone()["stamp"]
+    report, smallest = _measure(db, scope, public_key, boundary)
+    # Live spend and exact timestamps do not share the closed partition.
+    report["gateway_today_utc"] = {}
+    report["minimum_people"] = minimum
+    if smallest < minimum:
+        report["last_24h"] = {
+            "suppressed": True,
+            "events": None,
+            "hours": [None] * 24,
+            "verdicts": None,
+        }
+    else:
+        report["last_24h"].pop("latest_receipt")
+    return report
+
+
+def _measure(db, scope, public_key, boundary):
+
     # Use one statement so counts describe the same database snapshot.
     row = db.execute(
         f"""
-        WITH fleet AS ({ROLLOUT}),
+        WITH fleet AS ({ROLLOUT}), boundary AS (SELECT %s::timestamptz AS stamp),
         recent AS (
-            SELECT received_at, event->>'source' AS source, event->>'verdict' AS verdict,
+            SELECT received_at,subject, event->>'source' AS source, event->>'verdict' AS verdict,
                    event->>'response' AS response, event->>'mode' AS mode,
                    event->>'reason' AS reason,event->>'judge_delay' AS judge_delay,
                    event->'advice'->>'status' AS advice,event->>'denial_explanation' AS explanation,
                    event->'confirmation'->>'outcome' AS answer,
                    event->'confirmation'->>'count' AS steps
-            FROM audit_events
+            FROM audit_events LEFT JOIN report_subjects USING(organization,team,device), boundary
             WHERE organization=%s AND team=%s
               AND event IS NOT NULL
-              AND received_at >= transaction_timestamp() - interval '24 hours'
-              AND received_at <= transaction_timestamp()
+              AND received_at >= stamp - interval '24 hours'
+              AND received_at < stamp
         ), hourly AS (
-            SELECT least(23, floor(extract(epoch FROM transaction_timestamp()-received_at)/3600)::int) AS age,
+            SELECT least(23, floor(extract(epoch FROM (SELECT stamp FROM boundary)-received_at-interval '1 microsecond')/3600)::int) AS age,
                    count(*) AS total,count(*) FILTER (WHERE response='block') AS blocked
             FROM recent GROUP BY 1
         )
-        SELECT transaction_timestamp() AS as_of,
+        SELECT (SELECT stamp FROM boundary) AS as_of,
+               (SELECT coalesce(min(people),0) FROM (
+                   SELECT CASE WHEN bool_and(subject IS NOT NULL)
+                     THEN count(DISTINCT subject) ELSE 0 END AS people
+                   FROM recent GROUP BY date_trunc('hour',received_at,'UTC'),source,verdict,
+                   response,mode,reason,judge_delay,advice,explanation,answer,steps
+               ) cells) AS smallest,
                (SELECT jsonb_object_agg(purpose,jsonb_build_object(
                     'calls',calls,'successes',successes,'reserved_micros',units)) FROM (
                     SELECT purpose,sum(calls) calls,sum(successes) successes,sum(units) units
@@ -123,7 +154,7 @@ def metrics(db, scope, public_key):
                count(*) FILTER (WHERE response='approve') AS approved,
                count(*) FILTER (WHERE verdict='deny' AND mode='observe') AS observed_denials
         FROM recent""",
-        (*scope, scope[0], public_key, *scope, *scope, *scope),
+        (*scope, scope[0], public_key, *scope, boundary, *scope, *scope),
     ).fetchone()
     counts = row["devices"] or {}
     return {
@@ -176,7 +207,7 @@ def metrics(db, scope, public_key):
             },
             "observed_denials": row["observed_denials"],
         },
-    }
+    }, row["smallest"]
 
 
 def trace(db, scope, device, request_id):

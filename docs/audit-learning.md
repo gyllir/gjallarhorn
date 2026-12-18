@@ -260,7 +260,7 @@ threshold contribute to any table. A dash or empty section can indicate suppress
 The report omits identities and raw actions. Restrict its circulation
 because comparing multiple exports can reveal changes in small groups.
 
-Use the team dashboard to see the last 24 hours of confirmed, declined
+Use the team dashboard to see the previous UTC day of confirmed, declined
 and unavailable reviews. Two-step confirmations are a subset of confirmed
 requests. A missing reviewer configuration produces no review attempt.
 Model totals distinguish valid assessments (including cache hits) from

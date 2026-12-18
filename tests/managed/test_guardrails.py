@@ -17,7 +17,7 @@ from gjallarhorn.server.learning import proposals
 from gjallarhorn.server.store import publish_baseline
 from gjallarhorn.siem import forward
 
-from .support import Team, publish, reject
+from .support import Team, publish, reject, unpublished_counts
 
 POLICY = """version=3
 revision="guard1"
@@ -383,7 +383,7 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
         assert evaluate(team, "git status")["response"] == ("continue" if keys else "block")
     assert calls == [2, 1]
     assert upload(team.device, team.config) == 7
-    activity = team.admin.request("GET", "/v1/teams/A/metrics")["last_24h"]["review_activity"]
+    activity = unpublished_counts(database, org, server[1])["last_24h"]["review_activity"]
     assert activity["confirmed"] == 2 and activity["exceptions"] == 1
     assert activity["unavailable"] == 3 and activity["declined"] == 0
     assert evaluate(team, "git status")["response"] == "continue"
@@ -426,9 +426,10 @@ def test_historical_rule_guidance(database, server, tmp_path):
     publish(team.admin, "A", policy.replace("guard1", "guard2").replace("Old", "New"), 1)
     report = team.admin.request("GET", "/v1/teams/A/report")
     trace = team.admin.request("GET", "/v1/teams/A/events/client/" + result["request_id"])
-    assert trace["guidance"] == report["events"][0]["guidance"]
+    assert report["events"] == []
+    assert "Old" not in render("A", report)
     assert trace["guidance"]["rationale"] == "Old <reason>"
-    assert "Old &lt;reason&gt;" in render("A", report)
+    assert "Old &lt;reason&gt;" not in render("A", dict(report, events=[trace]))
 
 
 def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeypatch):
@@ -579,6 +580,8 @@ max_cost_per_day_micros=0
     assert denied["org1"]["denial_explanation"] == "disabled"
     assert "private-model-text" not in json.dumps(rows)
     metrics = team.admin.request("GET", "/v1/teams/A/metrics")
+    assert metrics["last_24h"]["suppressed"]
+    metrics = unpublished_counts(database, org, server[1])
     assert metrics["last_24h"]["denial_explanations"] == {"requested": 2, "available": 1}
     for base, status in [
         (event, "available"),

@@ -447,7 +447,7 @@ Timing covers the local advice call including setup and validation.
 Cache hits, disabled profiles, exhausted budgets and open circuits have
 no timing. The reviewer signs this field when answering a challenge.
 It excludes human response time. Team reports count measurements and
-the subset taking at least three seconds over the last 24 hours.
+the subset taking at least three seconds over the previous UTC day.
 
 ## Scope a frequent operation
 
