@@ -5,7 +5,7 @@
 import hashlib
 import json
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -58,7 +58,14 @@ class Federation:
     next_key_id: str | None = None
     next_key: RSAPublicKey | None = None
 
+    budget_groups: dict[str, str] = field(default_factory=dict)
+
     def __post_init__(self):
+        if not isinstance(self.budget_groups, dict):
+            raise TypeError("Expected budget group mapping")
+        for team, group in self.budget_groups.items():
+            label(team)
+            _identifier(group)
         label(self.organization)
         for value in (self.issuer, self.audience, self.client_id, self.key_id):
             _identifier(value)
@@ -111,7 +118,7 @@ class Federation:
         pair = json.dumps([self.issuer, _identifier(subject)], separators=(",", ":"))
         return hashlib.sha256(pair.encode()).digest()
 
-    def authenticate(self, token: str) -> Access | None:
+    def authenticate(self, token: str, *, budget_team: str | None = None) -> Access | None:
         if len(token) > MAX_TOKEN or not token.isascii():
             return None
         try:
@@ -153,6 +160,19 @@ class Federation:
                     "gjallarhorn:responder",
                 }
             )
+            if budget_team is not None:
+                groups = claims.get("groups")
+                if (
+                    roles
+                    or "gjallarhorn:budget" not in scopes
+                    or not isinstance(groups, list)
+                    or not all(isinstance(group, str) for group in groups)
+                    or self.budget_groups.get(budget_team) not in groups
+                ):
+                    return None
+                return Access(self.binding(claims["sub"]), False, claims["exp"], "budget")
+            if "gjallarhorn:budget" in scopes:
+                return None
             special = roles.intersection({"gjallarhorn:policy", "gjallarhorn:responder"})
             if not roles or (special and len(roles) != 1):
                 return None

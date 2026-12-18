@@ -3,9 +3,10 @@
 """UTC monthly reservations across catalog generations."""
 
 import calendar
+from datetime import datetime
 
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..event import Identifier
 from .providers import Strict
@@ -76,6 +77,16 @@ class Grant(Strict):
     generation: int = Field(ge=1, le=2**63 - 1)
     month: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}$")
     amount_micros: int = Field(ge=1, le=10**14)
+    expires_at: str | None = Field(
+        default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    )
+
+    @field_validator("expires_at")
+    @classmethod
+    def valid_time(cls, value):
+        if value is not None:
+            datetime.fromisoformat(value)
+        return value
 
 
 def extra(db, org, generation, day):
@@ -83,7 +94,7 @@ def extra(db, org, generation, day):
         r["team"]: int(r["amount"])
         for r in db.execute(
             """SELECT team,sum(amount) AS amount FROM budget_grants
-        WHERE organization=%s AND generation=%s AND month=%s GROUP BY team""",
+        WHERE organization=%s AND generation=%s AND month=%s AND (expires_at IS NULL OR expires_at > clock_timestamp()) GROUP BY team""",
             (org, generation, day.strftime("%Y-%m")),
         )
     }
@@ -102,11 +113,19 @@ def issue(db, org, team, record, body, delegate):
     ]
     if not record or record["generation"] != body.generation or body.month != day.strftime("%Y-%m"):
         raise HTTPException(409, "Stale budget request")
+    expires = datetime.fromisoformat(body.expires_at) if body.expires_at else None
+    if expires and (
+        body.expires_at[:7] != body.month
+        or not db.execute("SELECT %s > clock_timestamp() AS future", (expires,)).fetchone()[
+            "future"
+        ]
+    ):
+        raise HTTPException(409, "Expiry must be later in this UTC month")
     config = record["config"]
     if config.get("monthly_micros") is None or team not in config["teams"]:
         raise HTTPException(409, "No team allocation")
     row = db.execute(
-        "SELECT team,generation,month,amount FROM budget_grants WHERE organization=%s AND ticket=%s",
+        "SELECT team,generation,month,amount,expires_at,delegate FROM budget_grants WHERE organization=%s AND ticket=%s",
         (org, body.ticket),
     ).fetchone()
     if row:
@@ -115,6 +134,8 @@ def issue(db, org, team, record, body, delegate):
             "generation": body.generation,
             "month": body.month,
             "amount": body.amount_micros,
+            "expires_at": expires,
+            "delegate": delegate,
         }:
             raise HTTPException(409, "Ticket already used")
     else:
@@ -126,8 +147,17 @@ def issue(db, org, team, record, body, delegate):
         ):
             raise HTTPException(409, "Insufficient reserve")
         db.execute(
-            """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate)
-        VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-            (org, body.ticket, team, body.generation, body.month, body.amount_micros, delegate),
+            """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,expires_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (
+                org,
+                body.ticket,
+                team,
+                body.generation,
+                body.month,
+                body.amount_micros,
+                delegate,
+                expires,
+            ),
         )
-    return body
+    return body.model_dump(exclude_none=True)

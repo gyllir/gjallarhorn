@@ -508,7 +508,30 @@ even if a team is removed or its allocation lowered. Daily limits remain
 binding. The workflow token alone grants no read or configuration access.
 Anyone holding it can release the entire available reserve to that team.
 Use a dedicated workflow with restricted access and never reuse an API
-credential. Omit the mapping to disable delegated grants.
+credential. Omit both mappings to disable delegation.
+
+Alternatively map a team to an existing group in the server's trusted
+**federation.toml**. Keep the model registry and issuer in the same organization.
+
+```toml
+[budget_groups]
+A = "/finance/alpha"
+```
+
+The same endpoint accepts a verified access token with the dedicated
+`gjallarhorn:budget` scope and a signed `groups` array containing that exact
+string. Configure the issuer to populate groups from managed membership and
+to restrict the scope to the intended client. Never trust a user-editable
+claim. Do not mix it with read, admin, policy or responder scopes. The
+group grants no other API rights. Removal takes effect as issued tokens
+expire (maximum 15 minutes). Each member can allocate the remaining reserve
+to the mapped team. Use the external workflow instead for multistep approvals.
+
+Either caller can specify an earlier UTC deadline as `expires_at`, for example
+`"2026-12-20T13:00:00Z"` within December 2026. A deadline must be in the
+future within the current UTC month. Expiry releases only unused capacity.
+Retries must match the delegate and deadline. An expired ticket cannot be
+extended or reused.
 
 Treat generated explanations as untrusted text. Display filtering can catch
 some links, controls and verbatim commands. It cannot establish accuracy,

@@ -875,7 +875,7 @@ def _compare(dsn, registry, org, team, device, query, generation, primary, verdi
         _slots.release()
 
 
-def grant(db, registry, team, body):
+def grant(db, registry, team, body, identity):
     org = registry.organization
     _lock(db, org)
-    return budget.issue(db, org, team, _head(db, org), body, registry.budget_delegates[team])
+    return budget.issue(db, org, team, _head(db, org), body, identity)

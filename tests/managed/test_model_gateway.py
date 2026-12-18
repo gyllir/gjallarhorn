@@ -715,3 +715,56 @@ def test_expired_retry_reports_previous_charge(database, tmp_path, monkeypatch):
         assert len(calls) == 2
         assert result["assessment"] == {"status": "timeout"}
         assert result["micros"] == team.admin.request("GET", ROOT)["usage"][0]["micros"] == 10
+
+
+def test_signed_budget_group_and_deadline(database, tmp_path, issuer):
+    from datetime import UTC, datetime, timedelta
+    from time import sleep
+
+    from gjallarhorn.server.federation import Federation
+
+    _, issue, path = issuer
+    path.write_text(path.read_text() + '[budget_groups]\nA="/finance/alpha"\n')
+    federation = Federation.load(path)
+    org = federation.organization
+    group = ["/finance/alpha"]
+    scope = "gjallarhorn:budget"
+    with running_server(database, models=registry(org), federation=federation) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        config = dict(
+            CONFIG, monthly_micros=30, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=10)}
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+        endpoint = "/v1/teams/A/budget-grants"
+        now = datetime.now(UTC)
+        body = {
+            "generation": 1,
+            "ticket": "REQ-44",
+            "month": now.strftime("%Y-%m"),
+            "amount_micros": 5,
+        }
+        for claims in (
+            {"groups": group},
+            {"scope": scope},
+            {"scope": scope, "groups": group[0]},
+            {"scope": scope, "groups": ["/finance/beta"]},
+            {"scope": scope + " gjallarhorn:admin", "groups": group},
+            {"scope": scope, "groups": group, "aud": "another"},
+        ):
+            reject(401, Client(server[0], issue(**claims)).request, "POST", endpoint, body)
+        client = Client(server[0], issue(scope=scope, groups=group))
+        reject(401, client.request, "GET", ROOT)
+        reject(401, client.request, "POST", endpoint.replace("/A/", "/B/"), body)
+        reject(422, client.request, "POST", endpoint, dict(body, expires_at="invalid"))
+        reject(409, client.request, "POST", endpoint, dict(body, expires_at="2000-01-01T00:00:00Z"))
+        until = datetime.now(UTC) + timedelta(seconds=3)
+        if until.month != now.month:
+            pytest.skip("UTC month rollover")
+        grant = dict(body, expires_at=until.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        for _ in range(2):
+            assert client.request("POST", endpoint, grant) == grant
+        reject(409, client.request, "POST", endpoint, body)
+        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 15
+        sleep(max(0, (until - datetime.now(UTC)).total_seconds()))
+        assert team.admin.request("GET", ROOT)["monthly"]["reserve"] == 20
+        reject(409, client.request, "POST", endpoint, grant)
