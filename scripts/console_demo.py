@@ -84,6 +84,24 @@ def main():
                 print(f"{role}  {console.origin}/  session code  {console.key}", flush=True)
         if args.browser_test:
             standard, _ = stack.enter_context(running_server(dsn))
+            with psycopg.connect(dsn) as db:
+                receipt = db.execute(
+                    "SELECT device,request_id FROM audit_events WHERE organization='demo' AND team='Platform' LIMIT 1"
+                ).fetchone()
+                assert receipt is not None
+                device, request_id = receipt
+            team.admin.request(
+                "POST",
+                f"{team.base}/findings/{device}/{request_id}",
+                {
+                    "expected_version": 0,
+                    "owner": "lead",
+                    "state": "open",
+                    "priority": "medium",
+                    "note": "Fixture for the standard console.",
+                },
+            )
+            admin = open_session(Client(standard, team.admin.token))
             reader = open_session(Client(standard, clients[-1].token))
             normal = {"origin": reader.origin, "code": reader.key}
             output = None
@@ -108,7 +126,13 @@ def main():
                 ["node", "scripts/test-console.cjs"],
                 cwd=ROOT,
                 input=json.dumps(
-                    {"sessions": sessions, "standard": normal, "output": output, "sync": sync}
+                    {
+                        "sessions": sessions,
+                        "standard": normal,
+                        "standardAdmin": {"origin": admin.origin, "code": admin.key},
+                        "output": output,
+                        "sync": sync,
+                    }
                 ).encode(),
                 timeout=100,
                 check=True,

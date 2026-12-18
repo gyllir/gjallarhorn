@@ -37,6 +37,9 @@ const { sessions, id } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await page.getByLabel("Rationale").fill("Reconcile signed exception with independent host evidence.");
         await click("Open finding");
         await page.getByRole("cell", { name: "open", exact: true }).waitFor();
+        await click("Inspect");
+        await click("View decision trace");
+        await page.getByText("Decision trace", { exact: true }).waitFor();
       }
       assert.deepEqual(errors, []);
       await page.close();

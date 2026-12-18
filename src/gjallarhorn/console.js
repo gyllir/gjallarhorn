@@ -2305,11 +2305,13 @@ async function finding(device, id) {
   modal(
     "Finding · " + device,
     small(id),
-    btn("View decision trace", async () => {
-      const record = await rpc("trace", { device, id });
-      dialog.close();
-      await trace({ ...record.event, device, request_id: id });
-    }),
+    ...(member.synthetic_audit || member.kind === "responder"
+      ? [btn("View decision trace", async () => {
+          const record = await rpc("trace", { device, id });
+          dialog.close();
+          await trace({ ...record.event, device, request_id: id });
+        })]
+      : [small("Give this request ID to an incident responder to investigate the decision.")]),
     div(
       "ai-grid",
       el("label", "", "Owner", owner),

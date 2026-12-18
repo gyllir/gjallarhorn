@@ -19,7 +19,7 @@ function composeSessions() {
   });
   return { sessions, sync: ["docker", "compose", "exec", "-T", "demo", "python", "-m", "scripts.compose_demo", "sync"] };
 }
-const { sessions, output, sync, standard } = process.argv[2] === "--compose"
+const { sessions, output, sync, standard, standardAdmin } = process.argv[2] === "--compose"
   ? composeSessions()
   : JSON.parse(fs.readFileSync(0, "utf8"));
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -53,6 +53,13 @@ async function check(browser) {
       assert.equal(await button(normal, label).count(), 0, label);
     }
     await normal.close();
+    const admin = await enter(browser, standardAdmin);
+    await click(admin, "Findings");
+    await click(admin, "Inspect");
+    await admin.getByLabel("Finding status").waitFor();
+    assert.equal(await button(admin, "View decision trace").count(), 0, "Admin trace link");
+    await admin.close();
+    console.log("Verified standard reader and admin finding without audit shortcuts");
   }
   await shot(author, "overview");
   await author.getByText("Set up this team", { exact: true }).click();
