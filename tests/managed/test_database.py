@@ -622,6 +622,11 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         assert set(rows[0]) == {"organization", "team", "id", "last_heartbeat", "status"}
         (signal,) = signals(BytesIO(json.dumps(rows).encode()), "split", "A")
         assert signal["status"] == "intact" and signal["device"] == "client"
+        with psycopg.connect(owner) as db:
+            db.execute("UPDATE audit_heads SET last_heartbeat=now()-interval '21 days'")
+        stale = feed.request("GET", "/v1/teams/A/integrity")
+        assert stale[0]["status"] == "stale"
+        _check_integrity_exports(stale, tmp_path, tls_files)
         reject(403, Client(restricted[0], reader.token).request, "GET", "/v1/teams/A/integrity")
         for path in (
             "/v1/teams/B/integrity",
@@ -705,3 +710,73 @@ def test_split_access(postgres, tmp_path, signing_key, tls_files):
         assert len(reader.request("GET", "/v1/teams/A/events")) == 1
         denied = Client(reports[0], enroll(owner, "split", "B", "excluded", "reader"))
         reject(401, denied.request, "GET", "/v1/teams/B/events")
+
+
+def _check_integrity_exports(rows, root, tls_files):
+    import hashlib
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from types import SimpleNamespace
+
+    from gjallarhorn.siem import forward
+
+    export = root / "integrity.json"
+    export.write_text(json.dumps(rows))
+    token = root / "hec-token"
+    token.write_text("test-only")
+    for path in (export, token):
+        path.chmod(0o600)
+    args = SimpleNamespace(
+        export=export,
+        integrity=True,
+        sha256=hashlib.sha256(export.read_bytes()).hexdigest(),
+        org="split",
+        team="A",
+        wazuh=root / "wazuh",
+        syslog=None,
+        hec=None,
+        ca_file=None,
+        token_file=None,
+    )
+    assert forward(args) == {"sent": 1}
+    event = json.loads(args.wazuh.read_bytes())
+    assert event["status"] == "unknown" and event["device"] == "client"
+    assert event["last_heartbeat"] and "incident" not in event and "position" not in event
+    received = []
+
+    class Collector(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append(
+                (
+                    self.path,
+                    self.headers["Authorization"],
+                    json.loads(self.rfile.read(int(self.headers["Content-Length"]))),
+                )
+            )
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"code":0}')
+
+    ca, cert, key = tls_files
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Collector) as collector:
+        collector.socket = ctx.wrap_socket(collector.socket, server_side=True)
+        worker = threading.Thread(target=collector.serve_forever)
+        worker.start()
+        try:
+            args.wazuh = None
+            args.hec = f"https://127.0.0.1:{collector.server_port}"
+            args.token_file, args.ca_file = token, ca
+            assert forward(args) == {"sent": 1}
+        finally:
+            collector.shutdown()
+            worker.join()
+    assert received == [
+        (
+            "/services/collector/event",
+            "Splunk test-only",
+            {"sourcetype": "gjallarhorn:integrity", "event": event},
+        )
+    ]

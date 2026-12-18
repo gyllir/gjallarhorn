@@ -287,6 +287,21 @@ def test_sibling_registrations(database, server, tmp_path, monkeypatch, tls_file
         with pytest.raises(ValueError, match="Changed installation"):
             run("claude")
         regs["codex"].unlink()
+        from gjallarhorn.activation import _publish
+
+        def interrupted(target, content):
+            if target == regs["codex"]:
+                raise OSError("second registration interrupted")
+            return _publish(target, content)
+
+        with monkeypatch.context() as patch:
+            patch.setattr("gjallarhorn.activation._publish", interrupted)
+            with pytest.raises(OSError, match="second registration interrupted"):
+                run("claude", both)
+        first = regs["claude"].stat()
+        assert not regs["codex"].exists()
+        assert not registration_check(team.config, team.path, {"signer": signer})
         assert run("claude", both)["created"]
+        assert os.path.samestat(first, regs["claude"].stat())
         assert not run("claude", both)["created"]
         assert registration_check(team.config, team.path, {"signer": signer})
