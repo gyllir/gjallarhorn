@@ -164,3 +164,43 @@ def activate(args):
         raise ValueError("Assignment changed")
     created = [_publish(Path(name), value) for name, value in planned.items()]
     return {"created": any(created), "revision": policy.revision, "pending_registrations": pending}
+
+
+def login_sync(plan: Path):
+    """Apply a locally distributed per-user plan after directory provisioning."""
+    import tomllib
+
+    plan = plan.absolute()
+    data = tomllib.loads(read_limited(plan, 16384, trusted=True).decode())
+    profile = data.pop("claude_profile", None)
+    if profile is not None and profile not in PROFILES:
+        raise ValueError("Invalid Claude profile")
+    outputs = data.pop("registrations", None)
+    if (
+        data
+        or not isinstance(outputs, dict)
+        or not outputs
+        or set(outputs) - {"claude", *hosts.HOSTS}
+        or (profile and "claude" not in outputs)
+    ):
+        raise ValueError("Invalid login plan")
+    targets = {}
+    for host, name in outputs.items():
+        if not isinstance(name, str) or not name or ".." in Path(name).parts:
+            raise ValueError("Invalid dedicated destination")
+        targets[host] = plan.parent / name
+    host = next(iter(targets))
+    output = targets.pop(host)
+    result = activate(
+        argparse.Namespace(
+            config=plan.parent / "device.toml",
+            host=host,
+            output=output,
+            also=[f"{key}={value}" for key, value in targets.items()],
+            profile=profile,
+            tool=[],
+        )
+    )
+    if result["pending_registrations"]:
+        raise ValueError("Incomplete registration set")
+    return result

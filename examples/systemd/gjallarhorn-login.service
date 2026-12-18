@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply the managed Gjallarhorn registration plan
+ConditionPathExists=%h/.config/gjallarhorn/login.toml
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=90
+ExecStart=%h/.local/share/gjallarhorn/venv/bin/gjallarhorn control login-sync --plan %h/.config/gjallarhorn/login.toml
+
+[Install]
+WantedBy=default.target

@@ -366,6 +366,10 @@ def parser():
         help="Additional dedicated registration in the same sync. Repeat per host.",
     )
     add_selection(activate)
+    login_sync = sub.add_parser(
+        "login-sync", help="Refresh and register managed hosts from a private login plan"
+    )
+    login_sync.add_argument("--plan", type=Path, required=True)
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url")
@@ -1000,6 +1004,11 @@ def main(argv):
     try:
         from .client import CachedSnapshotError, MissingEndpoint, Rejected
 
+        if args.cmd == "login-sync":
+            from .activation import login_sync
+
+            print(json.dumps(login_sync(args.plan)))
+            return 0
         if args.cmd == "activate-hooks":
             from .activation import activate
 

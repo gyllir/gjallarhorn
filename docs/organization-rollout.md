@@ -507,6 +507,39 @@ gjallarhorn control provision --federation "$state/federation.toml" \
   the private subject reference. Legacy grants must be retired before
   switching to directory ownership. Do not mix the two provisioning paths.
 
+### Apply the registration plan on login
+
+Run this step on each provisioned Linux workstation under its user account.
+Start the central service first. Have the organization's authenticated
+delivery process place the device's own `device.toml`, token, CA and any
+signed installation manifest in a private directory. Pin the endpoint
+and token file as described in [installation](install.md). Place the
+[registration plan](../examples/login.toml) beside `device.toml`. Adjust
+the host list and use dedicated settings files. Relative paths start at
+the plan directory. Keep passwords and tokens out of the plan.
+
+```sh
+"$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn" control login-sync --plan "$HOME/.config/gjallarhorn/login.toml"
+```
+
+Invoke this command from the existing logon workflow after delivery.
+Alternatively install [the user unit](../examples/systemd/gjallarhorn-login.service)
+under `~/.config/systemd/user/` and run `systemctl --user daemon-reload`
+then `systemctl --user enable --now gjallarhorn-login.service`. It runs on
+user manager startup. With lingering or concurrent sessions this may
+differ from every login. The unit requires the installation path shown
+above. Keep the existing refresh timer for subsequent synchronization.
+
+A successful command verifies the current assignment and generates missing
+registrations. Identical files are left in place. Configure each host to
+load its dedicated file and complete any required interactive trust prompt.
+A missing credential, failed sync, incomplete signed set or conflicting
+file fails the command. Correct the cause and retry. A failed login sync
+does not remove previous registrations or invalidate an unexpired offline
+cache. Use the organization's endpoint controls for removal and urgent
+offboarding. This step neither collects OS credentials nor creates accounts.
+
+
 ## Start a restricted enterprise pilot
 
 Use a dedicated organization. The [example baseline](../examples/enterprise-baseline.toml)
