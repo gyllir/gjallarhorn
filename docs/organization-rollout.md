@@ -540,6 +540,28 @@ cache. Use the organization's endpoint controls for removal and urgent
 offboarding. This step neither collects OS credentials nor creates accounts.
 
 
+#### Verify delivery on a second workstation
+
+Install the managed wheel on each machine so the client can send its
+installed version. Start with a new user session on each workstation.
+Use different device grants for the same directory subject. Deliver the
+signed registration plan's inputs before the user manager starts. For a
+late delivery, trigger the unit after the files arrive.
+
+```sh
+systemctl --user show gjallarhorn-login.service -p Result -p ExecMainStatus
+journalctl --user -u gjallarhorn-login.service -b --no-pager
+systemctl --user start gjallarhorn-login.service
+```
+
+Look for a successful initial run with zero pending registrations and
+verify both destinations against the signed manifest. Repeating the unit
+should report `created: false`. Check the distinct device IDs using the
+[operations status route](managed-pilot.md#monitor-one-team). Revoke one
+grant in the directory, reconcile and repeat the sync on both machines.
+Only the remaining grant should succeed. Check the service log for a
+skipped condition as well as a nonzero exit status.
+
 ## Start a restricted enterprise pilot
 
 Use a dedicated organization. The [example baseline](../examples/enterprise-baseline.toml)
