@@ -1,8 +1,29 @@
-# Gjallarhorn v0.4.0a4 — File controls and policy warnings
+# Gjallarhorn v0.4.0a5 — Team isolation and reporting privacy
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.4.0a3
+## Changes since v0.4.0a4
+
+- Managed installations now default to separate operations and reporting
+  services. Use a login pair and a dedicated endpoint per team, including
+  on small installations. Reapply [database grants](managed-pilot.md#separate-the-database-roles)
+  before starting the services. Standalone installations need no database.
+- Conflicting roles are checked across teams. Independent reviewers can
+  approve another team's model proposal. Introduce new model canary devices
+  from their own team. Use separate approvals for devices in different teams.
+- [Integration contract v2](integration.md) covers the previous complete
+  UTC day. Team reports suppress small groups. Use a responder credential
+  and a request ID for individual investigations.
+- The gateway enforces exact limits internally. Model operators see
+  monthly warning bands and a projected band. Organizations can delegate
+  temporary budget approvals through signed group membership.
+- Organizations can provision credentials and a signed registration plan
+  for [activation at login](organization-rollout.md#apply-the-registration-plan-on-login).
+  Use a team-scoped integrity credential for endpoint collection.
+  Sync devices with additional teams to refresh their rollout status.
+- The installer can verify [release attestations offline](packages.md).
+
+## Changes in v0.4.0a4 since v0.4.0a3
 
 - New Claude Code pilots can select [standard coverage](action-contract.md#file-and-mcp-tools)
   for Bash, Write and Edit. Existing registrations and commands with no
@@ -65,7 +86,7 @@ No schema migration is required from v0.4.0a1.
 - Clients need a pinned endpoint or an explicit URL. Deploy the central
   service and sync the client before activating hooks.
 
-## Upgrade order from schema 20 or 31
+## Upgrade order from schema 20, 31 or 34
 
 1. Rehearse on an isolated restore. Record signer fingerprints, pending
    uploads, effective grants, revocations and holds. Drain queues before
@@ -73,11 +94,12 @@ No schema migration is required from v0.4.0a1.
    per team. At 10,000 archives the default limit rejects new deposits
    with HTTP 409. Adjust capacity before restarting writers.
    Retain the old binaries and a verified backup.
-2. Stop writers. Follow [recovery](recovery.md#upgrade-an-existing-pilot)
-   as the migration owner from schema 20 or 31 to 34. Reconcile runtime and
-   reporting privileges. Check a denied cross-team read. Never grant the
+2. Finish or abort active trials. Stop all API replicas and writers. Follow [recovery](recovery.md#upgrade-an-existing-pilot)
+   as the migration owner to reach schema 37. Reapply the runtime grants
+   for each team pair and retire the shared operations login.
+   Check a denied cross-team read. Never grant the
    API ownership to fix missing permissions.
-3. Start the central service first. Verify TLS, readiness and an authenticated
+3. Start both central services. Verify TLS, readiness and an authenticated
    request. Enroll a pilot device and sync before generating hooks using
    the [workstation instructions](install.md). Verify both decisions and
    receipt delivery. Stage the minimum version last. Older clients without
@@ -90,7 +112,7 @@ No schema migration is required from v0.4.0a1.
 
 | Boundary | Reproducible check | Outstanding evidence |
 | --- | --- | --- |
-| Upgrade | [Tagged source to schema 34](recovery.md), repeat migration and restore | Site backup custody and recovery objectives |
+| Upgrade | [Tagged source to schema 37](recovery.md), repeat migration and restore | Site backup custody and recovery objectives |
 | Enrollment | [Browser and overlapping teams](performance.md), membership revocation | Target directory, endpoint distribution and device retirement |
 | Human exception | [Signed fixtures](../tests/test_stepup.py) and [outage through intake](../tests/managed/test_guardrails.py) | Physical authenticator or fresh claims from the intended issuer |
 | Incident handling | [Two custodians](../tests/managed/test_incident.py), [separate database grants](../tests/managed/test_database.py) | Operator separation, case policy and retention approval |
@@ -111,13 +133,13 @@ publication record the reviewed commit, verify a signed annotated tag
 against an authorized release key and check that it resolves to that exact
 commit. Enable release immutability before publishing. Attach all required
 artifacts to the draft first. After verifying and pushing the signed tag,
-run `gh workflow run package.yml --ref v0.4.0a4`. Verify the resulting
+run `gh workflow run package.yml --ref v0.4.0a5`. Verify the resulting
 [package and attestation](packages.md#verify-and-install) against the tag
 and reviewed commit before attaching the ZIP to the draft. Verify the manifest attestation and downloaded
 assets independently after publication. If any gate is unavailable, keep the
 candidate private and document the outstanding step.
 
-This alpha requires schema 34. Rehearse the upgrade with
+This alpha requires schema 37. Rehearse the upgrade with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.
