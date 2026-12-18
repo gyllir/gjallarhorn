@@ -171,8 +171,8 @@ const { origin, code, output, reviewer, exportPath } = JSON.parse(fs.readFileSyn
     );
     await shot("lab");
     await click("Overview");
-    await p.getByText("Model gateway · today UTC").waitFor();
-    await p.getByRole("cell", { name: "evaluation", exact: true }).waitFor();
+    await p.getByText(/Previous UTC day hidden. Each group/).waitFor();
+    assert.equal(await p.getByText("Model gateway · today UTC").count(), 0);
     await shot("usage");
     await click("AI & Models");
     await p.locator("#refresh").click();
