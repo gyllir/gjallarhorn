@@ -188,3 +188,11 @@ def test_console_login_without_token_file(issuer, monkeypatch, tmp_path, capsys)
     assert control.main([*args, "--url", "http://127.0.0.1:8000"]) == 1
     assert "console failed (ValueError)" in capsys.readouterr().err
     assert seen == [8888]
+
+
+def test_budget_login_needs_a_mapped_team_before_browser(issuer, monkeypatch):
+    cfg = issuer[0]
+    monkeypatch.setattr(login, "_json", lambda *_: pytest.fail("Unexpected issuer contact"))
+    for scope, team in (("budget", None), ("budget", "missing"), ("read", "A")):
+        with pytest.raises(ValueError, match="mapped team"):
+            login.login(cfg, scope, budget_team=team)

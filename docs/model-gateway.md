@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 34. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 37. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    directory owned by root or the server user. Both the registry and its
@@ -526,6 +526,21 @@ claim. Do not mix it with read, admin, policy or responder scopes. The
 group grants no other API rights. Removal takes effect as issued tokens
 expire (maximum 15 minutes). Each member can allocate the remaining reserve
 to the mapped team. Use the external workflow instead for multistep approvals.
+
+For a browser approval, install the same public federation settings
+including the applicable group mapping on the approver's workstation.
+Save the approved JSON request above in a private directory. Use the
+current month and generation and a fresh token file.
+
+```sh
+gjallarhorn control login --federation "$state/federation.toml" --scope budget --team A --output "$state/budget.token"
+gjallarhorn control budget-grant --team A --url "$api" --token-file "$state/budget.token" --request "$state/approval.json"
+```
+
+Add the appropriate CA option to each command for private issuers or
+services. The requested team is checked at login. The server independently
+checks the target team against signed membership on each grant. A token
+can cover other teams mapped to groups that the caller belongs to.
 
 Either caller can specify an earlier UTC deadline as `expires_at`, for example
 `"2026-12-20T13:00:00Z"` within December 2026. A deadline must be in the

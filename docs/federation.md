@@ -37,8 +37,14 @@ made during validation.
   The maximum lifetime is 15 minutes. Keep clocks synchronized.
 - Resolve the verified issuer and subject to an active grant for the team
   in the request path and the organization in the trusted configuration.
-  Ignore group, organization and role claims. Each membership is an
-  independent grant. A device still belongs to exactly one team.
+  Regular membership ignores group, organization and role claims. Each
+  membership is an independent grant. A device has a home team and can
+  receive additional policy layers.
+
+The optional [budget group mapping](model-gateway.md) uses a separate
+`gjallarhorn:budget` scope and a signed `groups` claim only at the team
+budget endpoint. It grants no team membership. Use the existing approval
+workflow if the issuer cannot guarantee trusted, current membership.
 
 The effective role is the narrower of the token scope and the local
 grant. An admin token with a reader grant can only read telemetry. A read
@@ -159,7 +165,7 @@ mapper for `sub`, one audience mapper for the API and two optional client
 scopes named `gjallarhorn:read` and `gjallarhorn:admin`. Include the
 selected scope in the access token. Multiple audiences, missing subjects
 or a default admin scope on a read login will fail. Group membership at
-the issuer never creates an API grant. Keep bindings under operator control.
+the issuer alone never creates a local team membership. Keep bindings under operator control.
 
 ## Rotate issuer keys
 

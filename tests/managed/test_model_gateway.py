@@ -724,6 +724,7 @@ def test_signed_budget_group_and_deadline(database, tmp_path, issuer):
     from gjallarhorn.server.federation import Federation
 
     _, issue, path = issuer
+    path.write_text(path.read_text().replace("federated", "budget-groups"))
     path.write_text(path.read_text() + '[budget_groups]\nA="/finance/alpha"\n')
     federation = Federation.load(path)
     org = federation.organization

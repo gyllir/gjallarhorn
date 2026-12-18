@@ -273,7 +273,10 @@ def parser():
     login.add_argument("--federation", type=Path, required=True)
     login.add_argument("--ca-file", type=Path)
     login.add_argument("--port", type=int, default=0)
-    login.add_argument("--scope", choices=("read", "admin", "policy", "responder"), default="read")
+    login.add_argument(
+        "--scope", choices=("read", "admin", "policy", "responder", "budget"), default="read"
+    )
+    login.add_argument("--team", help="Check mapped group membership for a budget login")
     login.add_argument("--output", type=Path, required=True)
     bind = sub.add_parser("bind", help="Grant a federated subject a team role")
     for option in ("team", "name"):
@@ -402,6 +405,7 @@ def parser():
         "promote",
         "abort",
         "integrity",
+        "budget-grant",
     ):
         op = sub.add_parser(cmd)
         op.add_argument("--url")
@@ -417,6 +421,8 @@ def parser():
             op.add_argument("--scope", choices=("read", "admin", "policy", "responder"))
         else:
             op.add_argument("--token-file", type=Path, required=True)
+        if cmd == "budget-grant":
+            op.add_argument("--request", type=Path, required=True, help="Approved grant JSON file")
         if cmd == "archive-sync":
             op.add_argument("--limit", type=int, default=10)
         if cmd == "archive-upload":
@@ -930,6 +936,14 @@ def remote(args):
         ):
             raise ValueError("Invalid finding counts")
         return {key: summary[key] for key in fields}
+    if args.cmd == "budget-grant":
+        from .json_input import decode_json
+
+        return client.request(
+            "POST",
+            path + "/budget-grants",
+            decode_json(read_limited(args.request, 2048, trusted=True)),
+        )
     if args.cmd == "integrity":
         return client.request("GET", path + "/integrity")
     if args.cmd in ("promote", "abort"):
@@ -1041,7 +1055,13 @@ def main(argv):
 
             if os.path.lexists(args.output):
                 raise FileExistsError(args.output)
-            token, _ = login(Federation.load(args.federation), args.scope, args.port, args.ca_file)
+            token, _ = login(
+                Federation.load(args.federation),
+                args.scope,
+                args.port,
+                args.ca_file,
+                budget_team=args.team,
+            )
             _write(args.output, token)
             print(json.dumps({"scope": args.scope, "output": str(args.output)}))
             return 0
