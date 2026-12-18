@@ -74,8 +74,6 @@ def metrics(db, scope, public_key):
         "SELECT date_trunc('day',transaction_timestamp(),'UTC') AS stamp"
     ).fetchone()["stamp"]
     report, smallest = _measure(db, scope, public_key, boundary)
-    # Live spend and exact timestamps do not share the closed partition.
-    report.pop("gateway_today_utc")
     report["minimum_people"] = minimum
     if smallest < minimum:
         report["last_24h"] = {
@@ -125,13 +123,6 @@ def _measure(db, scope, public_key, boundary):
                      THEN count(DISTINCT subject) ELSE 0 END AS people
                    FROM recent GROUP BY (verdict='error')
                ) error_cells) AS error_minimum,
-               (SELECT jsonb_object_agg(purpose,jsonb_build_object(
-                    'calls',calls,'successes',successes,'reserved_micros',units)) FROM (
-                    SELECT purpose,sum(calls) calls,sum(successes) successes,sum(units) units
-                    FROM judge_usage WHERE organization=%s AND team=%s
-                        AND day=(transaction_timestamp() AT TIME ZONE 'UTC')::date
-                    GROUP BY purpose
-                ) usage) AS gateway_today,
                (SELECT jsonb_agg(jsonb_build_object('total',coalesce(h.total,0),
                      'blocked',coalesce(h.blocked,0)) ORDER BY n DESC)
                 FROM generate_series(0,23) n LEFT JOIN hourly h ON h.age=n) AS hours,
@@ -160,7 +151,7 @@ def _measure(db, scope, public_key, boundary):
                count(*) FILTER (WHERE response='approve') AS approved,
                count(*) FILTER (WHERE verdict='deny' AND mode='observe') AS observed_denials
         FROM recent""",
-        (*scope, scope[0], public_key, *scope, boundary, *scope, *scope),
+        (*scope, scope[0], public_key, *scope, boundary, *scope),
     ).fetchone()
     counts = row["devices"] or {}
     return {
@@ -168,7 +159,6 @@ def _measure(db, scope, public_key, boundary):
         "error_rate_pct": round(100 * row["errors"] / row["events"])
         if row["events"] and (row["error_minimum"] or 0) >= _minimum(db, scope[0])
         else None,
-        "gateway_today_utc": row["gateway_today"] or {},
         "devices": {
             status: counts.get(status, 0)
             for status in (

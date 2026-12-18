@@ -226,7 +226,6 @@ The summary uses the published revisions. Check the separate simulation
 before accepting a draft. Additional team memberships, device-specific
 key assignments, agent scopes and local rules require device validation.
 
-In AI & Models compare the monthly forecast and reserved usage with
-**Live routing**. This lists pending primary retries and remaining
-fallback requests for the current catalog. No entry means no pending
-transition. It cannot certify provider health. This page sends no probe.
+In **AI & Models**, check the active revision and the current and projected
+monthly warning bands. Exact spend, pending retries and live comparisons
+stay internal. The page sends no provider health probe.

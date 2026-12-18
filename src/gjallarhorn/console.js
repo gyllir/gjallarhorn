@@ -542,11 +542,11 @@ async function overview() {
         card("Escalated · previous UTC day", count(reviews.escalations), "High model risk, including observation"),
       ),
     ] : []),
-    panel(
+    ...(member.synthetic_audit ? [panel(
       "Audit",
       btn("Decision log →", () => go("Audit"), "text"),
-      small("Individual receipts are available separately to authorized investigators."),
-    ),
+      small("Synthetic receipts from the demo."),
+    )] : []),
   );
 }
 async function devices() {
@@ -1039,7 +1039,7 @@ async function reviews() {
 
 async function models() {
   const state = await rpc("models");
-  const { sources, generation, history, usage } = state;
+  const { sources, generation, history } = state;
   let draft = structuredClone(
     state.config || { route: "managed", daily_micros: 0, default: null, profiles: {}, teams: {} },
   );
@@ -1845,7 +1845,9 @@ async function models() {
       draft.default = def.value || null;
       mark();
     };
-    const used = usage.reduce((sum, x) => sum + x.micros, 0);
+    const band = (level) => ({
+      0: "Below 80%", 80: "80% to under 95%", 95: "95% to under 100%", 100: "100% or more",
+    })[level] ?? "Unavailable";
     root.replaceChildren(
       panel(
         "Organization · " + member.organization,
@@ -1914,61 +1916,18 @@ async function models() {
         ),
       ),
       panel(
-        "Live routing",
+        "Model routing",
         small("Active generation " + generation),
         txt(state.paused ? "Gateway paused. Review the registry before resuming." :
-          "Recent routing decisions for profiles with a fallback. This view does not probe providers."),
-        table(["Team", "Primary profile", "Next attempt"], (state.failover || []).map((r) =>
-          [r.team, r.profile, r.remaining ? "Fallback for " + r.remaining + " more requests" : "Retry primary after a failure"]),
-          "No pending fallback or retry."),
+          "Live activity and exact spending are private. The gateway enforces each configured limit."),
       ),
       ...(state.monthly ? [panel(
         "Monthly budget · " + state.monthly.month + " UTC",
-        small("Unallocated reserve · " + money(state.monthly.reserve)),
-        table(["Scope", "Reserved", "Limit", "Projected month end", "Threshold"],
-          state.monthly.rows.map((r) => [r.team ?? "Organization", money(r.spent), money(r.limit), money(r.forecast), r.warning ? r.warning + "%" : "—"])),
-        small("Projection uses spending through the current UTC day. Daily limits still apply."),
+        small("Share of the active allocation"),
+        table(["Scope", "Current band", "Projected month end"],
+          state.monthly.rows.map((r) => [r.team ?? "Organization", band(r.warning), band(r.projected_warning)])),
+        small("Projection includes the partial UTC day. Daily limits still apply."),
       )] : []),
-      panel(
-        "Usage today · UTC",
-        small(money(used) + " reserved"),
-        table(
-          ["Team", "Profile", "Purpose", "Calls", "Completed", "Mean latency", "Reserved"],
-          usage.map((r) => [
-            r.team,
-            r.profile,
-            r.purpose,
-            r.calls,
-            r.successes,
-            Math.round(r.elapsed_ms / r.calls) + " ms",
-            money(r.micros),
-          ]),
-          "No attempts today.",
-        ),
-        txt(
-          "Amounts use configured cost per attempt and include failures. Refresh for current usage.",
-        ),
-      ),
-      panel(
-        "Shadow comparisons · UTC",
-        small("Today · latest 100 groups"),
-        txt(
-          "Only the primary answer reaches the hook. Disagreements are candidates for review. Neither answer is a ground truth label.",
-        ),
-        table(
-          ["Revision", "Team", "Primary", "Answer", "Shadow", "Answer", "Attempts"],
-          (state.comparisons || []).map((r) => [
-            r.generation,
-            r.team,
-            r.primary_profile,
-            badge(r.primary_verdict),
-            r.shadow_profile,
-            badge(r.shadow_verdict),
-            r.attempts,
-          ]),
-          "No comparisons today. Configure a team assignment to reserve a comparison budget.",
-        ),
-      ),
       lab(),
       panel(
         "Revision history",

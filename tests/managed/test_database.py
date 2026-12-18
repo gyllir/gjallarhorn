@@ -630,6 +630,7 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
     for dsn, query in [
         (dsns[0], "SELECT event FROM audit_events"),
         (dsns[1], "DELETE FROM audit_events"),
+        (dsns[1], "SELECT calls FROM judge_usage"),
         (dsns[1], "DELETE FROM revisions"),
     ]:
         with psycopg.connect(dsn) as db, pytest.raises(psycopg.errors.InsufficientPrivilege):

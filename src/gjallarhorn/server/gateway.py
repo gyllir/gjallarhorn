@@ -258,13 +258,6 @@ def view(db, registry, principal, generation=None):
         WHERE organization=%s ORDER BY generation DESC LIMIT 50""",
         (org,),
     ).fetchall()
-    usage = db.execute(
-        """SELECT team,profile,purpose,sum(calls)::bigint calls,sum(units)::bigint micros,
-        sum(successes)::bigint successes,sum(elapsed_ms)::bigint elapsed_ms
-        FROM judge_usage WHERE organization=%s AND day=(now() AT TIME ZONE 'UTC')::date
-        GROUP BY team,profile,purpose ORDER BY team,profile,purpose""",
-        (org,),
-    ).fetchall()
     return {
         "managed": True,
         "independent_review": registry.independent_review,
@@ -281,22 +274,7 @@ def view(db, registry, principal, generation=None):
         "generation": record["generation"] if record else 0,
         "config": selected["config"] if selected else None,
         "history": history,
-        "usage": usage,
         "monthly": budget.status(db, org, record),
-        "failover": db.execute(
-            """SELECT team, profile, remaining FROM judge_failover
-            WHERE organization=%s AND generation=%s AND (remaining>0 OR failed_once)
-            ORDER BY team,profile""",
-            (org, record["generation"] if record else 0),
-        ).fetchall(),
-        "comparisons": db.execute(
-            """SELECT generation,team,primary_profile,shadow_profile,
-            primary_verdict,shadow_verdict,attempts FROM judge_comparisons
-            WHERE organization=%s AND day=(now() AT TIME ZONE 'UTC')::date
-            ORDER BY generation DESC,attempts DESC,team,primary_profile,shadow_profile,
-                primary_verdict,shadow_verdict LIMIT 100""",
-            (org,),
-        ).fetchall(),
         "sources": {
             k: {**v.model_dump(exclude={"key_file"}), "credential": bool(v.key_file)}
             for k, v in registry.sources.items()

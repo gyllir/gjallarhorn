@@ -75,7 +75,8 @@ GRANT SELECT ON public.gjallarhorn_migrations, public.principals, public.revisio
     public.report_subjects, public.report_thresholds, public.device_reports,
     public.device_layers, public.limited_revisions, public.active_canaries, public.canary_rollouts, public.canary_decisions,
     public.review_settings, public.policy_reviews, public.organizations,
-    public.judge_usage, public.finding_updates TO :"reports_role";
+    public.finding_updates TO :"reports_role";
+REVOKE SELECT ON public.judge_usage FROM :"reports_role";
 GRANT SELECT (organization, generation, revision, policy, created_at)
 ON public.baselines TO :"reports_role";
 -- Case notes are append-only. Reader credentials do not update audit history.

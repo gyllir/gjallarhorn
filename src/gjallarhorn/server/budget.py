@@ -47,13 +47,13 @@ def status(db, org, record):
     days = calendar.monthrange(day.year, day.month)[1]
 
     def row(team, limit, amount):
-        level = next((x for x in (100, 95, 80) if amount * 100 >= limit * x), 0)
+        def threshold(total):
+            return next((x for x in (100, 95, 80) if total * 100 >= limit * x), 0)
+
         return {
             "team": team,
-            "limit": limit,
-            "spent": amount,
-            "forecast": (amount * days + day.day - 1) // day.day,
-            "warning": level,
+            "warning": threshold(amount),
+            "projected_warning": threshold((amount * days + day.day - 1) // day.day),
         }
 
     teams = catalog["teams"]
@@ -61,7 +61,6 @@ def status(db, org, record):
     limit = catalog["monthly_micros"]
     return {
         "month": day.strftime("%Y-%m"),
-        "reserve": available(limit, teams, grants, used),
         "rows": [
             row(None, limit, sum(used.values())),
             *[

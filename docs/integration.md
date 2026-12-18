@@ -101,7 +101,8 @@ invoke these commands directly.
   `last_24h.suppressed` and null counts in team metrics. The reporting
   window covers the previous complete UTC day. The optional error rate is
   a rounded percentage. A team report contains no individual events or
-  device sequence counters. Gateway usage belongs to model administration.
+  device sequence counters. The model API reports monthly warning bands only.
+  See [budget fields](model-gateway.md#monthly-limits-and-forecast).
   Use the responder route with a request ID for a specific investigation.
   The package verifier also reads existing v1 artifacts. The HTTP prefix
   stays /v1. Check contract_version before interpreting a response. See [metrics](managed-pilot.md#monitor-one-team).

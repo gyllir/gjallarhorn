@@ -176,12 +176,12 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    again. Promote manually by selecting the candidate as the team profile
    and clearing the canary. To roll back, inspect a prior revision, restore
    it as a draft and publish a new revision. Concurrent stale edits fail.
-4. Check **Usage today**. One USD equals 1,000,000 micros. Set conservative
+4. Set the limits in **AI & Models**. One USD equals 1,000,000 micros. Set conservative
    per-attempt estimates at or above the source minimum. Every attempt,
    including retries, failures and live fallback, reserves the configured
    amount before inference. Zero daily limits stop spending. UTC totals
    span revisions. Evaluation uses organization and profile limits and
-   appears under the requesting admin's team. Live attempts also check
+   counts toward the requesting admin's team. Live attempts also check
    the team's limit. These counters measure reservations. Enforce actual
    billing limits with the provider.
 
@@ -265,11 +265,10 @@ The command itself is never eligible for this path.
    `share = "analysis"` under `[judge]`. Check the policy preview.
 3. On consenting managed devices set `allow_shadow = true` in the
    gateway judge table. Both flags default to false.
-4. Inspect **Shadow comparisons** for today's latest 100 groups by
-   revision, team, serving primary profile and comparison profile. Usage
-   shows reserved amounts, latency and completed comparisons. Check
-   disagreements against independently labeled cases in Evaluation Lab.
-   An agreement count alone cannot identify the better model.
+4. Use independently labeled cases in Evaluation Lab to compare models.
+   The gateway keeps live verdict pairs and attempt counts internal.
+   A single person's actions could otherwise be inferred from changes
+   in these counters.
 
 Allocations reduce the amount available to live requests and evaluations
 within the organization cap and to live requests within the team cap.
@@ -465,11 +464,16 @@ stops paid attempts. API clients use integer `monthly_micros` values
 (one USD equals one million units). Allocations may total less than the
 organization limit. The balance forms the reserve.
 
-The dashboard reports month-to-date reservations, current limits and the
-highest reached threshold (80%, 95% or 100%). The projection scales spend
-by calendar days including the partial current UTC day. It can understate
-demand early in the day. Refresh for new values. The amount is the
-configured charge per attempt, not an invoice.
+The console shows the current and projected month-end warning bands
+for each allocation. The API returns `warning` and `projected_warning`
+as the highest threshold reached (80, 95 or 100). Zero means below 80%.
+A zero limit always displays 100% because paid attempts are disabled.
+The forecast extrapolates reservations through the partial UTC day and
+can underestimate demand early in the day. The gateway uses exact
+reservations for enforcement. The model endpoint omits spending, remaining
+reserve, retry counters, usage and live comparisons, including when
+viewing older configurations. Operators can still see configured limits.
+A threshold crossing can reveal activity. Use provider billing for invoices.
 
 Every live, fallback, evaluation and comparison reservation counts toward
 the month's team and organization ceilings across catalog revisions.

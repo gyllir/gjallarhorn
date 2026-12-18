@@ -68,16 +68,24 @@ def main():
     ):
         team, clients = sample(dsn, server, Path(work))
         sessions = []
-        for role, client in zip(("Author", "Reviewer", "Reader"), clients, strict=True):
+
+        def open_session(client):
             console = stack.enter_context(Console(client))
             thread = Thread(target=console.serve_forever, daemon=True)
             thread.start()
             stack.callback(thread.join, 2)
             stack.callback(console.shutdown)
+            return console
+
+        for role, client in zip(("Author", "Reviewer", "Reader"), clients, strict=True):
+            console = open_session(client)
             sessions.append({"origin": console.origin, "code": console.key})
             if not args.browser_test:
                 print(f"{role}  {console.origin}/  session code  {console.key}", flush=True)
         if args.browser_test:
+            standard, _ = stack.enter_context(running_server(dsn))
+            reader = open_session(Client(standard, clients[-1].token))
+            normal = {"origin": reader.origin, "code": reader.key}
             output = None
             if args.screenshots:
                 args.screenshots.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -99,7 +107,9 @@ def main():
             subprocess.run(
                 ["node", "scripts/test-console.cjs"],
                 cwd=ROOT,
-                input=json.dumps({"sessions": sessions, "output": output, "sync": sync}).encode(),
+                input=json.dumps(
+                    {"sessions": sessions, "standard": normal, "output": output, "sync": sync}
+                ).encode(),
                 timeout=100,
                 check=True,
             )

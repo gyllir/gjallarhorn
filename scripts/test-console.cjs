@@ -19,7 +19,7 @@ function composeSessions() {
   });
   return { sessions, sync: ["docker", "compose", "exec", "-T", "demo", "python", "-m", "scripts.compose_demo", "sync"] };
 }
-const { sessions, output, sync } = process.argv[2] === "--compose"
+const { sessions, output, sync, standard } = process.argv[2] === "--compose"
   ? composeSessions()
   : JSON.parse(fs.readFileSync(0, "utf8"));
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -47,6 +47,13 @@ async function shot(page, name) {
 }
 async function check(browser) {
   const [author, reviewer, reader] = await Promise.all(sessions.map((s) => enter(browser, s)));
+  if (standard) {
+    const normal = await enter(browser, standard);
+    for (const label of ["Audit", "Inspect receipts", "Decision log →"]) {
+      assert.equal(await button(normal, label).count(), 0, label);
+    }
+    await normal.close();
+  }
   await shot(author, "overview");
   await author.getByText("Set up this team", { exact: true }).click();
   await author.getByText(/Enroll a test device/).waitFor();
