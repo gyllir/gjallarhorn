@@ -179,7 +179,10 @@ def main():
         database() as dsn,
         patch("gjallarhorn.server.providers.infer", simulated),
         running_server(
-            dsn, models=registry, security_readers=(("demo", "Security", "lead"),)
+            dsn,
+            synthetic_audit=True,
+            models=registry,
+            security_readers=(("demo", "Security", "lead"),),
         ) as server,
     ):
         team = Team("Security", dsn, server, Path(work))
