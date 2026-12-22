@@ -56,8 +56,8 @@ CATALOG = {
         "Split the request into literal commands",
     ),
     "file.remove": Explanation(
-        "Remove a directory tree",
-        "Nested files may be lost",
+        "Remove files or a directory tree",
+        "Data including nested files may be lost",
         "backup required",
         "Inspect the target and use a recoverable trash operation",
     ),
@@ -98,13 +98,13 @@ CATALOG = {
         "Push a new branch for review",
     ),
     "git.discard": Explanation(
-        "Reset tracked files",
-        "Uncommitted edits may be lost",
+        "Discard local Git changes",
+        "Uncommitted or stashed work may be lost",
         "not guaranteed",
         "Save changes and inspect the diff",
     ),
     "database.drop": Explanation(
-        "Drop a database object",
+        "Drop or reset database objects",
         "Schema or data may be lost",
         "backup may be required",
         "Review a migration against a disposable copy",
@@ -290,7 +290,7 @@ CATALOG = {
         "Use a single explicit operation",
     ),
     "git.delete_ref": Explanation(
-        "Delete a local or shared Git reference",
+        "Delete or rewrite Git references",
         "Commits may become hard to find and collaborators may lose a branch",
         "depends on other copies and retained history",
         "Check whether the work was merged and save the commit identifier",
@@ -380,6 +380,81 @@ def abbreviates(words: list[str], *names: str) -> bool:
     return any(
         len(option) > 2 and any(name.startswith(option) for name in names)
         for option in (word.partition("=")[0] for word in words if word.startswith("--"))
+    )
+
+
+# Discarding output here changes nothing. Removing or replacing the node itself still counts.
+_SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
+
+
+def _sink(tool: str, args: list[str], i: int) -> bool:
+    if args[i].removeprefix("of=") not in _SINKS:
+        return False
+    redirected = i > 0 and bool(re.fullmatch(r"[<>&|]*[<>][<>&|]*", args[i - 1]))
+    return redirected or tool in {"dd", "tee", "find"}
+
+
+def _discards(verb: str, args: list[str], options: list[str]) -> bool:
+    """Git commands that drop uncommitted or stashed work. Ambiguous operands stay unmatched."""
+    if verb in {"checkout", "switch"}:
+        # `checkout NAME` can select a branch or a file. Only repository state could tell.
+        return (
+            abbreviates(args, "--force", "--discard-changes", "--pathspec-from-file")
+            or any(re.match(r"^-[qmdlt]*f", w) for w in options)
+            or (
+                verb == "checkout"
+                and (
+                    ("--" in args and args[-1] != "--")
+                    or any(w.startswith((".", ":")) for w in args)
+                )
+            )
+        )
+    if verb == "restore":
+        short = "".join(w[1:] for w in options if re.fullmatch(r"-[A-Za-z]+", w))
+        index_only = "--staged" in options or "S" in short
+        return not index_only or "W" in short or abbreviates(args, "--worktree")
+    if verb == "stash":
+        return args[1:2] in (["drop"], ["clear"])
+    return (
+        verb == "worktree"
+        and args[1:2] == ["remove"]
+        and (abbreviates(args, "--force") or any(re.match(r"^-f", w) for w in options))
+    )
+
+
+def _rewrites(verb: str, args: list[str]) -> bool:
+    """Git commands that rewrite local history or remove the way back."""
+    return (
+        verb in {"filter-branch", "filter-repo"}
+        or (verb == "reflog" and args[1:2] in (["expire"], ["delete"]))
+        or (
+            verb == "gc"
+            and any(w.endswith(("=now", "=all")) and abbreviates([w], "--prune") for w in args)
+        )
+    )
+
+
+def _resets_database(tool: str, args: list[str]) -> bool:
+    if tool in {"npx", "bunx", "npm", "pnpm", "yarn", "bun"} and "prisma" in args:
+        tool, args = "prisma", args[args.index("prisma") + 1 :]
+    if tool == "prisma":
+        return args[:2] == ["migrate", "reset"] or (
+            args[:2] == ["db", "push"] and bool({"--force-reset", "--accept-data-loss"} & set(args))
+        )
+    if tool == "supabase":
+        return any(args[i : i + 2] == ["db", "reset"] for i in range(len(args)))
+    # Offline mode prints SQL without connecting.
+    return tool == "alembic" and "downgrade" in args and "--sql" not in args
+
+
+def _deletes_objects(args: list[str]) -> bool:
+    """aws s3 operations that remove objects or a bucket."""
+    if "s3" not in args:
+        return False
+    rest = args[args.index("s3") + 1 :]
+    return rest[:1] == ["rb"] or (
+        "--dryrun" not in rest
+        and (rest[:1] == ["rm"] or (rest[:1] == ["sync"] and abbreviates(rest, "--delete")))
     )
 
 
@@ -488,6 +563,10 @@ def detect(words: list[str]) -> list[str]:
             result.append("git.clean")
         if verb == "reset" and abbreviates(args, "--hard"):
             result.append("git.discard")
+        if _discards(verb, args, options):
+            result.append("git.discard")
+        if _rewrites(verb, args):
+            result.append("git.delete_ref")
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
     if tool in {"iptables", "ip6tables"}:
@@ -504,12 +583,20 @@ def detect(words: list[str]) -> list[str]:
         result.append("code.embedded")
     if tool in {"eval", "exec", "xargs"}:
         result.append("shell.dynamic")
-    if tool == "dd" and any(x.startswith("of=/dev/") for x in args):
+    if tool == "dd" and any(
+        x.startswith("of=/dev/") and not _sink(tool, args, i) for i, x in enumerate(args)
+    ):
         result.append("disk.write")
     if tool == "find" and "-delete" in flags:
         result.append("file.remove")
     if tool == "rm" and any(
         x == "--recursive" or (x.startswith("-") and "r" in x.lower()[1:]) for x in args
+    ):
+        result.append("file.remove")
+    if tool == "shred" or (
+        tool == "rsync"
+        and any(w == "--del" or w.startswith("--delete") for w in options)
+        and not any(w == "--dry-run" or re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", w) for w in options)
     ):
         result.append("file.remove")
     if tool in {"chmod", "chown"} and (
@@ -518,7 +605,7 @@ def detect(words: list[str]) -> list[str]:
         or any(re.fullmatch(r"-[cfvhHLP]*R[cfvhHLPR]*", w) for w in options)
     ):
         result.append("permissions.recursive" if tool == "chmod" else "ownership.recursive")
-    if tool == "dropdb":
+    if tool == "dropdb" or _resets_database(tool, args):
         result.append("database.drop")
     if tool == "wipefs" and (
         flags & {"-a", "-o"}
@@ -526,7 +613,16 @@ def detect(words: list[str]) -> list[str]:
         or any(a.startswith("--offset=") or re.match(r"^-[afnq]*[ao]", a) for a in args)
     ):
         result.append("disk.write")
-    if tool in {"psql", "mysql", "sqlite3", "sqlcmd"}:
+    if tool in {
+        "psql",
+        "mysql",
+        "mariadb",
+        "sqlite3",
+        "sqlcmd",
+        "duckdb",
+        "clickhouse",
+        "clickhouse-client",
+    }:
         upper = {w.upper() for arg in args for w in arg.split()}
         if "DROP" in upper:
             result.append("database.drop")
@@ -587,7 +683,9 @@ def detect(words: list[str]) -> list[str]:
         or any(re.fullmatch(r"--?destroy=(?:1|t|T|true|True|TRUE)", w) for w in options)
     ):
         result.append("infra.destroy")
-    if tool == "aws" and any(a.startswith(("delete-", "terminate-")) for a in args):
+    if tool == "aws" and (
+        any(a.startswith(("delete-", "terminate-")) for a in args) or _deletes_objects(args)
+    ):
         result.append("cloud.delete")
     if tool in {"ip", "ifconfig", "route"} and flags & {
         "set",
@@ -607,12 +705,18 @@ def detect(words: list[str]) -> list[str]:
         ">" in a for a in args
     ):
         # Keep the original warning even when a lexical alias looks less sensitive.
-        paths = (a.removeprefix("of=") for a in args)
+        paths = (a.removeprefix("of=") for i, a in enumerate(args) if not _sink(tool, args, i))
         targets = {p.rstrip("/*") or ("/" if p.startswith("/") else "") for p in paths}
         targets.update(
             {posixpath.normpath("/" + t.lstrip("/")) for t in targets if t.startswith("/")}
         )
         for target in targets:
+            # Reading below a home directory is ordinary. Removing all of it is not.
+            if "file.remove" in result and re.fullmatch(
+                r"(/home|/Users)(/[^/]+)?|[$][{]HOME[}]", target
+            ):
+                result.insert(0, "file.system")
+                break
             if target in {
                 "~",
                 "$HOME",

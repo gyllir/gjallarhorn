@@ -1,8 +1,38 @@
-# Gjallarhorn v0.4.0a5 — Team isolation and reporting privacy
+# Gjallarhorn v0.4.0a6 — Destructive command coverage
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.4.0a4
+## Changes since v0.4.0a5
+
+- Redirecting to `/dev/null`, `/dev/stdout`, `/dev/stderr` or `/dev/tty` no
+  longer matches `file.system`. An organization veto on that class stopped
+  commands such as `ls 2>/dev/null`. Unsupported syntax still blocks in a
+  structured team policy.
+- Existing classes cover more operations. Rehearse affected decisions
+  before rollout. An explicit allow for one of these commands now yields
+  to a class rule.
+
+| Class | Added coverage |
+| --- | --- |
+| `git.discard` | `checkout` and `restore` on paths, forced `checkout` and `switch`, `stash drop`, `stash clear`, `worktree remove --force` |
+| `git.delete_ref` | `filter-branch`, `filter-repo`, `reflog expire`, `reflog delete`, `gc --prune=now` |
+| `cloud.delete` | `aws s3 rm`, `rb` and `sync --delete` |
+| `database.drop` | Prisma and Supabase resets, Alembic downgrades, `DROP` through MariaDB, DuckDB and ClickHouse clients |
+| `file.remove` | `rsync --delete`, `shred` |
+| `file.system` | Recursive removal of `/home/NAME`, `/Users` or `/Users/NAME` |
+
+- `git checkout NAME` stays unmatched because it can select a branch or
+  a file. Windows shell commands and programs quoted inside another shell
+  have no specific class. They still need review or block in guard mode.
+- Regression tests replay [published incident commands](../tests/test_incidents.py)
+  from gstack as data. They describe coverage and cannot establish accuracy.
+
+Schema 37, integration contract v2 and the class names are unchanged. No
+migration or new grants are needed from v0.4.0a5. Update the central service
+first, then clients to apply the changed decisions. To return to the previous decisions, reinstall the
+v0.4.0a5 client.
+
+## Changes in v0.4.0a5 since v0.4.0a4
 
 - Managed installations now default to separate operations and reporting
   services. Use a login pair and a dedicated endpoint per team, including
@@ -133,7 +163,7 @@ publication record the reviewed commit, verify a signed annotated tag
 against an authorized release key and check that it resolves to that exact
 commit. Enable release immutability before publishing. Attach all required
 artifacts to the draft first. After verifying and pushing the signed tag,
-run `gh workflow run package.yml --ref v0.4.0a5`. Verify the resulting
+run `gh workflow run package.yml --ref v0.4.0a6`. Verify the resulting
 [package and attestation](packages.md#verify-and-install) against the tag
 and reviewed commit before attaching the ZIP to the draft. Verify the manifest attestation and downloaded
 assets independently after publication. If any gate is unavailable, keep the

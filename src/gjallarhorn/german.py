@@ -83,12 +83,12 @@ DETAILS = {
     ),
     "git.discard": (
         "Lokale Git-Änderungen verwerfen",
-        "Ungesicherte Arbeit kann verloren gehen",
+        "Ungesicherte oder mit Stash abgelegte Arbeit kann verloren gehen",
         "Sicherung nötig",
         "Änderungen prüfen und sichern",
     ),
     "database.drop": (
-        "Datenbankobjekt löschen",
+        "Datenbankobjekte löschen oder zurücksetzen",
         "Daten und Struktur können verloren gehen",
         "Wiederherstellung nötig",
         "Abhängigkeiten und Sicherung prüfen",
@@ -274,7 +274,7 @@ DETAILS = {
         "Einfache Einzelbefehle verwenden",
     ),
     "git.delete_ref": (
-        "Einen Git-Zweig oder eine Markierung löschen",
+        "Git-Zweige, Markierungen oder die Historie löschen oder umschreiben",
         "Arbeit kann schwer auffindbar werden. Bei einem geteilten Zweig betrifft das auch andere",
         "abhängig von weiteren Kopien und der gespeicherten Historie",
         "Prüfen, ob die Arbeit übernommen wurde, und den letzten Stand sichern",

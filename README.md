@@ -15,7 +15,7 @@ can override.
 *Two devices. One got the memo.* The team console shows which devices
 still need a policy update. All screenshots use synthetic data.
 
-**v0.4.0a5** requires schema 37. Before upgrading a managed server,
+**v0.4.0a6** requires schema 37. Before upgrading a managed server,
 [back up and migrate](docs/recovery.md#upgrade-an-existing-pilot), then
 [apply split grants](docs/managed-pilot.md#separate-the-database-roles).
 The CLI and chart start the operations service by default. Start reports
@@ -211,7 +211,7 @@ Already enrolled? Try a local diagnosis.
 
 The assistant uses the operator's existing permissions. A refresh can upload
 audit records and needs a separate instruction. Personal confirmations and
-MFA remain with the reviewer. The v0.4.0a5 wheel includes the expanded skill
+MFA remain with the reviewer. The v0.4.0a6 wheel includes the expanded skill
 with operations and local diagnostics.
 
 ## Try the guardrails pilot

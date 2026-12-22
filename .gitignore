@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 *.py[cod]
 *.jsonl
+!/tests/gstack_incidents.jsonl
 dist/
 build/
 .env

@@ -545,3 +545,11 @@ and 10 across 60 transfer cases. The previous figures were 140, 2 and
 these sets. These counts describe the information in the inputs. No
 model was called and the counts do not measure prediction accuracy.
 Reproduce with `python -m scripts.analysis_overlap`.
+
+### Destructive command coverage in 0.4.0a6
+
+The [latest comparison](evidence/overlap-destructive.json) covers the
+additional Git, database, storage and file operations. With analysis alone,
+conflicting labels now imply at least 7 mismatches across the 60 transfer
+cases, down from 10. The figures for the matrix and the development cases
+stay at 80 and 1. The transfer cases remain development data.
