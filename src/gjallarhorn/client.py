@@ -16,11 +16,16 @@ from urllib.parse import urlsplit
 
 from .bundle import MAX_BUNDLE, encoded
 from .json_input import decode_json
-from .local import Config, atomic_write, private_file, read_limited
-
-# Managed devices are unavailable on Windows, but `control keygen` loads this module.
-if sys.platform != "win32":
-    import fcntl
+from .local import (
+    Config,
+    atomic_write,
+    private_file,
+    read_at,
+    read_limited,
+    trusted_directory,
+    try_lock,
+    wait_lock,
+)
 
 
 class MissingEndpoint(ValueError):
@@ -96,7 +101,14 @@ class Client:
             if not (self.context and client_cert and client_key):
                 raise ValueError("Client certificates require HTTPS and both files")
             with private_file(client_key, os.O_RDONLY) as fd:
-                self.context.load_cert_chain(client_cert, f"/dev/fd/{fd}", password=b"")
+                # Load exactly the checked file. Windows has no path for a descriptor, so
+                # nobody else may replace it in the meantime.
+                key = f"/dev/fd/{fd}"
+                if sys.platform == "win32":
+                    if not trusted_directory(client_key.parent):
+                        raise PermissionError("Untrusted key directory")
+                    key = str(client_key)
+                self.context.load_cert_chain(client_cert, key, password=b"")
         self.token = token
 
     def receipt(self, trust, path, body):
@@ -193,7 +205,7 @@ def activate(config: Config, envelope: dict):
         raise ValueError("Expected managed configuration")
     target = config.policy
     with private_file(target.with_name(target.name + ".lock"), os.O_CREAT | os.O_RDWR) as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        wait_lock(lock)
         new = trust.verify(envelope)
         for cached in (target, config.policy_floor):
             try:
@@ -259,7 +271,7 @@ def _cursor(stream, origin: str) -> dict:
     stat = os.fstat(stream.fileno())
     offset = stream.tell()
     start = max(0, offset - 4096)
-    window = os.pread(stream.fileno(), offset - start, start)
+    window = read_at(stream.fileno(), offset - start, start)
     return {
         "origin": origin,
         "device": stat.st_dev,
@@ -302,7 +314,7 @@ def _compact(config: Config, stream) -> None:
             return
         # Include writes made during upload. After atomic replacement the old
         # cursor has a different inode and the next refresh starts at zero.
-        tail = os.pread(fd, info.st_size - offset, offset)
+        tail = read_at(fd, info.st_size - offset, offset)
         if len(tail) != info.st_size - offset:
             raise OSError("Short audit read")
         atomic_write(config.audit, tail)
@@ -330,7 +342,7 @@ def upload(
     ):
         end = os.fstat(fd).st_size
         if incremental:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try_lock(fd)
             _resume(stream, cursor, client.origin)
         while stream.tell() < end:
             events: list[dict] = []

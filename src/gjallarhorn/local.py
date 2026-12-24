@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 # Windows has neither flag. The checks in `windows` cover links instead.
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
-_BINARY = getattr(os, "O_BINARY", 0)
 
 
 class EndpointConflict(ValueError):
@@ -61,6 +60,12 @@ def validation_hint(error: Exception) -> str:
     return "validation_failed: check the schema and required fields"
 
 
+def _open(path: Path, flags: int) -> int:
+    if sys.platform == "win32":
+        return windows.open_shared(path, flags)
+    return os.open(path, flags, 0o600)
+
+
 def trusted_directory(path: Path) -> bool:
     """Only this user or an administrator can replace files here."""
     if sys.platform == "win32":
@@ -86,13 +91,36 @@ def try_lock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def wait_lock(fd: int) -> None:
+    while True:
+        try:
+            return try_lock(fd)
+        except BlockingIOError:
+            time.sleep(0.02)
+
+
+def read_at(fd: int, length: int, offset: int) -> bytes:
+    """Read without moving the position of the descriptor."""
+    if sys.platform != "win32":
+        return os.pread(fd, length, offset)
+    position = os.lseek(fd, 0, os.SEEK_CUR)
+    try:
+        os.lseek(fd, offset, os.SEEK_SET)
+        data = b""
+        while piece := os.read(fd, length - len(data)):
+            data += piece
+        return data
+    finally:
+        os.lseek(fd, position, os.SEEK_SET)
+
+
 def read_limited(path: Path, limit: int = 1024 * 1024, *, trusted: bool = False) -> bytes:
-    flags = os.O_RDONLY | _NONBLOCK | _BINARY
+    flags = os.O_RDONLY | _NONBLOCK
     if trusted:
         flags |= _NOFOLLOW
         if not trusted_directory(path.parent):
             raise PermissionError("Untrusted configuration directory")
-    fd = os.open(path, flags)
+    fd = _open(path, flags)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
         if trusted and not _trusted_file(path, fd):
@@ -287,8 +315,8 @@ class Config:
         judge = JudgeConfig(**data.pop("judge")) if "judge" in data else None
         endpoint = None
         trust = None
-        if sys.platform == "win32" and {"managed", "shell_parser_socket"} & set(data):
-            raise ValueError("Managed devices and parser sockets are unavailable on Windows")
+        if sys.platform == "win32" and {"incident", "shell_parser_socket"} & set(data):
+            raise ValueError("Incident capture and parser sockets are unavailable on Windows")
         if "managed" in data:
             try:
                 from .bundle import Trust
@@ -524,9 +552,11 @@ def atomic_write(target: Path, raw: bytes):
             tmp.write(raw)
             tmp.flush()
             os.fsync(tmp.fileno())
-            # Windows cannot replace a file with an open one.
             tmp.close()
-            os.replace(tmp.name, target)
+            if sys.platform == "win32":
+                windows.replace(Path(tmp.name), target)
+            else:
+                os.replace(tmp.name, target)
             sync_directory(target.parent)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
@@ -546,7 +576,7 @@ def _private_file(path: Path, fd: int) -> bool:
 
 @contextmanager
 def private_file(path: Path, flags: int):
-    fd = os.open(path, flags | _NOFOLLOW | _NONBLOCK | _BINARY, 0o600)
+    fd = _open(path, flags | _NOFOLLOW | _NONBLOCK)
     try:
         if not _private_file(path, fd):
             raise PermissionError("Expected private file")

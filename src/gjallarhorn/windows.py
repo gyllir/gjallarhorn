@@ -22,6 +22,22 @@ _KERNEL.GetCurrentProcess.restype = wintypes.HANDLE
 _KERNEL.CloseHandle.argtypes = [wintypes.HANDLE]
 _KERNEL.LocalFree.argtypes = [_P]
 _KERNEL.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+_KERNEL.CreateFileW.argtypes = [
+    wintypes.LPCWSTR,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    _P,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.HANDLE,
+]
+_KERNEL.CreateFileW.restype = wintypes.HANDLE
+_KERNEL.SetFileInformationByHandle.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_int,
+    _P,
+    wintypes.DWORD,
+]
 _ADVAPI.OpenProcessToken.argtypes = [
     wintypes.HANDLE,
     wintypes.DWORD,
@@ -138,13 +154,63 @@ def trusted_file(path: Path, fd: int, *, private: bool) -> bool:
     )
 
 
+def _create(path: Path, access: int, disposition: int) -> int:
+    # Share everything, so that a reader never prevents a replacement. Open a link itself.
+    handle = _KERNEL.CreateFileW(str(path), access, 0x7, None, disposition, 0x200080, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
+
+
+def open_shared(path: Path, flags: int) -> int:
+    """Like `os.open`, but another process can still replace the file."""
+    access = {os.O_RDONLY: 0x80000000, os.O_WRONLY: 0x40000000, os.O_RDWR: 0xC0000000}[flags & 3]
+    # CREATE_NEW, OPEN_ALWAYS or OPEN_EXISTING.
+    disposition = 1 if flags & os.O_EXCL else 4 if flags & os.O_CREAT else 3
+    handle = _create(path, access | 0x100000, disposition)
+    try:
+        return msvcrt.open_osfhandle(handle, flags & os.O_APPEND)
+    except BaseException:
+        _KERNEL.CloseHandle(handle)
+        raise
+
+
+def replace(source: Path, target: Path) -> None:
+    """Replace a file even while others read it. They keep the previous content."""
+    name = str(target.absolute()).encode("utf-16-le")
+
+    class Rename(ctypes.Structure):
+        _fields_ = [
+            ("flags", wintypes.DWORD),
+            ("root", wintypes.HANDLE),
+            ("length", wintypes.DWORD),
+            ("name", ctypes.c_char * (len(name) + 2)),
+        ]
+
+    # Replace the target, with POSIX semantics.
+    info = Rename(flags=0x1 | 0x2, root=None, length=len(name))
+    ctypes.memmove(ctypes.addressof(info) + Rename.name.offset, name, len(name))
+    # DELETE and SYNCHRONIZE. 22 is FileRenameInfoEx.
+    handle = _create(source, 0x110000, 3)
+    try:
+        if not _KERNEL.SetFileInformationByHandle(
+            handle, 22, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        _KERNEL.CloseHandle(handle)
+
+
 def lock(fd: int) -> None:
-    """Lock the first byte until the descriptor closes."""
-    os.lseek(fd, 0, os.SEEK_SET)
+    """Lock until the descriptor closes. The locked byte lies beyond any content."""
+    position = os.lseek(fd, 0, os.SEEK_CUR)
+    os.lseek(fd, 0x7FFFFFFE, os.SEEK_SET)
     try:
         msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
     except OSError as exc:
         raise BlockingIOError from exc
+    finally:
+        os.lseek(fd, position, os.SEEK_SET)
 
 
 def system_program(name: str) -> str:
