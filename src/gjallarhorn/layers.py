@@ -58,7 +58,17 @@ def intersect(primary: Policy, peers: list[tuple[str, int, Policy]]) -> Policy:
             "confirmation", ("deny", "review"), ["standard", "mfa", "fido2", "block"]
         ),
         exceptions=strongest(
-            "exceptions", ("split_required", "unclassified"), ["outage", "explained", "block"]
+            "exceptions",
+            # Absent means ordinary review. Do not turn it into a restriction.
+            (
+                "split_required",
+                *(
+                    ["unclassified"]
+                    if any("unclassified" in dict(p.exceptions) for p in layers)
+                    else []
+                ),
+            ),
+            ["outage", "explained", "block"],
         ),
         shell_check=next((p.shell_check for p in layers if p.shell_check), None),
         judge_outage=max(

@@ -1,8 +1,33 @@
-# Gjallarhorn v0.4.0a6 — Destructive command coverage
+# Gjallarhorn v0.4.0a7 — Judge review for unclassified commands
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.4.0a5
+## Changes since v0.4.0a6
+
+- Unclassified shell commands are reviewed like unmatched actions. A
+  configured judge explains them and a person decides. Previously they were
+  denied without asking the judge. In advise mode they now continue with the
+  explanation. To keep the denial, set `unclassified = "block"` under
+  `[exceptions]` before updating clients.
+- Team and personal denials and team classes now apply to recognized parts of
+  an unclassified command. Newlines, background jobs, shell keywords,
+  redirections, groups and substitutions separate steps for this check. It
+  stays a bounded lexical check. Commands inside quoted arguments or
+  variables can still escape a denial and then need review.
+- The default review limit for version 3 policies is 4096 characters, up from
+  256. To keep the previous limit, set `max_command_chars = 256` in the
+  organization baseline or team policy before updating clients.
+- The example guard policy reviews `shell.dynamic` instead of denying it.
+  Substitutions and here-documents reach the judge. In advise mode they
+  continue. The stricter protected workspace example keeps the denial.
+
+Schema 37, integration contract v2 and the class names are unchanged. No
+migration or new grants are needed from v0.4.0a6. Update the central service
+and reviewers before clients, because older versions reject the new audit
+events. To return to the previous decisions, upload pending events first and
+reinstall the v0.4.0a6 client.
+
+## Changes in v0.4.0a6 since v0.4.0a5
 
 - Redirecting to `/dev/null`, `/dev/stdout`, `/dev/stderr` or `/dev/tty` no
   longer matches `file.system`. An organization veto on that class stopped
@@ -163,7 +188,7 @@ publication record the reviewed commit, verify a signed annotated tag
 against an authorized release key and check that it resolves to that exact
 commit. Enable release immutability before publishing. Attach all required
 artifacts to the draft first. After verifying and pushing the signed tag,
-run `gh workflow run package.yml --ref v0.4.0a6`. Verify the resulting
+run `gh workflow run package.yml --ref v0.4.0a7`. Verify the resulting
 [package and attestation](packages.md#verify-and-install) against the tag
 and reviewed commit before attaching the ZIP to the draft. Verify the manifest attestation and downloaded
 assets independently after publication. If any gate is unavailable, keep the

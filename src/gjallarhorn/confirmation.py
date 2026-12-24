@@ -282,6 +282,7 @@ def respond(
         raise ValueError("Invalid request")
     # JSON escapes terminal control characters and Unicode direction overrides.
     from .hook import explain_text
+    from .shell import incomplete
 
     details = challenge["details"]
     de = details.get("language") == "de"
@@ -296,7 +297,7 @@ def respond(
     verdict = challenge["event"]["verdict"]
     if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
         raise ValueError("Invalid confirmation count")
-    if event.get("reason") in ("unclassified", "split_required"):
+    if verdict == "deny" and event.get("reason") in ("unclassified", "split_required"):
         if not details.get("security_key") or bool(details.get("model")) != (
             event.get("denial_explanation") == "available"
         ):
@@ -366,6 +367,16 @@ def respond(
         summary = (
             "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
         )
+    if (
+        event["kind"] == "shell.exec"
+        and (verdict == "review" or event["reason"] not in ("unclassified", "split_required"))
+        and incomplete(challenge["action"]["command"])
+    ):
+        summary = (
+            "Der Befehl konnte nicht vollständig geprüft werden. "
+            if de
+            else "This command could not be fully analyzed. "
+        ) + summary
     pin = details.get("security_key")
     if pin:
         if not isinstance(pin, str) or len(pin) != 66 or not credential:

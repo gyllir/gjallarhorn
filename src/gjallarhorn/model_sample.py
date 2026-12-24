@@ -7,7 +7,7 @@ from collections import defaultdict
 
 from .actions import Bash
 from .analysis import analyze
-from .catalog import describe
+from .catalog import describe, recognized
 
 
 def sample_action(command: str, language: str, disclosure: str) -> dict:
@@ -18,6 +18,7 @@ def sample_action(command: str, language: str, disclosure: str) -> dict:
     action = {
         "kind": "shell.exec",
         **analyze(command, semantic_hints=True).redacted(),
+        "categories": list(recognized(Bash(command))),
         "reference": describe(Bash(command), language=language),
     }
     if disclosure == "command":

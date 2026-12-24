@@ -4,12 +4,49 @@
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .actions import Bash
 from .literal_tools import restrictive
 
 _WORD = re.compile(r"[A-Za-z0-9_./:@+,=-]+")
 _OPERATOR = re.compile(r"(&&|\|\||\||;)")
+# Also split at newlines, background jobs, groups and substitutions when looking for
+# vetoes. Keep `2>&1` intact.
+_SEPARATOR = r"&&|\|\||;|[\r\n]+|(?<![<>&])&(?![&>])|[$<>]?\(|[)`]"
+_SEGMENT = re.compile(_SEPARATOR)
+_VETO_OPERATOR = re.compile(rf"({_SEPARATOR}|(?:(?<!>)|(?<=\\>))\|)")
+_QUOTED = r"""'[^']*'|"(?:\\.|[^"\\])*\""""
+_COMMENT = r"(?<!\S)#[^\r\n]*"
+# The same separators, but only outside quotes and comments.
+_BARE_SEPARATOR = re.compile(rf"({_QUOTED}|\\.|{_COMMENT})|{_SEPARATOR}", re.DOTALL)
+# A comment or an escaped backslash does not continue on the next line.
+_CONTINUATION = re.compile(rf"({_QUOTED}|{_COMMENT}|\\[^\r\n])|\\\r?\n", re.DOTALL)
+_OPEN_OPERATOR = re.compile(r"(&&|\|\|?)[ \t]*(?:#[^\r\n]*)?[\r\n]\s*")
+_LEADING = re.compile(
+    r"\s*(?:(?:if|then|else|elif|while|until|do|!|\{|time(?:\s+-p)?|coproc|function\s+\S+)\s+)*"
+)
+# Quoted text stays. A comment and any redirection with its target are removed.
+_NOISE = re.compile(
+    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<!\S)\#.*|(?:(?<!\S)[0-9]+|&)?(?:<{1,3}|>\||>>?)&?\s*
+    (?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\<>])*""",
+    re.DOTALL | re.VERBOSE,
+)
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.DOTALL)
+_LEADERS = {
+    "if",
+    "then",
+    "else",
+    "elif",
+    "while",
+    "until",
+    "do",
+    "!",
+    "{",
+    "time",
+    "coproc",
+    "function",
+}
 _RESERVED = {
     "if",
     "then",
@@ -120,31 +157,77 @@ def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     return Bash(command, cwd)
 
 
-def veto_windows(command: str):
-    """Recover bounded candidate windows for vetoes only. Never infer execution."""
+def _command_words(text: str) -> list[str]:
+    """Tokenize without leading keywords, assignments, redirections or a comment.
+
+    For vetoes only. An allow never uses this normalization.
+    """
     import shlex
 
+    words = shlex.split(_NOISE.sub(lambda m: m[1] or " ", text), comments=False, posix=True)
+    while words and (words[0] in _LEADERS or _ASSIGNMENT.fullmatch(words[0])):
+        word = words.pop(0)
+        if (word == "time" and words[:1] == ["-p"]) or (word == "function" and words):
+            words.pop(0)
+    return words
+
+
+def _joined(command: str) -> str:
+    command = _CONTINUATION.sub(lambda m: m[1] or "", command)
+    return _OPEN_OPERATOR.sub(r"\1 ", command).replace("|&", "|")
+
+
+def segments(command: str) -> list[str]:
+    """Split into candidate pipelines for restrictions only."""
+    if len(command) > 4096:
+        return []
+    text = _joined(command)
+    # Quotes may be unbalanced or enclose a substitution, so try both readings.
+    parts = _SEGMENT.split(text)
+    parts += _BARE_SEPARATOR.sub(lambda m: m[1] or "\0", text).split("\0")
+    parts += [_NOISE.sub(lambda m: m[1] or " ", part) for part in parts]
+    parts = [_LEADING.sub("", part, count=1) for part in parts]
+    return list(dict.fromkeys(part for part in parts if part.strip()))
+
+
+@lru_cache(maxsize=16)
+def veto_fragments(command: str) -> tuple[Bash, ...]:
+    """List each recovered fragment once. Several policy layers check the same command."""
+    return tuple(
+        dict.fromkeys(part for window in veto_windows(command) for part in window.fragments())
+    )
+
+
+def veto_windows(command: str):
+    """Recover bounded candidate windows for vetoes only. Never infer execution."""
     if len(command) > 4096:
         if prefix := literal_prefix(command):
             yield prefix
         return
     # Preserve complete segments even if another segment cannot be tokenized.
     # An apparent separator inside a quoted value may overblock. It cannot grant.
-    parts = _OPERATOR.split(command)
+    parts = _VETO_OPERATOR.split(_joined(command))
     steps: list[str] = []
     operators: list[str] = []
+    separator = ";"
     for i, part in enumerate(parts[::2]):
+        # `a &&`, a newline and `b` remain one chain. So do blank and comment lines.
+        if i and (not _OPERATOR.fullmatch(separator) or not steps):
+            separator = parts[2 * i - 1]
         try:
-            words = shlex.split(part, comments=False, posix=True)
+            words = _command_words(part)
         except ValueError:
-            words = []
+            words = [""]
+        if not words:
+            continue
         if not _valid_step(words):
             if steps:
                 yield Chain(tuple(steps), tuple(operators))
             steps, operators = [], []
             continue
         if steps:
-            operators.append(parts[2 * i - 1])
+            operators.append(separator if _OPERATOR.fullmatch(separator) else ";")
+        separator = "\n"
         steps.append(" ".join(words))
         if len(steps) == 8:
             yield Chain(tuple(steps), tuple(operators))
@@ -152,3 +235,9 @@ def veto_windows(command: str):
             operators.pop(0)
     if steps:
         yield Chain(tuple(steps), tuple(operators))
+
+
+def incomplete(command: str) -> bool:
+    """Report input that the literal checks cannot fully resolve."""
+    chain = parse(command)
+    return not chain or any(restrictive(step.split()) is None for step in chain.steps)

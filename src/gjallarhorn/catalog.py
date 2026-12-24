@@ -5,6 +5,7 @@
 import posixpath
 import re
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 
 from .actions import Action, Bash, FileEdit, FilePatch, FileRead, FileWrite, HttpRequest
 
@@ -384,6 +385,16 @@ def abbreviates(words: list[str], *names: str) -> bool:
 
 
 # Discarding output here changes nothing. Removing or replacing the node itself still counts.
+_GENERIC = frozenset(
+    {
+        "code.indirect",
+        "git.inspect",
+        "shell.chain",
+        "shell.dynamic",
+        "shell.exec",
+        "shell.unsupported",
+    }
+)
 _SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
 
 
@@ -781,10 +792,36 @@ def categories(action: Action) -> tuple[str, ...]:
     return (action.kind,)
 
 
-def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
+@lru_cache(maxsize=16)
+def recognized(action: Action) -> tuple[str, ...]:
+    """Add classes of literal steps found in an incomplete analysis. For restrictions only."""
     names = categories(action)
+    if isinstance(action, Bash):
+        from .shell import parse, segments, veto_windows
+
+        if not parse(action.command):
+            texts = [window.render() for window in veto_windows(action.command)]
+            # Segments keep words such as `~` that a literal window rejects.
+            texts += segments(action.command)
+            found = {name for text in dict.fromkeys(texts) for name in categories(Bash(text))}
+            # The most specific class comes last. Generic classes can still carry a veto.
+            names = (
+                *names,
+                *sorted(found.difference(names), key=lambda name: (name not in _GENERIC, name)),
+            )
+    return names
+
+
+def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
+    names = recognized(action)
     name = preferred if preferred in names else names[0]
-    if not preferred and name == "git.inspect" and "shell.chain" in names:
+    if not preferred and name in _GENERIC and names[-1] not in _GENERIC:
+        name = names[-1]
+    elif (
+        not preferred
+        and name == "git.inspect"
+        and {"shell.chain", "shell.dynamic", "shell.unsupported"}.intersection(names)
+    ):
         # A leading read must not hide a later mutation in the static fallback.
         name = next((item for item in names if item != "git.inspect"), "shell.chain")
     result = category_text(name, language)

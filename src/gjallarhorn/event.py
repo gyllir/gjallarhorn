@@ -263,9 +263,13 @@ class Event(BaseModel):
 
                 verify_receipt(self.model_dump())
             if c.outcome == "confirmed":
-                if self.reason in ("split_required", "unclassified") and (
-                    not isinstance(c, VerifiedConfirmation)
-                    or self.denial_explanation in (None, "disabled")
+                if (
+                    self.reason in ("split_required", "unclassified")
+                    and self.verdict == "deny"
+                    and (
+                        not isinstance(c, VerifiedConfirmation)
+                        or self.denial_explanation in (None, "disabled")
+                    )
                 ):
                     raise ValueError("Missing elevated review")
                 if c.count != (2 if self.verdict == "deny" else 1):
@@ -282,7 +286,8 @@ class Event(BaseModel):
         if self.reason in ("unclassified", "split_required"):
             if (
                 self.kind != "shell.exec"
-                or self.verdict != "deny"
+                or self.verdict
+                not in (("deny", "review") if self.reason == "unclassified" else ("deny",))
                 or self.rule_id
                 or not self.revision
             ):

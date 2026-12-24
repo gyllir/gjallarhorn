@@ -70,10 +70,10 @@ applies everywhere, so remove broad rules when introducing a restriction.
   word excludes assignments and shell control keywords. Spaces and tabs
   between words are equivalent. Leading and trailing spaces and tabs are
   ignored. Quotes, expansion, escaping, redirection, comments, newlines
-  and unsupported syntax produce an `unclassified` denial. In advise,
-  guard, enforce and delegate modes this blocks by default. See [exceptional review](guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands) for managed version 3 deployments.
-  Ask the agent to submit complete literal steps for separate checks.
-  Observation and explanation modes still report without blocking.
+  and unsupported syntax produce an `unclassified` review. It follows the
+  same path as an unmatched action, including the judge. Recognized
+  denials still apply and no allow can match. Input over 4096 characters
+  is denied. Organizations and teams can [block unclassified commands](guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands) instead.
 - Use `&&`, `||`, `|` or `;` between steps. Every argument, position, step
   and operator of an allow must match. Individual allows never compose.
   A denial wins for any matching contiguous sequence, including a single
@@ -86,7 +86,7 @@ applies everywhere, so remove broad rules when introducing a restriction.
   also apply to personal restrictions, including v1 denial files.
   Legacy denials also cover recognized spacing variants and fragments.
   Legacy allows still require exact spelling. An unsupported shell string
-  cannot receive an allow or ordinary review. With both layers at v1
+  cannot receive an allow. With both layers at v1
   the original whole-string decisions apply.
 - No shell is started for parsing. The caller still controls executable
   lookup, aliases, environment and the files on disk. A matching command

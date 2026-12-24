@@ -548,8 +548,14 @@ Reproduce with `python -m scripts.analysis_overlap`.
 
 ### Destructive command coverage in 0.4.0a6
 
-The [latest comparison](evidence/overlap-destructive.json) covers the
+The [comparison](evidence/overlap-destructive.json) covers the
 additional Git, database, storage and file operations. With analysis alone,
 conflicting labels now imply at least 7 mismatches across the 60 transfer
 cases, down from 10. The figures for the matrix and the development cases
 stay at 80 and 1. The transfer cases remain development data.
+
+### Recognized steps in unclassified commands
+
+The [latest comparison](evidence/overlap-partial.json) adds classes found in
+literal steps of a command that is not fully parsed. The matrix yields two more
+distinct inputs. The implied mismatches stay at 80, 1 and 7.

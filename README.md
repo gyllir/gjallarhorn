@@ -15,7 +15,7 @@ can override.
 *Two devices. One got the memo.* The team console shows which devices
 still need a policy update. All screenshots use synthetic data.
 
-**v0.4.0a6** requires schema 37. Before upgrading a managed server,
+**v0.4.0a7** requires schema 37. Before upgrading a managed server,
 [back up and migrate](docs/recovery.md#upgrade-an-existing-pilot), then
 [apply split grants](docs/managed-pilot.md#separate-the-database-roles).
 The CLI and chart start the operations service by default. Start reports
@@ -64,16 +64,18 @@ reviewer terminal. Continuing requires typing a fresh code for each step.
 | Policy decision | What happens |
 | --- | --- |
 | Explicit allow | The host's own permission checks still apply. |
-| Review or no matching rule | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
+| Review, no matching rule or incomplete analysis | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
 | Team denial | If exceptions are allowed, two confirmations by the same reviewer authorize one attempt. The original denial remains in the audit record. |
-| Incomplete analysis | Block by default. Ask the agent to rewrite the command so every step can be checked. |
-| Over the review limit | Ask for smaller steps. Policy v3 defaults to 256 characters. Each new proposal gets a fresh check. |
+| Over the review limit | Ask for smaller steps. Policy v3 defaults to 4096 characters and can be set lower, for example to 256. Each new proposal gets a fresh check. |
 | Organization veto | The hook blocks the action. There is no local exception. |
 
-An unmatched command passed parsing but matched no rule. An **unclassified** command could hide
-an effect the parser missed. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
-let an organization require an explanation and two confirmations with a
-registered security key for the latter. The model cannot lift a veto.
+An unmatched command passed parsing but matched no rule. An **unclassified** command uses
+quotes, variables, redirection or other syntax the built-in analysis does not
+resolve. A configured judge explains both in plain language and a person
+decides. An unclassified command never receives an allow, and recognized
+denials still apply. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
+let an organization block unclassified commands or require two confirmations
+with a registered security key. The model cannot lift a veto.
 Teams can tighten requirements. Across multiple teams the strictest
 applicable rule wins.
 
@@ -211,7 +213,7 @@ Already enrolled? Try a local diagnosis.
 
 The assistant uses the operator's existing permissions. A refresh can upload
 audit records and needs a separate instruction. Personal confirmations and
-MFA remain with the reviewer. The v0.4.0a6 wheel includes the expanded skill
+MFA remain with the reviewer. The v0.4.0a7 wheel includes the expanded skill
 with operations and local diagnostics.
 
 ## Try the guardrails pilot

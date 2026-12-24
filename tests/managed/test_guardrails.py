@@ -124,6 +124,49 @@ def test_mode_floor_and_org_rule(database, server, tmp_path):
     assert upload(team.device, team.config) == 3
 
 
+def test_incomplete_analysis_through_intake(database, server, tmp_path, monkeypatch):
+    org = "incomplete"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\n')
+    endpoint = 'profile="demo"\nmodel="fake"\nport=11434\nprovider="ollama_chat"\n'
+    team.path.write_text(
+        team.path.read_text()
+        + "[judge]\n"
+        + endpoint
+        + """
+allow_command=true
+explain=true
+timeout_ms=1000
+max_calls_per_day=2
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    baseline = 'version=3\nrevision="open"\nrules=[]\n[command_judge]\n' + endpoint
+    publish_baseline(database, org, baseline.encode(), 0)
+    monkeypatch.setattr(
+        "gjallarhorn.judge.advise",
+        lambda *a, **kw: {"status": "ok", "verdict": "review", "risk": "medium"},
+    )
+    team.sync()
+    result = evaluate(team, 'echo "test"')
+    assert (result["verdict"], result["reason"]) == ("review", "unclassified")
+    row = json.loads(team.config.audit.read_text().splitlines()[-1])
+    assert row["advice"]["status"] == "ok"
+    reject(422, team.device.request, "POST", "/v1/events", row | {"rule_id": "stop"})
+    assert upload(team.device, team.config) == 1
+
+    closed = baseline.replace("open", "closed") + '[exceptions]\nunclassified="block"'
+    publish_baseline(database, org, closed.encode(), 1)
+    team.sync()
+    result = evaluate(team, 'echo "test"')
+    assert (result["verdict"], result["reason"]) == ("deny", "unclassified")
+    denied = json.loads(team.config.audit.read_text().splitlines()[-1])
+    forged = denied | {"verdict": "review"}
+    reject(422, team.device.request, "POST", "/v1/events", forged)
+    assert upload(team.device, team.config) == 2
+
+
 def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatch):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -166,6 +209,21 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
     data = proposals(database, org)
     assert data["proposals"][0]["candidate"] == {"argv": ["git", "status"], "effect": "allow"}
     assert "reviewer" not in json.dumps(data)
+    # So does one declined incomplete command next to five confirmations.
+    assert evaluate(team, "git status")["response"] == "continue"
+    extra = json.loads(team.config.audit.read_text().splitlines()[-1])["request_id"]
+    assert upload(team.device, team.config) == 2
+    backdate(database, org)
+    assert proposals(database, org)["proposals"]
+    with psycopg.connect(database) as db:
+        changed = db.execute(
+            """UPDATE audit_events SET event=jsonb_set(jsonb_set(event,
+          '{reason}',to_jsonb('unclassified'::text)),'{confirmation,outcome}',to_jsonb('declined'::text))
+          WHERE organization=%s AND event->>'request_id'=%s""",
+            (org, extra),
+        )
+        assert changed.rowcount == 1
+    assert not proposals(database, org)["proposals"]
     # One dissenting outage vote defeats unanimity.
     with psycopg.connect(database) as db:
         db.execute(
@@ -821,7 +879,7 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
     signer = Ed25519PrivateKey.generate()
     if broker:
         pin = "ff" + signer.public_key().public_bytes_raw().hex()
-    baseline = f'version=3\nrevision="key1"\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
+    baseline = f'version=3\nrevision="key1"\nmax_command_chars=256\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
     if variant == "native_mfa":
         baseline = baseline.replace('deny="fido2"', 'deny="mfa"')
     if variant == "team_rule":

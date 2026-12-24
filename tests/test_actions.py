@@ -67,13 +67,17 @@ def test_no_implicit_compound_or_partial_approval(command):
         "pwd && git status &",
         "git status --short *",
         "pwd && git status\npwd",
-        "pwd && git status" + " " * 4096,
     ],
 )
-def test_incomplete_analysis_is_denied(command):
+def test_incomplete_analysis_needs_review(command):
     result = TEAM.evaluate(Bash(command, "/workspace"))
-    assert result.verdict is Verdict.DENY
+    assert result.verdict is Verdict.REVIEW
     assert result.reason == "unclassified"
+
+
+def test_input_beyond_every_check_is_denied():
+    result = TEAM.evaluate(Bash("pwd && git status" + " " * 4096, "/workspace"))
+    assert (result.verdict, result.reason) == (Verdict.DENY, "unclassified")
 
 
 def test_spacing_cwd_and_legacy_behavior():

@@ -96,7 +96,8 @@ def proposals(dsn: str, org: str) -> dict:
             SELECT visible,CASE WHEN reason='class_rule' THEN event->>'rule_id'
             ELSE class END AS class,answer
             FROM marked WHERE verdict IN ('review','deny')
-            AND reason IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
+            AND (reason IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
+                OR (reason='unclassified' AND verdict='review'))
             AND answer IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes

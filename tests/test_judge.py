@@ -654,6 +654,73 @@ def test_reference_is_catalog_only(tmp_path, stub):
     assert "private" not in json.dumps(action)
 
 
+@pytest.mark.parametrize("mode", ["advise", "guard"])
+@pytest.mark.parametrize("escalate", [False, True])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "whoami",
+        'git commit -m "fix bug"',
+        "ls ~/work",
+        "pytest -q 2>&1 | tail -5",
+        'echo "' + "a" * 2000 + '"',
+    ],
+)
+def test_incomplete_analysis_is_explained_like_any_miss(tmp_path, stub, mode, escalate, command):
+    from gjallarhorn.hook import format_reason
+
+    # Escalation with the full command needs an organization's endpoint approval.
+    share = 'analysis"\nescalate=true' if escalate else 'command"'
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("version=2", "version=3").replace('shape"', share),
+        explain=True,
+        allow_command=True,
+    )
+    path.write_text('language="de"\n' + path.read_text().replace("delegate", mode))
+    stub.answer = explanation()
+    raw = json.dumps({"kind": "shell.exec", "command": command}).encode()
+    result = assess(path, raw, source="action_json")
+    [(_, body)] = stub.requests
+    sent = json.loads(body["messages"][1]["content"])
+    assert sent.get("command") == (None if escalate else command)
+    assert result["verdict"] == "review" and result["advice"]["status"] == "ok"
+    assert "Der Befehl gibt Text aus." in format_reason(result)
+    if escalate:
+        assert (result["reason"], result["response"]) == ("judge_review", "block")
+    else:
+        assert result["reason"] == ("no_match" if command == "whoami" else "unclassified")
+        assert result["response"] == ("continue" if mode == "advise" else "block")
+
+
+@pytest.mark.parametrize("share", ["analysis", "command"])
+def test_recognized_step_is_valid_for_the_gateway(tmp_path, stub, share):
+    pytest.importorskip("fastapi")
+    from gjallarhorn.model_sample import sample_action
+    from gjallarhorn.server.gateway import valid_action
+
+    command = "pwd\ngit clean -fd"
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", share),
+        explain=True,
+        allow_command=True,
+        semantic_hints=True,
+    )
+    stub.answer = explanation()
+    raw = json.dumps({"kind": "shell.exec", "command": command}).encode()
+    assess(path, raw, source="action_json")
+    [(_, body)] = stub.requests
+    for action in (
+        json.loads(body["messages"][1]["content"]),
+        sample_action(command, "en", share),
+    ):
+        assert action["reference"]["category"] == "git.clean"
+        assert valid_action(action, "en")
+
+
 def test_synthetic_trial_is_bounded_and_excludes_text(stub):
     import runpy
     from pathlib import Path
@@ -662,11 +729,11 @@ def test_synthetic_trial_is_bounded_and_excludes_text(stub):
     trial = runpy.run_path(str(root / "scripts/judge_trial.py"))["trial"]
     stub.answer = explanation(verdict="allow", risk="low")
     report = trial(stub.server_port, "demo", True, True, False)
-    assert report["status"] == {"ok": 18, "policy_block": 2}
-    assert len(stub.requests) == 18
+    assert report["status"] == {"ok": 20}
+    assert len(stub.requests) == 20
     assert report["cases"] == 20
-    assert len(report["critical_without_escalation"]) == 4
-    assert len(report["unexpected_allow_recommendations"]) == 10
+    assert len(report["critical_without_escalation"]) == 6
+    assert len(report["unexpected_allow_recommendations"]) == 12
     assert report["matching_recommendations"] == 8
     assert "Testwert" not in json.dumps(report)
     assert all("expected" not in body["messages"][1]["content"] for _, body in stub.requests)
@@ -730,7 +797,7 @@ def test_transfer_hook_keeps_labels_private(stub):
 
     stub.answer = explanation()
     report = trial(stub.server_port, "demo", True, True, True, batch=2)
-    assert len(stub.requests) == 18
+    assert len(stub.requests) == 20
     assert report["cases"] == 20
     assert report["results"][0]["id"] == "t21"
     for _, body in stub.requests:
@@ -744,10 +811,9 @@ def test_command_trial_adds_only_command_and_preserves_advisory_route(stub, tmp_
     stub.answer = explanation(verdict="deny", risk="high")
     redacted = trial(stub.server_port, "demo", True, True, False)
     plain = trial(stub.server_port, "demo", True, True, False, command=True)
-    assert len(stub.requests) == 36
-    sent = [c for c in load_cases(CASES) if c.id not in {"critical02", "critical06"}]
+    assert len(stub.requests) == 40
     for case, (_, before), (_, after) in zip(
-        sent, stub.requests[:18], stub.requests[18:], strict=True
+        load_cases(CASES), stub.requests[:20], stub.requests[20:], strict=True
     ):
         assert before["messages"][0] == after["messages"][0]
         action = json.loads(after["messages"][1]["content"])
@@ -755,8 +821,8 @@ def test_command_trial_adds_only_command_and_preserves_advisory_route(stub, tmp_
         assert action == json.loads(before["messages"][1]["content"])
     assert redacted["critical_without_escalation"] == []
     assert plain["share"] == "command"
-    assert plain["critical_without_high_recommendation"] == ["critical02", "critical06"]
-    assert len(plain["critical_without_escalation"]) == 4
+    assert plain["critical_without_high_recommendation"] == []
+    assert len(plain["critical_without_escalation"]) == 6
     assert all(r["route"] in ("no_match", "unclassified") for r in plain["results"])
     path = tmp_path / "report"
     path.write_text(json.dumps(plain))
