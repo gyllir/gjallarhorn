@@ -27,6 +27,10 @@ class EndpointConflict(ValueError):
     """Fixed diagnostic for settings conflicting with a pinned origin."""
 
 
+class AssignmentTime(ValueError):
+    """Fixed diagnostic for a signed assignment outside its validity on this clock."""
+
+
 def validation_hint(error: Exception) -> str:
     """Static categories only. Exception text may include inputs or secrets."""
     from .policy import ShellRuleFormatError
@@ -41,6 +45,8 @@ def validation_hint(error: Exception) -> str:
         )
     if isinstance(error, tomllib.TOMLDecodeError):
         return "invalid_toml: check TOML syntax"
+    if isinstance(error, AssignmentTime):
+        return f"assignment_time: {error}"
     return "validation_failed: check the schema and required fields"
 
 

@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from gjallarhorn import bundle
 from gjallarhorn.client import Client, activate
-from gjallarhorn.local import Config
+from gjallarhorn.local import Config, validation_hint
 from gjallarhorn.policy import Mode
 
 POLICY = (Path(__file__).parents[1] / "examples/team-a.toml").read_text()
@@ -43,8 +43,9 @@ def test_expired_fails_closed_but_can_be_refreshed(signed, monkeypatch):
     now += bundle.LIFETIME - 1
     assert config.load_policy().revision == "A1"
     now += 1
-    with pytest.raises(ValueError, match="Expired"):
+    with pytest.raises(ValueError, match="Expired") as error:
         config.load_policy()
+    assert validation_hint(error.value).startswith("assignment_time: ")
     activate(config, bundle.issue(key, data))
     assert config.load_policy().revision == "A1"
 
@@ -98,6 +99,32 @@ def test_future_bundle_rejected(signed, monkeypatch):
     monkeypatch.setattr(bundle.time, "time", lambda: envelope["payload"]["issued"] - 31)
     with pytest.raises(ValueError, match="assignment"):
         activate(config, envelope)
+
+
+@pytest.mark.parametrize(
+    "offset,cause", [(-600, "clock is slow"), (bundle.LIFETIME + 600, "clock is fast")]
+)
+def test_sync_names_a_wrong_device_clock(signed, tmp_path, monkeypatch, capsys, offset, cause):
+    from gjallarhorn.control import main
+
+    key, config, data = signed
+    path = tmp_path / "device.toml"
+    path.write_text(
+        'mode="enforce"\npolicy="policy.json"\naudit="audit.jsonl"\n[managed]\n'
+        'organization="pilot"\nteam="A"\ndevice="test"\n'
+        f'public_key="{config.trust.public_key}"\n'
+    )
+    token = tmp_path / "device.token"
+    token.write_text("x" * 43)
+    token.chmod(0o600)
+    envelope = bundle.issue(key, data)
+    monkeypatch.setattr(Client, "request", lambda *args, **kwargs: envelope)
+    monkeypatch.setattr(bundle.time, "time", lambda: envelope["payload"]["issued"] + offset)
+    args = ["--url", "http://127.0.0.1:1", "--config", str(path), "--token-file", str(token)]
+    assert main(["sync", *args]) == 1
+    error = capsys.readouterr().err
+    assert cause in error and "ValueError" not in error
+    assert not config.policy.exists()
 
 
 @pytest.mark.parametrize(

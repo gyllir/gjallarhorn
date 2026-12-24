@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from .local import Config, EndpointConflict, private_file, read_limited
+from .local import AssignmentTime, Config, EndpointConflict, private_file, read_limited
 from .policy import Mode, ShellModeError, ShellRuleFormatError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
@@ -1031,6 +1031,7 @@ def remote(args):
 def main(argv):
     args = parser().parse_args(argv)
     try:
+        from .activation import RegistrationConflict
         from .client import CachedSnapshotError, MissingEndpoint, Rejected
         from .integrity import AuditMismatch
 
@@ -1122,10 +1123,12 @@ def main(argv):
         print(f"{args.cmd} failed [{validation_hint(exc)}]", file=sys.stderr)
         return 1
     except (
+        AssignmentTime,
         AuditMismatch,
         CachedSnapshotError,
         EndpointConflict,
         MissingEndpoint,
+        RegistrationConflict,
         Rejected,
         ShellModeError,
     ) as exc:
