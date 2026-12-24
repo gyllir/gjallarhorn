@@ -88,6 +88,13 @@ jobs:
           mkdir "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP/bin" kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned PostgreSQL for integration tests
+        run: |
+          image=postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+          if ! docker pull "$image"; then
+            docker pull "mirror.gcr.io/library/$image"
+            echo 'GJALLARHORN_POSTGRES_MIRROR=1' >> "$GITHUB_ENV"
+          fi
       - name: Check the Helm chart and the read-only server image
         run: scripts/check-deployment.sh
         env:

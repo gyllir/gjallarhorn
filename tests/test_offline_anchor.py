@@ -78,9 +78,9 @@ def chained(tmp_path, *, queue=True):
 
 
 def test_hooks_append_and_queue_compacts_during_verification(tmp_path, monkeypatch):
+    config = chained(tmp_path)
     from gjallarhorn import client, integrity
 
-    config = chained(tmp_path)
     # Compaction applies above half of the configured limit.
     for number in range(20):
         append_event(config, {"test": number, "padding": "x" * 2000})
