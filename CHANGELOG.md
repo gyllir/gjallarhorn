@@ -2,7 +2,10 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased, planned as v0.4.0a8
+## v0.5.0a1
+
+This release changes confirmation defaults and needs a database migration.
+Read the [upgrade guide](docs/upgrade.md) before updating a managed service.
 
 ### Confirmation and model review
 
