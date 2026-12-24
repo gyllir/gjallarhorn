@@ -375,10 +375,11 @@ def test_restricted_database_login(postgres, tmp_path):
     with psycopg.connect(owner) as db:
         db.execute("GRANT UPDATE,DELETE,TRUNCATE ON audit_events TO pilot_runtime")
         db.execute("GRANT TRUNCATE ON policy_reviews,device_reports TO pilot_runtime")
-        db.execute("""GRANT UPDATE,DELETE,TRUNCATE ON baselines,finding_updates,
+        db.execute("""GRANT UPDATE,DELETE,TRUNCATE ON baselines,baseline_settings,finding_updates,
                    decision_archives,decision_exports,decision_holds TO pilot_runtime""")
     for table in (
         "baselines",
+        "baseline_settings",
         "finding_updates",
         "decision_archives",
         "decision_exports",
@@ -406,6 +407,83 @@ def test_restricted_database_login(postgres, tmp_path):
             psycopg.connect(restricted) as db,
         ):
             db.execute(statement)
+
+
+def test_operator_logins_survive_the_service_split(postgres, tmp_path):
+    """Read logins, mixed-case names and a login that changes its service."""
+    from datetime import UTC, datetime
+
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    from gjallarhorn.server.export import export_events
+    from gjallarhorn.server.impact import impact
+    from gjallarhorn.server.learning import report
+
+    url, container = postgres
+    owner = url.rsplit("/", 1)[0] + "/operators"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "operators")
+    migrate(owner)
+    for team in ("A", "B"):
+        enroll(owner, "org", team, "lead", "admin")
+    dsns = {}
+    with psycopg.connect(owner) as db:
+        for role in ("Ops.Pilot", "Reports.Pilot", "spare", "Reviewer", "learner", "exporter"):
+            password = secrets.token_urlsafe(32)
+            db.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(role), sql.Literal(password)
+                )
+            )
+            dsns[role] = make_conninfo(owner, user=role, password=password)
+
+    def apply(name, **values):
+        args = [arg for key, value in values.items() for arg in ("-v", f"{key}={value}")]
+        psql = ("exec", "-i", container, "psql", "-X", "-U", "postgres", "-d", "operators")
+        docker(*psql, *args, input=(EXAMPLES / name).read_text())
+
+    def services(runtime, reports, team):
+        scope = {"organization": "org", "team": team}
+        apply("runtime-grants.sql", runtime_role=runtime, reports_role=reports, **scope)
+
+    def teams(role):
+        with psycopg.connect(dsns[role]) as db:
+            rows = db.execute("SELECT DISTINCT team FROM principals ORDER BY team")
+            return [team for (team,) in rows]
+
+    def readable():
+        raw = b'version=3\nrevision="b1"\nrules=[]'
+        assert impact(dsns["Reviewer"], "org", raw)["plan"]
+        assert report(dsns["learner"], "org")["groups"] == []
+        today = datetime.now(UTC).date().isoformat()
+        output = tmp_path / secrets.token_hex(4)
+        assert export_events(dsns["exporter"], "org", "B", today, output)["events"] == 0
+
+    apply("baseline-review-grants.sql", review_role="Reviewer")
+    apply("operator-read-grants.sql", learning_role="learner", export_role="exporter")
+    readable()
+    services("Ops.Pilot", "Reports.Pilot", "A")
+    readable()
+    apply("baseline-review-grants.sql", review_role="Reviewer")
+    apply("operator-read-grants.sql", learning_role="learner")
+    apply("operator-read-grants.sql", export_role="exporter")
+    readable()
+    for role in ("learner", "exporter", "Reviewer"):
+        for query in ("SELECT * FROM principals", "DELETE FROM audit_events"):
+            with (
+                psycopg.connect(dsns[role]) as db,
+                pytest.raises(psycopg.errors.InsufficientPrivilege),
+            ):
+                db.execute(query)
+
+    # Views match the login name exactly, including capital letters.
+    with psycopg.connect(dsns["Ops.Pilot"]) as db:
+        assert db.execute("SELECT count(*) FROM gj_duty_conflicts").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM assigned_reviewers").fetchone() == (0,)
+    assert teams("Ops.Pilot") == ["A"]
+    services("Ops.Pilot", "spare", "A")
+    services("spare", "Reports.Pilot", "B")
+    assert teams("spare") == ["B"]
 
 
 def test_upgrade_preserves_direct_baseline(postgres):

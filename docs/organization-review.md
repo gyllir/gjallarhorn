@@ -35,7 +35,8 @@ Give each reviewer a separate read-only PostgreSQL login. The example
 database. They expose policy text for **all organizations** in the database
 and exclude audit events and credentials. Use only with logins that have
 no inherited privileges. Apply the script once per login using psql
-with `-v review_role=LOGIN` as the owner. Never share the owner connection.
+with `-v review_role=LOGIN` as the owner. Repeat it for existing review
+logins after an upgrade. After the service split they need row policies. Never share the owner connection.
 
 ## Review and sign independently
 

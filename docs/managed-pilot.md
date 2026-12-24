@@ -596,8 +596,9 @@ the local queue after recovery and reconcile with server receipts.
 
 Use `control export-events` on a trusted operator machine for a batch
 import into a log platform. This command uses the `server` extra and
-`GJALLARHORN_DATABASE_URL`. A separate login with SELECT on `teams`
-and `audit_events` and schema access is sufficient. That login can read
+`GJALLARHORN_DATABASE_URL`. A separate login with the
+[operator read grants](../examples/operator-read-grants.sql) is sufficient.
+Apply them as the owner with `psql -X -v export_role=LOGIN`. That login can read
 across teams. Keep it with the operator and give consumers only their
 team's approved export. An operator export includes action classes and
 any sealed incident evidence. For central policy work share the

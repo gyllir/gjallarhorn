@@ -114,7 +114,7 @@ INSERT INTO public.gj_service_scopes
 CREATE OR REPLACE VIEW public.gj_duty_conflicts WITH (security_barrier=true) AS
  SELECT p.organization,p.team,p.id
  FROM public.principals p JOIN public.gj_service_scopes s USING (organization,team)
- WHERE s.login=current_user::regrole AND p.active AND EXISTS (
+ WHERE s.login=quote_ident(current_user)::regrole AND p.active AND EXISTS (
    SELECT FROM public.principals other WHERE other.organization=p.organization
    AND other.external_subject=p.external_subject AND other.active AND other.kind<>p.kind);
 GRANT SELECT ON public.gj_duty_conflicts TO :"runtime_role", :"reports_role";
@@ -127,7 +127,7 @@ CREATE OR REPLACE VIEW public.gj_model_review WITH (security_barrier=true) AS
  JOIN public.principals b ON (b.organization,b.team)=(s.organization,s.team)
  JOIN public.model_proposals p ON p.organization=s.organization
  JOIN public.principals a ON (a.organization,a.team,a.id)=(p.organization,p.team,p.author)
- WHERE s.login=current_user::regrole AND b.active AND b.kind='admin'
+ WHERE s.login=quote_ident(current_user)::regrole AND b.active AND b.kind='admin'
  AND NOT EXISTS (SELECT FROM public.model_decisions d
                  WHERE (d.organization,d.id)=(p.organization,p.id));
 GRANT SELECT ON public.gj_model_review TO :"runtime_role";
@@ -145,7 +145,7 @@ CREATE OR REPLACE VIEW public.gj_proposed_canaries WITH (security_barrier=true) 
    UNION ALL
    (SELECT c.organization,c.config FROM public.judge_catalogs c
     JOIN public.gj_service_scopes s USING (organization)
-    WHERE s.login=current_user::regrole ORDER BY c.generation DESC LIMIT 1)
+    WHERE s.login=quote_ident(current_user)::regrole ORDER BY c.generation DESC LIMIT 1)
  )
  SELECT DISTINCT p.organization,t.key AS team,device.id FROM named p
  CROSS JOIN LATERAL jsonb_each(p.config->'teams') t
@@ -161,17 +161,17 @@ CREATE OR REPLACE VIEW public.assigned_reviewers WITH (security_barrier=true) AS
  FROM public.report_subjects d JOIN public.reviewer_owners r USING (organization,subject)
  JOIN public.gj_service_scopes s USING (organization,team)
  LEFT JOIN public.revoked_bindings b ON (b.organization,b.binding)=(d.organization,d.subject)
- WHERE b.binding IS NULL AND s.login=current_user::regrole;
+ WHERE b.binding IS NULL AND s.login=quote_ident(current_user)::regrole;
 
 CREATE OR REPLACE FUNCTION public.receipt_matches(text,text,text,uuid,jsonb)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
  SELECT EXISTS (SELECT FROM public.audit_events JOIN public.gj_service_scopes USING (organization,team)
-   WHERE login=session_user::regrole AND organization=$1 AND team=$2 AND device=$3 AND request_id=$4 AND event=$5)
+   WHERE login=quote_ident(session_user)::regrole AND organization=$1 AND team=$2 AND device=$3 AND request_id=$4 AND event=$5)
 $$;
 CREATE OR REPLACE FUNCTION public.challenge_matches(text,text,text,uuid,text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
  SELECT EXISTS (SELECT FROM public.audit_events JOIN public.gj_service_scopes USING (organization,team)
-   WHERE login=session_user::regrole AND organization=$1 AND team=$2 AND device=$3 AND request_id=$4
+   WHERE login=quote_ident(session_user)::regrole AND organization=$1 AND team=$2 AND device=$3 AND request_id=$4
    AND event->'confirmation'->>'challenge'=$5)
 $$;
 
@@ -185,7 +185,7 @@ CREATE OR REPLACE VIEW public.gj_org_signals WITH (security_barrier=true) AS
  LEFT JOIN public.report_thresholds t USING(organization)
  CROSS JOIN (SELECT date_bin(interval '720 hours',transaction_timestamp(),
     timestamptz '2026-01-01 00:00:00+00') AS stamp) w
- WHERE s.login=current_user::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
+ WHERE s.login=quote_ident(current_user)::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
    AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
    AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
  GROUP BY 1,2,3,4,5,t.minimum HAVING count(DISTINCT subject)>=coalesce(t.minimum,5);
@@ -198,7 +198,7 @@ CREATE OR REPLACE VIEW public.gj_org_lengths WITH (security_barrier=true) AS
    LEFT JOIN public.report_thresholds t USING(organization)
    CROSS JOIN (SELECT date_bin(interval '720 hours',transaction_timestamp(),
       timestamptz '2026-01-01 00:00:00+00') AS stamp) w
-   WHERE s.login=current_user::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
+   WHERE s.login=quote_ident(current_user)::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
      AND event->>'kind'='shell.exec' AND event->>'source'<>'kiro_replay' AND event->>'length_band' IS NOT NULL
    GROUP BY 1,2,t.minimum
  ) cells WHERE permitted;
@@ -219,7 +219,7 @@ CREATE OR REPLACE VIEW public.gj_peer_generations WITH (security_barrier=true) A
  JOIN public.revisions v ON (v.organization,v.team)=(l.organization,l.peer)
  LEFT JOIN public.canary_rollouts c ON (c.organization,c.team,c.generation)=(v.organization,v.team,v.generation)
  LEFT JOIN public.canary_decisions d ON (d.organization,d.team,d.generation)=(v.organization,v.team,v.generation)
- WHERE s.login=current_user::regrole AND p.active AND p.kind='device'
+ WHERE s.login=quote_ident(current_user)::regrole AND p.active AND p.kind='device'
    AND (c.generation IS NULL OR d.decision='promoted');
 GRANT SELECT ON public.gj_peer_generations TO :"runtime_role";
 
@@ -247,14 +247,19 @@ WITH bounds AS (
     'judge_catalogs','model_proposals','model_decisions','budget_grants','judge_device_usage',
     'judge_failover','judge_comparisons','policy_proposals','decision_archives']) AS tab
 )
+-- A login can move between services. Remove its policies for both.
 SELECT format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',tab),
- format('DROP POLICY IF EXISTS %I ON public.%I','ops_'||substr(encode(sha256(convert_to(:'runtime_role','UTF8')),'hex'),1,40),tab),
+ format('DROP POLICY IF EXISTS %I ON public.%I','ops_'||ops,tab),
+ format('DROP POLICY IF EXISTS %I ON public.%I','team_'||ops,tab),
+ format('DROP POLICY IF EXISTS %I ON public.%I','ops_'||reports,tab),
+ format('DROP POLICY IF EXISTS %I ON public.%I','team_'||reports,tab),
  format('CREATE POLICY %I ON public.%I TO %I USING (%s) WITH CHECK (%s)',
-     'ops_'||substr(encode(sha256(convert_to(:'runtime_role','UTF8')),'hex'),1,40),tab,:'runtime_role',coalesce(shared,predicate),predicate),
- format('DROP POLICY IF EXISTS %I ON public.%I','team_'||substr(encode(sha256(convert_to(:'reports_role','UTF8')),'hex'),1,40),tab),
+     'ops_'||ops,tab,:'runtime_role',coalesce(shared,predicate),predicate),
  format('CREATE POLICY %I ON public.%I TO %I USING (%s) WITH CHECK (%s)',
-     'team_'||substr(encode(sha256(convert_to(:'reports_role','UTF8')),'hex'),1,40),tab,:'reports_role',predicate,predicate)
-FROM scopes ORDER BY tab
+     'team_'||reports,tab,:'reports_role',predicate,predicate)
+FROM scopes,(SELECT substr(encode(sha256(convert_to(:'runtime_role','UTF8')),'hex'),1,40) AS ops,
+                    substr(encode(sha256(convert_to(:'reports_role','UTF8')),'hex'),1,40) AS reports) names
+ORDER BY tab
 \gexec
 \endif
 COMMIT;

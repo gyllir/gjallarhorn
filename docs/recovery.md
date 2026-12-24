@@ -129,7 +129,10 @@ team integrity credential. Schema 36 records the peer generation list.
 Sync clients with additional teams before relying on rollout status.
 Schema 37 supports earlier expiry for budget approvals. Existing grants
 keep their previous deadlines. Schema 38 marks received confirmations that
-the current organization policy no longer accepts. Test both direct SQL visibility and the
+the current organization policy no longer accepts. It also protects the
+history of baseline reviewers from changes by service logins. Reapply the
+[review](../examples/baseline-review-grants.sql) and
+[operator read](../examples/operator-read-grants.sql) grants as well. Test both direct SQL visibility and the
 team endpoints after the switch. Restore the complete backup and matching
 service versions if rollback is necessary.
 
