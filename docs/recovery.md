@@ -16,6 +16,19 @@ are suggested planning targets. Measure both before adopting them.
 | Home or small office | 24 hours | One working day | Daily encrypted copy, one disconnected copy, quarterly restore to a fresh host |
 | Enterprise | 15 minutes | Four hours | Continuous PostgreSQL log archiving with monitored delay, scheduled base backups, independent immutable copies and monthly isolated restores |
 
+Managed devices do not wait for either RTO. A signed assignment is valid
+for **one hour after issue**, and this lifetime is fixed in the current release.
+Once the last one expires, managed hooks block every action in every mode,
+including actions the policy allows and including `observe`. With refreshes every
+few minutes, devices stop about one hour after the service fails. Plan the
+suggested targets as follows.
+
+- For an RTO below one hour, run several API replicas with database failover and
+  rehearse it. A restore from backup rarely fits into that hour.
+- For a longer RTO, decide in advance how people work without agents, or who may
+  approve removing the managed registration through endpoint management. That
+  suspends the organization rules, so record it and reverse it after recovery.
+
 For a local-only installation preserve the configuration, policies, host
 settings and private audit queue together with its head and cursor. Check
 the recovered queue before enabling hooks. For managed devices keep the
