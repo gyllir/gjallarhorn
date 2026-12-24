@@ -220,7 +220,7 @@ class Policy:
     def command_limit(self) -> int | None:
         if self.version != 3 and (not self.baseline or self.baseline.version != 3):
             return None
-        maximum = (self.baseline.max_command_chars if self.baseline else None) or 256
+        maximum = (self.baseline.max_command_chars if self.baseline else None) or 4096
         return min(maximum, self.max_command_chars or maximum)
 
     def needs_receipt(self, verdict: str, factor: bool) -> bool:

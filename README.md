@@ -66,7 +66,7 @@ reviewer terminal. Continuing requires typing a fresh code for each step.
 | Explicit allow | The host's own permission checks still apply. |
 | Review, no matching rule or incomplete analysis | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
 | Team denial | If exceptions are allowed, two confirmations by the same reviewer authorize one attempt. The original denial remains in the audit record. |
-| Over the review limit | Ask for smaller steps. Policy v3 defaults to 256 characters. Each new proposal gets a fresh check. |
+| Over the review limit | Ask for smaller steps. Policy v3 defaults to 4096 characters and can be set lower, for example to 256. Each new proposal gets a fresh check. |
 | Organization veto | The hook blocks the action. There is no local exception. |
 
 An unmatched command passed parsing but matched no rule. An **unclassified** command uses

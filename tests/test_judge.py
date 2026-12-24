@@ -657,7 +657,14 @@ def test_reference_is_catalog_only(tmp_path, stub):
 @pytest.mark.parametrize("mode", ["advise", "guard"])
 @pytest.mark.parametrize("escalate", [False, True])
 @pytest.mark.parametrize(
-    "command", ["whoami", 'git commit -m "fix bug"', "ls ~/work", "pytest -q 2>&1 | tail -5"]
+    "command",
+    [
+        "whoami",
+        'git commit -m "fix bug"',
+        "ls ~/work",
+        "pytest -q 2>&1 | tail -5",
+        'echo "' + "a" * 2000 + '"',
+    ],
 )
 def test_incomplete_analysis_is_explained_like_any_miss(tmp_path, stub, mode, escalate, command):
     from gjallarhorn.hook import format_reason

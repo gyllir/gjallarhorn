@@ -12,6 +12,9 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 - Team and personal denials and team classes now apply to recognized parts of
   an unclassified command. Newlines, background jobs, shell keywords and
   redirections no longer hide a literal step from a denial.
+- The default review limit for version 3 policies is 4096 characters, up from
+  256. To keep the previous limit, set `max_command_chars = 256` in the
+  organization baseline or team policy before updating clients.
 - Update the central service and reviewers before clients. Older versions
   reject the new audit events. Schema 37 is unchanged.
 

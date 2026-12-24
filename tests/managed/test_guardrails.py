@@ -864,7 +864,7 @@ def test_required_security_key_review_and_intake(database, server, tmp_path, mon
     signer = Ed25519PrivateKey.generate()
     if broker:
         pin = "ff" + signer.public_key().public_bytes_raw().hex()
-    baseline = f'version=3\nrevision="key1"\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
+    baseline = f'version=3\nrevision="key1"\nmax_command_chars=256\nrules=[]\nreviewer_keys=["{pub}"]\n[confirmation]\ndeny="fido2"\nreview="block"\n[factors]\n"{pub}"="{pin}"'
     if variant == "native_mfa":
         baseline = baseline.replace('deny="fido2"', 'deny="mfa"')
     if variant == "team_rule":
