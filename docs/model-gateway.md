@@ -50,10 +50,21 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 | ollama | [Chat](https://docs.ollama.com/api/chat) with structured output | Optional bearer key |
 
 These adapters have fixture coverage. Verify your exact deployment with
-synthetic cases first. List only OpenAI or Azure models that accept
-low, medium and high reasoning effort in `effort_models`. Temperature is
+synthetic cases first. List only models that accept low, medium and high
+effort in `effort_models`. This applies to OpenAI, Azure and Claude models
+on Anthropic or Bedrock. Temperature is
 disabled for these entries. The API rejects unlisted models and unsupported
 effort selections. Keys and key paths stay outside the catalog and console.
+
+Anthropic receives the value as `output_config.effort`, Bedrock as the same
+object in `additionalModelRequestFields`. Check the current
+[model list](https://platform.claude.com/docs/en/build-with-claude/effort)
+first. Claude Haiku 4.5 and Sonnet 4.5 reject the setting. Claude Opus 4.5
+on Bedrock needs a beta flag that the gateway does not send. Claude 5 and
+later models think by default. Their thinking counts toward `max_tokens`
+and the time limit and never reaches the reviewer. An answer cut off at
+`max_tokens` counts as a failure, so start with `low` and raise
+`max_tokens` for these models.
 
 ## Check a registry before rollout
 
