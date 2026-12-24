@@ -10,8 +10,13 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   administration commands map to existing classes, so existing class rules can
   now match them. System paths are recognized regardless of case and below
   `/private`.
-- On Windows the command exits with code 2. Before, it stopped with an import
-  error and code 1, after which an agent host can continue with the action.
+- [Windows](docs/windows.md) works for a trial on a single machine with Claude
+  Code and Codex CLI. PowerShell commands are read with the parser of the
+  system, and Windows commands map to existing classes. Before, the command
+  stopped there with an import error and code 1, after which an agent host can
+  continue with the action. Do not use earlier versions on Windows.
+- Class rules now also recognize Windows commands such as `cmd /c rd /s` in
+  Bash.
 
 ## v0.5.0a1
 

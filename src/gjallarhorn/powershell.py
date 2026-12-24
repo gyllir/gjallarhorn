@@ -136,7 +136,8 @@ def read(action: Bash) -> tuple[PowerShell, tuple[tuple[str, ...], ...]]:
             input=base64.b64encode(source.encode()),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=4,
+            # Well below the timeout of the host, so that a slow parser blocks the action.
+            timeout=15,
             env=environment,
             check=True,
         )

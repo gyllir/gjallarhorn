@@ -1077,6 +1077,7 @@ def _change_classes(path: str) -> set[str]:
                 "/.config/git/",
                 "/.config/gjallarhorn/",
                 "/.local/share/gjallarhorn/",
+                "/appdata/local/gjallarhorn/",
                 "/etc/gjallarhorn/",
                 "/etc/claude-code/",
                 "/.github/hooks/",

@@ -85,7 +85,8 @@ def test_protocol(tmp_path, mode, policy, event, verdict):
     )
     assert record["rule_id"] == ("status" if verdict in ("allow", "deny") else None)
     assert "git status" not in json.dumps(record)
-    assert stat.S_IMODE((tmp_path / "events.jsonl").stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE((tmp_path / "events.jsonl").stat().st_mode) == 0o600
 
 
 @pytest.mark.parametrize(

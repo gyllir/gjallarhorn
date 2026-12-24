@@ -1,0 +1,168 @@
+# Use Gjallarhorn on Windows
+
+Gjallarhorn runs natively on Windows 11 for one person on one machine. It
+checks Claude Code and Codex CLI, understands PowerShell and Git Bash, and can
+ask you to confirm an action in a separate window. WSL is not needed.
+
+Some things work differently than on Linux. This page describes them.
+
+## What works
+
+| Function | On Windows |
+| --- | --- |
+| Rules, classes, all modes, audit log | Yes |
+| Claude Code | Yes, with the PowerShell, Bash, Write, Edit, Read and MCP handlers |
+| Codex CLI | Yes, for PowerShell commands. Patches are covered by fixtures only. |
+| Confirm actions yourself | Yes, over a named pipe |
+| Local model that explains commands | Yes, only tested with a simulated service |
+| Copilot CLI, Kiro | No. `host-settings` refuses them. |
+| Managed devices, sync, server | No. A configuration with `[managed]` is refused and blocks. |
+| Browser view, sealed decision archive, external parser socket | No |
+
+**Checked** on Windows 11 with Python 3.14 and Windows PowerShell 5.1. Claude
+Code 2.1.358 and Codex CLI 0.180.0 each ran an allowed command and blocked a
+denied and an unmatched one. A local stand-in answered instead of a real model.
+
+## Install
+
+You need uv, an approved [package](packages.md) and the verifier from a trusted
+source. Use a normal account without administrator rights. The folder below your
+profile is only accessible to you, administrators and the system.
+
+```powershell
+$app = "$env:LOCALAPPDATA\gjallarhorn"
+New-Item -ItemType Directory $app, "$app\state" | Out-Null
+uv venv --python 3.14 "$app\venv"
+$py = "$app\venv\Scripts\python.exe"
+$gj = "$app\venv\Scripts\gjallarhorn.exe"
+& $py -I $verifier --package $package --commit $approved_commit `
+  --tag $tag --bundle $bundle --trusted-root $trusted_root `
+  --profile managed --install-python $py
+& $gj --help
+```
+
+Set the variables from your approved release record, as described in the
+[Linux steps](install.md#install-the-cli). The `managed` profile adds the
+packages for confirmations.
+
+Write the configuration without a byte order mark. Windows PowerShell adds one
+with `Set-Content -Encoding UTF8`, so use this:
+
+```powershell
+$state = "$env:LOCALAPPDATA\gjallarhorn\state"
+[IO.File]::WriteAllText("$state\device.toml", @'
+mode = "observe"
+policy = "rules.toml"
+audit = "audit.jsonl"
+'@)
+[IO.File]::WriteAllText("$state\rules.toml", @'
+version = 3
+revision = "W1"
+rules = [{ id = "status", effect = "allow", argv = ["git", "status"] }]
+
+[classes]
+"file.system" = "deny"
+"disk.format" = "deny"
+"network.execute" = "deny"
+'@)
+& $gj validate --config "$state\device.toml"
+& $gj claude-settings --profile standard --config "$state\device.toml" |
+  Out-File -Encoding ascii "$state\session.json"
+claude --settings "$state\session.json"
+```
+
+Start with `observe` and read the audit log. Change `mode` to `enforce` or
+`guard` and generate the settings again once the decisions fit. For Codex use
+`host-settings --host codex` and trust the hook with `/hooks`.
+
+## How PowerShell commands are read
+
+Claude Code uses its PowerShell tool on Windows and Codex runs commands in
+PowerShell. Gjallarhorn passes the text to the parser of Windows PowerShell 5.1
+in the system folder. The parser only reads. It never runs the command.
+
+The result is a normalized reading. Rules and classes apply to it, while the
+audit and the confirmation window keep the original.
+
+| In the command | In the reading |
+| --- | --- |
+| `Get-Content`, `GET-CONTENT`, alias `gc` | `get-content` |
+| `C:\Work\a.txt` | `C:/Work/a.txt` |
+| `Remove-Item -Recurse` | `remove-item -recurse` |
+| New line between commands | `;` |
+
+Write rules in this form, for example
+`argv = ["get-content", "C:/Work/a.txt"]`. A rule with `Get-Content` or a
+backslash never matches.
+
+- **An allow rule only matches literal words.** Variables, script blocks,
+  redirections, `&` calls and expressions always need a decision. A denied
+  command is still found inside them.
+- **Aliases follow PowerShell 5.1.** There `curl` means `Invoke-WebRequest`.
+  A deny rule for `curl` works too.
+- **PowerShell 7 syntax** such as `&&` counts as a syntax error in 5.1. Such a
+  command can never match an allow rule.
+- **Nested code** in `powershell -Command` or in a script file is not analyzed.
+  The first has class `code.embedded`.
+- **If the parser does not answer**, the command is blocked in every mode except
+  `observe`. That includes computers with constrained language mode.
+
+Bash commands from Git Bash are read as on Linux. Windows tools have the same
+[classes](reference.md#action-classes) in both shells. Changes below `HKLM` and
+in Windows folders count as `file.system`, and turning off Defender protection
+or changing the execution policy counts as `mac.disable`.
+
+## Paths in rules for files
+
+Write a path with drive letter, for example `c:/work/secret.txt`. Case and the
+direction of slashes do not matter. Gjallarhorn refuses network paths such as
+`\\server\share`, short names such as `SECRET~1` for files, trailing dots or
+spaces, and alternate streams. Links are not resolved, as on Linux.
+
+An agent started in a network folder cannot run any command. Use a drive letter.
+
+## Who may change the files
+
+Windows has no file modes. Gjallarhorn reads the owner and the access list
+instead. Configuration and policy may only be writable for you, administrators
+and the system. Nobody else may even read the audit log and keys. Folders
+reached through a junction or symbolic link are refused.
+
+An agent that runs under your account can change everything that you can change.
+For more than a trial let an administrator own the program, configuration and
+policy, and give your account read access only.
+
+## Confirm actions yourself
+
+Open a separate PowerShell window that the agent cannot reach.
+
+```powershell
+& $gj control keygen --key "$state\review.key"
+& $gj reviewer --socket \\.\pipe\gjallarhorn --key "$state\review.key"
+```
+
+Add the printed public key to `device.toml` and set `mode` to `guard`. Use
+single quotes for the pipe name.
+
+```toml
+[reviewer]
+socket_path = '\\.\pipe\gjallarhorn'
+public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
+timeout = 20
+```
+
+Generate the host settings again, since they include the timeout. Only your
+account and administrators can send requests through the pipe. The reviewer also
+proves with its key that it is the right one before it sees a command.
+[Confirm a live request](guardrails.md#confirm-a-live-request) explains the
+prompts and their limits.
+
+## Speed and timeouts
+
+A check of a PowerShell command took about half a second on the test machine,
+most of it for the start of the parser. The generated settings allow 30 seconds
+instead of 5, since programs start slowly on a busy Windows system.
+
+Codex continues with the action when a hook takes too long. In a test with six
+sessions at once and a limit of 5 seconds this happened. Do not shorten the
+timeout. Claude Code blocks in that case, except in `observe`.

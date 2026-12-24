@@ -214,3 +214,19 @@ def test_windows_paths():
     ):
         with pytest.raises(ValueError):
             path(text)
+
+
+def test_codex_patch_with_windows_paths():
+    from gjallarhorn.hosts import decode
+
+    def paths(name, cwd="C:\\Work"):
+        patch = f"*** Begin Patch\n*** Add File: {name}\n+x\n*** End Patch"
+        event = {"hook_event_name": "PreToolUse", "tool_name": "apply_patch"}
+        event |= {"tool_input": {"command": patch}, "cwd": cwd}
+        return decode("codex", json.dumps(event).encode()).paths
+
+    assert paths("src\\a.py") == paths("src/A.py") == ("c:/work/src/a.py",)
+    assert paths("D:\\b.py") == ("d:/b.py",)
+    for name in ("..\\a.py", "\\a.py", "\\\\server\\a.py", "C:a.py"):
+        with pytest.raises(ValueError):
+            paths(name)

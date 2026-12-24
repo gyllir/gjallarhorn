@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: MPL-2.0
 """Explicit, out-of-band policy synchronization for the managed pilot."""
 
-import fcntl
 import hashlib
 import os
 import secrets
 import socket
 import ssl
+import sys
 import threading
 import time
 from http.client import HTTPConnection, HTTPSConnection
@@ -17,6 +17,10 @@ from urllib.parse import urlsplit
 from .bundle import MAX_BUNDLE, encoded
 from .json_input import decode_json
 from .local import Config, atomic_write, private_file, read_limited
+
+# Managed devices are unavailable on Windows, but `control keygen` loads this module.
+if sys.platform != "win32":
+    import fcntl
 
 
 class MissingEndpoint(ValueError):

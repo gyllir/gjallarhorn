@@ -10,7 +10,14 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from .local import AssignmentTime, Config, EndpointConflict, private_file, read_limited
+from .local import (
+    AssignmentTime,
+    Config,
+    EndpointConflict,
+    private_file,
+    read_limited,
+    sync_directory,
+)
 from .policy import Mode, ShellRuleFormatError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
@@ -33,11 +40,7 @@ def _write(path: Path, value: str):
             if os.write(fd, raw) != len(raw):
                 raise OSError("Short write")
             os.fsync(fd)
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            sync_directory(path.parent)
         except OSError:
             if os.path.samestat(path.lstat(), os.fstat(fd)):
                 path.unlink()

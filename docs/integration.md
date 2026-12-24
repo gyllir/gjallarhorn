@@ -5,7 +5,9 @@ delivery system. Start with the [machine-readable contract](../contracts/integra
 Each [private package](packages.md) includes the same file as
 `integration.json`. Read it before installing anything. The pilot has
 been exercised on Linux with Python 3.13 and 3.14. Device state relies
-on POSIX permissions, advisory locks and atomic file replacement.
+on POSIX permissions, advisory locks and atomic file replacement. A single
+machine can also run macOS or [Windows](windows.md), which uses access lists
+instead.
 Qualify other environments separately.
 
 | Boundary | Gjallarhorn provides | The organization supplies |

@@ -2,9 +2,56 @@
 # SPDX-License-Identifier: MPL-2.0
 """Local test issuer. Keys live only in the temporary test directory or memory."""
 
+import sys
 import time
 
 import pytest
+
+# These tests set file modes, use Unix sockets, symbolic links or managed devices.
+# test_windows.py and test_powershell.py cover the Windows counterparts.
+POSIX_ONLY = {
+    "test_adapter_contract",
+    "test_advice_reaches_the_person_and_allows_stay_silent",
+    "test_archive_unavailable_blocks_confirmation",
+    "test_audit_symlink_refused",
+    "test_changed_policy_or_wrong_key",
+    "test_claude_profiles",
+    "test_command_approval_must_match_before_disclosure",
+    "test_command_approval_respects_organization_denial",
+    "test_command_escalation_without_prose_still_checks_confidence",
+    "test_escalation_signed_receipt",
+    "test_explicit_registration_and_execution",
+    "test_external_parser_socket",
+    "test_invalid_prose_retains_signed_escalation",
+    "test_isolated_worker_uses_parent_package_without_site_packages",
+    "test_live_confirmation",
+    "test_managed_command_approval_cannot_be_self_granted",
+    "test_mcp_exact_arguments_and_names",
+    "test_missing_factor_hint_is_local_and_blocks",
+    "test_opt_in_settings_recovery",
+    "test_outage_elevated_interactive",
+    "test_plan_explains_legacy_command_field",
+    "test_policy_inputs_require_controlled_files",
+    "test_registration_conflicts_name_the_difference",
+    "test_reject_fifo_instead_of_waiting_for_a_writer",
+    "test_reviewer_is_told_about_incomplete_analysis",
+    "test_reviewer_reports_occupied_socket_without_removing_it",
+    "test_sealed_steps_and_case_scope",
+    "test_settings_are_scoped_and_executable",
+    "test_signed_full_command_two_steps",
+    "test_terminal_input_line",
+    "test_terminal_reviewer_roundtrip",
+    "test_unavailable_judge_requires_two_signed_decisions",
+    "test_unexpected_allow_fails_without_executing_or_printing",
+    "test_validate_safe_hints",
+}
+
+
+def pytest_collection_modifyitems(items):
+    if sys.platform == "win32":
+        for item in items:
+            if getattr(item, "originalname", None) in POSIX_ONLY:
+                item.add_marker(pytest.mark.skip(reason="Needs POSIX"))
 
 
 @pytest.fixture
