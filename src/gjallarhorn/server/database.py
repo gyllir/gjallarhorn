@@ -65,7 +65,11 @@ def _pair(base, raw):
 
 
 def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
-    """Preflight both dedicated logins, then atomically replace a private local file."""
+    """Preflight, then atomically replace a private local file.
+
+    A different login must have the same privileges as the current one. For a new
+    password of the same login the old one no longer works and proves nothing.
+    """
     import fcntl
 
     import psycopg
@@ -143,7 +147,11 @@ def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         old = read_limited(current, 16384, trusted=True)
         raw = os.read(new, 16385)
-        if len(raw) > 16384 or check(old) != check(raw):
+        if len(raw) > 16384:
+            raise ValueError("Oversized credential")
+        privileges = check(raw)
+        same_login = decode_json(old)["user"] == decode_json(raw)["user"]
+        if not same_login and check(old) != privileges:
             raise ValueError("Database privileges differ")
         if not os.path.samestat(os.fstat(fd), current.lstat()) or old != read_limited(
             current, 16384, trusted=True

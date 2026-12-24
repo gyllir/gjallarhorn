@@ -340,6 +340,8 @@ class Receipt(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_id: Literal["gjallarhorn.audit.v1"] = Field(alias="schema")
     received_at: str
+    # Organization generation that no longer accepted the answer on receipt.
+    superseded_by: int | None = Field(default=None, ge=1, lt=2**63)
     event: Event
 
     @field_validator("received_at")

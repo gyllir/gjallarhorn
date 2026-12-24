@@ -350,8 +350,15 @@ fails after installation, the local file stays in place. Retry sync.
 A device reports the signer’s public key and expiry alongside the installed
 generations. The API compares the additional team generations in assignment
 order. A team-scoped reports process can lack access to a peer target.
-Use operations to check that device before promotion. Check `last_report` as well. A client can go offline after
+Use operations to check that device before promotion. A client can go offline after
 reporting. The report is a client claim and cannot prove enforcement.
+
+Admins and readers see `last_report` and `last_heartbeat` as the start of
+the UTC day. Exact times would show when a person starts and stops working.
+The status covers snapshot expiry and overdue heartbeats, so a rollout can
+be followed without them. Repeated queries can still show when a status
+changes. Only the separate `integrity` credential for the
+[monitoring feed](siem.md#device-integrity-snapshots) reads exact heartbeats.
 
 | Status | Meaning |
 | --- | --- |
@@ -518,7 +525,8 @@ group. Existing receipts from earlier calls remain intact. The response
 must acknowledge every ID in input order. A lost or inconsistent response
 leaves the cursor at the previous confirmed boundary. Replaying a group
 with identical payloads is safe. A final single record uses the original
-single-event endpoint.
+single-event endpoint, except for a queued
+[receipt-bound approval](organization-rollout.md#late-records-after-a-policy-change).
 
 A refresh still processes at most 100 records. A full upload still starts
 at the beginning without changing the cursor. To narrow down a failure,
@@ -588,8 +596,9 @@ the local queue after recovery and reconcile with server receipts.
 
 Use `control export-events` on a trusted operator machine for a batch
 import into a log platform. This command uses the `server` extra and
-`GJALLARHORN_DATABASE_URL`. A separate login with SELECT on `teams`
-and `audit_events` and schema access is sufficient. That login can read
+`GJALLARHORN_DATABASE_URL`. A separate login with the
+[operator read grants](../examples/operator-read-grants.sql) is sufficient.
+Apply them as the owner with `psql -X -v export_role=LOGIN`. That login can read
 across teams. Keep it with the operator and give consumers only their
 team's approved export. An operator export includes action classes and
 any sealed incident evidence. For central policy work share the
@@ -625,6 +634,13 @@ Rule and device IDs can disclose operational information.
 - Dates refer to server receipt time, from 00:00 UTC on the first day up
   to and excluding 00:00 UTC on the cutoff. The latest cutoff is today.
   The device timestamp is a separate claim.
+- For the running day use full UTC hours, such as
+  `--since 2026-01-31T14:00Z --before 2026-01-31T15:00Z`. Adjacent slices
+  share a boundary, so each receipt falls into exactly one. The command
+  refuses a cutoff until 15 minutes after that hour by the database clock,
+  so receipts still being committed cannot be missed. Start a daily export
+  at least 15 minutes after midnight for the same reason. An hourly cutoff
+  requires `--since`. Retirement stays limited to whole days.
 - Rows are ordered by device and request ID within a read-only database
   snapshot. For retries, deduplicate on organization, team, device and
   request ID. A transaction still in flight at snapshot time can commit

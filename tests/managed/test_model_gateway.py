@@ -631,6 +631,71 @@ def test_shared_failover_window(database, tmp_path):
     assert not use(None)
 
 
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [(10000, ["PF", "PF"] + ["F"] * 5 + ["PF"]), (9000, ["PF"] * 8)],
+)
+def test_timeouts_switch_the_team_only_for_ordinary_clients(
+    database, tmp_path, monkeypatch, limit, expected
+):
+    org = f"window{limit}"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        publish(
+            team.admin,
+            "A",
+            """version=3
+revision="r1"
+rules=[{id="pwd",effect="allow",argv=["pwd"]}]
+[judge]
+profile="ai"
+share="analysis"
+""",
+        )
+        team.sync()
+        primary = dict(PROFILE, disclosure="analysis", fallback="secondary")
+        catalog = dict(
+            CONFIG,
+            profiles={"primary": primary, "secondary": dict(primary, fallback=None)},
+            teams={"A": {"daily_micros": 1000}},
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": catalog})
+        calls = []
+
+        def infer(source, profile, job, timeout):
+            calls.append("P" if profile.fallback else "F")
+            if profile.fallback:
+                raise TimeoutError
+            return ANSWER.copy()
+
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", infer)
+        query = {
+            "timeout_ms": limit,
+            "profile": "ai",
+            "route": "managed",
+            "share": "analysis",
+            "revision": "r1/None",
+            "language": "en",
+            "action": {
+                "kind": "shell.exec",
+                "categories": ["shell.exec"],
+                "supported": True,
+                "tree": {"type": "unknown"},
+            },
+        }
+        busy = {(org, "A", "client")}
+        with monkeypatch.context() as patch:
+            patch.setattr("gjallarhorn.server.gateway._active_devices", busy)
+            # Only an exhausted budget answers 429.
+            reject(503, team.device.request, "POST", "/v1/judge", query)
+        seen = []
+        for _ in expected:
+            calls.clear()
+            team.device.request("POST", "/v1/judge", query)
+            seen.append("".join(calls))
+        assert seen == expected
+
+
 def test_monthly_limits_survive_catalog_changes(database, tmp_path, monkeypatch):
     org = "monthly"
     with running_server(database, models=registry(org)) as server:

@@ -120,8 +120,7 @@ def render(team: str, report: dict) -> str:
             d["revision"],
             _version(d["generation"], d["target"]),
             _version(d["baseline_generation"], d["baseline_target"]),
-            _time(d["last_report"]),
-            _time(d["expires_at"]),
+            (_time(d["last_report"]) or "—")[:10],
         )
         for d in sorted(devices, key=lambda d: (not d["active"], d["status"] == "current", d["id"]))
     )
@@ -244,7 +243,7 @@ def render(team: str, report: dict) -> str:
         approved=responses["approve"],
         continued=responses["continue"],
         device_table=_table(
-            ("Device", "Status", "Revision", "Team", "Org", "Last report", "Expires"),
+            ("Device", "Status", "Revision", "Team", "Org", "Last report (UTC day)"),
             device_rows,
             (1,),
         ),

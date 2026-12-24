@@ -18,6 +18,9 @@ LEFT JOIN LATERAL (
 ) peer ON true
 """
 
+# Exact report times show when a person works. The status covers expiry.
+REPORT_DAY = "date_trunc('day',r.last_report,'UTC') AS last_report"
+
 ROLLOUT = f"""
 WITH latest AS (
     SELECT max(generation) AS target FROM revisions
@@ -26,10 +29,10 @@ WITH latest AS (
     SELECT coalesce(max(generation),0) AS baseline_target FROM baselines
     WHERE organization=%s
 )
-SELECT p.id,p.active,r.generation,r.last_report,v.revision,
+SELECT p.id,p.active,r.generation,{REPORT_DAY},v.revision,
        CASE WHEN c.id IS NULL OR p.id=ANY(c.devices)
             THEN latest.target ELSE latest.target-1 END AS target,
-       r.signer,r.expires_at,
+       r.signer,
        coalesce(r.baseline_generation,0) AS baseline_generation,org.baseline_target,
        CASE WHEN NOT p.active THEN 'revoked'
             WHEN r.generation IS NULL THEN 'unreported'
@@ -212,7 +215,7 @@ def _measure(db, scope, public_key, boundary):
 def trace(db, scope, device, request_id):
     """Resolve the reported historical revisions even after a team has moved on."""
     return db.execute(
-        """SELECT e.organization,e.team,e.device,e.received_at,e.event - 'incident' - 'action_class' - 'confirmation' - 'chain' AS event,
+        """SELECT e.organization,e.team,e.device,e.received_at,e.superseded_by,e.event - 'incident' - 'action_class' - 'confirmation' - 'chain' AS event,
                   r.generation AS team_generation,r.author AS team_author,pr.reviewer AS team_reviewer,
                   r.created_at AS team_published_at,b.generation AS baseline_generation,
                   b.created_at AS baseline_published_at

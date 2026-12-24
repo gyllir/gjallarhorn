@@ -53,6 +53,7 @@ MIGRATIONS = (
     "035.sql",
     "036.sql",
     "037.sql",
+    "038.sql",
 )
 
 
@@ -541,7 +542,10 @@ def lifecycle(
     retention: int | None,
     lifetime: int | None,
     archive_limit: int | None = None,
+    minimum_people: int | None = None,
 ) -> dict:
+    if minimum_people is not None and not 5 <= minimum_people <= 1000000:
+        raise ValueError("Reports need a minimum of 5 to 1000000 people")
     if archive_limit is not None and not 1 <= archive_limit <= 2147483647:
         raise ValueError("Invalid archive limit")
     if (retention is not None and not 1 <= retention <= 365000) or (
@@ -562,9 +566,18 @@ def lifecycle(
         ).fetchone()
         if not row:
             raise ValueError("Unknown organization")
+        if minimum_people is not None:
+            db.execute(
+                """INSERT INTO report_thresholds (organization,minimum) VALUES (%s,%s)
+                ON CONFLICT (organization) DO UPDATE SET minimum=EXCLUDED.minimum""",
+                (org, minimum_people),
+            )
+        from .learning import _minimum
+
         return {
             "organization": org,
             "retention_days": row[0],
             "device_token_days": row[1],
             "team_archive_limit": row[2],
+            "minimum_people": _minimum(db, org),
         }

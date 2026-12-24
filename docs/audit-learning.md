@@ -38,9 +38,17 @@ A rule or class can identify a particular command.
 ## Give the central policy team a report
 
 On the operator host, install the `server` extra and set
-`GJALLARHORN_DATABASE_URL` using a read-only account with schema access
-and SELECT on `organizations` and `audit_events`. Keep that account with
-the operator. It can read individual records across organizations.
+`GJALLARHORN_DATABASE_URL` using a separate read-only login. As the owner,
+apply the [operator read grants](../examples/operator-read-grants.sql) once:
+
+```sh
+psql -X -v learning_role=gj_learning -f examples/operator-read-grants.sql
+```
+
+They cover `organizations`, `audit_events`, `report_subjects` and
+`report_thresholds` including the row policies needed after the service
+split. Keep that login with the operator. It can read individual records
+across organizations.
 Share only the reviewed JSON report with maintainers.
 
 ```sh
@@ -88,19 +96,23 @@ stores an organization-scoped digest. Reports exclude unmapped devices.
 Keep shared accounts unbound. The provisioning authority is responsible
 for uniqueness and for keeping the mapping outside the platform team.
 
-An operator can raise the minimum in PostgreSQL. For example, to require
-ten people in the pilot organization, apply the following as the owner.
+An operator can raise the minimum with the owner connection. For example,
+to require ten people in the pilot organization:
 
-```sql
-INSERT INTO report_thresholds (organization, minimum) VALUES ('pilot', 10)
-ON CONFLICT (organization) DO UPDATE SET minimum = EXCLUDED.minimum;
+```sh
+gjallarhorn control lifecycle --org pilot --minimum-people 10
 ```
+
+The command and the database refuse values below five. Without the option it
+shows the current minimum.
 
 The minimum applies to learning reports and proposed drafts. Restricted
 operational receipt views are separate. A person using several devices
 counts once toward the minimum. Attempts can still include repeated
 actions. This reduces exposure of rare attempts. Comparing successive
-reports may reveal changes. Restrict circulation and cadence.
+reports may reveal changes. Subtracting daily counts from a 30-day total
+can expose a day that was hidden because one person was active. Publish one
+reporting period per audience. Restrict circulation and cadence.
 
 For the example above, reproduce the request with synthetic inputs. Include
 nearby actions that must remain blocked. Have another reviewer label the

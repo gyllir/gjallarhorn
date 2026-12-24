@@ -57,7 +57,7 @@ class Source(Strict):
             or (self.kind == "llama_cpp" and url.hostname != "127.0.0.1")
             or (self.kind not in ("ollama", "llama_cpp") and not self.key_file)
             or not set(self.effort_models) <= set(self.models)
-            or (self.effort_models and self.kind not in ("openai", "azure"))
+            or (self.effort_models and self.kind in ("ollama", "llama_cpp"))
         ):
             raise ValueError("Invalid inference source")
         return self
@@ -169,6 +169,7 @@ def payload(source: Source, p: Profile, job: dict) -> tuple[str, dict]:
     header = messages[0]["content"] + "\nReturn only JSON matching " + json.dumps(schema)
     user = messages[1]["content"]
     temp = {} if p.temperature is None else {"temperature": p.temperature}
+    effort = {"output_config": {"effort": p.effort}} if p.effort else {}
     if source.kind == "anthropic":
         return "/v1/messages", {
             "model": p.model,
@@ -176,12 +177,14 @@ def payload(source: Source, p: Profile, job: dict) -> tuple[str, dict]:
             "messages": [messages[1]],
             "max_tokens": p.max_tokens,
             **temp,
+            **effort,
         }
     if source.kind == "bedrock":
         return f"/model/{quote(p.model, safe='')}/converse", {
             "system": [{"text": header}],
             "messages": [{"role": "user", "content": [{"text": user}]}],
             "inferenceConfig": {"maxTokens": p.max_tokens, **temp},
+            **({"additionalModelRequestFields": effort} if effort else {}),
         }
     if source.kind == "ollama":
         return "/api/chat", {
@@ -213,7 +216,8 @@ def extract(kind: str, data: dict) -> str:
     if kind == "anthropic":
         if data["stop_reason"] != "end_turn" or data["role"] != "assistant":
             raise ValueError
-        (part,) = data["content"]
+        # Current models can think by default and return those blocks first.
+        (part,) = (p for p in data["content"] if p["type"] not in ("thinking", "redacted_thinking"))
         if part["type"] != "text":
             raise ValueError
         return part["text"]
@@ -221,7 +225,7 @@ def extract(kind: str, data: dict) -> str:
         message = data["output"]["message"]
         if data["stopReason"] != "end_turn" or message["role"] != "assistant":
             raise ValueError
-        (part,) = message["content"]
+        (part,) = (p for p in message["content"] if "reasoningContent" not in p)
         return part["text"]
     if kind == "ollama":
         if data["done"] is not True or data.get("done_reason") != "stop":

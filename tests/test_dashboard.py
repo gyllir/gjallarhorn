@@ -20,7 +20,6 @@ def sample():
             "baseline_generation": 3,
             "baseline_target": 3,
             "last_report": stamp,
-            "expires_at": stamp,
             "signer": "hidden-key",
         }
         for name, status, generation in [

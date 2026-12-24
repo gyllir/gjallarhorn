@@ -14,14 +14,14 @@ pytest.importorskip("psycopg")
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from gjallarhorn.client import upload
+from gjallarhorn.client import Client, upload
 from gjallarhorn.hook import assess
 from gjallarhorn.incident import Recipients
 from gjallarhorn.reconcile import reconcile
 from gjallarhorn.server.export import export_events
 from gjallarhorn.server.learning import report
 
-from .support import B, Team, backdate, publish, reject
+from .support import A, B, Team, backdate, publish, reject
 
 
 def control(dsn, *args, fail=False):
@@ -322,3 +322,37 @@ def test_privacy_threshold_counts_people_across_memberships(database, server, tm
     assert report(database, org) == {"minimum_people_per_group": 6, "groups": []}
     with pytest.raises(psycopg.errors.CheckViolation), psycopg.connect(database) as db:
         db.execute("UPDATE report_thresholds SET minimum=4 WHERE organization=%s", (org,))
+
+
+def test_every_decision_lookup_names_the_credential(database, server, tmp_path, caplog):
+    import logging
+
+    from gjallarhorn.server.store import enroll
+
+    org = "lookup"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", A)
+    team.sync()
+    allowed = team.invoke("A1", "allow", True)["request_id"]
+    publish(team.admin, "A", B, 1)
+    team.sync()
+    uid = team.invoke("B1", "deny", False)["request_id"]
+    upload(team.device, team.config)
+    responder = Client(server[0], enroll(database, org, "A", "analyst-7", "responder"))
+    caplog.set_level(logging.INFO, logger="gjallarhorn.access")
+    unknown = str(uuid4())
+    root = "/v1/teams/A/"
+    responder.request("GET", f"{root}incident/{uid}")
+    responder.request("GET", f"{root}events/client/{uid}")
+    reject(404, responder.request, "GET", f"{root}incident/{allowed}")
+    reject(404, responder.request, "GET", f"{root}incident/{unknown}")
+    prefix = f"lookup organization={org} team=A actor=analyst-7 role=responder request_id="
+    assert [r.message for r in caplog.records if r.message.startswith("lookup")] == [
+        prefix + tail
+        for tail in (
+            f"{uid} outcome=found",
+            f"{uid} outcome=found",
+            f"{allowed} outcome=not_found",
+            f"{unknown} outcome=not_found",
+        )
+    ]

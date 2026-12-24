@@ -152,6 +152,20 @@ def replica(dsn, signer, tls, *, port=None, service="combined", mutual_vault=Fal
                 proc.wait(timeout=5)
 
 
+def superseded(database, org):
+    """Organization generations that no longer accepted a stored confirmation."""
+    import psycopg
+
+    with psycopg.connect(database) as db:
+        return dict(
+            db.execute(
+                """SELECT request_id::text,superseded_by FROM audit_events
+                WHERE organization=%s AND superseded_by IS NOT NULL""",
+                (org,),
+            ).fetchall()
+        )
+
+
 def unpublished_counts(database, org, public_key, team="A"):
     """Check receipt arithmetic on synthetic rows before the API privacy filter."""
     import psycopg

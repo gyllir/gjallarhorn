@@ -5,7 +5,7 @@ for every replacement of the organization deny list, including a release
 of all denials. This setting is independent of team review. The default
 is direct publication. The runtime API has no baseline write grant.
 
-Use [schema 37](recovery.md#upgrade-an-existing-pilot) and matching CLI
+Use [schema 38](recovery.md#upgrade-an-existing-pilot) and matching CLI
 versions. Reapply [runtime grants](../examples/runtime-grants.sql) to
 keep the new approval records outside the API login's read access.
 Use the server extra for all commands below.
@@ -35,7 +35,8 @@ Give each reviewer a separate read-only PostgreSQL login. The example
 database. They expose policy text for **all organizations** in the database
 and exclude audit events and credentials. Use only with logins that have
 no inherited privileges. Apply the script once per login using psql
-with `-v review_role=LOGIN` as the owner. Never share the owner connection.
+with `-v review_role=LOGIN` as the owner. Repeat it for existing review
+logins after an upgrade. After the service split they need row policies. Never share the owner connection.
 
 ## Review and sign independently
 

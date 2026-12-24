@@ -1014,3 +1014,35 @@ def test_exact_operations(command, operation):
     data = hints(command.split())
     assert valid_hints(data)
     assert data.get("operation") == operation
+
+
+@pytest.mark.parametrize(("status", "code"), [(429, 3), (503, 1)])
+def test_worker_tells_an_exhausted_budget_from_an_outage(tmp_path, status, code):
+    """Run the worker like the hook does, with a stub in place of the network."""
+    import subprocess
+    import sys
+
+    stub = f"""
+import http.client, io, runpy, ssl
+class Connection:
+    def __init__(self, *a, **k): pass
+    def request(self, *a): pass
+    def close(self): pass
+    def getresponse(self):
+        reply = io.BytesIO(b'{{"detail":"private"}}')
+        reply.status = {status}
+        return reply
+http.client.HTTPSConnection = Connection
+ssl.create_default_context = lambda **k: None
+runpy.run_module("gjallarhorn.judge_worker", run_name="__main__")
+"""
+    job = {"provider": "gateway", "host": "h", "port": 1, "timeout": 1}
+    job |= {"ca_file": "", "gateway": {}, "token": "t"}
+    result = subprocess.run(
+        [sys.executable, "-c", stub],
+        input=json.dumps(job).encode(),
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == code and result.stdout == b""

@@ -14,6 +14,26 @@ gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" 
   --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
 ```
 
+## Forward during the day
+
+Export one closed UTC hour at a time to keep the delay below about 75 minutes
+plus the interval of the job. Run it once per hour, at least 15 minutes after
+the hour ends. This example uses GNU `date`.
+
+```sh
+before=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:00Z)
+since=$(date -u -d "$before - 1 hour" +%Y-%m-%dT%H:00Z)
+gjallarhorn control export-events --org "$org" --team "$team" \
+  --since "$since" --before "$before" --output "$file" > "$file.json"
+```
+
+Keep the last successful cutoff and use it as the next `since` after an
+outage. A gap then closes with one larger slice and nothing is sent twice.
+The limit of one hour is deliberate. Every slice stays a closed file with
+its own checksum. Receipt time counts, so an offline device's events appear
+in the hour they arrive. For faster detection of silent or changed devices
+use the integrity snapshots below. They show the current state.
+
 ## Wazuh
 
 Provision a private directory owned by the sender. Give the local agent
@@ -52,8 +72,11 @@ sourcetype="gjallarhorn:audit" product=gjallarhorn verdict=deny confirmation=con
 ## Delivery and interpretation
 
 Wazuh gets one JSON object per line. Splunk receives that object under
-event. Both omit the action, operator, device, model text, signatures and
-case evidence. Treat request IDs, timestamps, team and revision names as
+event. Alert on `superseded_by`. It marks a confirmation that the newest
+[organization policy](organization-rollout.md#late-records-after-a-policy-change)
+no longer accepted on receipt. Both destinations omit the action, operator,
+device, model text, signatures and case evidence. Treat request IDs,
+timestamps, team and revision names as
 correlatable. Keep names neutral. Limit access and retention accordingly.
 
 A successful command means synced file writes or HEC acceptance. Verify
@@ -67,7 +90,8 @@ from a confirmation. Reconcile execution with an independent host record.
 Provision a dedicated technical token on the operator host after schema 35.
 Use the operations URL for this feed, including in specialist-only deployments.
 The token reads the team's integrity snapshot and the rollout status of its devices. A general reader is
-disabled in specialist mode.
+disabled in specialist mode. Only this credential receives exact heartbeat
+times. Admin and reader credentials get the UTC day.
 
 ```sh
 gjallarhorn control enroll --org "$org" --team "$team" --kind integrity \

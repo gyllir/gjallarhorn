@@ -225,8 +225,10 @@ def _event(config: Config, line: bytes):
     return event
 
 
-def _send(client: Client, trust, events: list[dict]):
-    if len(events) == 1:
+def _send(client: Client, trust, events: list[dict], *, release: bool = False):
+    # The single-event route rechecks current authority before a waiting hook may
+    # release. Queued approvals use the batch route, which only archives them.
+    if len(events) == 1 and (release or not events[0].get("receipt_required")):
         receipt = client.receipt(trust, "/v1/events", events[0])
         confirmed = receipt.get("request_id") == events[0]["request_id"]
     else:
@@ -244,7 +246,7 @@ def acknowledge_decision(config: Config, event: dict) -> None:
         raise ValueError("Missing online enrollment")
     client = Client(endpoint.url, _credential(endpoint.token_file), **endpoint.options({}))
     client.check_endpoint(config)
-    _send(client, config.trust, [event])
+    _send(client, config.trust, [event], release=True)
 
 
 def _cursor(stream, origin: str) -> dict:

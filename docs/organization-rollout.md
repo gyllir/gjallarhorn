@@ -234,8 +234,8 @@ Set `handoff` to the private directory you received. Complete the first
 sync, replay, refresh and one-session check. Refresh again after a real
 hook event. Use the same user account for the hook and refresh job.
 
-**Team admin.** Check the device ID, B1, status `current`, recent
-`last_report` and the event's `deny` verdict with `continue` response.
+**Team admin.** Check the device ID, B1, status `current`, today's
+UTC date in `last_report` and the event's `deny` verdict with `continue` response.
 Check the actual host result separately. A device can omit receipts.
 
 ```sh
@@ -380,6 +380,25 @@ An event marked `receipt_required` records the intended policy response
 before delivery. Its `continue` value indicates a confirmed decision
 conditional on receipt. The hook can still return a block if the reply
 is lost. Only independent host evidence can establish what actually ran.
+
+### Late records after a policy change
+
+Organization policy can tighten while a device still holds unsent records.
+The server checks each confirmation against the policy it cites. A forged
+answer or one invalid under that policy is refused and stops the queue. A
+confirmation that was valid then but fails the newest organization policy
+is stored and acknowledged. Its `superseded_by` field holds the newest
+generation at first receipt. Causes include a withdrawn reviewer key, a
+stricter confirmation level, blocked exceptions, personal review and a
+stricter outage mode. Responders see the field in the incident view. Exports
+and SIEM records carry it as well. Retries never change it.
+
+The field documents authority on arrival. It cannot establish whether the
+action ran or whether the key was already compromised when it was used.
+A hook waiting for a signed receipt gets no such allowance. The server
+refuses a superseded approval on that route and the action stays blocked.
+Clients from earlier releases upload queued receipt-bound approvals on the
+same route when they arrive singly. Update these clients to drain them.
 
 ### Revoke every linked workstation
 

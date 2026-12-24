@@ -17,7 +17,7 @@ from gjallarhorn.server.learning import proposals
 from gjallarhorn.server.store import publish_baseline
 from gjallarhorn.siem import forward
 
-from .support import Team, backdate, publish, reject, unpublished_counts
+from .support import Team, backdate, publish, reject, superseded, unpublished_counts
 
 POLICY = """version=3
 revision="guard1"
@@ -510,7 +510,8 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
     pending = json.loads(team.config.audit.read_text().splitlines()[-1])
     baseline = f'version=3\nminimum_mode="guard"\nrevision="owners"\npersonal_review=true\nreviewer_keys=["{pub}"]\nrules=[]'.encode()
     publish_baseline(database, org, baseline, 2)
-    reject(422, team.device.request, "POST", "/v1/events", pending)
+    team.device.request("POST", "/v1/events", pending)
+    assert superseded(database, org) == {pending["request_id"]: 3}
     team.sync()
     assert evaluate(team, "git status")["response"] == "block"
     bind_reviewer(database, org, owner, pub)
@@ -525,7 +526,9 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
     assert other.sync().policy.baseline.reviewer_keys == ()
     assert team.config.snapshot().policy.baseline.reviewer_keys == (pub,)
     publish_baseline(database, org, b'version=3\nrevision="revoked"\nrules=[]', 3)
-    reject(422, team.device.request, "POST", "/v1/events", pending)
+    # An identical retry keeps the generation recorded on first receipt.
+    team.device.request("POST", "/v1/events", pending)
+    assert superseded(database, org) == {pending["request_id"]: 3}
 
 
 def test_historical_rule_guidance(database, server, tmp_path):
@@ -1086,7 +1089,8 @@ max_cost_per_day_micros=0
         )
         rotated = baseline.replace("key1", "key2").replace(pin, replacement)
         publish_baseline(database, org, rotated.encode(), 1)
-        reject(422, team.device.request, "POST", "/v1/events", row)
+        team.device.request("POST", "/v1/events", row)
+        assert superseded(database, org) == {row["request_id"]: 2}
         publish_baseline(database, org, baseline.replace("key1", "key3").encode(), 2)
     assert upload(team.device, team.config) == (8 if broker else 7)
 
@@ -1297,7 +1301,7 @@ deny="standard"
     baseline(0, "review")
     earlier = receipt("judge_review", 1)
     baseline(1, "elevated")
-    reject(422, team.device.request, "POST", "/v1/events", earlier)
+    team.device.request("POST", "/v1/events", earlier)
     elevated = receipt("judge_outage", 2)
     proof = elevated["confirmation"].pop("factor")
     reject(422, team.device.request, "POST", "/v1/events", elevated)
@@ -1305,7 +1309,8 @@ deny="standard"
     team.device.request("POST", "/v1/events", elevated)
     pending = receipt("judge_outage", 2)
     baseline(2, "block")
-    reject(422, team.device.request, "POST", "/v1/events", pending)
+    team.device.request("POST", "/v1/events", pending)
+    assert superseded(database, org) == {earlier["request_id"]: 2, pending["request_id"]: 3}
     result = evaluate(team, "git status -s")
     assert result["response"] == "block"
     blocked = json.loads(team.config.audit.read_text().splitlines()[-1])

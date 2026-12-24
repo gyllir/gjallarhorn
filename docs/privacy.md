@@ -31,6 +31,7 @@ For each enabled flow assign a named owner and deadlines using the
 | `organization`, `team`, `device`, `request_id`, `timestamp`, server receipt time | Route, deduplicate and reconcile. Device and authorized responders. | Private local queue and PostgreSQL. Retirement retains scope, device, ID and receipt time. |
 | `source`, `kind`, `mode`, `revision`, `baseline_revision`, `peer_generations`, `rule_id`, `action_class`, `verdict`, `reason`, `response`, `receipt_required` | Explain policy outcomes to authorized investigators. Rule names can reveal actions. | Event payload in queue, audit table and permitted exports. Retire payload and manage copies separately. |
 | `advice` (status, verdict, risk), `denial_explanation` status, `judge_delay` band, optional `length_band` (shell size category) | Assess availability and policy effect. No explanation text in these fields. | Same payload lifecycle. Provider telemetry has a separate owner. |
+| `superseded_by` (server-side organization generation beside the event) | Show responders and export readers that a confirmation was no longer authorized on receipt. | Audit table and permitted exports. Removed with the event payload. |
 | `confirmation` (outcome, count, reviewer public key, challenge, signature, optional factor proof), `chain` (number, previous digest) | Verify decision and sequence. A stable key links events. | Same payload lifecycle. Device anchors, reviewer assignments and signed policies persist separately. |
 | `incident` ciphertext, optional sealed challenge, answers, displayed action and guidance | Incident investigation by authorized custodians. | Encrypted event, private archive, optional central vault. Hold, export and retire under case controls. Decrypted files require separate cleanup. |
 | Device and role grants, issuer, subject, group aliases, token digests, reviewer bindings, opaque person references, revocations | Provisioning, attribution and distinct-person counting. Directory operator and restricted services. | Directory, protected handoff, client credential files and database. Revoke promptly. Review retained identifiers and revocation records before purging. |
@@ -43,6 +44,9 @@ For each enabled flow assign a named owner and deadlines using the
 The [operational summary](managed-pilot.md) publishes only the previous
 UTC day when all populated hourly outcome groups meet the minimum.
 The integrity credential can list the team’s device status and timestamps.
+Admins and readers see status and the UTC day of the last report.
+Looking up one decision [records the credential](deployment.md#http-operational-log)
+that opened it.
 Keep it with endpoint operations. The budget endpoint uses a signed group
 claim or a dedicated secret. It records a digest identifying the delegate
 along with the ticket and any earlier expiry. Treat the digest as linkable.
@@ -165,6 +169,7 @@ shows the current values. Changing one setting preserves the other.
 ```sh
 gjallarhorn control lifecycle --org demo
 gjallarhorn control lifecycle --org demo --retention-days 90 --device-token-days 365
+gjallarhorn control lifecycle --org demo --minimum-people 10
 gjallarhorn control retire-events --org demo --team Payments
 ```
 
@@ -174,6 +179,10 @@ this default. Review the cutoff, holds, archives and plan digest, then repeat
 with `--apply DIGEST`. A changed cutoff requires another preview. Nothing runs
 on a schedule unless the operator arranges one. This setting does not age out
 backups, exports, local logs, account records or replay identifiers.
+
+`--minimum-people` sets how many distinct people each reported group needs.
+It defaults to five and cannot go lower. Lowering a raised minimum exposes
+smaller groups in later reports, so agree on it with the privacy owner.
 
 Device token lifetime defaults to zero (no expiry). Positive values count
 24-hour periods from issuance or rotation. For pre-existing tokens the clock

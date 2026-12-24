@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](recovery.md) to schema 37. Start with
+1. Back up PostgreSQL and [migrate](recovery.md) to schema 38. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    directory owned by root or the server user. Both the registry and its
@@ -50,10 +50,21 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 | ollama | [Chat](https://docs.ollama.com/api/chat) with structured output | Optional bearer key |
 
 These adapters have fixture coverage. Verify your exact deployment with
-synthetic cases first. List only OpenAI or Azure models that accept
-low, medium and high reasoning effort in `effort_models`. Temperature is
+synthetic cases first. List only models that accept low, medium and high
+effort in `effort_models`. This applies to OpenAI, Azure and Claude models
+on Anthropic or Bedrock. Temperature is
 disabled for these entries. The API rejects unlisted models and unsupported
 effort selections. Keys and key paths stay outside the catalog and console.
+
+Anthropic receives the value as `output_config.effort`, Bedrock as the same
+object in `additionalModelRequestFields`. Check the current
+[model list](https://platform.claude.com/docs/en/build-with-claude/effort)
+first. Claude Haiku 4.5 and Sonnet 4.5 reject the setting. Claude Opus 4.5
+on Bedrock needs a beta flag that the gateway does not send. Claude 5 and
+later models think by default. Their thinking counts toward `max_tokens`
+and the time limit and never reaches the reviewer. An answer cut off at
+`max_tokens` counts as a failure, so start with `low` and raise
+`max_tokens` for these models.
 
 ## Check a registry before rollout
 
@@ -400,18 +411,29 @@ short-lived Python subprocess. Its timeout includes worker startup and
 response reads. Install the server package in the serving interpreter
 and allow child processes in the runtime. Allow for worker memory in the
 container limits. Provider workers run under the API service account.
+Teams on one shared process compete for these places. A busy team can
+cause HTTP 503 for another. Run one process or service pair per team where
+that matters.
 
 ## Live failover
 
 Allow 1,000 to 15,000 ms for managed requests. Upgrade shorter client
 timeouts before rollout. Each gateway process admits one live request per
 organization, team and device at a time. An overlapping request receives
-HTTP 429. This concurrency limit is local to each process. Team and
+HTTP 503. On this route HTTP 429 always means an exhausted budget. This
+concurrency limit is local to each process. Team and
 organization spending limits still apply across replicas.
 
 A timeout caused by a shorter client window can trigger a retry for this
-request. It counts against shared primary health only when the gateway
-had its full window or the primary received its configured timeout.
+request. It counts against shared primary health only when the client
+allowed at least 10,000 ms or the primary received its configured timeout.
+At 10,000 ms the primary has about 4.2 seconds. Two consecutive misses
+then move the whole team to the fallback for `fallback_requests` requests,
+including clients with longer limits. Below 10,000 ms a missed answer only
+triggers the retry for that request, so one device with an extreme limit
+cannot switch the team. To count timeouts there as well, set the primary's
+`timeout_ms` below 42 percent of the client limit. Provider errors always
+count.
 A reservation that expires before commit is rolled back. Committed attempts
 remain charged even if the caller disconnects.
 
