@@ -15,10 +15,14 @@ _OPERATOR = re.compile(r"(&&|\|\||\||;)")
 # vetoes. Keep `2>&1` intact.
 _SEPARATOR = r"&&|\|\||;|[\r\n]+|(?<![<>&])&(?![&>])|[$<>]?\(|[)`]"
 _SEGMENT = re.compile(_SEPARATOR)
-_VETO_OPERATOR = re.compile(rf"({_SEPARATOR}|(?<!>)\|)")
+_VETO_OPERATOR = re.compile(rf"({_SEPARATOR}|(?:(?<!>)|(?<=\\>))\|)")
+_QUOTED = r"""'[^']*'|"(?:\\.|[^"\\])*\""""
+_COMMENT = r"(?<!\S)#[^\r\n]*"
+# The same separators, but only outside quotes and comments.
+_BARE_SEPARATOR = re.compile(rf"({_QUOTED}|\\.|{_COMMENT})|{_SEPARATOR}", re.DOTALL)
 # A comment or an escaped backslash does not continue on the next line.
-_CONTINUATION = re.compile(r"((?<!\S)#[^\r\n]*|\\[^\r\n])|\\\r?\n")
-_OPEN_OPERATOR = re.compile(r"(&&|\|\|?)[ \t]*[\r\n]\s*")
+_CONTINUATION = re.compile(rf"({_QUOTED}|{_COMMENT}|\\[^\r\n])|\\\r?\n", re.DOTALL)
+_OPEN_OPERATOR = re.compile(r"(&&|\|\|?)[ \t]*(?:#[^\r\n]*)?[\r\n]\s*")
 _LEADING = re.compile(
     r"\s*(?:(?:if|then|else|elif|while|until|do|!|\{|time(?:\s+-p)?|coproc|function\s+\S+)\s+)*"
 )
@@ -170,14 +174,19 @@ def _command_words(text: str) -> list[str]:
 
 def _joined(command: str) -> str:
     command = _CONTINUATION.sub(lambda m: m[1] or "", command)
-    return _OPEN_OPERATOR.sub(r"\1 ", command)
+    return _OPEN_OPERATOR.sub(r"\1 ", command).replace("|&", "|")
 
 
 def segments(command: str) -> list[str]:
     """Split into candidate pipelines for restrictions only."""
     if len(command) > 4096:
         return []
-    parts = (_LEADING.sub("", part, count=1) for part in _SEGMENT.split(_joined(command)))
+    text = _joined(command)
+    # Quotes may be unbalanced or enclose a substitution, so try both readings.
+    parts = _SEGMENT.split(text)
+    parts += _BARE_SEPARATOR.sub(lambda m: m[1] or "\0", text).split("\0")
+    parts += [_NOISE.sub(lambda m: m[1] or " ", part) for part in parts]
+    parts = [_LEADING.sub("", part, count=1) for part in parts]
     return list(dict.fromkeys(part for part in parts if part.strip()))
 
 

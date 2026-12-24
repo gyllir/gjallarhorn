@@ -218,6 +218,14 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
             (org,),
         )
     assert not proposals(database, org)["proposals"]
+    # One team declining an incomplete command also breaks unanimity.
+    with psycopg.connect(database) as db:
+        db.execute(
+            """UPDATE audit_events SET event=event || '{"reason":"unclassified","verdict":"review"}'
+          WHERE organization=%s AND team='blue'""",
+            (org,),
+        )
+    assert not proposals(database, org)["proposals"]
     with psycopg.connect(database) as db:
         db.execute("UPDATE audit_events SET received_at='2025-01-01' WHERE organization=%s", (org,))
     out = tmp_path / "export"

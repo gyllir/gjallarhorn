@@ -97,8 +97,7 @@ def proposals(dsn: str, org: str) -> dict:
             ELSE class END AS class,answer
             FROM marked WHERE verdict IN ('review','deny')
             AND (reason IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
-                -- A declined incomplete command is dissent. A confirmed one never supports an allow.
-                OR (reason='unclassified' AND verdict='review' AND answer='declined'))
+                OR (reason='unclassified' AND verdict='review'))
             AND answer IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes
