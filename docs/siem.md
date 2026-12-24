@@ -82,13 +82,18 @@ digest for retries. Use an empty private directory for this example.
 ```sh
 umask 077
 file=$(mktemp ./fleet.XXXXXXXX)
-gjallarhorn control integrity --url "$api" --team "$team" --token-file "$integrity_token" > "$file" || exit 1
+gjallarhorn control integrity --url "$api" --team "$team" --token-file "$integrity_token" > "$file" || [ $? -eq 2 ] || exit 1
 sum=$(sha256sum "$file" | cut -d' ' -f1)
 gjallarhorn control forward-events --integrity --org "$org" --team "$team" \
   --export "$file" --sha256 "$sum" --wazuh /var/log/gjallarhorn/integrity.jsonl
 gjallarhorn control forward-events --integrity --org "$org" --team "$team" \
   --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
 ```
+
+`control integrity` exits 2 if any device is `changed`, `broken`, `rollback`
+or `mismatch`. The snapshot is complete in that case and must still be
+forwarded. Exit 1 means that no snapshot was read. Missing and stale devices
+leave the exit code at 0.
 
 The Splunk source type is `gjallarhorn:integrity`. Both destinations receive
 product, kind, organization, team, device, last heartbeat in UTC and status.

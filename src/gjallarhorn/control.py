@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from .local import Config, EndpointConflict, private_file, read_limited
+from .local import AssignmentTime, Config, EndpointConflict, private_file, read_limited
 from .policy import Mode, ShellRuleFormatError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
@@ -312,8 +312,12 @@ def parser():
     offboard.add_argument("--subject-file", type=Path, required=True)
     offboard.add_argument("--federation", type=Path)
     offboard.add_argument("--idp-subject-file", type=Path)
-    for cmd in ("enroll", "rotate", "revoke"):
-        op = sub.add_parser(cmd)
+    for cmd, text in (
+        ("enroll", "Create a team credential or device enrollment"),
+        ("rotate", "Replace an active credential and write the new token"),
+        ("revoke", "Disable a credential or device"),
+    ):
+        op = sub.add_parser(cmd, help=text)
         op.add_argument("--org", required=True)
         op.add_argument("--team", required=True)
         op.add_argument("--name", required=True)
@@ -341,8 +345,12 @@ def parser():
             )
         if cmd in ("enroll", "rotate"):
             op.add_argument("--output", required=True, type=Path)
-    for cmd in ("git-check", "git-plan", "git-drift"):
-        op = sub.add_parser(cmd)
+    for cmd, text in (
+        ("git-check", "Check a policy commit offline"),
+        ("git-plan", "Compare a policy commit with the service and optionally apply it"),
+        ("git-drift", "Compare the published policy with a reviewed commit"),
+    ):
+        op = sub.add_parser(cmd, help=text)
         for key in ("org", "team", "commit"):
             op.add_argument("--" + key, required=True)
         op.add_argument("--repo", type=Path, default=Path("."))
@@ -381,38 +389,50 @@ def parser():
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url")
-    for cmd in (
-        "sync",
-        "upload",
-        "archive-upload",
-        "archive-sync",
-        "refresh",
-        "plan",
-        "publish",
-        "show",
-        "events",
-        "trace",
-        "metrics",
-        "finding-status",
-        "devices",
-        "history",
-        "dashboard",
-        "console",
-        "memberships",
-        "members",
-        "proposals",
-        "proposal",
-        "review",
-        "reject",
-        "withdraw",
-        "revision",
-        "rollout",
-        "promote",
-        "abort",
-        "integrity",
-        "budget-grant",
+    repair = sub.add_parser(
+        "repair-audit", help="Find records a stopped hook left outside the local audit chain"
+    )
+    repair.add_argument("--config", type=Path, required=True)
+    repair.add_argument(
+        "--apply",
+        action="store_true",
+        help="Keep a full copy, set the records aside and log each interruption",
+    )
+    for cmd, text in (
+        ("sync", "Fetch and verify the signed policy assignment for this device"),
+        ("upload", "Send the complete local audit queue, including records already sent"),
+        ("archive-upload", "Deposit one encrypted decision record in the vault"),
+        ("archive-sync", "Deposit queued decision records in the vault"),
+        ("refresh", "Sync the policy, then deliver new audit records and a heartbeat"),
+        ("plan", "Preview a team policy change against test cases and optionally apply it"),
+        ("publish", "Publish a team policy directly"),
+        ("show", "Show the published team policy"),
+        ("events", "List received events in a synthetic demo"),
+        ("trace", "Show one received audit event"),
+        ("metrics", "Show team totals for the previous complete UTC day"),
+        ("finding-status", "Count open findings that need attention"),
+        ("devices", "List team devices and their installed revision"),
+        ("history", "List published policy generations"),
+        ("dashboard", "Write a private HTML team report"),
+        ("console", "Open the team console on a loopback port"),
+        ("memberships", "List the teams this credential can access"),
+        ("members", "List team members and their roles"),
+        ("proposals", "List policy proposals"),
+        ("proposal", "Show one policy proposal"),
+        ("review", "Check a proposal against test cases and optionally approve it"),
+        ("reject", "Reject a policy proposal"),
+        ("withdraw", "Withdraw your own policy proposal"),
+        ("revision", "Show one published policy generation"),
+        ("rollout", "Show the state of a canary rollout"),
+        ("promote", "Publish a canary policy to the whole team"),
+        ("abort", "Stop a canary and restore the previous policy"),
+        (
+            "integrity",
+            "List device integrity. Exits 2 if a device reports broken evidence or changes",
+        ),
+        ("budget-grant", "Submit an approved model budget increase"),
     ):
-        op = sub.add_parser(cmd)
+        op = sub.add_parser(cmd, help=text)
         op.add_argument("--url")
         op.add_argument("--ca-file", type=Path)
         op.add_argument("--client-cert", type=Path)
@@ -1022,7 +1042,9 @@ def remote(args):
 def main(argv):
     args = parser().parse_args(argv)
     try:
+        from .activation import RegistrationConflict
         from .client import CachedSnapshotError, MissingEndpoint, Rejected
+        from .integrity import UNTRUSTED, AuditMismatch
 
         if args.cmd == "login-sync":
             from .activation import login_sync
@@ -1085,10 +1107,17 @@ def main(argv):
             result = status(Config.load(args.config), args.url)
             print(json.dumps(result, indent=2))
             return 0 if result["ok"] else 1
+        if args.cmd == "repair-audit":
+            from .integrity import repair
+
+            print(json.dumps(repair(Config.load(args.config), apply=args.apply), indent=2))
+            return 0
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
             if args.cmd == "archive-sync" and result["failed"]:
+                return 2
+            if args.cmd == "integrity" and any(row["status"] in UNTRUSTED for row in result):
                 return 2
             if args.cmd == "finding-status" and args.fail_on_attention and result["attention"]:
                 return 2
@@ -1107,9 +1136,12 @@ def main(argv):
         print(f"{args.cmd} failed [{validation_hint(exc)}]", file=sys.stderr)
         return 1
     except (
+        AssignmentTime,
+        AuditMismatch,
         CachedSnapshotError,
         EndpointConflict,
         MissingEndpoint,
+        RegistrationConflict,
         Rejected,
     ) as exc:
         print(str(exc), file=sys.stderr)

@@ -89,3 +89,44 @@ def test_no_profile_downgrade_or_ambiguous_selection(tmp_path):
             check=False,
         )
         assert result.returncode and not result.stdout
+
+
+def test_registration_conflicts_name_the_difference(tmp_path):
+    from gjallarhorn import claude, hosts
+    from gjallarhorn.activation import RegistrationConflict, _publish
+    from gjallarhorn.policy import Mode
+
+    binary, config = Path("/opt/app/gjallarhorn"), Path("/etc/app/private-name.toml")
+
+    def registration(host="claude", *, path=config, tools=("Bash",), mode=Mode.ENFORCE, timeout=5):
+        if host != "claude":
+            return hosts.settings(host, binary, path, mode, timeout)
+        return claude.hook_settings(binary, path, mode, tools=tools, timeout=timeout)
+
+    def publish(target, data):
+        return _publish(target, json.dumps(data).encode())
+
+    other = Path("/etc/app/other.toml")
+    tmp_path.chmod(0o700)
+    target = tmp_path / "claude.json"
+    assert publish(target, registration()) and not publish(target, registration())
+    target.chmod(0o600)
+    before = target.read_bytes()
+    for changed, cause in (
+        (registration(tools=("Bash", "Write")), "different tool profile"),
+        (registration(path=other), "different program or configuration path"),
+        (registration(mode=Mode.OBSERVE), "failure setting or timeout"),
+        (registration(timeout=9), "failure setting or timeout"),
+    ):
+        with pytest.raises(RegistrationConflict, match=cause) as error:
+            publish(target, changed)
+        assert "private-name" not in str(error.value) and "/" not in str(error.value)
+        assert target.read_bytes() == before
+    for host in hosts.HOSTS:
+        target = tmp_path / f"{host}.json"
+        publish(target, registration(host))
+        with pytest.raises(RegistrationConflict, match="configuration path"):
+            publish(target, registration(host, path=other))
+        target.write_text("{}")
+        with pytest.raises(RegistrationConflict, match="not a registration"):
+            publish(target, registration(host))

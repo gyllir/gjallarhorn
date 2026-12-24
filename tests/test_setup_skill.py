@@ -62,7 +62,9 @@ def test_top_level_skill_matches_wheel_sources():
         }
 
     assert files(public) == files(source)
-    assert (public / "references/operations.md").is_file()
+    guide = (public / "references/operations.md").read_text()
+    for term in ("`unclassified`", "`minimum_mode`", "`invalid_event`", "HTTP 422", "HTTP 409"):
+        assert f"| {term}" in guide
 
 
 def test_standalone_diagnosis_is_local_and_redacted(tmp_path):

@@ -553,3 +553,131 @@ def test_sync_conflict_does_not_disclose_endpoint_or_path(queue, capsys, flag, v
     assert (
         "managed endpoint" in message and "private" not in message and "example.org" not in message
     )
+
+
+class Killed(BaseException):
+    """Like SIGKILL, not caught by the hook."""
+
+
+def stop_after_write(path, monkeypatch, event=EVENT):
+    """Run a hook that dies between its audit line and the new chain head."""
+    import gjallarhorn.local as module
+
+    def die(target, raw):
+        raise Killed
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "atomic_write", die)
+        with pytest.raises(Killed):
+            run_hook(path, event)
+
+
+def control(capsys, *args):
+    from gjallarhorn.control import main
+
+    code = main(list(args))
+    out = capsys.readouterr()
+    return code, json.loads(out.out) if out.out else None, out.err
+
+
+@pytest.fixture
+def chain(queue):
+    path, _, client = queue
+    path.write_text("audit_chain = true\n" + path.read_text())
+    return path, Config.load(path), client
+
+
+@pytest.mark.parametrize("before,after", [(0, 0), (3, 0), (3, 2)])
+def test_repair_after_interrupted_append(chain, monkeypatch, capsys, before, after):
+    from gjallarhorn.integrity import verify
+
+    path, config, client = chain
+    for _ in range(before):
+        assert run_hook(path, EVENT) == ""
+    stop_after_write(path, monkeypatch)
+    if before:
+        stop_after_write(path, monkeypatch, EVENT.replace(b"git status", b"private words"))
+    lost = ids(config)[before:]
+    for _ in range(after):
+        assert run_hook(path, EVENT) == ""
+    with pytest.raises(ValueError):
+        verify(config)
+    broken = config.audit.read_bytes()
+
+    command = ("repair-audit", "--config", str(path))
+    code, preview, _ = control(capsys, *command)
+    assert code == 0
+    assert preview == {"interrupted": lost, "applied": False, "evidence": None}
+    assert config.audit.read_bytes() == broken
+
+    _, report, _ = control(capsys, *command, "--apply")
+    evidence = Path(report["evidence"])
+    assert report["interrupted"] == lost and report["applied"]
+    assert evidence.read_bytes() == broken and evidence.stat().st_mode & 0o777 == 0o600
+    total = before + after + len(lost)
+    assert verify(config)[0] == total
+    rows = [json.loads(line) for line in config.audit.read_text().splitlines()]
+    assert [row["request_id"] for row in rows[before + after :]] == lost
+    for row in rows[before + after :]:
+        assert (row["verdict"], row["reason"]) == ("error", "engine_failure")
+        assert row["response"] == "block"
+    monkeypatch.setattr(client, "receipt", lambda method, url, body: body)
+    assert upload(client, config, incremental=True) == total
+    assert run_hook(path, EVENT) == ""
+    assert control(capsys, *command, "--apply")[1]["interrupted"] == []
+
+
+def test_repair_refuses_anything_but_an_interrupted_append(chain, capsys):
+    path, config, _ = chain
+    for _ in range(4):
+        assert run_hook(path, EVENT) == ""
+    good = config.audit.read_bytes()
+    lines = good.splitlines(keepends=True)
+    foreign = json.loads(lines[2])
+    foreign["revision"] = "other"
+    for changed in (
+        good.replace(b"A1", b"A2", 1),
+        b"".join(lines[:-1]),
+        b"".join(lines[:1] + lines[2:]),
+        b"".join([*lines, lines[0]]),
+        good + b'{"chain":{"number":5}}\n',
+        good + lines[3].rstrip(b"\n"),
+        b"".join([*lines, json.dumps(foreign).encode() + b"\n"]),
+    ):
+        config.audit.write_bytes(changed)
+        code, report, error = control(capsys, "repair-audit", "--config", str(path), "--apply")
+        assert (code, report) == (1, None), changed
+        assert "Preserve queue, cursor and head" in error
+        assert config.audit.read_bytes() == changed
+    assert not list(path.parent.glob("*interrupted*"))
+
+
+def test_every_control_command_has_a_description():
+    from gjallarhorn.control import parser
+
+    (commands,) = (a for a in parser()._actions if a.dest == "cmd")
+    described = {action.dest for action in commands._choices_actions if action.help}
+    assert described == set(commands.choices)
+
+
+@pytest.mark.parametrize(
+    "states,code",
+    [
+        (["intact", "pending", "unchecked", "missing", "stale"], 0),
+        (["intact", "broken"], 2),
+        (["changed"], 2),
+        (["rollback"], 2),
+        (["mismatch"], 2),
+        ([], 0),
+    ],
+)
+def test_integrity_exit_code_reports_contradicted_evidence(
+    tmp_path, monkeypatch, capsys, states, code
+):
+    token = tmp_path / "reader.token"
+    token.write_text("x" * 43)
+    token.chmod(0o600)
+    rows = [{"id": f"device{i}", "status": state} for i, state in enumerate(states)]
+    monkeypatch.setattr(Client, "request", lambda *args, **kwargs: rows)
+    options = ["--url", "http://127.0.0.1:1", "--team", "A", "--token-file", str(token)]
+    assert control(capsys, "integrity", *options) == (code, rows, "")

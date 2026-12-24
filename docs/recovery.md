@@ -16,6 +16,19 @@ are suggested planning targets. Measure both before adopting them.
 | Home or small office | 24 hours | One working day | Daily encrypted copy, one disconnected copy, quarterly restore to a fresh host |
 | Enterprise | 15 minutes | Four hours | Continuous PostgreSQL log archiving with monitored delay, scheduled base backups, independent immutable copies and monthly isolated restores |
 
+Managed devices do not wait for either RTO. A signed assignment is valid
+for **one hour after issue**, and this lifetime is fixed in the current release.
+Once the last one expires, managed hooks block every action in every mode,
+including actions the policy allows and including `observe`. With refreshes every
+few minutes, devices stop about one hour after the service fails. Plan the
+suggested targets as follows.
+
+- For an RTO below one hour, run several API replicas with database failover and
+  rehearse it. A restore from backup rarely fits into that hour.
+- For a longer RTO, decide in advance how people work without agents, or who may
+  approve removing the managed registration through endpoint management. That
+  suspends the organization rules, so record it and reverse it after recovery.
+
 For a local-only installation preserve the configuration, policies, host
 settings and private audit queue together with its head and cursor. Check
 the recovered queue before enabling hooks. For managed devices keep the
@@ -277,6 +290,48 @@ both copies and the lock file together during backup and retirement.
 This detects a single-file rollback. Someone able to replace all local
 state can restore both files. The central installation report and host
 protection remain necessary for independent rollback detection.
+
+## Interrupted audit append
+
+With `audit_chain = true` a hook writes its record first and the chain head
+second. If the process is killed in between, the queue holds one record the
+head does not know. Every later refresh then reports `broken` and delivers
+nothing. Inspect the queue first.
+
+```sh
+gjallarhorn control repair-audit --config "$config"
+```
+
+The preview changes nothing and lists the request IDs of such records. It
+exits 1 if anything else is wrong, for example a changed, missing or foreign
+record. Preserve queue, cursor and head in that case and investigate. This
+command never repairs them.
+
+After reviewing the list, stop the agents on that device and add `--apply`.
+The command saves the complete previous queue beside the audit file as
+`*.interrupted-*`, sets the listed records aside and appends one record per
+interruption with the same request ID, the verdict `error` and the reason
+`engine_failure`. The next refresh delivers them, so the central history shows
+each interruption. The verdict in the saved copy is unverified. Keep
+that copy as evidence and check with the host whether the action ran.
+
+## Devices ahead of a restored database
+
+After restoring an older backup, a device with an audit chain can be ahead of
+the server. Its refresh then fails with HTTP 409. If the local queue still
+holds every record after the restored position, replay the whole queue once.
+
+```sh
+gjallarhorn control upload --url "$api" --config "$config" --token-file "$device_token"
+```
+
+Records the server already has are accepted as retries, the missing ones
+follow in order, and normal refreshes continue. If the queue was compacted
+after the backup, the server lacks the records in between and keeps returning
+409. There is no command to skip that gap. Record the missing range, preserve
+queue, cursor and head, revoke the old device identity and enroll the
+workstation under a new name with a fresh audit path. A larger
+`audit_queue_bytes` keeps acknowledged records longer and shortens this gap.
 
 ### Database enforcement in schema 31
 

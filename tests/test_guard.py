@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
+import io
 import json
 import socket
 import threading
@@ -164,6 +165,7 @@ def interactive(root, command, answers, *, change=None, wrong=False):
         ("git status", [False], False),
         ('git commit -m "fix bug"', [True], True),
         ('git commit -m "fix bug"', [False], False),
+        ("cd demo\nterraform destroy", [True], True),
     ],
 )
 def test_live_confirmation(tmp_path, command, answers, passed):
@@ -230,6 +232,44 @@ def test_adapter_contract(tmp_path, host, capsys):
             assert not out.out
     for raw in [b"{}", b"not JSON", host_event("Read", {"file_path": "/tmp/path"})]:
         assert assess(cfg, raw, source=host)["reason"] == "invalid_event"
+
+
+@pytest.mark.parametrize("host", ["claude", "codex", "copilot", "kiro"])
+def test_advice_reaches_the_person_and_allows_stay_silent(tmp_path, host, capsys, monkeypatch):
+    from gjallarhorn import cli
+
+    def call(mode, command):
+        args = {"command": command}
+        raw = (
+            json.dumps({"toolName": "bash", "toolArgs": json.dumps(args)}).encode()
+            if host == "copilot"
+            else host_event("shell" if host == "kiro" else "Bash", args)
+        )
+        entry = ["hook"] if host == "claude" else ["host-hook", "--host", host]
+        monkeypatch.setattr(
+            "sys.argv", ["gjallarhorn", *entry, "--config", str(config(tmp_path, mode))]
+        )
+        monkeypatch.setattr("sys.stdin", type("Input", (), {"buffer": io.BytesIO(raw)}))
+        assert cli.main() == 0
+        out = capsys.readouterr()
+        assert not out.err
+        return out.out
+
+    for mode in ("advise", "guard"):
+        assert call(mode, "pwd") == ""
+    text = call("advise", "git status")
+    if host == "kiro":
+        assert "What happens?" in text
+        return
+    assert text.count("\n") <= 1
+    notice = json.loads(text)
+    if host == "copilot":
+        assert notice.pop("type") == "progress"
+        assert set(notice) == {"message"}
+    else:
+        assert set(notice) == {"systemMessage"}
+    (shown,) = notice.values()
+    assert shown.startswith("Gjallarhorn ") and "What happens?" in shown
 
 
 def test_edit_patch_and_mcp(tmp_path):

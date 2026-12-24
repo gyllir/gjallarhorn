@@ -556,6 +556,14 @@ stay at 80 and 1. The transfer cases remain development data.
 
 ### Recognized steps in unclassified commands
 
-The [latest comparison](evidence/overlap-partial.json) adds classes found in
+The [comparison](evidence/overlap-partial.json) adds classes found in
 literal steps of a command that is not fully parsed. The matrix yields two more
 distinct inputs. The implied mismatches stay at 80, 1 and 7.
+
+### Operator commands and read-only near misses
+
+The [latest comparison](evidence/overlap-operators.json) adds operator commands
+that remove infrastructure, databases, volumes or backups. It also stops treating
+a listing `find`, `kill -0` and an excluded secret as a change. The transfer cases
+yield one more distinct input. The implied mismatches there fall from 7 to 6. The
+matrix and the development cases stay at 80 and 1.
