@@ -12,11 +12,14 @@ from . import claude, hosts
 from .hook import HookSource, assess, format_reason, process
 from .json_input import MAX_EVENT
 from .local import Config, validation_hint
-from .policy import Mode, Response, ShellModeError
+from .policy import Mode, Response, ShellModeError, Verdict
 
 
 def _notice(result: dict) -> bool:
-    return "explanation" in result or result["reason"] == "invalid_policy"
+    # An allowed action needs no warning. `check` still returns its explanation.
+    return ("explanation" in result and result["verdict"] != Verdict.ALLOW) or result[
+        "reason"
+    ] == "invalid_policy"
 
 
 def run_hook(config_path: Path, raw: bytes, *, source: HookSource = "claude_code") -> str:

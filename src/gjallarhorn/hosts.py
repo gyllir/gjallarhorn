@@ -156,6 +156,7 @@ def emit(host: str, response: Response, message: str, notice: bool) -> int:
             print(message, file=sys.stderr)
             return 2
         if notice:
+            # Kiro adds this to the agent's context. It documents no message to the person.
             print(message)
         return 0
     if response == Response.BLOCK:
@@ -165,17 +166,10 @@ def emit(host: str, response: Response, message: str, notice: bool) -> int:
         else:
             print(json.dumps(result))
     elif notice:
+        # Both formats address the person at the terminal, not only the agent.
+        text = "Gjallarhorn " + message
         if host == "codex":
-            print(
-                json.dumps(
-                    {
-                        "hookSpecificOutput": {
-                            "hookEventName": "PreToolUse",
-                            "additionalContext": message,
-                        }
-                    }
-                )
-            )
+            print(json.dumps({"systemMessage": text}))
         else:
-            print(message, file=sys.stderr)
+            print(json.dumps({"type": "progress", "message": text}))
     return 0

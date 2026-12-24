@@ -212,6 +212,36 @@ hook or a command launched outside Claude Code is outside this guarantee.
 See the [Claude Code hook reference](https://code.claude.com/docs/en/hooks)
 for PreToolUse decisions and hook failure handling.
 
+### Who sees an explanation
+
+`advise` lets an unmatched action continue and explains it. An allowed action
+produces no message. Where the text appears depends on the host. The table
+follows the host documentation as of December 2026. Fixtures cover the output
+format. Verify the display on every version you roll out.
+
+| Host | Output for an explained action that continues | Reader |
+| --- | --- | --- |
+| Claude Code | `systemMessage` | The person at the terminal |
+| Codex | [`systemMessage`](https://learn.chatgpt.com/docs/hooks#common-output-fields) | The person, as a warning in the interface or event stream |
+| Copilot | [Progress message](https://docs.github.com/en/copilot/reference/hooks-configuration#progress-messages) | The person, in the CLI timeline |
+| Kiro | Standard output with exit 0 | The agent. Kiro [adds it to the agent's context](https://kiro.dev/docs/hooks/actions/) and documents no message to the person. |
+
+With Kiro, do not rely on `advise` to inform anyone. Use `guard` with a
+reviewer once the host tests pass.
+
+### Hosts that continue after a timeout
+
+Only Claude Code offers `onFailure: "block"`. Copilot documents that a crash or
+a nonzero exit of a `preToolUse` command denies the call, but a timeout
+**always lets it proceed** to the normal permission flow, even for hooks
+deployed by an administrator. Codex documents that a failed `PreToolUse` hook
+can let the tool run and makes no promise for a command that times out.
+Gjallarhorn cannot change this. A slow model or an unanswered review can therefore end in
+execution if the registered timeout is too short. Generate the registration
+again with `host-settings` after changing the reviewer or judge timeouts, since
+it adds both to the limit. Keep native permission prompts enabled and treat a
+request without a receipt as unchecked.
+
 ## Configuration and logs
 
 Use an absolute config path in the hook command. Relative policy and audit
