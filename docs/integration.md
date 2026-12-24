@@ -16,7 +16,7 @@ Qualify other environments separately.
 | Workstation | Local CLI, configuration validation, decision interface and hook settings generator | Trusted executable paths, endpoint provisioning, host configuration, mode selection and filesystem protection |
 | Managed device | Signed assignments, local cache, audit queue, refresh and status commands | Unique device enrollment, credential delivery, trust pins, scheduler, clock and alerting |
 | Service | API, schema migrations, team roles, review and rollout controls | PostgreSQL, TLS, signing key custody, network controls, backups and recovery |
-| Host integration | Typed decisions and [host adapters](action-contract.md#host-adapters) for Linux | Mapping host actions, enforcing responses and independently verifying execution |
+| Host integration | Typed decisions and [host adapters](action-contract.md#host-adapters), tested on Linux and partly on macOS and [Windows](windows.md) | Mapping host actions, enforcing responses and independently verifying execution |
 
 ## Accept a package
 

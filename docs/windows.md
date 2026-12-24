@@ -184,12 +184,31 @@ Register-ScheduledTask GjallarhornRefresh -Action $action -Trigger $trigger -Set
 
 The task runs while you are logged in. `conhost.exe --headless` keeps a window
 from opening every two minutes. Check `remaining_seconds` in the status after a
-few minutes. It should stay close to 3600.
+few minutes. It should stay close to 3600. The command was tested, its automatic
+start by the Task Scheduler was not.
 
 **For team admins:** The server and Linux computers cannot read PowerShell. In
 rules and in the cases for a proposal, write the normalized reading as described
 [above](#how-powershell-commands-are-read). A case with the same mistake as its
 rule passes the preview. Try each new rule on one Windows device first.
+
+## Upgrade or remove
+
+To upgrade, close all agent sessions, stop the task with
+`Disable-ScheduledTask GjallarhornRefresh` and run the verifier from
+[Install](#install) with the new package. Update the server first. Then check
+with `validate` and enable the task again with `Enable-ScheduledTask`. Generate
+the host settings again.
+
+To remove Gjallarhorn, start your agent without the settings or delete the hook
+entries. On a managed device deliver the remaining events with `control refresh`
+first. Then remove the task and the folder, which contains policy, keys and the
+audit log.
+
+```powershell
+Unregister-ScheduledTask GjallarhornRefresh -Confirm:$false
+Remove-Item -Recurse "$env:LOCALAPPDATA\gjallarhorn"
+```
 
 ## Speed and timeouts
 

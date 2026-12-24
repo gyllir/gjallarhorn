@@ -358,6 +358,10 @@ required evidence before removing local credentials, units and state.
 systemctl --user disable --now gjallarhorn-refresh.timer
 ```
 
+On macOS stop the launch agent with
+`launchctl bootout "user/$(id -u)/org.gyllir.gjallarhorn-refresh"` and delete its
+file. On Windows [remove the task](windows.md#upgrade-or-remove).
+
 The database operator revokes the exact identity. For a lost or compromised
 device revoke immediately. Existing offline snapshots may remain valid
 until expiry.
