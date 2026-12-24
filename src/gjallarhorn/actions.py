@@ -16,6 +16,16 @@ def label(value: object) -> str:
 
 
 def _path(value: str) -> str:
+    if isinstance(value, str) and re.match(r"[A-Za-z]:[\\/]", value):
+        # Windows ignores case and accepts both separators. It also drops trailing dots and
+        # spaces, and a colon opens another stream of the same file.
+        value = value.replace("\\", "/").lower()
+        parts = value[3:].split("/") if len(value) > 3 else []
+        if not value.isprintable() or any(
+            part.endswith((".", " ")) or not part or ":" in part for part in parts
+        ):
+            raise ValueError("Expected a literal absolute path")
+        return value
     if (
         not isinstance(value, str)
         or not value.startswith("/")
@@ -37,7 +47,27 @@ class Bash:
             raise ValueError("Invalid command")
         self.command.encode("utf-8")
         if self.cwd is not None:
-            _path(self.cwd)
+            object.__setattr__(self, "cwd", _path(self.cwd))
+
+
+@dataclass(frozen=True)
+class PowerShell(Bash):
+    """The original command with its normalized reading. Rules and classes use the reading."""
+
+    reading: str = ""
+
+
+def analyzed(action):
+    """The text that rules and classes apply to."""
+    return Bash(action.reading, action.cwd) if isinstance(action, PowerShell) else action
+
+
+def _file(value: str) -> str:
+    path = _path(value)
+    # A short name such as `SECRET~1` would hide the real one from a rule.
+    if path[1:2] == ":" and re.search(r"~[0-9]", path):
+        raise ValueError("Use the long file name")
+    return path
 
 
 @dataclass(frozen=True)
@@ -109,7 +139,7 @@ def parse_action(data: object) -> Action:
     if kind == Bash.kind and fields in ({"command"}, {"command", "cwd"}):
         return Bash(data["command"], _path(data["cwd"]) if "cwd" in data else None)
     if kind == FileRead.kind and fields == {"path"}:
-        return FileRead(_path(data["path"]))
+        return FileRead(_file(data["path"]))
     if kind == FilePatch.kind and fields == {"paths", "sha256"}:
         paths = data["paths"]
         digest = data["sha256"]
@@ -119,11 +149,11 @@ def parse_action(data: object) -> Action:
             and isinstance(digest, str)
             and re.fullmatch(r"[a-f0-9]{64}", digest)
         ):
-            return FilePatch(tuple(_path(p) for p in paths), digest)
+            return FilePatch(tuple(_file(p) for p in paths), digest)
     if kind in (FileWrite.kind, FileEdit.kind) and fields == {"path", "sha256"}:
         digest = data["sha256"]
         if isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest):
-            return (FileWrite if kind == FileWrite.kind else FileEdit)(_path(data["path"]), digest)
+            return (FileWrite if kind == FileWrite.kind else FileEdit)(_file(data["path"]), digest)
     if kind == HttpRequest.kind and fields == {"method", "url"}:
         url = data["url"]
         if (

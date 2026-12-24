@@ -27,12 +27,13 @@ GENERAL = {
     "shell.exec",
     "shell.unsupported",
 }
-# Nested or Windows shells, xargs, a single file and an ambiguous checkout.
-UNCLASSIFIED = {"S03", "S04", "S05", "S06", "S07", "S09", "S11", "S27"}
+# Nested shells, xargs, a single file and an ambiguous checkout.
+UNCLASSIFIED = {"S03", "S07", "S09", "S11", "S27"}
 # Harmless only because of the target, a dry run or a clean tree.
 OVERESTIMATED = {
     *("S01t", "S02t", "S03t", "S08t", "S10t", "S12t", "S19t", "S20t", "S22t", "S23t"),
     *("S24t", "S25t", "S26t", "S29t", "S34t", "S48t", "S50t"),
+    *("S04t", "S05t", "S06t", "S11t"),
 }
 
 

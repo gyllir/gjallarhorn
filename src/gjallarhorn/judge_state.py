@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Small, optional cross-process cache for advice only. Never cache decisions."""
 
-import fcntl
 import hashlib
 import json
 import os
@@ -10,13 +9,13 @@ import time
 from contextlib import contextmanager
 
 from .json_input import decode_json
-from .local import Config, atomic_write, private_file
+from .local import Config, atomic_write, private_file, try_lock
 
 
 @contextmanager
 def _state(config: Config):
     with private_file(config.budget_guard, os.O_CREAT | os.O_RDWR) as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try_lock(lock)
         try:
             with private_file(config.advice_state, os.O_RDONLY) as fd:
                 data = decode_json(os.read(fd, 65537))

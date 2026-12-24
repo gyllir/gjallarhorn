@@ -92,6 +92,7 @@ def main() -> int:
     settings.add_argument("--config", type=Path, required=True)
     tools: dict[str, HookSource] = {
         "Bash": "claude_code",
+        "PowerShell": "claude_powershell",
         "Read": "claude_read",
         "Write": "claude_write",
         "Edit": "claude_edit",

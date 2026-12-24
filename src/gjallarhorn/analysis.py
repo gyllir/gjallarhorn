@@ -91,7 +91,8 @@ def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False)
         if (
             i
             and operators[i - 1] == "|"
-            and (restrictive(parts) or [""])[0] in {"sh", "bash", "zsh", "dash"}
+            and (restrictive(parts) or [""])[0]
+            in {"sh", "bash", "zsh", "dash", "invoke-expression", "iex"}
             and "network.download" in classes
         ):
             flags.insert(0, "network.execute")

@@ -336,12 +336,3 @@ def test_observe_missing_policy_notifies_without_granting(tmp_path):
     assert "validate" in result["systemMessage"]
     assert "private-input" not in result["systemMessage"]
     assert audit(tmp_path)[0]["response"] == "continue"
-
-
-def test_unsupported_platform_blocks():
-    code = "import sys; sys.platform = 'win32'; import gjallarhorn.cli"
-    result = subprocess.run(
-        [sys.executable, "-c", code], check=False, capture_output=True, text=True
-    )
-    assert result.returncode == 2
-    assert "does not support Windows" in result.stderr

@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: MPL-2.0
 """Trusted local configuration and per-attempt audit storage."""
 
-import fcntl
 import json
 import os
 import stat
+import sys
 import tempfile
 import time
 import tomllib
@@ -17,10 +17,21 @@ from typing import TYPE_CHECKING
 from .json_input import decode_json
 from .policy import JudgeEndpoint, Mode, Policy
 
+if sys.platform == "win32":
+    from . import windows
+else:
+    import fcntl
+
 if TYPE_CHECKING:
     from .bundle import Trust
     from .confirmation import Reviewer
     from .incident import Recipients
+
+
+# Windows has neither flag. The checks in `windows` cover links instead.
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_BINARY = getattr(os, "O_BINARY", 0)
 
 
 class EndpointConflict(ValueError):
@@ -50,23 +61,41 @@ def validation_hint(error: Exception) -> str:
     return "validation_failed: check the schema and required fields"
 
 
+def trusted_directory(path: Path) -> bool:
+    """Only this user or an administrator can replace files here."""
+    if sys.platform == "win32":
+        return windows.trusted_directory(path)
+    info = path.lstat()
+    return (
+        stat.S_ISDIR(info.st_mode) and info.st_uid in (0, os.getuid()) and not info.st_mode & 0o022
+    )
+
+
+def _trusted_file(path: Path, fd: int) -> bool:
+    if sys.platform == "win32":
+        return windows.trusted_file(path, fd, private=False)
+    info = os.fstat(fd)
+    return info.st_uid in (0, os.getuid()) and not info.st_mode & 0o022 and info.st_nlink == 1
+
+
+def try_lock(fd: int) -> None:
+    """Lock until the descriptor closes. Raise BlockingIOError if another process holds it."""
+    if sys.platform == "win32":
+        windows.lock(fd)
+    else:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def read_limited(path: Path, limit: int = 1024 * 1024, *, trusted: bool = False) -> bytes:
-    flags = os.O_RDONLY | os.O_NONBLOCK
+    flags = os.O_RDONLY | _NONBLOCK | _BINARY
     if trusted:
-        flags |= os.O_NOFOLLOW
-        directory = path.parent.lstat()
-        if (
-            not stat.S_ISDIR(directory.st_mode)
-            or directory.st_uid not in (0, os.getuid())
-            or directory.st_mode & 0o022
-        ):
+        flags |= _NOFOLLOW
+        if not trusted_directory(path.parent):
             raise PermissionError("Untrusted configuration directory")
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
-        if trusted and (
-            info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022 or info.st_nlink != 1
-        ):
+        if trusted and not _trusted_file(path, fd):
             raise PermissionError("Untrusted configuration file")
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("Expected a regular file")
@@ -224,17 +253,22 @@ class Config:
     def guard(self):
         return self.audit.with_name(self.audit.name + ".guard")
 
+    @property
+    def guarded(self) -> bool:
+        # An append is only atomic on POSIX systems. Windows always needs the lock.
+        return self.audit_queue_bytes is not None or self.chain or sys.platform == "win32"
+
     @contextmanager
     def guard_queue(self):
         """Serialize short local writes and compaction, never network I/O."""
-        if self.audit_queue_bytes is None and not self.chain:
+        if not self.guarded:
             yield
             return
         with private_file(self.guard, os.O_CREAT | os.O_RDWR) as lock:
             deadline = time.monotonic() + 0.25
             while True:
                 try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    try_lock(lock)
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
@@ -253,6 +287,8 @@ class Config:
         judge = JudgeConfig(**data.pop("judge")) if "judge" in data else None
         endpoint = None
         trust = None
+        if sys.platform == "win32" and {"managed", "shell_parser_socket"} & set(data):
+            raise ValueError("Managed devices and parser sockets are unavailable on Windows")
         if "managed" in data:
             try:
                 from .bundle import Trust
@@ -363,7 +399,7 @@ class Config:
             paths.append(key_file)
         if chain:
             paths.append(config.anchor)
-        if limit is not None or chain:
+        if config.guarded:
             paths.append(config.guard)
         if trust:
             paths.append(config.policy_floor)
@@ -471,6 +507,16 @@ def append_event(config: Config, event: dict, *, repairing: bool = False) -> Non
 _datasync = getattr(os, "fdatasync", os.fsync)
 
 
+def sync_directory(path: Path) -> None:
+    if sys.platform == "win32":
+        return
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def atomic_write(target: Path, raw: bytes):
     # Same-filesystem rename lets a concurrent hook read one complete version.
     with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
@@ -478,27 +524,31 @@ def atomic_write(target: Path, raw: bytes):
             tmp.write(raw)
             tmp.flush()
             os.fsync(tmp.fileno())
+            # Windows cannot replace a file with an open one.
+            tmp.close()
             os.replace(tmp.name, target)
-            directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            sync_directory(target.parent)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
 
 
+def _private_file(path: Path, fd: int) -> bool:
+    if sys.platform == "win32":
+        return windows.trusted_file(path, fd, private=True)
+    info = os.fstat(fd)
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_uid == os.getuid()
+        and not info.st_mode & 0o077
+        and info.st_nlink == 1
+    )
+
+
 @contextmanager
 def private_file(path: Path, flags: int):
-    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = os.open(path, flags | _NOFOLLOW | _NONBLOCK | _BINARY, 0o600)
     try:
-        info = os.fstat(fd)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_mode & 0o077
-            or info.st_nlink != 1
-        ):
+        if not _private_file(path, fd):
             raise PermissionError("Expected private file")
         yield fd
     finally:
