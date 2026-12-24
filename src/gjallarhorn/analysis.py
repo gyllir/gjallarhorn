@@ -7,7 +7,7 @@ import shlex
 from dataclasses import dataclass
 
 from . import shell
-from .catalog import detect
+from .catalog import detect, only_displayed
 from .literal_tools import restrictive
 
 
@@ -21,10 +21,16 @@ class Analysis:
         return {"categories": list(self.categories), "tree": self.tree, "supported": self.supported}
 
 
-def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
+def substitutes(command: str) -> bool:
+    """Whether a substitution or a piped group can pass output on to another command."""
+    return bool(re.search(r"[$<>]\(|`|(?:[)}]|\bdone)\s*\|(?!\|)", command))
+
+
+def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False) -> Analysis:
     unknown = Analysis(("shell.unsupported", "shell.exec"), {"type": "unknown"}, False)
     if len(command) > 4096:
         return unknown
+    nested = nested or substitutes(command)
     dynamic = any(token in command for token in ("$(", "`", "\n", "\r", "<(", ">(", "(){", "() {"))
     if dynamic:
         unknown = Analysis(
@@ -59,7 +65,8 @@ def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
         except ValueError:
             return unknown
         if not words:
-            if dynamic and steps and operators[-1] == ";":
+            # A final `;` can also end `find -exec`.
+            if steps and operators[-1] == ";":
                 operators.pop()
             else:
                 return unknown
@@ -68,7 +75,11 @@ def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
     classes: list[str] = []
     nodes: list[dict] = []
     for i, parts in enumerate(steps):
-        flags = detect(parts)
+        end = i
+        while end < len(operators) and operators[end] == "|":
+            end += 1
+        displayed = not nested and only_displayed(steps[i + 1 : end + 1])
+        flags = detect(parts, displayed=displayed)
         if (
             i
             and operators[i - 1] == "|"
