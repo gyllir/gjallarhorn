@@ -376,7 +376,8 @@ and applicable teams wins. Upgrade collectors and clients before enabling it.
 These modes apply to timeouts, budget exhaustion, errors, unavailable
 profiles and uncertain assessments after any gateway fallback.
 With `required = true`, a missing or disabled integration still blocks
-before this decision. Unclassified commands have separate exception rules.
+before this decision. Unclassified commands follow the same routing unless
+an [exception setting](#exceptional-review-of-incomplete-and-over-limit-commands) blocks them.
 
 Explicit rules retain their existing behavior. The model cannot release
 an action or override an organization veto. Rollout simulation uses the
@@ -505,7 +506,7 @@ registration and refresh before expiry. Standalone observation is unchanged.
 With a version 3 policy the default is 256 Unicode characters, counted
 before whitespace normalization. A version 3 organization baseline can
 set `max_command_chars = 512` at the top level (1–4096). Teams may lower
-the limit. A longer fully parsed command receives `split_required` unless an organization
+the limit. A longer command receives `split_required` unless an organization
 veto already applies. The agent must propose separate actions. Each one
 receives a fresh decision. By default there is no exception. Splitting is never automatic.
 
@@ -552,7 +553,7 @@ literal prefixes such as `sudo -u deploy --`, `env -u TEMP` and
 `nice -n 10`, absolute executable directories and selected global Git,
 Docker and Helm options. An allow still needs the actual submitted words
 and any required working directory. Unknown wrapper options and incomplete
-option operands produce an unclassified denial. This bounded vocabulary
+option operands make the command unclassified. This bounded vocabulary
 does not resolve executable contents, shell aliases or environment state.
 
 The built-in analyzer recognizes common literal process wrappers, including
@@ -617,9 +618,18 @@ Automated tests use signed fixtures without a physical token.
 
 ### Exceptional review of incomplete and over-limit commands
 
-The default for both conditions is to block and request separate literal
-steps. A version 3 organization baseline can explicitly open either path.
-A team can narrow the setting. The following example permits an
+An incomplete analysis is an ordinary review by default. A configured judge
+explains the command and a person decides, as for any unmatched action.
+Recognized denials and class restrictions still apply. The analysis can miss
+effects inside quotes, substitutions or scripts, so a veto on such a command
+is a best effort. Set `unclassified = "block"` in a team policy or an
+organization baseline where that is unacceptable. A required second shell
+parser has the same effect.
+
+Over-limit commands block by default and must be split. A version 3
+organization baseline can open an exceptional path for either condition.
+Any value for `unclassified` replaces the ordinary review with a denial. A
+team can narrow the setting. The following example permits an
 exception for an incomplete analysis only with a usable explanation.
 Over-limit commands still have to be split.
 

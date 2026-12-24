@@ -173,7 +173,10 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
 
             if compare(action.command) != "agree":
                 raise ValueError("Required syntax check failed")
-        special = decision.reason in ("unclassified", "split_required")
+        special = decision.verdict is Verdict.DENY and decision.reason in (
+            "unclassified",
+            "split_required",
+        )
         if (
             special
             and isinstance(action, Bash)
@@ -212,7 +215,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             else:
                 advice = {"status": "disabled"}
             if (
-                decision.reason == "no_match"
+                decision.unmatched
                 and policy.judge.escalate
                 and advice
                 and advice.get("status") in ("ok", "timeout", "error", "uncertain")
@@ -230,7 +233,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                         denial_explanation = "available" if model_text else "no_text"
                 advice = None
         if (
-            decision.reason == "no_match"
+            decision.unmatched
             and policy.judge
             and policy.judge.required
             and source != "kiro_replay"
@@ -457,7 +460,11 @@ def format_reason(result: dict) -> str:
     reason = result["reason"]
     if reason == "invalid_policy" and result["response"] == Response.CONTINUE:
         return "invalid_policy: Observation only. Policy evaluation failed. Run gjallarhorn validate before relying on this setup."
-    if reason in ("split_required", "unclassified") and result["response"] == Response.BLOCK:
+    if (
+        reason in ("split_required", "unclassified")
+        and result["verdict"] == Verdict.DENY
+        and result["response"] == Response.BLOCK
+    ):
         de = result.get("explanation", {}).get("language") == "de"
         if reason == "split_required":
             why = "Der Befehl ist zu lang." if de else "The command exceeds the review limit."

@@ -162,6 +162,8 @@ def interactive(root, command, answers, *, change=None, wrong=False):
         ("git clean -fd", [True, True], True),
         ("git clean -fd", [True, False], False),
         ("git status", [False], False),
+        ('git commit -m "fix bug"', [True], True),
+        ('git commit -m "fix bug"', [False], False),
     ],
 )
 def test_live_confirmation(tmp_path, command, answers, passed):
@@ -815,12 +817,71 @@ def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, s
 
 
 @pytest.mark.parametrize("mode", ["advise", "guard", "enforce"])
-def test_partial_analysis_is_not_a_reviewable_miss(tmp_path, mode):
-    path = config(tmp_path, mode)
-    result = attempt(path, 'pwd && echo "$HOME"')
-    assert result["reason"] == "unclassified"
-    assert result["response"] == "block"
-    assert attempt(path, "whoami")["reason"] == "no_match"
+@pytest.mark.parametrize("command", ['pwd && echo "$HOME"', "whoami"])
+def test_partial_analysis_follows_an_ordinary_miss(tmp_path, mode, command):
+    result = attempt(config(tmp_path, mode), command)
+    assert result["verdict"] == "review"
+    assert result["reason"] == ("no_match" if command == "whoami" else "unclassified")
+    assert result["response"] == ("continue" if mode == "advise" else "block")
+
+
+@pytest.mark.parametrize("scope", ["team", "organization", "personal"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'echo "x"; git clean -fd',
+        "cd /tmp\ngit clean -fd",
+        "ls *.py & git clean -fd",
+        "for i in a b; do git clean -fd; done",
+        "if true; then git clean -fd; fi",
+        "git clean -fd 2>&1 | tail -5",
+        "git clean -fd > /dev/null",
+        "git clean -fd # tidy up",
+        "git clean \\\n  -fd",
+    ],
+)
+def test_partial_analysis_keeps_recognized_denials(scope, command):
+    from dataclasses import replace
+
+    rule = Policy.parse(
+        b'version=3\nrevision="stop"\nrules=[{id="stop",effect="deny",argv=["git","clean","-fd"]}]',
+        deny_only=True,
+    )
+    empty = Policy("team", (), version=3)
+    policy = {
+        "team": rule,
+        "organization": replace(empty, baseline=rule),
+        "personal": replace(empty, personal=rule),
+    }[scope]
+    result = policy.evaluate(Bash(command))
+    assert result.verdict == "deny" and result.rule_id == "stop"
+
+
+def test_partial_analysis_applies_team_classes_and_never_allows():
+    policy = Policy.parse(POLICY.encode())
+    assert policy.evaluate(Bash('echo "x"\nkubectl delete ns demo')).verdict == "deny"
+    for command in ("pwd 2>/dev/null", "pwd # note", '"pwd"', "pwd\n"):
+        assert policy.evaluate(Bash(command)).verdict == "review"
+
+
+@pytest.mark.parametrize("setting", ["block", "explained", "outage"])
+def test_incomplete_analysis_can_stay_blocked(setting):
+    from dataclasses import replace
+
+    from gjallarhorn.layers import intersect
+
+    options = f'\n[exceptions]\nunclassified="{setting}"\n'
+    base = Policy.parse(('version=3\nrevision="o"\nrules=[]' + options).encode(), deny_only=True)
+    team = Policy("team", (), version=3)
+    strict = Policy.parse((POLICY + options).encode())
+    for policy in (replace(team, baseline=base), strict, intersect(team, [("B", 1, strict)])):
+        result = policy.evaluate(Bash('echo "x"'))
+        assert (result.verdict, result.reason) == ("deny", "unclassified")
+        with pytest.raises(ValueError):
+            policy.verification("review", "unused", "unclassified")
+    relaxed = intersect(team, [("B", 1, replace(team, revision="other"))])
+    assert relaxed.evaluate(Bash('echo "x"')).verdict == "review"
+    assert relaxed.exception_mode("unclassified") == "review"
 
 
 @pytest.mark.parametrize("separator", ["\n", "\r\n"])
@@ -927,7 +988,7 @@ def test_wrapped_steps_only_extend_restrictions(prefix):
     assert policy.evaluate(Bash("pwd && " + prefix + "kubectl delete ns demo")).verdict == "deny"
 
 
-def test_ambiguous_options_never_enter_ordinary_review():
+def test_ambiguous_options_need_review():
     policy = Policy.parse(POLICY.encode())
     for command in [
         "sudo --unknown option pwd",
@@ -935,7 +996,8 @@ def test_ambiguous_options_never_enter_ordinary_review():
         "git --unknown value status",
         "nice -n",
     ]:
-        assert policy.evaluate(Bash(command)).reason == "unclassified"
+        result = policy.evaluate(Bash(command))
+        assert (result.verdict, result.reason) == ("review", "unclassified")
     assert policy.evaluate(Bash("git -C /work clean -fd")).verdict == "deny"
 
 

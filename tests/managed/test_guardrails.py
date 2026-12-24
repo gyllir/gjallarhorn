@@ -124,6 +124,49 @@ def test_mode_floor_and_org_rule(database, server, tmp_path):
     assert upload(team.device, team.config) == 3
 
 
+def test_incomplete_analysis_through_intake(database, server, tmp_path, monkeypatch):
+    org = "incomplete"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY + '\n[judge]\nprofile="demo"\nshare="command"\n')
+    endpoint = 'profile="demo"\nmodel="fake"\nport=11434\nprovider="ollama_chat"\n'
+    team.path.write_text(
+        team.path.read_text()
+        + "[judge]\n"
+        + endpoint
+        + """
+allow_command=true
+explain=true
+timeout_ms=1000
+max_calls_per_day=2
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    baseline = 'version=3\nrevision="open"\nrules=[]\n[command_judge]\n' + endpoint
+    publish_baseline(database, org, baseline.encode(), 0)
+    monkeypatch.setattr(
+        "gjallarhorn.judge.advise",
+        lambda *a, **kw: {"status": "ok", "verdict": "review", "risk": "medium"},
+    )
+    team.sync()
+    result = evaluate(team, 'echo "test"')
+    assert (result["verdict"], result["reason"]) == ("review", "unclassified")
+    row = json.loads(team.config.audit.read_text().splitlines()[-1])
+    assert row["advice"]["status"] == "ok"
+    reject(422, team.device.request, "POST", "/v1/events", row | {"rule_id": "stop"})
+    assert upload(team.device, team.config) == 1
+
+    closed = baseline.replace("open", "closed") + '[exceptions]\nunclassified="block"'
+    publish_baseline(database, org, closed.encode(), 1)
+    team.sync()
+    result = evaluate(team, 'echo "test"')
+    assert (result["verdict"], result["reason"]) == ("deny", "unclassified")
+    denied = json.loads(team.config.audit.read_text().splitlines()[-1])
+    forged = denied | {"verdict": "review"}
+    reject(422, team.device.request, "POST", "/v1/events", forged)
+    assert upload(team.device, team.config) == 2
+
+
 def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatch):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 

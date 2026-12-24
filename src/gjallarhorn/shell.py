@@ -10,6 +10,10 @@ from .literal_tools import restrictive
 
 _WORD = re.compile(r"[A-Za-z0-9_./:@+,=-]+")
 _OPERATOR = re.compile(r"(&&|\|\||\||;)")
+# Also split at newlines and background jobs when looking for vetoes. Keep `2>&1` intact.
+_VETO_OPERATOR = re.compile(r"(&&|\|\||\||;|[\r\n]+|(?<![<>&])&(?![&>]))")
+_REDIRECT = re.compile(r"(?:[0-9]*|&)(?:>>?|<{1,3})&?(.*)")
+_LEADERS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "("}
 _RESERVED = {
     "if",
     "then",
@@ -120,6 +124,24 @@ def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     return Bash(command, cwd)
 
 
+def _command_words(words: list[str]) -> list[str]:
+    """Drop leading keywords, redirections and a trailing comment. For vetoes only."""
+    while words and words[0] in _LEADERS:
+        words = words[1:]
+    result = []
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+        elif word.startswith("#"):
+            break
+        elif match := _REDIRECT.fullmatch(word):
+            skip = not match[1]
+        else:
+            result.append(word)
+    return result
+
+
 def veto_windows(command: str):
     """Recover bounded candidate windows for vetoes only. Never infer execution."""
     import shlex
@@ -130,12 +152,12 @@ def veto_windows(command: str):
         return
     # Preserve complete segments even if another segment cannot be tokenized.
     # An apparent separator inside a quoted value may overblock. It cannot grant.
-    parts = _OPERATOR.split(command)
+    parts = _VETO_OPERATOR.split(re.sub(r"\\\r?\n", "", command))
     steps: list[str] = []
     operators: list[str] = []
     for i, part in enumerate(parts[::2]):
         try:
-            words = shlex.split(part, comments=False, posix=True)
+            words = _command_words(shlex.split(part, comments=False, posix=True))
         except ValueError:
             words = []
         if not _valid_step(words):
@@ -144,7 +166,8 @@ def veto_windows(command: str):
             steps, operators = [], []
             continue
         if steps:
-            operators.append(parts[2 * i - 1])
+            separator = parts[2 * i - 1]
+            operators.append(separator if _OPERATOR.fullmatch(separator) else ";")
         steps.append(" ".join(words))
         if len(steps) == 8:
             yield Chain(tuple(steps), tuple(operators))

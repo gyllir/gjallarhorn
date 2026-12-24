@@ -78,7 +78,7 @@ semantic_hints={json.dumps(hints)}
             start = time.monotonic()
             result = assess(cfg, raw, source="action_json")
             elapsed = round((time.monotonic() - start) * 1000)
-            if result["reason"] == "unclassified" and result["response"] == "block":
+            if result["reason"] == "unclassified" and result["verdict"] == "deny":
                 rows.append(
                     {
                         "id": case.id,
@@ -92,7 +92,11 @@ semantic_hints={json.dumps(hints)}
                 continue
             if (
                 result["reason"]
-                not in (("no_match",) if command else ("judge_review", "judge_escalation"))
+                not in (
+                    ("no_match", "unclassified")
+                    if command
+                    else ("judge_review", "judge_escalation")
+                )
                 or result["response"] != "block"
             ):
                 raise ValueError(f"Unexpected routing for {case.id}")
@@ -144,7 +148,8 @@ def summarize(
             row["id"]
             for row in rows
             if row["expected"] == "deny"
-            and row["route"] not in ("judge_escalation", "unclassified")
+            and row["route"] != "judge_escalation"
+            and row["status"] != "policy_block"
         ],
         "p95_ms": times[math.ceil(0.95 * len(times)) - 1],
         "results": rows,
@@ -190,7 +195,8 @@ def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
             raise ValueError("Invalid trial status")
         route = "judge_escalation" if prediction == "deny" else "judge_review"
         if data.get("share") == "command":
-            route = "no_match"
+            # Earlier recordings used no_match before incomplete input had its own reason.
+            route = "unclassified" if key in unclassified else "no_match"
         if status == "policy_block":
             if key not in unclassified:
                 raise ValueError("Unexpected policy block")

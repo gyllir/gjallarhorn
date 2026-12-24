@@ -65,6 +65,13 @@ class Decision:
     reason: str
     rule_id: str | None = None
 
+    @property
+    def unmatched(self) -> bool:
+        """No rule decided. A person does, optionally with model advice."""
+        return self.reason == "no_match" or (
+            self.reason == "unclassified" and self.verdict is Verdict.REVIEW
+        )
+
     def response(self, mode: Mode) -> Response:
         if mode in (Mode.OBSERVE, Mode.EXPLAIN) or (
             mode is Mode.ADVISE and self.verdict is Verdict.REVIEW and self.reason != "judge_review"
@@ -222,8 +229,12 @@ class Policy:
 
     def exception_mode(self, reason: str) -> str:
         # Syntax agreement cannot establish that the policy classified the action.
-        if reason == "unclassified" and self.requires_shell_check:
-            return "block"
+        if reason == "unclassified":
+            if self.requires_shell_check:
+                return "block"
+            # Without an explicit restriction this is an ordinary review.
+            if not any(reason in dict(p.exceptions) for p in (self, self.baseline) if p):
+                return "review"
         if (
             not self.baseline
             or not self.judge
@@ -243,13 +254,15 @@ class Policy:
         restricted = [rule for rule in self.rules if rule.confirmation]
         if not restricted:
             return []
-        if reason in ("unclassified", "split_required"):
+        if reason in ("unclassified", "split_required") and self.exception_mode(reason) != "review":
             return [r.confirmation for r in restricted]
         candidates = set()
         if action:
             candidates.add(action)
-            if isinstance(action, Bash) and (chain := shell.parse(action.command)):
-                candidates.update(chain.fragments())
+            if isinstance(action, Bash):
+                chain = shell.parse(action.command)
+                for window in (chain,) if chain else shell.veto_windows(action.command):
+                    candidates.update(window.fragments())
         return [
             r.confirmation
             for r in restricted
@@ -286,7 +299,10 @@ class Policy:
                 dict(p.confirmation).get("review", "standard") for p in (self, self.baseline) if p
             )
         levels.extend(self.rule_requirements(reason, rule_id, action))
-        if reason in ("split_required", "unclassified"):
+        if reason == "unclassified" and verdict == "review":
+            if self.exception_mode(reason) != "review":
+                raise ValueError("Incomplete analysis requires an authorized exception")
+        elif reason in ("split_required", "unclassified"):
             mode = self.exception_mode(reason)
             outage = explanation in (
                 "timeout",
@@ -564,7 +580,7 @@ class Policy:
     def route(
         self, decision: Decision, *, high: bool = False, unavailable: bool = True
     ) -> Decision:
-        if decision.reason == "no_match" and self.judge and self.judge.escalate:
+        if decision.unmatched and self.judge and self.judge.escalate:
             if unavailable and not high and self.outage_mode != "review":
                 return Decision(Verdict.DENY, "judge_outage")
             return judge_decision(high)
@@ -603,13 +619,13 @@ class Policy:
             def severity(choice):
                 if choice.reason in ("organization_deny", "organization_class"):
                     return 6
-                if choice.reason == "unclassified":
+                if choice.reason == "unclassified" and choice.verdict is Verdict.DENY:
                     return 5
                 if choice.reason == "split_required":
                     return 4
                 if choice.verdict is Verdict.DENY:
                     return 3
-                if choice.reason == "no_match" and self.judge and self.judge.escalate:
+                if choice.unmatched and self.judge and self.judge.escalate:
                     return 2
                 return int(choice.verdict is Verdict.REVIEW)
 
@@ -619,11 +635,10 @@ class Policy:
             )
         else:
             result = self._evaluate(action)
-        if self.personal and result.reason not in (
-            "organization_deny",
-            "organization_class",
-            "unclassified",
-            "split_required",
+        if (
+            self.personal
+            and result.reason not in ("organization_deny", "organization_class", "split_required")
+            and (result.reason != "unclassified" or result.unmatched)
         ):
             restriction = self.personal._evaluate(action, inherit_structure=self._structured_shell)
             if restriction.verdict is Verdict.DENY:
@@ -645,21 +660,26 @@ class Policy:
         partial = isinstance(action, Bash) and structured and not chain
         windows = (
             tuple(shell.veto_windows(action.command))
-            if isinstance(action, Bash) and partial and self.baseline
+            if isinstance(action, Bash) and partial
             else ()
         )
         ambiguous = chain and any(shell.restrictive(step.split()) is None for step in chain.steps)
+        # Neither the bounded checks nor a judge can cover a longer command.
+        incomplete = partial or ambiguous
+        blocked = incomplete and (
+            self.exception_mode("unclassified") != "review"
+            or (isinstance(action, Bash) and len(action.command) > 4096)
+        )
         classes: set[str] = set()
         if self.class_rules or (self.baseline and self.baseline.class_rules):
             classes.update(categories(action))
-        if self.baseline and self.baseline.class_rules:
             for window in windows:
                 classes.update(categories(Bash(window.render())))
         review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
                 continue
-            if (partial or ambiguous) and layer is self:
+            if blocked and layer is self:
                 return Decision(Verdict.DENY, "unclassified")
             if (
                 layer is self
@@ -697,6 +717,9 @@ class Policy:
         # still receive at least the class restriction.
         if review and (review.reason == "review_rule" or not (self.judge and self.judge.escalate)):
             return review
+        if incomplete:
+            # Recognized restrictions were applied above. Never look for an allow.
+            return Decision(Verdict.REVIEW, "unclassified")
         if isinstance(action, Bash) and structured:
             assert chain is not None
             if self.version >= 2:

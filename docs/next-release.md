@@ -2,6 +2,19 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Changes since v0.4.0a6
+
+- Unclassified shell commands are reviewed like unmatched actions. A
+  configured judge explains them and a person decides. Previously they were
+  denied without asking the judge. In advise mode they now continue with the
+  explanation. To keep the denial, set `unclassified = "block"` under
+  `[exceptions]` before updating clients.
+- Team and personal denials and team classes now apply to recognized parts of
+  an unclassified command. Newlines, background jobs, shell keywords and
+  redirections no longer hide a literal step from a denial.
+- Update the central service and reviewers before clients. Older versions
+  reject the new audit events. Schema 37 is unchanged.
+
 ## Changes since v0.4.0a5
 
 - Redirecting to `/dev/null`, `/dev/stdout`, `/dev/stderr` or `/dev/tty` no

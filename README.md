@@ -64,16 +64,18 @@ reviewer terminal. Continuing requires typing a fresh code for each step.
 | Policy decision | What happens |
 | --- | --- |
 | Explicit allow | The host's own permission checks still apply. |
-| Review or no matching rule | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
+| Review, no matching rule or incomplete analysis | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
 | Team denial | If exceptions are allowed, two confirmations by the same reviewer authorize one attempt. The original denial remains in the audit record. |
-| Incomplete analysis | Block by default. Ask the agent to rewrite the command so every step can be checked. |
 | Over the review limit | Ask for smaller steps. Policy v3 defaults to 256 characters. Each new proposal gets a fresh check. |
 | Organization veto | The hook blocks the action. There is no local exception. |
 
-An unmatched command passed parsing but matched no rule. An **unclassified** command could hide
-an effect the parser missed. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
-let an organization require an explanation and two confirmations with a
-registered security key for the latter. The model cannot lift a veto.
+An unmatched command passed parsing but matched no rule. An **unclassified** command uses
+quotes, variables, redirection or other syntax the built-in analysis does not
+resolve. A configured judge explains both in plain language and a person
+decides. An unclassified command never receives an allow, and recognized
+denials still apply. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
+let an organization block unclassified commands or require two confirmations
+with a registered security key. The model cannot lift a veto.
 Teams can tighten requirements. Across multiple teams the strictest
 applicable rule wins.
 

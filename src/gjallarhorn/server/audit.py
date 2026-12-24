@@ -95,8 +95,15 @@ def validate_event(db, scope, event: Event) -> None:
                         raise ValueError("Untrusted verification key")
             except ValueError:
                 raise HTTPException(422, "Unapproved exception") from None
-    if event.rule_id or event.advice or event.denial_explanation or event.reason == "no_match":
-        if event.reason in ("judge_review", "judge_escalation", "judge_outage", "no_match"):
+    unmatched = Decision(Verdict(event.verdict), event.reason).unmatched
+    if (
+        event.reason == "unclassified"
+        and unmatched
+        and replace(team, baseline=baseline).exception_mode("unclassified") != "review"
+    ):
+        raise HTTPException(422, "Incomplete analysis must block")
+    if event.rule_id or event.advice or event.denial_explanation or unmatched:
+        if unmatched or event.reason in ("judge_review", "judge_escalation", "judge_outage"):
             enabled = bool(team.judge and team.judge.escalate and event.source != "kiro_replay")
             if (
                 team.judge
@@ -111,7 +118,7 @@ def validate_event(db, scope, event: Event) -> None:
                     raise HTTPException(422, "Unexpected outage routing")
                 if effective.outage_mode == "block" and event.confirmation:
                     raise HTTPException(422, "Outage exceptions disabled")
-            if enabled != (event.reason != "no_match"):
+            if enabled == unmatched:
                 raise HTTPException(422, "Unexpected judge routing")
         if event.denial_explanation and (not team.judge or team.judge.share == "shape"):
             raise HTTPException(422, "Unexpected explanation")
