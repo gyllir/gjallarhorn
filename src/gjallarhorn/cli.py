@@ -21,7 +21,10 @@ def _notice(result: dict) -> bool:
 
 def run_hook(config_path: Path, raw: bytes, *, source: HookSource = "claude_code") -> str:
     result = assess(config_path, raw, source=source)
-    return claude.encode(result["response"], format_reason(result), notice=_notice(result))
+    reason = format_reason(result)
+    if result["reason"] == "invalid_event" and (hint := claude.option_hint(raw)):
+        reason += ". " + hint
+    return claude.encode(result["response"], reason, notice=_notice(result))
 
 
 def main() -> int:

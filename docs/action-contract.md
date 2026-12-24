@@ -24,9 +24,14 @@ to the local engine. The following is a conceptual view of the request. This exa
 ```
 
 The adapter expects `hook_event_name=PreToolUse`, `tool_name=Bash` and a
-nonblank string at `tool_input.command`. Only foreground calls are supported. Background execution has a different lifetime and remains excluded from this attended pilot.
-Optional fields are a description string, a positive integer timeout and
-`run_in_background = false`. Unknown tool options produce an input error.
+nonblank string at `tool_input.command`.
+Optional fields are a description string, a positive integer timeout and a
+boolean `run_in_background`. A background command is the same action and gets
+the same decision. Neither the audit nor a review request records that it runs
+in the background, and the hook cannot tell when it ends.
+Unknown tool options produce an input error, including
+`dangerouslyDisableSandbox`. The denial names the option and asks for a retry
+without it. It never repeats the value.
 Keep the command intact. Unversioned policies match the entire string.
 [Policy v2](policy-v2.md) recognizes literal argument lists and chains.
 The adapter forwards the optional top-level `cwd` and never executes the input. A command
@@ -74,7 +79,7 @@ Normal host permissions still apply to an allow.
 
 | Selection | Host input | Policy input and audit source |
 | --- | --- | --- |
-| `Read` | `file_path` and optional positive integer `offset` and `limit` | `file.read` with the literal absolute path, source `claude_read` |
+| `Read` | `file_path` and optional positive integer `offset` and `limit`, text `pages` or boolean `allow_large` | `file.read` with the literal absolute path, source `claude_read` |
 | `Write` | `file_path` and text `content` | `file.write` with the path and SHA-256 of UTF-8 content, source `claude_write` |
 | `Edit` | Absolute `file_path`, `old_string`, `new_string` and optional boolean `replace_all` | `file.edit` with path and edit digest, source `claude_edit` |
 | `MCP` | `mcp__SERVER__TOOL` and a JSON object in `tool_input` | `mcp.call` with exact identifiers and arguments, source `claude_mcp` |
@@ -94,7 +99,7 @@ For Edit, compute SHA-256 over Python's ASCII JSON encoding of
 false. For Codex `file.patch`, hash the exact UTF-8 patch and list the
 absolute paths in header order including move destinations. Relative names
 are prefixed by the host cwd. A rule must match the digest and paths.
-Read ranges retain whole-path authorization. The audit record does not attest to individual lines.
+Read ranges, pages and the host's size limit retain whole-path authorization. The audit record does not attest to individual lines.
 Shell-mediated changes and unregistered tools have no file handler.
 Keep OS isolation and host controls in place.
 

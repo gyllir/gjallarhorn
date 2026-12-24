@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import re
 import shlex
 from pathlib import Path
 
@@ -17,6 +18,11 @@ TOOL_KINDS = {
     "claude_write": "file.write",
     "claude_mcp": "mcp.call",
 }
+# A new host option must not inherit a decision made without it.
+OPTIONS = {
+    "Bash": {"command", "description", "timeout", "run_in_background"},
+    "Read": {"file_path", "offset", "limit", "pages", "allow_large"},
+}
 
 
 def decode(raw: bytes) -> Bash:
@@ -28,12 +34,11 @@ def decode(raw: bytes) -> Bash:
     tool = event.get("tool_input")
     if event.get("tool_name") != "Bash" or not isinstance(tool, dict):
         raise ValueError("Expected Bash")
-    # This pilot understands foreground Bash calls only. A new execution
-    # option must not inherit delegated approval from the command alone.
-    if set(tool) - {"command", "description", "timeout", "run_in_background"}:
+    if set(tool) - OPTIONS["Bash"]:
         raise ValueError("Unknown Bash option")
-    if tool.get("run_in_background", False) is not False:
-        raise ValueError("Unsupported background option")
+    # The same command runs with the same rights, so it gets the same decision.
+    if type(tool.get("run_in_background", False)) is not bool:
+        raise ValueError("Invalid background option")
     if "timeout" in tool and (type(tool["timeout"]) is not int or tool["timeout"] <= 0):
         raise ValueError("Invalid timeout")
     if not isinstance(tool.get("description", ""), str):
@@ -61,9 +66,14 @@ def decode_file(raw: bytes, *, write: bool) -> Action:
     if not isinstance(tool, dict) or "file_path" not in tool:
         raise ValueError("Unsupported file input")
     if not write:
-        # Authorize the entire path. Ranges can only narrow a host read.
-        if set(tool) - {"file_path", "offset", "limit"}:
+        # Authorize the entire path. Ranges only narrow a host read and `allow_large`
+        # only lifts the host's size limit.
+        if set(tool) - OPTIONS["Read"]:
             raise ValueError("Unsupported read option")
+        if type(tool.get("allow_large", False)) is not bool or not isinstance(
+            tool.get("pages", ""), str
+        ):
+            raise ValueError("Invalid read option")
         for field in ("offset", "limit"):
             if field in tool and (type(tool[field]) is not int or tool[field] <= 0):
                 raise ValueError("Invalid read range")
@@ -122,6 +132,25 @@ def decode_mcp(raw: bytes) -> Action:
         raise ValueError("Conflicting MCP identifiers")
     return parse_action(
         {"kind": "mcp.call", "server": server, "tool": tool, "arguments": event.get("tool_input")}
+    )
+
+
+def option_hint(raw: bytes) -> str:
+    """Name an unsupported host option and the way out. Never repeat its value."""
+    try:
+        event = decode_json(raw)
+        extra = set(event["tool_input"]) - OPTIONS[event["tool_name"]]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return ""
+    if "dangerouslyDisableSandbox" in extra:
+        return "Unsupported option dangerouslyDisableSandbox. Retry without it and keep the sandbox enabled."
+    # The host defines option names, but only an identifier is safe to repeat.
+    names = sorted(name for name in extra if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", name))
+    if not extra:
+        return ""
+    return (
+        f"Unsupported option {names[0] if names else '(unprintable name)'}. Retry without it. "
+        "If the host always sends it, check for a Gjallarhorn update."
     )
 
 
