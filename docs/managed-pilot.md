@@ -633,6 +633,13 @@ Rule and device IDs can disclose operational information.
 - Dates refer to server receipt time, from 00:00 UTC on the first day up
   to and excluding 00:00 UTC on the cutoff. The latest cutoff is today.
   The device timestamp is a separate claim.
+- For the running day use full UTC hours, such as
+  `--since 2026-01-31T14:00Z --before 2026-01-31T15:00Z`. Adjacent slices
+  share a boundary, so each receipt falls into exactly one. The command
+  refuses a cutoff until 15 minutes after that hour by the database clock,
+  so receipts still being committed cannot be missed. Start a daily export
+  at least 15 minutes after midnight for the same reason. An hourly cutoff
+  requires `--since`. Retirement stays limited to whole days.
 - Rows are ordered by device and request ID within a read-only database
   snapshot. For retries, deduplicate on organization, team, device and
   request ID. A transaction still in flight at snapshot time can commit

@@ -6,7 +6,7 @@ import hashlib
 import os
 import tempfile
 from collections.abc import Callable
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
@@ -17,18 +17,30 @@ from ..policy import label
 from .retention import RetirementPlan, utc_boundary
 
 
+def _boundary(value: str) -> datetime:
+    """A UTC day, or a full UTC hour such as 2026-01-31T14:00Z."""
+    if "T" not in value:
+        return utc_boundary(value)
+    hour = datetime.strptime(value, "%Y-%m-%dT%H:00Z").replace(tzinfo=UTC)
+    if hour.strftime("%Y-%m-%dT%H:00Z") != value:
+        raise ValueError("Expected a full UTC hour")
+    return hour
+
+
 def _snapshot(
     dsn: str, org: str, team: str, since: str | None, before: str, write: Callable[[bytes], int]
 ):
     scope = (label(org), label(team))
-    end = utc_boundary(before)
+    end = _boundary(before)
     clause = "organization=%s AND team=%s AND received_at < %s"
     params: list = [*scope, end]
     plan = None
     if since is None:
+        # Retirement works on whole days. Its plan must name the same cutoff.
+        utc_boundary(before)
         plan = RetirementPlan(org, team, before)
     else:
-        start = utc_boundary(since)
+        start = _boundary(since)
         if start >= end:
             raise ValueError("Expected a nonempty date range")
         clause += " AND received_at >= %s"
@@ -39,6 +51,11 @@ def _snapshot(
     with psycopg.connect(dsn) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         db.execute("SET LOCAL TIME ZONE 'UTC'")
+        # A receipt gets its time before its transaction commits. Wait well past
+        # the API's statement limits so that no later commit lands in this range.
+        settled = "SELECT %s <= clock_timestamp()-interval '15 minutes'"
+        if "T" in before and db.execute(settled, (end,)).fetchone() != (True,):
+            raise ValueError("Wait 15 minutes after the hour ends")
         if not db.execute("SELECT 1 FROM teams WHERE organization=%s AND id=%s", scope).fetchone():
             raise ValueError("Unknown team")
         # Include receipts in the same snapshot. Never export retired IDs or hashes.

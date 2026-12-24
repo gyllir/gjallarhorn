@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import uuid
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -134,6 +135,41 @@ def test_snapshot_survives_concurrent_retirement(database, tmp_path, monkeypatch
     empty = export_events(*scope, tmp_path / "empty")
     assert empty["retired"] == len(ids) and empty["events"] == 0
     assert (tmp_path / "empty").read_bytes() == b""
+
+
+def test_hourly_slices_cover_the_running_day_exactly_once(database, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    top = now.replace(minute=0, second=0, microsecond=0)
+    newest = top if now - top > timedelta(minutes=16) else top - timedelta(hours=1)
+    edges = [newest - timedelta(hours=n) for n in (2, 1, 0)]
+    offsets = (
+        edges[0],
+        edges[1] - timedelta(microseconds=1),
+        edges[1],
+        edges[2] - timedelta(microseconds=1),
+        edges[2],
+    )
+    org = "hourly"
+    ids = seed(database, org, "A", [stamp.isoformat() for stamp in offsets])
+    names = [edge.strftime("%Y-%m-%dT%H:00Z") for edge in edges]
+    seen = []
+    for number, (start, end) in enumerate(pairwise(names)):
+        target = tmp_path / str(number)
+        result = export_events(database, org, "A", end, target, since=start)
+        assert result["events"] == 2 and result["retirement_plan"] is None
+        seen += [json.loads(x)["event"]["request_id"] for x in target.read_text().splitlines()]
+    assert sorted(seen) == sorted(ids[:4])
+
+    # Receipts of an open or just closed hour may still be uncommitted.
+    late = (top + timedelta(hours=1)).strftime("%Y-%m-%dT%H:00Z")
+    with pytest.raises(ValueError, match="15 minutes"):
+        export_events(database, org, "A", late, tmp_path / "late", since=names[0])
+    for start, end in ((None, names[1]), (names[0], names[1].replace(":00Z", ":30Z"))):
+        with pytest.raises(ValueError):
+            export_events(database, org, "A", end, tmp_path / "late", since=start)
+    assert not (tmp_path / "late").exists()
 
 
 @pytest.mark.parametrize(

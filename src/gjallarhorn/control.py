@@ -173,7 +173,7 @@ def parser():
     )
     for option in ("org", "team", "before"):
         export.add_argument("--" + option, required=True)
-    export.add_argument("--since", help="First UTC day to include (default all earlier days)")
+    export.add_argument("--since", help="First UTC day or hour (2026-01-31T14:00Z) to include")
     export.add_argument("--output", required=True, type=Path)
     compare = sub.add_parser(
         "reconcile-events", help="Check a local device sample against a team export offline"
