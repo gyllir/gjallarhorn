@@ -691,7 +691,7 @@ def test_private_review_page_escapes_all_action_text_and_cleans_up(tmp_path):
     ):
         [page] = tmp_path.glob("review-*/request.html")
         assert url == page.as_uri()
-        html = page.read_text()
+        html = page.read_text(encoding="utf-8")
         assert "<script" not in html and "<img" not in html and "<a " not in html
         assert "Freigabe prüfen" in html and "default-src 'none'" in html
         assert "&lt;script&gt;" in html
