@@ -1,3 +1,9 @@
+# Operate teams and policies
+
+Daily work for team admins and the service operator. The examples use the
+names from the [demo](managed-pilot.md#run-by-hand). Replace the loopback URL
+with your service address. For single workstations see [managed devices](devices.md).
+
 ## Team permissions
 
 For separate platform and CSIRT duties use [specialist grants](accountability.md#split-policy-maintenance-from-incident-response).

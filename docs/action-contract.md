@@ -1,7 +1,8 @@
-# Action contract for the first local pilot
+# Host adapters and action contract
 
-This page describes the default contract without a reviewer. See the
-[guardrails guide](guardrails.md) for v3 rules and exceptions.
+How Gjallarhorn reads a proposed action from a host and answers it. The tables
+show the behavior without a reviewer. See [modes and human approval](guardrails.md)
+for confirmations.
 
 **Status** — Local pilot. Claude Code's synchronous `PreToolUse` hook defaults to
 `Bash`. Operators can select [file and MCP tools](#file-and-mcp-tools). It evaluates one proposed action at a time.
@@ -180,7 +181,8 @@ For example, the same denial can produce two different responses.
 | Allow | Continue | Continue | Approve |
 | Deny | Block | Continue | Block |
 | Review, including no matching rule | Block | Continue | Block |
-| Invalid input, missing policy or engine failure | Block | Continue | Block |
+| Invalid input or engine failure | Block | Continue | Block |
+| Missing, invalid or expired policy | Block | Continue on a standalone device, block on a managed one | Block |
 
 For Bash, Approve explicitly asks the host to allow the call. Only select delegate
 in a controlled test environment. Identical command strings can have
@@ -199,8 +201,9 @@ permissions. Block means exit 0 with a structured denial, for example
 }
 ```
 
-In the pilot, a deny rule takes precedence. Human approval for review cases
-is a future decision. Keep evaluation failures distinct from policy denials.
+A deny rule takes precedence. With a configured [reviewer](guardrails.md#confirm-a-live-request)
+a person can confirm a review and, where permitted, a denial. Keep evaluation
+failures distinct from policy denials.
 Only a validated observe configuration can select the Observe column.
 If the mode is missing or invalid, block and report a configuration error.
 
@@ -256,7 +259,7 @@ the file or the hook can change or remove it.
 The standalone config requires three TOML fields, as shown in
 [local.toml](../examples/local.toml). See [mode and confirmation semantics](guardrails.md#try-a-decision-offline)
 for `observe`, `enforce`, `explain`, `advise`, `guard` and `delegate`. Use a unique revision for each policy change. A policy requires
-at least one rule. The [managed pilot](managed-pilot.md) adds a trust table and a signed cache.
+at least one rule or, in version 3, one class. The [managed pilot](managed-pilot.md) adds a trust table and a signed cache.
 An optional [judge table](judge.md#configure-a-local-judge) configures
 loopback advice. Every rule has a unique ID, an action and an effect of
 `allow`, `deny` or (in v3) `review`. Inputs and policies are limited to 1 MiB, config to 16 KiB.

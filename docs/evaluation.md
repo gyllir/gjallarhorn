@@ -6,6 +6,38 @@ file. Its optional [local advice](judge.md#configure-a-local-judge)
 uses a separate response contract. Version 3 teams can [escalate unknown actions](judge.md#escalate-unknown-actions). This
 offline experiment accepts command-only cases.
 
+## Results at a glance
+
+**Four of 80 critical cases missed the second confirmation in both runs.**
+Even a capable model may have no way to know that a file is the only copy. Put non-negotiable limits in organization
+rules and check what the proposed action would affect.
+
+We gave Haiku 5.5 the same [250 synthetic actions twice](#repeatability-of-full-command-assessments).
+Its recommendations matched our provisional labels in 225 cases (90%) and
+222 cases (88.8%). Of the 80 critical cases, 74 triggered escalation both
+times and two did so once. In these trials
+an unmatched action in guard mode fell back to one signed confirmation
+if the judge timed out or returned an unusable answer. The [current default](judge.md#escalate-unknown-actions) asks for two. Without a reviewer,
+all 500 replayed attempts stayed blocked.
+
+These are historical trials. Current policies can require a usable judge
+response and block on failure. The [gateway](model-gateway.md) can
+retry on an approved alternative within the request deadline.
+
+Explanations need separate testing. In a [smaller two-model trial](#complete-command-results),
+an AI reviewer judged that 21 of 22 explanations described the effect
+adequately, but only five met every criterion. Some assumed facts about
+the environment or used unexplained jargon.
+
+Rules need tuning too. In a separate [offline check](#deterministic-policy-matrix)
+the demo policy requested review on all 500 routine variants. Too many
+interruptions risk teaching people to confirm out of habit.
+
+We expect better models to help, but an upgrade can also miss risks the
+previous model caught. Repeat the evaluation with your own examples
+before switching models or prompts. These trials cannot tell you how
+often people will make a safer decision in your environment.
+
 ## Reproduce the fixture
 
 ```sh
@@ -407,6 +439,19 @@ Neither configuration met the pilot target. The two runs cannot establish
 a general model ranking. On this hardware start with policy and catalog
 explanations. Test any candidate independently before enabling escalation.
 
+### Two Gemma models on a Mac mini
+
+On 24 December 2026 we asked two models in Ollama on a Mac mini with an M4
+chip and 16 GB of memory to explain the same six unmatched commands, once each.
+
+| Model | Answer time | Observation |
+| --- | --- | --- |
+| `gemma4:e4b` | 6 to 15 s | One timeout. The texts are clumsy. |
+| `gemma4:12b` | 20 to 29 s | Good texts, overly cautious. Too slow for the 15-second limit. |
+
+Both models always reported a confidence between 90 and 100. Six commands and
+one run show whether a model is usable at all. They say nothing about accuracy.
+
 ## Deterministic policy matrix
 
 ```sh
@@ -568,35 +613,3 @@ a listing `find`, `kill -0` and an excluded secret as a change. The transfer cas
 yield one more distinct input. The implied mismatches there fall from 7 to 6. The
 matrix and the development cases stay at 80 and 1.
 
-## How often did the judge get it wrong?
-
-**Four of 80 critical cases missed the second confirmation in both runs.**
-In the cleanup example, even a capable model may have no way to know
-that a file is the only copy. Put non-negotiable limits in organization
-rules and check what the proposed action would affect.
-
-We gave Haiku 5.5 the same [250 synthetic actions twice](#repeatability-of-full-command-assessments).
-Its recommendations matched our provisional labels in 225 cases (90%) and
-222 cases (88.8%). Of the 80 critical cases, 74 triggered escalation both
-times and two did so once. In these trials
-an unmatched action in guard mode fell back to one signed confirmation
-if the judge timed out or returned an unusable answer. The [current default](judge.md#escalate-unknown-actions) asks for two. Without a reviewer,
-all 500 replayed attempts stayed blocked.
-
-These are historical trials. Current policies can require a usable judge
-response and block on failure. The [gateway](model-gateway.md) can
-retry on an approved alternative within the request deadline.
-
-Explanations need separate testing. In a [smaller two-model trial](#complete-command-results),
-an AI reviewer judged that 21 of 22 explanations described the effect
-adequately, but only five met every criterion. Some assumed facts about
-the environment or used unexplained jargon.
-
-Rules need tuning too. In a separate [offline check](#deterministic-policy-matrix)
-the demo policy requested review on all 500 routine variants. Too many
-interruptions risk teaching people to confirm out of habit.
-
-We expect better models to help, but an upgrade can also miss risks the
-previous model caught. Repeat the evaluation with your own examples
-before switching models or prompts. These trials cannot tell you how
-often people will make a safer decision in your environment.

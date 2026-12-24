@@ -2,8 +2,7 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.4.0a7
-
+## Unreleased, planned as v0.4.0a8
 
 ### Confirmation and model review
 
@@ -51,6 +50,15 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   interrupted before the chain head. Each interruption stays visible.
 - Client errors distinguish a wrong clock, a changed profile and a changed path.
 
+### Documentation
+
+- The guides are sorted by task. Start at the [index](docs/README.md). The new
+  [reference](docs/reference.md) lists all settings, action classes and reason
+  codes. `guardrails`, `policy-v2`, `managed-pilot` and `next-release` were
+  split or renamed.
+- The package guide explains how to create an SBOM for the optional
+  `shell-check` extra. The three packaged SBOMs do not cover it.
+
 ### Central service
 
 - Schema 38 is required.
@@ -73,7 +81,7 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 - `control lifecycle --minimum-people` raises the reporting minimum.
   `switch-database-login` supports a new password for the same login.
 
-## Changes in v0.4.0a7 since v0.4.0a6
+## v0.4.0a7
 
 - Unclassified shell commands are reviewed like unmatched actions. A
   configured judge explains them and a person decides. Previously they were
@@ -101,7 +109,7 @@ and reviewers before clients, because older versions reject the new audit
 events. To return to the previous decisions, upload pending events first and
 reinstall the v0.4.0a6 client.
 
-## Changes in v0.4.0a6 since v0.4.0a5
+## v0.4.0a6
 
 - Redirecting to `/dev/null`, `/dev/stdout`, `/dev/stderr` or `/dev/tty` no
   longer matches `file.system`. An organization veto on that class stopped
@@ -131,7 +139,7 @@ migration or new grants are needed from v0.4.0a5. Update the central service
 first, then clients to apply the changed decisions. To return to the previous decisions, reinstall the
 v0.4.0a5 client.
 
-## Changes in v0.4.0a5 since v0.4.0a4
+## v0.4.0a5
 
 - Managed installations now default to separate operations and reporting
   services. Use a login pair and a dedicated endpoint per team, including
@@ -152,7 +160,7 @@ v0.4.0a5 client.
   Sync devices with additional teams to refresh their rollout status.
 - The installer can verify [release attestations offline](docs/packages.md).
 
-## Changes in v0.4.0a4 since v0.4.0a3
+## v0.4.0a4
 
 - New Claude Code pilots can select [standard coverage](docs/action-contract.md#file-and-mcp-tools)
   for Bash, Write and Edit. Existing registrations and commands with no
@@ -173,7 +181,7 @@ Schema 34 is unchanged. Upgrade the central service and reviewers first,
 then clients. Older readers may reject new audit categories. Use a staged
 minimum client version before publishing policies with new classes.
 
-## Changes in v0.4.0a3 since v0.4.0a2
+## v0.4.0a3
 
 - Restrictive action classes recognize additional tool-specific option
   forms and aliases. The catalog remains a bounded lexical check.
@@ -187,7 +195,7 @@ minimum client version before publishing policies with new classes.
 Schema 34 is unchanged from both earlier 0.4 alphas. Update clients as
 well as the central service to apply the local policy changes.
 
-## Changes in v0.4.0a2 since v0.4.0a1
+## v0.4.0a2
 
 - When a second shell parser is mandatory, unclassified actions stay
   blocked even if the parsers agree. Check client modes in rollout previews.
@@ -202,7 +210,7 @@ upgrade the service and a pilot client, check the installed skill and
 rehearse a policy sync, review and audit upload before wider rollout.
 No schema migration is required from v0.4.0a1.
 
-## Changes in v0.4.0a1 since v0.3.0a1
+## v0.4.0a1
 
 - The hook and central intake check required confirmation factors. Terminal
   review codes appear alongside the input. A confirmation records a decision.

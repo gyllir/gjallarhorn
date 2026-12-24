@@ -101,7 +101,7 @@ gateway and may be sent to a configured provider. Use synthetic data.
 
 ## Use an existing API
 
-Stop older writers and follow the [upgrade procedure](recovery.md#upgrade-an-existing-pilot).
+Stop older writers and follow the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot).
 Migration 010 adds review settings, proposals and decisions.
 Migration 011 adds staged distribution and rollback. Reapply the
 [runtime grants](../examples/runtime-grants.sql) as the operator. Run

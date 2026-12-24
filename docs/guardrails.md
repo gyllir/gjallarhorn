@@ -2,7 +2,9 @@
 
 A team owns its operational rules. An organization can veto an action
 for every team. A developer can add local restrictions. A reviewer may
-confirm one particular request without modifying any rule.
+confirm one particular request without modifying any rule. This page covers
+the modes and the confirmation. See [policies](policy.md) for rules and
+[models](judge.md) for explanations.
 
 ## Try a decision offline
 
@@ -11,6 +13,7 @@ the repository root. This creates a private test directory. The CLI
 evaluates the strings without executing them.
 
 ```sh
+umask 077
 work=$(mktemp -d)
 cp examples/guard*.toml "$work/"
 gjallarhorn validate --config "$work/guard.toml"

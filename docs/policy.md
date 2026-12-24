@@ -1,7 +1,11 @@
 # Write and test policies
 
-The default configuration stays offline. A v2 policy can describe five
-action kinds. Claude Code supports foreground Bash and optional
+A policy decides offline which actions are allowed, reviewed or denied. Version
+1 matches exact command text. Version 2 adds argument lists, files, HTTP and
+MCP. Version 3 adds reviews and action classes. Use version 3 for new policies.
+The [reference](reference.md#policy-file) lists every setting.
+
+Claude Code supports Bash and optional
 [file and MCP handlers](action-contract.md#file-and-mcp-tools).
 Other integrations, including HTTP, must call `check`, interpret its
 response and enforce the decision against the same immutable input.
@@ -112,7 +116,7 @@ arbitrary filesystem, HTTP or tool activity on the machine.
 
 ## Layer rules
 
-Version 3 extends [literal rules](policy.md) with `effect = "review"`
+Version 3 extends [literal rules](#matching) with `effect = "review"`
 and a `[classes]` table. Classes can only review or deny. A denial wins
 over a review or allow. List explicit rules first, including `rules = []`
 for a class-only policy. Use the existing approval and rollout process.
@@ -244,11 +248,6 @@ another step or a missing directory cannot match this rule. Denied
 fragments and restrictive classes retain precedence. The hook cannot
 track directory changes inside a command. Review each step before allowing
 a sequence. Upgrade all readers before using this version 3 extension.
-
-Managed observation requires a readable, valid signed assignment. A missing,
-expired or corrupt snapshot blocks even in observation mode because the
-organization minimum cannot be verified. Complete initial sync before hook
-registration and refresh before expiry. Standalone observation is unchanged.
 
 ## Command review size
 

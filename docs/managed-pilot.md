@@ -198,8 +198,9 @@ setting does not configure a firewall, rate limiting or public ingress.
   client checks generation against the last installed file on disk.
 - A failed download leaves the existing file intact. The hook verifies
   signature, expiry, organization, team and device on each invocation.
-  Refresh the file before its one-hour expiry. Expired policies block in
-  enforcement and delegation and produce an error event in observation.
+  Refresh the file before its one-hour expiry. On a managed
+  device an expired policy blocks every action in every mode, including
+  observation.
 - The pilot uploads events from a private JSONL file and the server
   accepts identical retries. The separate events endpoint lists up to 100 recent events. Use
   [trace](audit-data.md#trace-one-decision) to find an older retained event.

@@ -62,7 +62,7 @@ library for default checks. The reviewer needs the managed extra. Standalone ins
 ### Example from the two-team trial
 
 1. A and B propose the same `git status` command. The registered handler
-   accepts the exact foreground input. Team A's A1 rule allows it, so in
+   accepts the exact input. Team A's A1 rule allows it, so in
    enforcement mode the hook produces no permission override. B1 denies it,
    so the hook requests a block. In observation mode the same B1 decision
    is recorded and the host keeps control.

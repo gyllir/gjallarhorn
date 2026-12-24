@@ -170,7 +170,8 @@ contain secrets. Check what that service stores or forwards.
 **To confirm each command yourself**, install the `managed` profile, follow the
 [reviewer setup](guardrails.md#confirm-a-live-request) and change `mode` to
 `guard`. You then confirm once, or twice if the model rates high risk, is unsure or
-does not answer.
+does not answer. [Choose a local model](judge.md#choose-a-local-model) lists what
+to look for, and the [reference](reference.md) every setting and class.
 
 ## Managed device
 
@@ -294,7 +295,7 @@ For subsequent sessions reuse the flag or have the operator merge the
 reviewed `hooks.PreToolUse` entries into the appropriate settings scope.
 Preserve existing hooks. Regenerate the file after changing paths, mode
 or tool selection. [Additional handlers](action-contract.md#file-and-mcp-tools)
-are opt-in. The Bash example has no coverage for other tools.
+are opt-in. Tools outside the chosen profile are not checked.
 
 ## Stop, upgrade or troubleshoot
 
@@ -366,8 +367,7 @@ place. Manage changes and removal through the endpoint platform.
 ## Supervised setup skill
 
 Start with [loading the agent skill and example requests](../skills/README.md).
-The v0.4.0a7 wheel includes operations and troubleshooting. The
-v0.4.0a1 package contains the earlier setup instructions without `--diagnose`.
+It covers setup, operations and troubleshooting.
 
 The optional [setup skill](../skills/gjallarhorn-setup/SKILL.md)
 ships inside the wheel. An operator can also obtain that folder from a

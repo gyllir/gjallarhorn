@@ -1,3 +1,9 @@
+# Have a model explain actions
+
+A judge is a language model that explains an action no rule covers and rates
+its risk. It never grants permission. For a ready-made setup on one machine
+use [have commands explained](install.md#have-commands-explained).
+
 ## Configure a local judge
 
 By default only a deterministic `review` requests advice. A recommendation,
@@ -7,7 +13,8 @@ Without a [reviewer](guardrails.md), enforcement and delegation block a review. 
 The Kiro replay, policy comparison and rollout preview never call a judge.
 
 The following examples use a local judge. Managed installations can also
-select the [organization model gateway](model-gateway.md).
+select the [organization model gateway](model-gateway.md). To pick a model see
+[choose a local model](#choose-a-local-model).
 
 Add a team request to a v2 policy. A managed device verifies this as part
 of the signed assignment. Organization baselines cannot request advice.
@@ -65,7 +72,8 @@ model name, port, timeout or spending limit on the device.
   The only pairs are `allow/low`, `review/medium` and `deny/high`.
   Audit records contain an optional `advice` with a status of `ok` plus
   the validated pair, or just `disabled`, `budget`, `timeout` or `error`.
-  No model explanation or raw reply is stored.
+  They contain no model explanation or raw reply. Only an optional
+  [sealed decision record](decision-evidence.md) keeps the displayed text.
 - Set optional local `cache_seconds` (0–86400) and `breaker_seconds`
   (0–3600) in the device judge table. Both default to zero. A private
   `.advice` sidecar stores up to 128 hashed keys and verdicts. Identical
@@ -324,3 +332,21 @@ Cache hits, disabled profiles, exhausted budgets and open circuits have
 no timing. The reviewer signs this field when answering a challenge.
 It excludes human response time. Team reports count measurements and
 the subset taking at least three seconds over the previous UTC day.
+
+## Choose a local model
+
+Two things decide whether a local model is usable, its answer time and its
+judgment. The device waits at most 15 seconds, including startup of the worker.
+In guard and enforce a late answer means two confirmations.
+
+- Load the model before you start working and keep it loaded. The first
+  request otherwise includes loading time.
+- Try your own typical commands with `gjallarhorn check` and look at `advice`
+  and the time. Small models are fast and often wrong.
+- Treat the percentage with care. The models we tried reported 90 to 100 for
+  every answer, including poor ones. The threshold of 70 rarely applies then.
+- Gjallarhorn turns off the reasoning phase of Ollama models, because it can
+  use up the whole answer limit.
+
+See our [measurements on a Mac mini](evaluation.md#two-gemma-models-on-a-mac-mini)
+and the [earlier trial on a CPU](evaluation.md#development-trial-on-a-cpu).

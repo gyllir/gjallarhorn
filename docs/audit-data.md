@@ -1,3 +1,9 @@
+# Export, reconcile and retire audit data
+
+Work with received audit records from a single request ID to permanent
+removal. For what a record means see [investigate an attempt](audit-learning.md).
+To forward records see [Wazuh and Splunk](siem.md).
+
 ## Trace one decision
 
 Take the request ID from a hook diagnostic or the local audit record. Use

@@ -25,7 +25,7 @@ def test_examples_match_pilot():
 
 
 def test_examples_and_links():
-    for path in [ROOT / "README.md", *ROOT.glob("docs/**/*.md")]:
+    for path in [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md")]:
         text = path.read_text()
         for example in re.findall(r"```json\n(.*?)\n```", text, re.DOTALL):
             assert isinstance(json.loads(example), dict)

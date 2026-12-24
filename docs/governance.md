@@ -72,7 +72,7 @@ just as much as an override. The record should help establish either.
 
 [Try both roles in separate browser sessions](accountability.md#try-both-roles-in-a-browser) with a disposable incident and two signed steps.
 
-Imagine the cleanup keeps coming back. The platform team finds that a
+Imagine an agent keeps proposing `git clean -fd`. The platform team finds that a
 shared build template always starts by clearing the working directory.
 It changes the template to build in a disposable checkout. Every team
 using it now has one fewer risky decision to make.

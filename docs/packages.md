@@ -87,6 +87,16 @@ for profile in standalone managed server; do
 done
 ```
 
+The optional `shell-check` extra is outside all three profiles. If you
+install the [tree-sitter worker](policy.md#connect-a-shell-parser), create its
+inventory from the reviewed checkout. Replace `managed` with `server` or omit
+that option to match your installation.
+
+```sh
+uv export --locked --no-dev --extra managed --extra shell-check \
+  --format cyclonedx1.5 --output-file shell-check.cdx.json
+```
+
 These SBOMs exclude the host, Python interpreter, build tools and base
 image. They cannot establish vulnerability status, license compatibility
 or completeness of native library coverage. Preserve evidence for the
@@ -178,18 +188,18 @@ index even when only one platform was scanned. Never infer coverage of
 other platforms from a matching index digest. Sign or approve the image
 inventory separately and repeat the scan after rebuilding an image.
 
-## Verify the v0.4.0a7 tag
+## Verify a release tag
 
 Use the [release signer](release-signers) from a trusted copy. Confirm the
 Ed25519 fingerprint through an independent channel before trusting the file.
-The fingerprint for this release is
+The current fingerprint is
 `SHA256:mfVBhSL2VTuT8GTUr5NuGBeXzZt20B+v8PxXktqiQVA`.
-In a checkout with the tag available, set `approved_commit` to the reviewed
-merge commit and check both the signature and the target.
+In a checkout with the tag available, set `tag` to the release and
+`approved_commit` to the reviewed merge commit. Then check both the signature and the target.
 
 ```sh
 set -eu
-tag=v0.4.0a7
+: "${tag:?Set the release tag}"
 git -c gpg.ssh.allowedSignersFile="$PWD/docs/release-signers" verify-tag "$tag"
 test "$(git rev-parse "$tag^{commit}")" = "${approved_commit:?}"
 ```

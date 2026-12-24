@@ -129,7 +129,7 @@ helm template pilot deploy/helm/gjallarhorn --set replicaCount=2
   readiness before a replacement counts as available. Allow capacity
   for a third pod. These settings apply to compatible rollouts only.
   Stop all old writers for a schema change or signer switch. Follow the
-  [upgrade drill](recovery.md#upgrade-an-existing-pilot). A rolling
+  [upgrade drill](upgrade.md#upgrade-an-existing-pilot). A rolling
   transition between two different active policy signers can cause
   mismatched device reports and refused snapshots.
 - The scheduler constraint uses hostnames, a maximum skew of one and

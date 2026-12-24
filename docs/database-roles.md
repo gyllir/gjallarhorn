@@ -1,3 +1,8 @@
+# Database roles
+
+Give each service only the database rights it needs. Apply these grants after
+every migration, restore and [upgrade](upgrade.md).
+
 ## Separate the database roles
 
 Standalone clients use local files. For **both Home and Enterprise servers**,

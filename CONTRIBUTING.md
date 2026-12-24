@@ -34,13 +34,7 @@ directories and checks the result independently of hook output. No API key
 or live model is needed. See [host checks](docs/action-contract.md#host-checks)
 for the reference version and limitations.
 
-- [Privacy inventory and data flows](docs/privacy.md) · [Privacy review templates](docs/privacy-review.md)
-- [Architecture and data flow](docs/architecture.md)
-- [Action contract and operating modes](docs/action-contract.md)
-- [Two-team acceptance scenario](docs/pilot.md#two-team-acceptance-scenario)
-- [Federated team access](docs/federation.md)
-- [Backup profiles, insider risk and recovery drills](docs/recovery.md)
-- [Offline model evaluation](docs/evaluation.md)
-- [Hook latency benchmark](docs/performance.md)
-- [Container and Helm checks](docs/deployment.md)
-- [Private review packages](docs/packages.md)
+The [documentation index](docs/README.md) lists all guides. Update the
+[reference](docs/reference.md) with every new setting, class or reason code. A
+test compares it with the code. Add user-visible changes to the
+[changelog](CHANGELOG.md).

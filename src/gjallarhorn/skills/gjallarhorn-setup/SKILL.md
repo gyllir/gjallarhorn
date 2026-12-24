@@ -57,7 +57,7 @@ key enrollment and signer choices with the human.
   require `created: false`. On conflict preserve the existing file.
   A fragment still needs host registration through the approved mechanism.
 - Server: use `docs/organization-rollout.md`. For an upgrade require a
-  verified restore path and the migration window in `docs/recovery.md`.
+  verified restore path and the migration window in `docs/upgrade.md`.
   Keep operator, runtime, reporting and disclosure credentials separate.
   Distribution and directory changes require their own authorized scope.
 

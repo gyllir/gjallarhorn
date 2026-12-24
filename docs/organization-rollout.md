@@ -4,7 +4,7 @@ This runbook takes a **fresh private pilot** from one PostgreSQL database
 to a verified receipt from a Linux workstation. It uses organization
 `pilot`, team `B`, two administrators and observation mode. Choose new
 identifiers for a real deployment. For an existing installation use the
-[upgrade and recovery procedure](recovery.md#upgrade-an-existing-pilot).
+[upgrade and recovery procedure](upgrade.md#upgrade-an-existing-pilot).
 
 The API distributes **policy**. Your endpoint management system distributes
 the CLI, trust settings, device credential, refresh job and Claude Code

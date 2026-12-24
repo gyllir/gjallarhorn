@@ -14,6 +14,7 @@ of the installed CLI. Run the following in Bash from the checkout.
 
 ```sh
 set -eu
+umask 077
 d=$(mktemp -d)
 cp examples/guard*.toml "$d/"
 probe() {
@@ -122,7 +123,7 @@ coverage of commands launched outside the integration.
 
 ## Voluntary pilot worksheet
 
-Start after the [operator rehearsal](pilot.md) and local
+Start after the rehearsal above and a local
 [privacy review](privacy-review.md). Agree on purpose, participants,
 retention, withdrawal, access and deletion before collecting feedback.
 Freeze feature changes during the trial except for safety corrections.

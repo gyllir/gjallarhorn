@@ -5,7 +5,7 @@ observation trials. Keep delegation confined to isolated tests. Enabling
 a hook on a real workstation is a separate rollout decision.
 
 Gjallarhorn evaluates actions delivered by [registered hooks](action-contract.md#host-adapters).
-The default handler checks foreground Bash. Inputs include the command string, optional working
+The default handler checks Bash, including background commands. Inputs include the command string, optional working
 directory and trusted policy. The [JSON interface](policy.md) covers
 additional actions for integrations that supply their own enforcement. It has no evidence of the user's intent or of the
 behavior of the program that the shell will resolve. Host permissions
@@ -63,7 +63,7 @@ boundary. Keep evidence in the organization's own restricted storage.
 
 | Boundary | Trusted input | Failure behavior |
 | --- | --- | --- |
-| Host to hook | Registration, executable, local paths and mode | Malformed events block in enforce and delegate. Invalid configuration blocks even if the intended mode was observe. |
+| Host to hook | Registration, executable, local paths and mode | Malformed events block in every mode except explain and observe. Invalid configuration blocks even if the intended mode was observe. |
 | Device to API | TLS server identity, active device token and team assignment | Failed refresh leaves the existing file. An expired file cannot authorize an action. |
 | Signed cache to hook | Pinned public keys, scope, local clock, current file and storage permissions | A signature, scope or expiry failure produces an error verdict. |
 | Operator to database | Owner account, key custody, migrations, independent recovery records | The API refuses an incompatible recorded schema. A compromised operator is outside the pilot's trust model. |

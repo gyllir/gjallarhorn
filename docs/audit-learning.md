@@ -18,7 +18,7 @@ the original ID. Managed clients upload separately with `control refresh`.
 | `allow` | Exact allow | Continue | Continue or explicitly approve in delegate | None |
 | `review` | No matching rule | Continue | Block | Class and optional sealed details |
 | `deny` | Team or organization denial | Continue | Block | Class and optional sealed details |
-| `error` | Invalid input or expired policy | Continue | Block | Class if available, otherwise `unparsed`, and optional sealed details |
+| `error` | Invalid input or policy | Continue. A managed device without a valid assignment blocks. | Block | Class if available, otherwise `unparsed`, and optional sealed details |
 
 The hook records the response it requests. Check host logs to establish
 whether anything ran. A disabled hook, an earlier native denial or invalid

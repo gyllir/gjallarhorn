@@ -1,3 +1,14 @@
+# Operate managed devices
+
+Keep an enrolled workstation current, deliver its audit records and detect
+changes to its installation. [Enroll the device](organization-rollout.md#prepare-a-device)
+first. `$state` is its private configuration directory.
+
+**A managed device needs a valid signed assignment in every mode.** A missing,
+expired or corrupt snapshot blocks even in observation mode because the
+organization minimum cannot be verified. Complete the first sync before hook
+registration and refresh before the one-hour expiry.
+
 ## Refresh without a long-running client
 
 For scheduled use run `control refresh` with the same arguments as `sync`.

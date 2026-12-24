@@ -1,5 +1,7 @@
 # Questions for an enterprise pilot
 
+What organizations usually ask before a trial. The [rollout guide](organization-rollout.md)
+describes the steps.
 
 ## Why add this to our agent's existing controls?
 
@@ -24,9 +26,9 @@ The real-world rate is unknown. A rule for `git status --short` can leave
 `git status -s` unmatched. By default an unmatched action gets `review` with reason
 `no_match`. In `observe` the host decides. By default `enforce` and `delegate`
 block it. A configured human reviewer can confirm one attempt in
-`enforce`. Teams can opt into [escalation](judge.md#escalate-unknown-actions)
-for unmatched actions. High risk adds a second confirmation. A model
-recommendation can never approve a request.
+`guard` or `enforce`. If the team policy asks a model, a high risk rating or a
+missing assessment adds a [second confirmation](judge.md#escalate-unknown-actions)
+by default. A model recommendation can never approve a request.
 Only [delegation](action-contract.md) can explicitly approve a matched allow.
 Measure would-be blocks among independently judged legitimate attempts,
 and count unsafe approvals and processing errors separately.
@@ -37,7 +39,7 @@ The [typed action contract](action-contract.md) supports a common
 policy. [Policy v2](policy.md) covers literal argument lists,
 explicit command chains and directory constraints. Linux [host checks](action-contract.md#host-adapters)
 cover Claude Code, Codex CLI and Copilot CLI to different depths.
-Claude Code defaults to foreground Bash, with optional Read, Write,
+Claude Code defaults to Bash, with optional Read, Write,
 Edit and MCP handlers. The `check` CLI also accepts HTTP actions.
 Kiro has synthetic replay coverage. Verify each adapter's input coverage,
 failure behavior and actual host response before relying on equivalent enforcement.
@@ -72,10 +74,9 @@ configuration or failed audit write can leave a gap.
 
 Each hook checks its local signed snapshot. Default checks need no API call.
 An optional [model gateway](model-gateway.md) can add a network wait
-for eligible requests. If it is unavailable, the deterministic decision
-stands. For unmatched actions with judge escalation, the
-[organization can require one confirmation, two steps or a block](model-gateway.md#live-failover)
-when no usable assessment arrives. The enterprise example requires two
+for eligible requests. If it is unavailable, explicit rules still decide. An
+unmatched action then needs two confirmations. The organization can
+[choose one confirmation or a block instead](model-gateway.md#live-failover). The enterprise example requires two
 steps and FIDO2 for an outage exception. [Central receipts](organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
 can also make elevated exceptions or all confirmations depend on a live
 connection.

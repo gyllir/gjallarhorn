@@ -2,7 +2,7 @@
 
 Give each automation or interactive agent its own device credential, policy
 cache, configuration, audit stream and protected execution environment.
-Upgrade the server, clients and [database grants](recovery.md) first.
+Upgrade the server, clients and [database grants](database-roles.md) first.
 Use the [registration example](../examples/agent.toml) with the operator
 database connection.
 
