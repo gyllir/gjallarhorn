@@ -25,9 +25,48 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     return actual == Decision(Verdict(event.verdict), event.reason, event.rule_id)
 
 
-def validate_event(db, scope, event: Event) -> None:
-    if not event.revision:
+def authorize(db, scope, event: Event, team: Policy, baseline: Policy | None) -> None:
+    """Raise ValueError unless this organization policy accepts the signed answer."""
+    assert event.confirmation and event.confirmation.outcome != "unavailable"
+    reviewer = event.confirmation.reviewer
+    if not baseline or reviewer not in (baseline.reviewer_keys or ()):
+        raise ValueError("Unauthorized reviewer")
+    if baseline.personal_review:
+        from .store import assigned_reviewers
+
+        if reviewer not in assigned_reviewers(db, scope, event.device, [reviewer]):
+            raise ValueError("Reviewer not assigned")
+    if event.confirmation.outcome != "confirmed":
         return
+    factor = getattr(event.confirmation, "factor", None)
+    effective = replace(team, baseline=baseline)
+    if effective.needs_receipt(event.verdict, bool(factor)) and not event.receipt_required:
+        raise ValueError("Missing receipt requirement")
+    if (
+        event.reason == "judge_review"
+        and event.advice
+        and event.advice.status not in ("ok", "cached")
+        and effective.outage_mode != "review"
+    ):
+        raise ValueError("Outage review requirements changed")
+    pin = effective.verification(
+        event.verdict,
+        reviewer,
+        event.reason,
+        event.denial_explanation,
+        rule_id=event.rule_id,
+    )
+    if pin and (not factor or factor[:66] != pin):
+        raise ValueError("Verification required")
+    if factor and dict(baseline.factors).get(reviewer) != factor[:66]:
+        raise ValueError("Untrusted verification key")
+
+
+def validate_event(db, scope, event: Event) -> int | None:
+    """Return the current organization generation if it no longer accepts the answer."""
+    superseded = None
+    if not event.revision:
+        return None
     row = db.execute(
         """SELECT v.policy FROM revisions v LEFT JOIN limited_revisions c USING(organization,team,generation)
            WHERE v.organization=%s AND v.team=%s AND v.revision=%s
@@ -49,52 +88,20 @@ def validate_event(db, scope, event: Event) -> None:
             raise HTTPException(422, "Unknown baseline revision")
     baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
     if event.confirmation and event.confirmation.outcome != "unavailable":
-        reviewer = event.confirmation.reviewer
-        if not baseline or reviewer not in (baseline.reviewer_keys or ()):
-            raise HTTPException(422, "Unauthorized reviewer")
+        try:
+            authorize(db, scope, event, team, baseline)
+        except ValueError:
+            raise HTTPException(422, "Unapproved exception") from None
         # A device cannot establish current authority by citing an old grant.
         current = db.execute(
-            "SELECT policy FROM baselines WHERE organization=%s ORDER BY generation DESC LIMIT 1",
+            "SELECT generation,policy FROM baselines WHERE organization=%s ORDER BY generation DESC LIMIT 1",
             (scope[0],),
         ).fetchone()
-        latest = Policy.parse(current["policy"].encode(), deny_only=True) if current else None
-        if not latest or reviewer not in (latest.reviewer_keys or ()):
-            raise HTTPException(422, "Unauthorized reviewer")
-        if baseline.personal_review or latest.personal_review:
-            from .store import assigned_reviewers
-
-            if reviewer not in assigned_reviewers(db, scope, event.device, [reviewer]):
-                raise HTTPException(422, "Reviewer not assigned")
-        if event.confirmation.outcome == "confirmed":
-            factor = getattr(event.confirmation, "factor", None)
-            try:
-                if (
-                    replace(team, baseline=baseline).needs_receipt(event.verdict, bool(factor))
-                    and not event.receipt_required
-                ):
-                    raise ValueError("Missing receipt requirement")
-                for layer in (baseline, latest):
-                    effective = replace(team, baseline=layer)
-                    if (
-                        event.reason == "judge_review"
-                        and event.advice
-                        and event.advice.status not in ("ok", "cached")
-                        and effective.outage_mode != "review"
-                    ):
-                        raise ValueError("Outage review requirements changed")
-                    pin = effective.verification(
-                        event.verdict,
-                        reviewer,
-                        event.reason,
-                        event.denial_explanation,
-                        rule_id=event.rule_id,
-                    )
-                    if pin and (not factor or factor[:66] != pin):
-                        raise ValueError("Verification required")
-                    if factor and dict(layer.factors).get(reviewer) != factor[:66]:
-                        raise ValueError("Untrusted verification key")
-            except ValueError:
-                raise HTTPException(422, "Unapproved exception") from None
+        try:
+            latest = Policy.parse(current["policy"].encode(), deny_only=True)
+            authorize(db, scope, event, team, latest)
+        except ValueError:
+            superseded = current["generation"]
     unmatched = Decision(Verdict(event.verdict), event.reason).unmatched
     if (
         event.reason == "unclassified"
@@ -138,7 +145,6 @@ def validate_event(db, scope, event: Event) -> None:
             )
         ):
             raise HTTPException(422, "Missing organization command judge approval")
-        if not event.rule_id:
-            return
-        if not matches(event, team, baseline):
+        if event.rule_id and not matches(event, team, baseline):
             raise HTTPException(422, "Invalid match")
+    return superseded

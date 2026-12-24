@@ -431,6 +431,10 @@ async function trace(e) {
       "Model risk": e.advice?.risk,
       "Judge time": ({under_1s:"<1 s",under_3s:"1–<3 s",at_least_3s:"≥3 s"})[e.judge_delay],
       "Human review": e.confirmation?.outcome,
+      ...(r.superseded_by ? {
+        "Authority on receipt":
+          "No longer accepted by organization generation " + r.superseded_by,
+      } : {}),
       "Confirmed steps": e.confirmation?.count,
     }),
     txt("This record describes a requested response. The host controls execution."),

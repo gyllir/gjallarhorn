@@ -52,7 +52,9 @@ sourcetype="gjallarhorn:audit" product=gjallarhorn verdict=deny confirmation=con
 ## Delivery and interpretation
 
 Wazuh gets one JSON object per line. Splunk receives that object under
-event. Both omit the action, operator, device, model text, signatures and
+event. Alert on `superseded_by`. It marks a confirmation that the newest
+[organization policy](organization-rollout.md#late-records-after-a-policy-change)
+no longer accepted on receipt. Both omit the action, operator, device, model text, signatures and
 case evidence. Treat request IDs, timestamps, team and revision names as
 correlatable. Keep names neutral. Limit access and retention accordingly.
 

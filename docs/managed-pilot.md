@@ -518,7 +518,8 @@ group. Existing receipts from earlier calls remain intact. The response
 must acknowledge every ID in input order. A lost or inconsistent response
 leaves the cursor at the previous confirmed boundary. Replaying a group
 with identical payloads is safe. A final single record uses the original
-single-event endpoint.
+single-event endpoint, except for a queued
+[receipt-bound approval](organization-rollout.md#late-records-after-a-policy-change).
 
 A refresh still processes at most 100 records. A full upload still starts
 at the beginning without changing the cursor. To narrow down a failure,

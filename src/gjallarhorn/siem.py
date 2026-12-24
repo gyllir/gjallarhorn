@@ -43,6 +43,8 @@ def records(stream, org: str, team: str):
         safe.update(organization=org, team=team, received_at=receipt.received_at)
         if event.confirmation:
             safe["confirmation"] = event.confirmation.outcome
+        if receipt.superseded_by:
+            safe["superseded_by"] = receipt.superseded_by
         safe["product"] = "gjallarhorn"
         yield safe
 

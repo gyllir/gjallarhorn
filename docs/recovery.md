@@ -120,7 +120,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a recovery point as described below. Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 37. Older
+replicas and operator writers before migrating to schema 38. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -128,7 +128,8 @@ for each team login pair and start both services. Retire the earlier shared oper
 team integrity credential. Schema 36 records the peer generation list.
 Sync clients with additional teams before relying on rollout status.
 Schema 37 supports earlier expiry for budget approvals. Existing grants
-keep their previous deadlines. Test both direct SQL visibility and the
+keep their previous deadlines. Schema 38 marks received confirmations that
+the current organization policy no longer accepts. Test both direct SQL visibility and the
 team endpoints after the switch. Restore the complete backup and matching
 service versions if rollback is necessary.
 

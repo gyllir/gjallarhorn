@@ -45,7 +45,7 @@
     }
   },
   "api": {
-    "database_schema": 37,
+    "database_schema": 38,
     "team_metrics": {
       "last_24h": "previous_complete_utc_day",
       "suppressed_counts": null,

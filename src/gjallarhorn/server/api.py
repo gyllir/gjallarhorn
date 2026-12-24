@@ -693,7 +693,7 @@ def create_app(
         rows = integrity.fleet(db, check(principal, team, "admin", "reader", "integrity"))
         return rows
 
-    def persist(event: Event, principal, db):
+    def persist(event: Event, principal, db, *, release=False):
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
@@ -704,7 +704,9 @@ def create_app(
                 agent and event.mode not in ("guard", "enforce")
             ):
                 raise HTTPException(422, "Invalid agent scope")
-        validate_event(db, scope, event)
+        superseded = validate_event(db, scope, event)
+        if release and superseded:
+            raise HTTPException(422, "Approval no longer authorized")
         key = (*scope, principal["id"], event.request_id)
         # Required nullable fields are part of the signed record. Never add
         # absent optional fields to a chain or a retry from an older client.
@@ -716,9 +718,9 @@ def create_app(
             }
         )
         result = db.execute(
-            """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
-               VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
-            (*key, Jsonb(payload)),
+            """INSERT INTO audit_events (organization,team,device,request_id,event,superseded_by,received_at)
+               VALUES (%s,%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
+            (*key, Jsonb(payload), superseded),
         )
         if result.rowcount:
             if events_per_minute:
@@ -775,7 +777,15 @@ def create_app(
 
     @app.post("/v1/events")
     def record(request: Request, event: Event = event_body, principal=authenticated, db=connection):
-        return acknowledge(request, principal, event, {"request_id": persist(event, principal, db)})
+        # A waiting hook releases the action on this receipt. Queued copies of the
+        # same record use the batch route, so refuse a superseded approval here.
+        release = bool(event.receipt_required) and event.response == "continue"
+        return acknowledge(
+            request,
+            principal,
+            event,
+            {"request_id": persist(event, principal, db, release=release)},
+        )
 
     @app.post("/v1/events/batch")
     def batch(

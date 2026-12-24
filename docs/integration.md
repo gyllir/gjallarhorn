@@ -97,7 +97,7 @@ invoke these commands directly.
   a test group and [rehearse recovery](recovery.md). Keep the previous
   environment and configuration together. Policy rollback requires a
   new revision. Restoring database state requires separate reconciliation.
-- Schema 37 separates operations and reporting by default. Allow for
+- Schema 38 separates operations and reporting by default. Allow for
   `last_24h.suppressed` and null counts in team metrics. The reporting
   window covers the previous complete UTC day. The optional error rate is
   a rounded percentage. A team report contains no individual events or

@@ -46,12 +46,12 @@ def _snapshot(
         with db.cursor(name="export_events") as cursor:
             cursor.itersize = 256
             cursor.execute(
-                f"""SELECT device,request_id,received_at,event,
+                f"""SELECT device,request_id,received_at,superseded_by,event,
                            sha256(convert_to(event::text,'UTF8'))
                     FROM audit_events WHERE {clause} ORDER BY device,request_id""",
                 params,
             )
-            for device, uid, received, raw, checksum in cursor:
+            for device, uid, received, superseded, raw, checksum in cursor:
                 if raw is None:
                     if checksum is not None:
                         raise ValueError("Invalid event")
@@ -62,6 +62,7 @@ def _snapshot(
                         "schema": "gjallarhorn.audit.v1",
                         "received_at": received.astimezone(UTC).isoformat(),
                         "event": raw,
+                        **({"superseded_by": superseded} if superseded else {}),
                     }
                 )
                 event = receipt.event

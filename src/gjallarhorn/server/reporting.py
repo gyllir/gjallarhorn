@@ -212,7 +212,7 @@ def _measure(db, scope, public_key, boundary):
 def trace(db, scope, device, request_id):
     """Resolve the reported historical revisions even after a team has moved on."""
     return db.execute(
-        """SELECT e.organization,e.team,e.device,e.received_at,e.event - 'incident' - 'action_class' - 'confirmation' - 'chain' AS event,
+        """SELECT e.organization,e.team,e.device,e.received_at,e.superseded_by,e.event - 'incident' - 'action_class' - 'confirmation' - 'chain' AS event,
                   r.generation AS team_generation,r.author AS team_author,pr.reviewer AS team_reviewer,
                   r.created_at AS team_published_at,b.generation AS baseline_generation,
                   b.created_at AS baseline_published_at
