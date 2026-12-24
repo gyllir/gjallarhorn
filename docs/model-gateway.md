@@ -411,13 +411,17 @@ short-lived Python subprocess. Its timeout includes worker startup and
 response reads. Install the server package in the serving interpreter
 and allow child processes in the runtime. Allow for worker memory in the
 container limits. Provider workers run under the API service account.
+Teams on one shared process compete for these places. A busy team can
+cause HTTP 503 for another. Run one process or service pair per team where
+that matters.
 
 ## Live failover
 
 Allow 1,000 to 15,000 ms for managed requests. Upgrade shorter client
 timeouts before rollout. Each gateway process admits one live request per
 organization, team and device at a time. An overlapping request receives
-HTTP 503. HTTP 429 always means an exhausted budget. This concurrency limit is local to each process. Team and
+HTTP 503. On this route HTTP 429 always means an exhausted budget. This
+concurrency limit is local to each process. Team and
 organization spending limits still apply across replicas.
 
 A timeout caused by a shorter client window can trigger a retry for this
