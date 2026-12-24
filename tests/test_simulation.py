@@ -234,4 +234,4 @@ def test_only_a_configured_outage_mode_changes_an_expected_review(outage, verdic
     )
     cases = [Case("gray", Bash("make release"), "review")]
     report = simulate(policy, policy, cases, Mode.GUARD)
-    assert report["results"][0]["after"]["verdict"] == verdict
+    assert report["results"][0]["after"] == verdict
