@@ -169,6 +169,7 @@ shows the current values. Changing one setting preserves the other.
 ```sh
 gjallarhorn control lifecycle --org demo
 gjallarhorn control lifecycle --org demo --retention-days 90 --device-token-days 365
+gjallarhorn control lifecycle --org demo --minimum-people 10
 gjallarhorn control retire-events --org demo --team Payments
 ```
 
@@ -178,6 +179,10 @@ this default. Review the cutoff, holds, archives and plan digest, then repeat
 with `--apply DIGEST`. A changed cutoff requires another preview. Nothing runs
 on a schedule unless the operator arranges one. This setting does not age out
 backups, exports, local logs, account records or replay identifiers.
+
+`--minimum-people` sets how many distinct people each reported group needs.
+It defaults to five and cannot go lower. Lowering a raised minimum exposes
+smaller groups in later reports, so agree on it with the privacy owner.
 
 Device token lifetime defaults to zero (no expiry). Positive values count
 24-hour periods from issuance or rotation. For pre-existing tokens the clock

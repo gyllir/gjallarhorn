@@ -196,12 +196,16 @@ def parser():
             operation.add_argument("--" + opt, required=True)
         operation.add_argument("--request-id", type=UUID, required=True)
     lifecycle = sub.add_parser(
-        "lifecycle", help="Inspect or set organization retention and device token lifetimes"
+        "lifecycle",
+        help="Inspect or set retention, device token lifetimes and the reporting minimum",
     )
     lifecycle.add_argument("--org", required=True)
     lifecycle.add_argument("--team-archive-limit", type=int)
     lifecycle.add_argument("--retention-days", type=int)
     lifecycle.add_argument("--device-token-days", type=int, help="Zero disables expiry")
+    lifecycle.add_argument(
+        "--minimum-people", type=int, help="People required per reported group (at least 5)"
+    )
     retire = sub.add_parser(
         "retire-events", help="Preview retirement of a team's older audit payloads"
     )
@@ -644,6 +648,7 @@ def operator(args):
                     args.retention_days,
                     args.device_token_days,
                     args.team_archive_limit,
+                    args.minimum_people,
                 )
             )
         )

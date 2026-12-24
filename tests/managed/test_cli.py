@@ -204,6 +204,11 @@ public_key="{public_key}"
             "revoked.token",
             expected=1,
         )
+        lifecycle = ("lifecycle", "--org", "cli")
+        assert json.loads(control(*lifecycle))["minimum_people"] == 5
+        assert json.loads(control(*lifecycle, "--minimum-people", "7"))["minimum_people"] == 7
+        control(*lifecycle, "--minimum-people", "4", expected=1)
+        assert json.loads(control(*lifecycle, "--retention-days", "30"))["minimum_people"] == 7
         reference = control("inventory", "--org", "cli")
         manifest = json.loads(reference)
         assert manifest["lifecycle"]["device_token_days"] == 0
