@@ -235,7 +235,7 @@ command disclosure are supported. Transport failures and exhausted budgets
 use the configured `judge_outage` handling for escalated unmatched actions.
 Existing deterministic denials remain binding.
 
-For full commands, follow the [three approval steps](guardrails.md#approve-full-commands-for-a-managed-judge)
+For full commands, follow the [three approval steps](judge.md#approve-full-commands-for-a-managed-judge)
 using the same profile, provider, host, port and route in the signed
 `[command_judge]` table. Also enable `allow_command` at each source and
 command disclosure on the team assignment and profiles. A signed approval
@@ -470,7 +470,7 @@ blocks in observation mode. It never grants permission to share a command.
 Explicit local decisions keep their usual behavior.
 
 A configured provider that times out or runs out of budget follows the
-[guardrail policy](guardrails.md). Set the top-level v3 field
+[guardrail policy](judge.md#escalate-unknown-actions). Set the top-level v3 field
 `judge_outage = "block"` to require a usable result on unmatched actions.
 Without the field, `"elevated"` applies and an exception needs two steps.
 Choose `"review"` for a single step. This flag cannot prove that a compromised client really contacted

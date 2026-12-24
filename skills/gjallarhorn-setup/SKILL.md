@@ -69,7 +69,7 @@ a disposable allow/block test. For a designated managed pilot also
 validate the real configuration, check an approved harmless test pair
 against the assigned revision, refresh, match new request IDs to central
 receipts and check a real host invocation with the user. Use
-`docs/pilot-day.md` for the separate team and enterprise rehearsals.
+`docs/pilot.md` for the separate team and enterprise rehearsals.
 Never approve a challenge yourself or send live commands to a model for
 a smoke test. Report execution only with independent host evidence.
 

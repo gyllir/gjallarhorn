@@ -143,3 +143,24 @@ and JSON file collector. It checks the decoded manager archive and the
 absence of the synthetic device name. The container is removed at exit.
 Full JSON archival is enabled only in that isolated fixture. Validate
 remote agents, index retention and alert routing separately.
+
+## Send to a local syslog
+
+Use a private [NDJSON export](audit-data.md#export-audit-events)
+and its trusted SHA-256. Validate the entire scope before delivery. Choose
+one destination. The local agent receives Unix datagrams. The HTTPS
+option uses [Splunk HEC](https://help.splunk.com/en/splunk-enterprise/get-started/get-data-in/9.1/get-data-with-http-event-collector/set-up-and-use-http-event-collector-in-splunk-web)
+with a separate collector token.
+
+```sh
+gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --syslog /dev/log
+gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
+```
+
+See [Wazuh and Splunk delivery](siem.md) for per-destination setup and retries.
+
+The sender omits device identifiers, signatures, evidence, raw actions,
+classes and rule names. Request IDs and timing can still permit correlation.
+A send can partially succeed. Deduplicate by scope and request ID on
+retry. Tests use a real Unix socket and a local HTTPS receiver with a
+test CA. Verify indexing and retention with your deployed collector.

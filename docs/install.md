@@ -94,7 +94,7 @@ TOML
 
 Continue with [check the installation](#check-the-installation).
 Edit `rules.toml` to change your local rules. Use a fresh revision and
-[validate the syntax](policy-v2.md) before the next session.
+[validate the syntax](policy.md) before the next session.
 
 ## Have commands explained
 
@@ -316,7 +316,7 @@ the difference between inspection and a refresh that can upload evidence.
 - **HTTP 401 or 403** means the operator should verify the credential and
   grant. **TLS errors** require checking the URL, CA and certificate.
   **Expired snapshot** requires a successful sync. Keep the previous
-  files for diagnosis. See [device status](managed-pilot.md#inspect-a-device-offline).
+  files for diagnosis. See [device status](devices.md#inspect-a-device-offline).
 - **Enforcement** needs [separate acceptance](pilot-readiness.md). In
   `enforce`, unknown actions routed to review are blocked. Only a
   validated observation configuration leaves denials to the host.
@@ -347,7 +347,7 @@ The client performs a fresh HTTPS sync and validates the signed assignment
 and mode before publishing the settings file. If installation pins are
 configured, prepare them on a staging system with matching absolute paths
 using the existing settings generator. Include the exact generated file
-bytes and path in the [approved manifest](guardrails.md#sign-expected-hook-registrations).
+bytes and path in the [approved manifest](devices.md#sign-expected-hook-registrations).
 For multiple hosts add `--also codex="$state/codex.json"` (repeat per host).
 One invocation checks all requested outputs before writing. Each file is
 created without replacement. Rerun after interruption. Separate invocations
@@ -383,5 +383,5 @@ python3 -I "$skill/scripts/preflight.py" --profile "$profile" --app "$app" --sta
 Ask for a preview first. After verifying the executable, append `--probe`
 to rehearse an allow and a block with a temporary local policy. This
 checks the installed CLI and its disposable audit log for all profiles.
-The [first-day checks](pilot-day.md) separately exercise enrollment,
+The [first-day checks](pilot.md) separately exercise enrollment,
 registration and team boundaries. Use a human for every trust decision.

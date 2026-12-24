@@ -94,7 +94,7 @@ missing changes and checks that the original client can sync again.
 
 ## Exercise database loss and TLS rotation
 
-Use the local Docker fixture with a cached [pinned PostgreSQL](../README.md#try-the-managed-pilot) image
+Use the local Docker fixture with a cached [pinned PostgreSQL](managed-pilot.md#run-the-demo) image
 and the server extra. The [fault tests](../tests/managed/test_recovery_faults.py)
 create a separate database in a disposable container and bind HTTPS to
 loopback. They do not use the operator's database URL.
@@ -237,7 +237,7 @@ pg_dump -Fc -f gjallarhorn.dump source
 Use the PostgreSQL 16 [archive](https://www.postgresql.org/docs/16/app-pgdump.html)
 and [restore](https://www.postgresql.org/docs/16/app-pgrestore.html) tools
 with a trusted archive and a fresh destination. The recovery drill uses one owner.
-For a separate [runtime login](managed-pilot.md#separate-the-database-roles),
+For a separate [runtime login](database-roles.md#separate-the-database-roles),
 ensure the required roles exist and check effective privileges after restore.
 
 ```sh
@@ -276,7 +276,7 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    covers this case and preservation of two organization signatures.
    Verify an existing client, a revoked identity and the last installed generations. Compare
    inventories again. Reopen access only after discrepancies are resolved.
-5. Reconcile [retired event payloads](managed-pilot.md#retire-older-server-event-payloads)
+5. Reconcile [retired event payloads](audit-data.md#retire-older-server-event-payloads)
    against the recovered data before granting access.
 6. Check event history separately. Replay retained files with `control
    upload`. Matching request IDs are idempotent. Local queues may already
@@ -340,7 +340,7 @@ workstation under a new name with a fresh audit path. A larger
 ### Database enforcement in schema 31
 
 Schema 26 permanently removes legacy payload fingerprints. Drain active queues
-and review [retirement and retry behavior](managed-pilot.md#retire-older-server-event-payloads)
+and review [retirement and retry behavior](audit-data.md#retire-older-server-event-payloads)
 before migrating. Rollback requires a pre-upgrade backup.
 
 Run migrations as the dedicated database owner and keep the API on a
@@ -406,3 +406,36 @@ migration jobs before retrying. The transaction rolls back on timeout.
 PostgreSQL advisory locks coordinate cooperating writers. A database login
 can still delay operations by holding a conflicting lock. Restrict connectivity
 to the dedicated service and operator accounts and monitor sustained lock waits.
+
+### Upgrade order from schema 20, 31 or 34
+
+1. Rehearse on an isolated restore. Record signer fingerprints, pending
+   uploads, effective grants, revocations and holds. Drain queues before
+   changing reviewer keys. Check reviewer keys and count decision archives
+   per team. At 10,000 archives the default limit rejects new deposits
+   with HTTP 409. Adjust capacity before restarting writers.
+   Retain the old binaries and a verified backup.
+2. Finish or abort active trials. Stop all API replicas and writers. Follow [recovery](#upgrade-an-existing-pilot)
+   as the migration owner to reach schema 38. Reapply the runtime grants
+   for each team pair and retire the shared operations login.
+   Check a denied cross-team read. Never grant the
+   API ownership to fix missing permissions.
+3. Start both central services. Verify TLS, readiness and an authenticated
+   request. Enroll a pilot device and sync before generating hooks using
+   the [workstation instructions](install.md). Verify both decisions and
+   receipt delivery. Stage the minimum version last. Older clients without
+   a version header can lose access to assignment updates.
+4. On failure stop new writes, preserve post-backup records separately,
+   restore the matching database and binaries and reconcile decisions,
+   holds and revocations before resuming. Never edit schema history.
+
+### Update order
+
+1. Upload pending events and back up the database.
+2. Stop the old service, [migrate to schema 38](#upgrade-an-existing-pilot)
+   and reapply the runtime, baseline review and operator read grants.
+3. Start the central services and update export and receipt readers.
+4. Update reviewers together with their clients. The new service accepts events
+   from v0.4.0a7 clients under the new confirmation defaults.
+
+To return to v0.4.0a7, restore the backup from before the migration.

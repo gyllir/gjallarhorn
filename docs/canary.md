@@ -41,7 +41,7 @@ locally signed snapshots.
 
 ## Operate from the CLI
 
-Follow the [team preview prerequisites](managed-pilot.md#review-a-team-update)
+Follow the [team preview prerequisites](team-operations.md#review-a-team-update)
 with B1 and two active devices, including `workstation`. Use matching
 server and CLI versions. Repeat `--canary-device` for more devices.
 
@@ -97,5 +97,5 @@ gjallarhorn control abort --url "${api:?Set the collector URL}" --team B --token
   trial permanently. A later rollback needs a new team publication.
 - Offline clients can retain a previous assignment until expiry for up
   to an hour, including after an abort. Check the
-  [installation reports](managed-pilot.md#check-a-rollout) after either
+  [installation reports](team-operations.md#check-a-rollout) after either
   decision. An abort preserves current organization rules.

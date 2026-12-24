@@ -41,7 +41,7 @@ For each enabled flow assign a named owner and deadlines using the
 | Request method, route, outcome, timing and infrastructure logs | Service operation and authentication monitoring. Restricted operations staff. | Service, proxy and platform logs including possible IP addresses. Set rotation at each destination. |
 | Finding, case status, disposition, export and hold history | Document an investigation. Authorized responders and case custodians. | Database history, downstream tickets and evidence copies. Review independently of event retirement. |
 
-The [operational summary](managed-pilot.md) publishes only the previous
+The [operational summary](team-operations.md#monitor-one-team) publishes only the previous
 UTC day when all populated hourly outcome groups meet the minimum.
 The integrity credential can list the team’s device status and timestamps.
 Admins and readers see status and the UTC day of the last report.

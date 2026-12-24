@@ -1,120 +1,8 @@
-# Structured policies and local advice
-
-The default configuration stays offline. A v2 policy can describe five
-action kinds. Claude Code supports foreground Bash and optional
-[file and MCP handlers](action-contract.md#file-and-mcp-tools).
-Other integrations, including HTTP, must call `check`, interpret its
-response and enforce the decision against the same immutable input.
-
-## Try a decision
-
-Use the [sample rules](../examples/actions.toml) and
-[labeled actions](../examples/action-cases.toml) in a disposable checkout.
-
-```sh
-printf '%s\n' '{"kind":"file.read","path":"/workspace/README.md"}' |
-  .venv/bin/gjallarhorn check --config "$PWD/examples/actions-local.toml"
-.venv/bin/gjallarhorn compare --current examples/team-a.toml \
-  --candidate examples/actions.toml --cases examples/action-cases.toml \
-  --require-allow-coverage
-```
-
-`check` reads one UTF-8 JSON object up to 1 MiB and writes one decision
-containing `request_id`, `kind`, `verdict`, `reason`, `rule_id` and `response`.
-It appends a local audit record. It performs no proposed action. Inspect
-`response` and treat missing, malformed or inconsistent output as a block.
-
-| Response | Exit | Host behavior |
-| --- | --- | --- |
-| `block` | 2 | Stop this action. |
-| `continue` | 0 | Run the host's normal permission checks. In observation mode even errors continue. |
-| `approve` | 0 | Explicit approval in delegation mode only. Keep delegation confined to isolated tests. |
-
-## Matching
-
-Keep existing unversioned policies for exact strings. To opt in, set
-`version = 2` at the top of a new policy revision. Rules still need unique
-IDs and an `effect` of `allow` or `deny`. Use one of these forms per rule.
-
-```toml
-version = 2
-revision = "example-2"
-
-[[rules]]
-id = "status"
-effect = "allow"
-argv = ["git", "status", "--short"]
-cwd = "/workspace"
-
-[[rules]]
-id = "inspect"
-effect = "allow"
-steps = [["pwd"], ["git", "status"]]
-operators = ["&&"]
-
-[[rules]]
-id = "read"
-effect = "allow"
-action = { kind = "file.read", path = "/workspace/README.md" }
-```
-
-Shell input has `kind = "shell.exec"`, `command` and optional `cwd`. Hosts
-must supply a trustworthy current directory. For Claude Code it comes
-from the top-level `cwd`. Missing `cwd` cannot satisfy a scoped allow.
-In version 2 only single-step allows may specify a directory. Version 3
-also supports [scoped command chains](guardrails.md#scope-a-frequent-operation). An unscoped allow still
-applies everywhere, so remove broad rules when introducing a restriction.
-
-- One to eight steps, up to 64 words per step and 4096 characters total.
-  Literal words use ASCII letters, digits and `_./:@+,=-`. The program
-  word excludes assignments and shell control keywords. Spaces and tabs
-  between words are equivalent. Leading and trailing spaces and tabs are
-  ignored. Quotes, expansion, escaping, redirection, comments, newlines
-  and unsupported syntax produce an `unclassified` review. It follows the
-  same path as an unmatched action, including the judge. Recognized
-  denials still apply and no allow can match. Input over 4096 characters
-  is denied. Organizations and teams can [block unclassified commands](guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands) instead.
-- Use `&&`, `||`, `|` or `;` between steps. Every argument, position, step
-  and operator of an allow must match. Individual allows never compose.
-  A denial wins for any matching contiguous sequence, including a single
-  step. This is a lexical comparison. Branch reachability is irrelevant.
-- Organization denials win over team denials. Within each layer the
-  longest matching denial wins, then the leftmost, then the first
-  declaration. A scoped allow takes precedence over an unscoped allow.
-  The last identical allow wins. An unmatched action requires review.
-- When the team or organization uses v2 or v3, structured shell checks
-  also apply to personal restrictions, including v1 denial files.
-  Legacy denials also cover recognized spacing variants and fragments.
-  Legacy allows still require exact spelling. An unsupported shell string
-  cannot receive an allow. With both layers at v1
-  the original whole-string decisions apply.
-- No shell is started for parsing. The caller still controls executable
-  lookup, aliases, environment and the files on disk. A matching command
-  can have different effects in different workspaces.
-
-Non-shell rules and labeled cases use `action = { ... }` with the same
-fields as the JSON adapter. All fields are matched exactly. Unknown fields
-and duplicate JSON keys are errors.
-
-| Kind | Required fields besides `kind` | Boundary |
-| --- | --- | --- |
-| `file.read` | `path` | Literal absolute path |
-| `file.write` | `path`, `sha256` | Lowercase digest of the proposed bytes |
-| `http.request` | `method`, `url` | GET or HEAD with a literal HTTPS URL, lowercase ASCII host and simple path. No credentials, port, query or fragment. |
-| `mcp.call` | `server`, `tool`, `arguments` | Two identifiers and an object. Key order is ignored. Array order and value types matter. No floating point. TOML cannot represent null. |
-
-Paths exclude empty, dot and parent components. The checker cannot
-establish filesystem identity, inspect file content, bind a connection
-to a destination or verify an MCP server. The integration must compute
-the digest, prevent changes after assessment, check redirects separately
-and reject unmodeled execution options. These checks do not intercept
-arbitrary filesystem, HTTP or tool activity on the machine.
-
-## Optional advisory judge
+## Configure a local judge
 
 By default only a deterministic `review` requests advice. A recommendation,
 including `allow`, leaves the original verdict and host response intact by default.
-Version 3 teams in guard or enforce ask for [two confirmations](guardrails.md#escalate-unknown-actions) after a high-risk rating or without a reliable one.
+Version 3 teams in guard or enforce ask for [two confirmations](#escalate-unknown-actions) after a high-risk rating or without a reliable one.
 Without a [reviewer](guardrails.md), enforcement and delegation block a review. Observation continues.
 The Kiro replay, policy comparison and rollout preview never call a judge.
 
@@ -149,7 +37,7 @@ allow_command = false
 ```
 
 Both tables are optional. Managed command requests also require a
-[matching organization approval](guardrails.md#approve-full-commands-for-a-managed-judge). Without either side there is no call. A profile
+[matching organization approval](#approve-full-commands-for-a-managed-judge). Without either side there is no call. A profile
 mismatch or refused disclosure records `disabled`. Teams cannot set a URL,
 model name, port, timeout or spending limit on the device.
 
@@ -199,23 +87,72 @@ model name, port, timeout or spending limit on the device.
   enforce provider billing. Deleting state or using another audit path
   resets the accounting boundary.
 
-## Rollout and evidence
+## Escalate unknown actions
 
-Upgrade the service, operator tools and clients before enabling v2.
-Older clients reject the new syntax and may keep a previous valid cache
-until expiry. Check rollout reports. Use `compare` or `control plan` with
-typed cases and inspect the `judge` change separately. The preview checks
-the rule actions in both revisions plus the labeled inputs. Supply a
-canonical case for each new allow, including v1 to v2 shell migrations.
-Add negative cases for extra arguments, different directories and chains.
-Coverage cannot enumerate all possible inputs. A receipt can establish
-that the reported rule could win for a representative input. It cannot
-reconstruct the actual action.
+Add this table to a version 3 team policy with a new
+revision and configure the [device profile](#configure-a-local-judge).
 
-See [action tests](../tests/test_actions.py), [loopback fixtures](../tests/test_judge.py)
-and [managed checks](../tests/managed/test_actions.py). The provider tests
-use synthetic responses. Model quality and compatibility with a particular
-installed model remain unmeasured.
+```toml
+[judge]
+profile = "local-review"
+share = "analysis"
+```
+
+The judge explains every action without a matching rule. That includes
+commands the built-in analysis cannot fully resolve. In guard and enforce
+one confirmation is enough when the model gives a usable low or medium
+rating. Two are needed when it rates high risk, is less than 70% sure or
+does not answer. Advise mode shows the explanation and continues.
+
+| `escalate` | Guard and enforce | Advise |
+| --- | --- | --- |
+| Not set | One or two steps as described | Explain and continue |
+| `true` | One or two steps as described | One or two steps as well |
+| `false` | Always one step | Explain and continue |
+
+`share = "shape"` and version 2 policies never escalate. The settings
+affect only unmatched actions on live hooks and local checks. A review class by itself does not cancel escalation for an otherwise
+unmatched action. This preserves required-judge and outage handling when
+a catalog upgrade recognizes additional option spellings. A class denial
+still blocks, and a class review still restricts an explicit allow.
+Even a low-risk recommendation requires one signed confirmation wherever
+these steps apply. Two steps come from the same reviewer. Without a reviewer
+the action stays blocked.
+Delegate blocks both outcomes. Observe and explain continue. Kiro replay
+keeps the original deterministic classification.
+
+| Assessment | Event reason | Verdict |
+| --- | --- | --- |
+| Valid deny/high, including a cached result | `judge_escalation` | deny |
+| Valid allow or review | `judge_review` | review |
+| No usable assessment, outage mode `review` | `judge_review` | review |
+| No usable assessment, outage mode `elevated` or `block` | `judge_outage` | deny |
+
+Set `judge_outage` at the top level of a v3 baseline or team policy, before
+any TOML table. The strictest setting across the organization and applicable
+teams wins.
+
+- `review` asks for a single confirmation.
+- `elevated` requires two steps. It is the default. The stronger of the
+  review and denial factor requirements applies, as for a high-risk rating.
+- `block` offers no exception in enforcement modes.
+
+These modes apply to timeouts, budget exhaustion, errors, unavailable
+profiles and uncertain assessments after any gateway fallback.
+With `required = true`, a missing or disabled integration still blocks
+before this decision. The prompt tells the person that no reliable
+assessment exists and that they decide at their own risk. Text from an
+unsure model stays visible with its confidence, but it never recommends
+proceeding. Size `max_calls_per_day` for real use, because an exhausted
+budget also needs two steps. Unclassified commands follow the same routing unless
+an [exception setting](guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands) blocks them.
+
+Explicit rules retain their existing behavior. The model cannot release
+an action or override an organization veto. Rollout simulation uses the
+configured outage decision without contacting a model. Test with your selected
+model before rollout. The collector checks routing against the historical
+policy and validates signed answers. It cannot independently establish
+what the device sent to the model or whether the model was correct.
 
 ## Plain-language explanations
 
@@ -325,3 +262,65 @@ A production marker is a naming hint. Gjallarhorn does not read a script,
 inspect a cluster or verify the actual target. No names, arbitrary
 argument values, source text or paths are added to the payload by these
 hints. They are excluded from audit events.
+
+## Approve full commands for a managed judge
+
+For a [managed gateway](model-gateway.md), also match the host and use the
+gateway route as the model. The registry and team assignment restrict downstream providers.
+
+For a managed device, sharing the full shell command now requires all
+three settings below. This includes advisory requests and explanations
+of denials. Upgrade the collector and clients first. Older versions
+reject the new baseline field and cannot enforce its disclosure rules.
+An existing managed `command` profile without an approved baseline stops
+sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
+
+1. Publish a version 3 organization baseline with a new revision. Preserve
+   existing rules, class restrictions, minimum mode and reviewer keys.
+   Append this table at the end of the baseline.
+
+   ```toml
+   [command_judge]
+   profile = "local-review"
+   provider = "openai_chat"
+   port = 8080
+   model = "local-model"
+   ```
+
+2. Set the version 3 team policy's judge table to request that profile.
+
+   ```toml
+   [judge]
+   profile = "local-review"
+   share = "command"
+   ```
+
+3. In the [trusted device profile](#configure-a-local-judge)
+   match all four endpoint fields exactly and set `allow_command = true`.
+   Keep the existing timeout and budget limits. For explanations set
+   `explain = true` and optionally `semantic_hints = true`. For German
+   set `language = "de"` at the top level. Regenerate host settings if
+   the hook timeout changes.
+
+The control plane signs the assignment containing both policy layers.
+A personal policy cannot supply the approval. The hook checks it before
+consulting cached advice or contacting the configured service. If any gate
+is missing, command escalation makes no model request. The signed
+`judge_outage` policy selects ordinary review, elevated review or blocking.
+A standalone installation needs only the team table and the device profile.
+
+A model name and local port identify a configuration. They cannot attest
+which process owns that port or where it forwards data. A full command
+can include secrets. Approve only a protected endpoint with suitable
+retention and forwarding controls. Removing the table in a new baseline
+revokes approval when each device receives the update. A disconnected
+device can retain its previous signed assignment until expiry.
+
+For opted-in unmatched actions the client records a coarse `judge_delay`
+bucket on valid, failed, uncertain and timed-out assessments. Values are
+`under_1s`, `under_3s` (one to under three seconds) and `at_least_3s`.
+Timing covers the local advice call including setup and validation.
+Cache hits, disabled profiles, exhausted budgets and open circuits have
+no timing. The reviewer signs this field when answering a challenge.
+It excludes human response time. Team reports count measurements and
+the subset taking at least three seconds over the previous UTC day.

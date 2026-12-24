@@ -33,13 +33,13 @@ Unknown tool options produce an input error, including
 `dangerouslyDisableSandbox`. The denial names the option and asks for a retry
 without it. It never repeats the value.
 Keep the command intact. Unversioned policies match the entire string.
-[Policy v2](policy-v2.md) recognizes literal argument lists and chains.
+[Policy v2](policy.md) recognizes literal argument lists and chains.
 The adapter forwards the optional top-level `cwd` and never executes the input. A command
 with extra shell syntax cannot inherit the rule for a shorter command.
 
 The default registration selects Bash. Other tools stay outside this registration.
 If an unexpected payload reaches that dedicated handler, treat it as an
-input error. The [JSON adapter](policy-v2.md) accepts separate typed payloads
+input error. The [JSON adapter](policy.md) accepts separate typed payloads
 for file operations, HTTP requests and MCP calls.
 
 Load the mode and policy from trusted local configuration. In the managed
@@ -70,7 +70,7 @@ gjallarhorn claude-settings --config "$PWD/examples/actions-local.toml" \
 ```
 
 Each handler fixes its expected tool independently of the payload.
-Configure matching [v2 rules](policy-v2.md) for all selected actions.
+Configure matching [v2 rules](policy.md) for all selected actions.
 Unsupported inputs produce errors. A valid but unmatched action goes
 to review. Both outcomes block in enforcement. Observation records
 the outcome and continues. File and MCP registrations reject `delegate`
@@ -257,7 +257,7 @@ The standalone config requires three TOML fields, as shown in
 [local.toml](../examples/local.toml). See [mode and confirmation semantics](guardrails.md#try-a-decision-offline)
 for `observe`, `enforce`, `explain`, `advise`, `guard` and `delegate`. Use a unique revision for each policy change. A policy requires
 at least one rule. The [managed pilot](managed-pilot.md) adds a trust table and a signed cache.
-An optional [judge table](policy-v2.md#optional-advisory-judge) configures
+An optional [judge table](judge.md#configure-a-local-judge) configures
 loopback advice. Every rule has a unique ID, an action and an effect of
 `allow`, `deny` or (in v3) `review`. Inputs and policies are limited to 1 MiB, config to 16 KiB.
 
@@ -314,3 +314,54 @@ workspace. The reference run on Claude Code 2.1.346 showed the following.
 
 The 12 cases use a simulated model. They do not cover interactive prompts,
 hooks that rewrite the input, other permission modes or other host versions.
+
+## Host adapters
+
+Generate a fragment and review it in an isolated profile. Commands print
+JSON and never edit active settings. Use absolute paths to the installed
+executable and configuration. Configure the host to trust the reviewed
+hook and verify that a known denial leaves a marker file absent.
+
+```sh
+gjallarhorn claude-settings --config "$work/guard.toml" --tool Bash --tool Read --tool Write --tool Edit --tool MCP
+gjallarhorn host-settings --host codex --config "$work/guard.toml"
+gjallarhorn host-settings --host copilot --config "$work/guard.toml"
+gjallarhorn host-settings --host kiro --config "$work/guard.toml"
+```
+
+Linux observations used disposable profiles and scripted loopback model
+responses. No remote model quality or latency was measured.
+
+| Host | Evidence | Limits |
+|---|---|---|
+| [Claude Code](#host-checks) | Bash host matrix, Read, Write, Edit and one MCP namespace | Selected tools only. Edit used a new file. |
+| [Codex CLI](https://developers.openai.com/codex/hooks/) 0.177.3 | Bash allow, deny and no match. Patch allow and deny checked against file creation. | The probe explicitly trusted the freshly generated hook for the process. An unreviewed definition was skipped. Verify trust with `/hooks`. MCP has fixture coverage only. |
+| [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) 1.0.121 | Bash allow, deny and no match checked against file creation | No IDE extension or non-shell coverage. |
+| [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.11.0 | [Protocol fixtures](kiro-replay.md), a v1 registration fragment and one run on a disposable host in which an allowed command ran and denied commands left no marker | Shell matcher only. Hook failure, competing hooks and other tools untested. Keep out of enforcement until tested. |
+
+The launcher can be disabled or bypassed. Test missing executables,
+timeouts, native permissions and competing hooks on every target version.
+Inspect both the audit and the actual effect. The host can return success
+after a blocked request. Local hooks cannot guarantee interception.
+
+## Replay a host event
+
+Use Linux, Python 3.13 or 3.14 and uv. The hook itself uses the standard
+library in standalone mode. The following replay does not execute the command in the event or
+install a hook.
+
+```sh
+uv sync --locked
+.venv/bin/gjallarhorn validate --config "$PWD/examples/local.toml"
+.venv/bin/gjallarhorn hook --config "$PWD/examples/local.toml" < examples/status.json
+tail -1 examples/audit.jsonl
+```
+
+The example checks `git status` against revision A1. Empty stdout and exit
+zero leave the host in charge. For a denial, change the policy filename in
+a copy of the config to `team-b.toml` in the same directory. The hook prints
+a JSON denial and exits zero. **Always inspect the JSON** when implementing
+a host.
+
+A separate [Kiro replay](kiro-replay.md) checks shell events reconstructed from a
+recorded Kiro CLI 3.11.0 event. Kiro host behavior beyond one disposable-host run remains unverified.

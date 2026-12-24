@@ -25,7 +25,7 @@ whether anything ran. A disabled hook, an earlier native denial or invalid
 configuration can leave no record. If the audit write fails, enforcement
 and delegation block. Observation can continue without a receipt. Monitor
 `audit_unavailable`, pending bytes and refresh failures. [Reconcile a
-local sample with receipts](managed-pilot.md#reconcile-a-device-sample-offline) to check delivery.
+local sample with receipts](audit-data.md#reconcile-a-device-sample-offline) to check delivery.
 
 **Upgrade the server and all receipt readers first.** Older strict readers
 can reject new optional event fields. An old API replica could
@@ -116,7 +116,7 @@ reporting period per audience. Restrict circulation and cadence.
 
 For the example above, reproduce the request with synthetic inputs. Include
 nearby actions that must remain blocked. Have another reviewer label the
-cases, [compare the proposed revision](../README.md#preview-a-policy-change)
+cases, [compare the proposed revision](policy.md#preview-a-policy-change)
 and [stage it](canary.md). A high count can indicate a retry loop. A
 `continue` response in observation tells you nothing about whether the
 host approved the action. Counts never change policy.
@@ -205,7 +205,7 @@ reports `incident_unavailable` without changing the decision.
 ## Open one case
 
 Record the reason and authorization in a restricted incident ticket.
-Retrieve the [request ID and scope](managed-pilot.md#trace-one-decision) and verify them
+Retrieve the [request ID and scope](audit-data.md#trace-one-decision) and verify them
 against the ticket. In the following example both custodians use their
 own private directory, key and access log. Set `request_id` to the actual UUID.
 
@@ -357,7 +357,7 @@ and follow the normal approval process. No change is applied by the report.
 ### Central security console
 
 In split deployments grant the designated team pair the aggregate views
-with `-v organization_reports=true` in [runtime grants](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+with `-v organization_reports=true` in [runtime grants](database-roles.md#restrict-a-reporting-process-to-one-team).
 Reports can then read qualifying signals and length bands from the
 organization's last completed 720-hour period. The views keep raw audit
 rows team-scoped. The application requires an explicit grant as well.

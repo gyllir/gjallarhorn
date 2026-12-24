@@ -107,7 +107,7 @@ Groups of five reduced median delivery time for these five records by
 about 74% in this experiment. Grouping shares one HTTP request, one
 database transaction and one durable cursor update. Each event still
 undergoes policy validation. An invalid event now holds up its group.
-[Delivery options](managed-pilot.md#deliver-a-group-of-audit-events)
+[Delivery options](devices.md#deliver-a-group-of-audit-events)
 remain opt-in for compatibility with existing pilot installations.
 
 ## Stage a revision on a synthetic fleet

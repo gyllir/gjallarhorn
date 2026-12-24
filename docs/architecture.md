@@ -2,9 +2,9 @@
 
 Gjallarhorn answers a narrow question for a coding agent. Given the
 action supplied by a registered host hook, which policy
-rule applies, and what should the hook tell the host? The [host matrix](guardrails.md#host-adapters) covers Linux CLI integrations. Kiro has a separate synthetic
+rule applies, and what should the hook tell the host? The [host matrix](action-contract.md#host-adapters) covers Linux CLI integrations. Kiro has a separate synthetic
 [replay](kiro-replay.md). The [Claude handlers](action-contract.md#file-and-mcp-tools)
-cover Bash, Read, Write, Edit and MCP. The [typed JSON interface](policy-v2.md)
+cover Bash, Read, Write, Edit and MCP. The [typed JSON interface](policy.md)
 also accepts HTTP actions.
 
 ## One request, two time scales
@@ -54,7 +54,7 @@ In gateway mode the hook waits for the primary response up to its worker
 timeout. The server may attempt a second, analysis-only comparison after
 the response. Only the primary result can escalate an unmatched review.
 Managed full-command requests also require a matching
-[signed organization approval](guardrails.md#approve-full-commands-for-a-managed-judge).
+[signed organization approval](judge.md#approve-full-commands-for-a-managed-judge).
 Standalone
 installations use a local TOML policy and require only the Python standard
 library for default checks. The reviewer needs the managed extra. Standalone installations have no distribution or central reporting.
@@ -71,7 +71,7 @@ library for default checks. The reviewer needs the managed extra. Standalone ins
    the previous rules for B requires a new revision, B3.
 3. An operator adds a shared denial. Once installed it wins over both team
    layers. Removing that denial would restore A's allow. B3 would still
-   deny. The operator can [preview those effects](managed-pilot.md#organization-wide-denials)
+   deny. The operator can [preview those effects](team-operations.md#organization-wide-denials)
    before making a change.
 
 During an optional [canary](canary.md), the API assigns B2 to selected
@@ -83,7 +83,7 @@ enter the organization impact plan. If the operator requires
 keys must sign the exact digest before the operator CLI can publish.
 
 A device event records the requested response. Only an independent host
-observation can establish execution. The [acceptance test](two-team-pilot.md)
+observation can establish execution. The [acceptance test](pilot.md#two-team-acceptance-scenario)
 uses an execution check. The disposable demo only replays inputs.
 
 ## Why these boundaries matter

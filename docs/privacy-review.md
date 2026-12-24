@@ -130,7 +130,7 @@ verification and next review] per row. There is no universal expiry.
 | Store | Operator procedure and residual exposure |
 | --- | --- |
 | Workstations | Reconcile acknowledged delivery before clearing queues, local archives, caches and backups. Track disconnected devices until cleanup. |
-| Central records | [Preview retention](managed-pilot.md), drain retries, review active holds and reconcile the [vault plan](decision-vault.md). Verify retired payloads are absent. Scope, device, request ID and receipt time remain. |
+| Central records | [Preview retention](audit-data.md#retire-older-server-event-payloads), drain retries, review active holds and reconcile the [vault plan](decision-vault.md). Verify retired payloads are absent. Scope, device, request ID and receipt time remain. |
 | Identity and control history | Review ownership mappings, grants, revocation markers, chain anchors, votes, budgets, hold and export history separately. Preserve replay protection. Document unsupported purge paths. |
 | Evidence copies | Assign a custodian to every decrypted file, case export, download and ticket. Record hold reason, scope, authority, renewal date and release. Resume ordinary cleanup on release. |
 | External systems | Obtain evidence for model providers, proxy logs, collector files, indexes and downstream alerts. Verify expiry with a synthetic record. |

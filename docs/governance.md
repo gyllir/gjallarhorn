@@ -53,3 +53,50 @@ and the host's execution log. Record unresolved questions explicitly.
 Never turn confirmation counts into employee rankings or automated
 disciplinary decisions. No number of signatures establishes fault.
 A pilot cannot certify compliance or establish the admissibility of evidence.
+
+## One incident, two different questions
+
+**The platform team asks “Which rule should change?”** Recurring requests
+can expose an unclear policy or an unsafe default in a build script.
+[Aggregate reports](audit-learning.md#policy-intelligence) let maintainers
+study patterns without a list of employees. Policy maintainers see signals
+from a completed 30-day period. Each signal requires at least five distinct
+people. The view omits counts and rankings. A team can test a proposed
+rule and [stage it on selected devices](canary.md).
+
+**The incident response team asks “What happened this time?”** Responders
+can follow a receipt to the policy in force and compare it with independent
+host records. Optional [encrypted incident capture](audit-learning.md#enable-incident-evidence-on-managed-devices)
+requires two key holders. A misleading warning or an incorrect rule matters
+just as much as an override. The record should help establish either.
+
+[Try both roles in separate browser sessions](accountability.md#try-both-roles-in-a-browser) with a disposable incident and two signed steps.
+
+Imagine the cleanup keeps coming back. The platform team finds that a
+shared build template always starts by clearing the working directory.
+It changes the template to build in a disposable checkout. Every team
+using it now has one fewer risky decision to make.
+
+Meanwhile, a colleague reports missing files. The CSIRT finds a signed
+exception for that checkout. If the host recorded that execution failed
+before cleanup started, the investigation needs another lead. If no host
+record exists, execution remains unknown. **A fair audit trail has to
+preserve evidence that can clear someone, too.**
+
+Use [specialist-only mode](accountability.md#restrict-the-entire-api-to-specialist-duties)
+to separate these duties. The default configuration still permits broad
+team administrator access.
+
+## Why this matters for governance
+
+An access log can tell you which account had permission to change files.
+A reviewer may need to answer a harder question months later. **What
+warning did the person receive when they made the decision?** An optional
+[sealed decision record](accountability.md) preserves the warning
+and signed steps for a case review. Routine [Wazuh and Splunk exports](siem.md)
+leave the transcript out.
+
+The same audit trail that helps reconstruct an incident can expose employee
+activity. [The governance guide](governance.md) connects these tensions
+to human oversight, GDPR, NIS2 and workplace participation. It lists the
+decisions the deploying organization still has to make.

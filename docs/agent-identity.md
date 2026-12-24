@@ -12,7 +12,7 @@ gjallarhorn control enroll --org pilot --team Platform --kind device \
 ```
 
 Use the registered name as the managed device ID and follow the
-[device deployment guide](managed-pilot.md). Use guard or enforce mode.
+[device deployment guide](devices.md). Use guard or enforce mode.
 A registered agent receives its scope inside the signed assignment.
 In the console, open **Devices** and click the device name. Historical
 decision traces include the registration. Ordinary devices remain unchanged.

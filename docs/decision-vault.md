@@ -9,7 +9,7 @@ can disappear before upload. Monitor missing copies separately.
 ## Enable only on an approved collector
 
 Stop old writers, back up and migrate to **schema 38**. Use
-[restricted service credentials](managed-pilot.md#separate-the-database-roles).
+[restricted service credentials](database-roles.md#separate-the-database-roles).
 Grant the extra column privileges only to the API runtime that accepts deposits.
 
 ```sh

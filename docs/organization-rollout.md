@@ -80,7 +80,7 @@ The first enrollment creates the organization and team. Give each admin
 only their token through your secret delivery system. Repeat enrollment
 with different names for additional people. For an existing identity
 provider see [federation](federation.md). Human grants and device enrollment
-are separate. Verify [effective runtime rights](managed-pilot.md#separate-the-database-roles).
+are separate. Verify [effective runtime rights](database-roles.md#separate-the-database-roles).
 
 **API operator.** In a separate account, generate the policy signing key
 once. Give the public file `signer.pub` to the provisioning operator
@@ -109,7 +109,7 @@ Choose one deployment path.
   --key "$state/signer.key" --tls-cert "$state/tls.crt" --tls-key "$state/tls.key"
 ```
 
-Start [reports separately and route its paths](managed-pilot.md#split-audit-access-across-services)
+Start [reports separately and route its paths](database-roles.md#split-audit-access-across-services)
 using `pilot_reports_b` and the public key. Send team B requests to that
 reporting instance. The operations login cannot read audit entries.
 
@@ -292,7 +292,7 @@ journalctl --user -u gjallarhorn-refresh.service -n 10
 
 User timers depend on the user manager running. Monitor last successful
 sync, remaining lifetime, pending bytes, queue capacity and central
-[team metrics](managed-pilot.md#monitor-one-team). A full queue can lose
+[team metrics](team-operations.md#monitor-one-team). A full queue can lose
 observation events. Snapshots last at most one hour. Recheck after sleep
 or prolonged disconnection.
 
@@ -337,8 +337,8 @@ until expiry.
 ```
 
 Check `team_control devices` for `revoked`. Follow the separate procedures
-for [token rotation](managed-pilot.md#replace-a-local-credential) and
-[device transfers](managed-pilot.md#move-a-device-between-teams).
+for [token rotation](team-operations.md#replace-a-local-credential) and
+[device transfers](team-operations.md#move-a-device-between-teams).
 
 ## Require a minimum client version
 
@@ -576,7 +576,7 @@ systemctl --user start gjallarhorn-login.service
 Look for a successful initial run with zero pending registrations and
 verify both destinations against the signed manifest. Repeating the unit
 should report `created: false`. Check the distinct device IDs using the
-[operations status route](managed-pilot.md#monitor-one-team). Revoke one
+[operations status route](team-operations.md#monitor-one-team). Revoke one
 grant in the directory, reconcile and repeat the sync on both machines.
 Only the remaining grant should succeed. Check the service log for a
 skipped condition as well as a nonzero exit status.
@@ -608,7 +608,7 @@ follow the [specialist transition](accountability.md#restrict-the-entire-api-to-
 including separate responders. Finish pending changes before switching.
 Prepare [separate services](deployment.md#split-deployments-in-kubernetes)
 and matching grants. Test authorized and denied reads under the
-[reporting row policy](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+[reporting row policy](database-roles.md#restrict-a-reporting-process-to-one-team).
 
 ### 2. Publish team rules and organizational limits
 
@@ -625,7 +625,7 @@ and acknowledgments on the workstation with `control status` and
 `control refresh`, and leave case investigation to a responder.
 
 Add your vetoes, minimum tested client version and
-[installation signer](guardrails.md#require-a-managed-installation) to a
+[installation signer](devices.md#require-a-managed-installation) to a
 private copy of the enterprise baseline. Put top-level keys before any
 table. Keep `reviewer_keys = []` initially. Inspect `control baseline-plan`
 and publish through the [organization approval path](organization-review.md).

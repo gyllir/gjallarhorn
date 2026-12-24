@@ -42,7 +42,7 @@ logins after an upgrade. After the service split they need row policies. Never s
 
 Every participant uses their own `GJALLARHORN_DATABASE_URL` for the same
 host, port and database name. Review the proposed file and the current
-rules, then inspect the [impact preview](managed-pilot.md). Include both
+rules, then inspect the [impact preview](team-operations.md#organization-wide-denials). Include both
 live team revisions during a canary. Check all newly allowed actions.
 
 ```sh
