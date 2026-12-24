@@ -55,8 +55,9 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 - Schema 38 is required.
 - Late confirmations that a newer organization policy no longer accepts are
   archived with `superseded_by` and no longer stop the queue. Live approvals
-  still need the newest policy. Update older clients to drain queued
-  receipt-bound approvals.
+  still need the newest policy. The same applies to queued high-risk approvals
+  from earlier clients that lack the review factor. Update older clients to
+  drain queued receipt-bound approvals.
 - Admin and reader views show the UTC day of the last report. `expires_at` was
   removed from device and rollout responses. Decision lookups are logged with
   the credential name.
