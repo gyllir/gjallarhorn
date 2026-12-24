@@ -2,6 +2,11 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- Dependencies are updated, including FastAPI, Uvicorn and tree-sitter 0.27.
+  Builds are tested with uv 0.14.0.
+
 ## v0.5.0a1
 
 This release changes confirmation defaults and needs a database migration.

@@ -1,7 +1,7 @@
 # Private review packages
 
 **Package builder.** Use a trusted Git clone with Git on PATH, Python
-3.13 or 3.14 and uv (tested with 0.13.10). A source archive lacks the
+3.13 or 3.14 and uv (tested with 0.14.0). A source archive lacks the
 commit metadata used to build the package. From the repository root,
 check the commit against the approved revision and stop on any mismatch.
 If you received a built package, go to [installation](install.md).

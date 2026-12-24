@@ -3,6 +3,7 @@
 """Operator-declared identity and upper bound on the tools of a managed agent."""
 
 from dataclasses import dataclass
+from typing import Any
 
 from .actions import label
 
@@ -25,7 +26,8 @@ class Agent:
     def parse(cls, raw):
         if not isinstance(raw, dict) or not isinstance(raw.get("kinds"), list):
             raise TypeError("Expected agent registration")
-        return cls(**(raw | {"kinds": tuple(raw["kinds"])}))
+        fields: dict[str, Any] = raw | {"kinds": tuple(raw["kinds"])}
+        return cls(**fields)
 
     def __post_init__(self):
         if (
