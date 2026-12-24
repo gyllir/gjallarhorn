@@ -6,6 +6,12 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
 - Dependencies are updated, including FastAPI, Uvicorn and tree-sitter 0.27.
   Builds are tested with uv 0.14.0.
+- [macOS](docs/install.md#on-macos) works for a standalone trial. Common macOS
+  administration commands map to existing classes, so existing class rules can
+  now match them. System paths are recognized regardless of case and below
+  `/private`.
+- On Windows the command exits with code 2. Before, it stopped with an import
+  error and code 1, after which an agent host can continue with the action.
 
 ## v0.5.0a1
 

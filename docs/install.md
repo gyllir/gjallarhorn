@@ -1,6 +1,6 @@
 # Install Gjallarhorn on a workstation
 
-Use this guide for the private Linux pilot. You need Python 3.13 or 3.14,
+Use this guide for Linux. [macOS](#on-macos) works for a standalone trial. You need Python 3.13 or 3.14,
 `uv` and an approved [pilot package](packages.md). Claude Code is optional
 until the session test. No GitHub account or checkout is needed if your
 organization supplies the package. The workstation also needs no Git
@@ -172,6 +172,23 @@ contain secrets. Check what that service stores or forwards.
 `guard`. You then confirm once, or twice if the model rates high risk, is unsure or
 does not answer. [Choose a local model](judge.md#choose-a-local-model) lists what
 to look for, and the [reference](reference.md) every setting and class.
+
+## On macOS
+
+The standalone profile, the reviewer and local models work on macOS. Follow the
+same steps with these differences.
+
+- Keep socket paths below 100 characters. The default `$TMPDIR` already uses
+  about 50.
+- Common macOS administration commands such as `diskutil`, `launchctl`,
+  `csrutil`, `security` and `brew uninstall` have an
+  [action class](reference.md#action-classes). Other macOS tools can be missing.
+  They stay unmatched and need a decision.
+- Managed devices are not supported yet. Their files work locally, but nobody
+  has tested enrollment and delivery against a server.
+
+Windows is not supported. The command exits with code 2 there, so that an agent
+host blocks the action.
 
 ## Managed device
 

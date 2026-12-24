@@ -459,12 +459,16 @@ def append_event(config: Config, event: dict, *, repairing: bool = False) -> Non
             # incomplete suffix while no other cooperating writer can append.
             if limit is not None and written and os.fstat(fd).st_size == size + written:
                 os.ftruncate(fd, size)
-                os.fdatasync(fd)
+                _datasync(fd)
             raise OSError("Short audit write")
         if limit is not None or config.chain:
-            os.fdatasync(fd)
+            _datasync(fd)
         if config.chain:
             atomic_write(config.anchor, anchor)
+
+
+# macOS has no fdatasync.
+_datasync = getattr(os, "fdatasync", os.fsync)
 
 
 def atomic_write(target: Path, raw: bytes):

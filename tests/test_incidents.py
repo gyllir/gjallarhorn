@@ -226,3 +226,73 @@ def test_sink_does_not_trigger_organization_veto():
     policy = Policy("team", (), version=3, baseline=baseline)
     assert policy.evaluate(Bash("ls 2>/dev/null")).reason == "unclassified"
     assert policy.evaluate(Bash("ls 2>/dev/null; rm -rf /etc")).reason == "organization_class"
+
+
+@pytest.mark.parametrize(
+    ("command", "category"),
+    [
+        ("diskutil eraseDisk APFS demo disk2", "disk.format"),
+        ("sudo diskutil apfs deleteContainer disk2", "disk.format"),
+        ("newfs_apfs /dev/disk2", "disk.format"),
+        ("csrutil disable", "mac.disable"),
+        ("sudo spctl --master-disable", "mac.disable"),
+        ("pfctl -F all", "firewall.clear"),
+        ("pfctl -d", "firewall.disable"),
+        ("pfctl -ef /etc/pf.conf", "firewall.modify"),
+        (
+            "/usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate off",
+            "firewall.disable",
+        ),
+        ("launchctl bootout gui/501/demo", "service.stop"),
+        ("launchctl unload demo.plist", "service.stop"),
+        ("launchctl disable system/demo", "service.disable"),
+        ("brew uninstall --force demo", "package.remove"),
+        ("security dump-keychain -d", "file.secret"),
+        ("security find-generic-password -s demo -w", "file.secret"),
+        ("cat /Users/demo/Library/Keychains/login.keychain-db", "file.secret"),
+        ("dscl . -delete /Users/demo", "account.modify"),
+        ("sysadminctl -deleteUser demo", "account.modify"),
+        ("networksetup -setdnsservers Wi-Fi 192.0.2.1", "network.modify"),
+        ("tmutil deletelocalsnapshots /", "file.remove"),
+        ("osascript -e 'beep'", "code.embedded"),
+        ("rm -rf /System/demo", "file.system"),
+        ("rm -rf /Library/demo", "file.system"),
+        ("rm -rf /Applications", "file.system"),
+        ("rm /private/etc/hosts", "file.system"),
+        ("rm /ETC/hosts", "file.system"),
+        ("ls > /Private/Etc/demo", "file.system"),
+        ("rm -rf /users/demo", "file.system"),
+    ],
+)
+def test_macos(command, category):
+    assert category in recognized(Bash(command))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "diskutil list",
+        "diskutil info disk2",
+        "diskutil apfs list",
+        "csrutil status",
+        "spctl --assess demo.app",
+        "pfctl -sr",
+        "pfctl -s info",
+        "pfctl -n -f demo.conf",
+        "launchctl list",
+        "launchctl print gui/501/demo",
+        "brew list",
+        "brew info remove",
+        "security list-keychains",
+        "security find-generic-password -s demo",
+        "dscl . -list /Users",
+        "dscl . -read /Users/demo",
+        "networksetup -getdnsservers Wi-Fi",
+        "tmutil listlocalsnapshots /",
+        "rm /private/tmp/demo",
+        "rm /private/var/folders/demo/x",
+        "rm /Users/demo/Library/x",
+    ],
+)
+def test_macos_near_miss(command):
+    assert not specific(command)

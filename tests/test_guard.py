@@ -1508,13 +1508,17 @@ def test_optional_bash_parser_worker(tmp_path):
 
 
 @pytest.mark.parametrize("answer", ["valid", "invalid", "missing"])
-def test_external_parser_socket(tmp_path, answer):
+def test_external_parser_socket(tmp_path, answer, request):
     import socket
+    import tempfile
     import threading
 
     path = config(tmp_path)
     (tmp_path / "policy.toml").write_text('shell_check="external"\n' + POLICY)
-    address = tmp_path / "run" / "parser"
+    # macOS limits socket paths to about 100 characters.
+    runtime = tempfile.TemporaryDirectory()
+    request.addfinalizer(runtime.cleanup)
+    address = Path(runtime.name) / "run" / "parser"
     address.parent.mkdir(mode=0o700)
     path.write_text(f'shell_parser_socket="{address}"\n' + path.read_text())
     received = []

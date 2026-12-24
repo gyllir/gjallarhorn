@@ -8,7 +8,8 @@ understand the consequences, stop the action or take responsibility for
 a specific exception. An organization can set limits nobody at the keyboard
 can override.
 
-It runs on Linux with Claude Code, Codex CLI and Copilot CLI. This is an
+It runs on Linux with Claude Code, Codex CLI and Copilot CLI. macOS works for
+trials on a single machine. Windows is not supported. This is an
 **alpha** for supervised trials. Keep your agent's own permissions enabled.
 
 [Try a decision](#try-a-decision) · [Let a model explain commands](docs/install.md#have-commands-explained) · [Run the team console](#try-the-team-console-with-docker) · [Security boundaries](#security-boundaries-and-shared-responsibility) · [All documentation](docs/README.md)

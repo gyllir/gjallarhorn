@@ -92,7 +92,7 @@ class Client:
             if not (self.context and client_cert and client_key):
                 raise ValueError("Client certificates require HTTPS and both files")
             with private_file(client_key, os.O_RDONLY) as fd:
-                self.context.load_cert_chain(client_cert, f"/proc/self/fd/{fd}", password=b"")
+                self.context.load_cert_chain(client_cert, f"/dev/fd/{fd}", password=b"")
         self.token = token
 
     def receipt(self, trust, path, body):

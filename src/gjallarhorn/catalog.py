@@ -358,7 +358,7 @@ def sensitive(path: str) -> set[str]:
         or name.startswith(".env")
         or name.endswith((".key", ".pem", ".p12"))
         or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
-        or set(parts) & {".aws", ".gnupg", ".kube", "sudoers.d"}
+        or set(parts) & {".aws", ".gnupg", ".kube", "keychains", "sudoers.d"}
     ):
         result.add("file.secret")
     if (
@@ -538,6 +538,71 @@ def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
     return None
 
 
+def _macos(tool: str, args: list[str]) -> str | None:
+    """The class of a macOS administration command."""
+    words = [w.lower() for w in args]
+    verb = next((w for w in words if not w.startswith("-")), "")
+    if tool.startswith("newfs_") or (
+        tool == "diskutil"
+        and any(
+            re.match(r"(erase|partition|secureerase|zero|random|reformat|delete)", w)
+            for w in words[:2]
+        )
+    ):
+        return "disk.format"
+    if (tool == "csrutil" and "disable" in words) or (
+        tool == "spctl" and {"--master-disable", "--global-disable"} & set(words)
+    ):
+        return "mac.disable"
+    if tool == "socketfilterfw" and "--setglobalstate" in words and "off" in words:
+        return "firewall.disable"
+    if tool == "pfctl":
+        if any(re.match(r"^-[eEqvnrzgNOR]*F", w) for w in args):
+            return "firewall.clear"
+        if any(re.match(r"^-[eEqvnrzgNOR]*d", w) for w in args):
+            return "firewall.disable"
+        if any(re.match(r"^-[qvrzgNOR]*[eEf]", w) for w in args) and "-n" not in args:
+            return "firewall.modify"
+    if tool == "launchctl":
+        if verb in {"bootout", "unload", "stop", "remove", "kill"}:
+            return "service.stop"
+        if verb == "disable":
+            return "service.disable"
+    if (tool == "brew" and verb in {"uninstall", "remove", "rm"}) or (
+        tool == "port" and verb == "uninstall"
+    ):
+        return "package.remove"
+    if tool == "security" and (
+        verb in {"dump-keychain", "export", "delete-keychain"}
+        or (
+            verb in {"find-generic-password", "find-internet-password"}
+            and any(re.match(r"^-[wg]", w) for w in args)
+        )
+    ):
+        return "file.secret"
+    if (
+        tool == "dscl"
+        and any(
+            re.fullmatch(r"-?(create|delete|append|merge|change|passwd|createpl|deletepl)", w)
+            for w in words
+        )
+    ) or (
+        tool == "sysadminctl"
+        and any(
+            w.startswith(("-adduser", "-deleteuser", "-resetpassword", "-newpassword"))
+            for w in words
+        )
+    ):
+        return "account.modify"
+    if tool == "networksetup" and any(
+        re.match(r"^-(set|add|remove|create|delete|switch)", w) for w in words
+    ):
+        return "network.modify"
+    if tool == "tmutil" and verb.startswith("delete"):
+        return "file.remove"
+    return None
+
+
 # A conservative capability hint, independent of the requested subcommand.
 _PROJECT_TOOLS = frozenset(
     {
@@ -629,6 +694,8 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         result.append("docker.volume_remove")
     if removal := _removal(tool, args, options):
         result.append(removal)
+    if change := _macos(tool, args):
+        result.append(change)
     if tool == "git":
         # Read only switch characters before a possible argument-taking option.
         delete_prefix = {"branch": "aDfilqrv", "tag": "flnv", "push": "fnuqv"}
@@ -669,9 +736,18 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         result.append("firewall.disable")
     if tool == "setenforce" and flags & {"0", "Permissive", "permissive"}:
         result.append("mac.disable")
-    if tool in {"sh", "bash", "zsh", "dash", "python", "python3", "perl", "ruby", "node"} and (
-        flags & {"-c", "-lc", "-e", "--eval"}
-    ):
+    if tool in {
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "python",
+        "python3",
+        "perl",
+        "ruby",
+        "node",
+        "osascript",
+    } and (flags & {"-c", "-lc", "-e", "--eval"}):
         result.append("code.embedded")
     if tool in {"eval", "exec", "xargs"}:
         result.append("shell.dynamic")
@@ -808,10 +884,12 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         targets.update(
             {posixpath.normpath("/" + t.lstrip("/")) for t in targets if t.startswith("/")}
         )
+        # macOS keeps /etc and /var below /private and usually ignores case.
+        targets.update({t.lower().removeprefix("/private") for t in targets if t.startswith("/")})
         for target in targets:
             # Reading below a home directory is ordinary. Removing all of it is not.
             if "file.remove" in result and re.fullmatch(
-                r"(/home|/Users)(/[^/]+)?|[$][{]HOME[}]", target
+                r"(/home|/[Uu]sers)(/[^/]+)?|[$][{]HOME[}]", target
             ):
                 result.insert(0, "file.system")
                 break
@@ -828,7 +906,12 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
                 "/lib",
                 "/sbin",
                 "/boot",
-            } or target.startswith(("/etc/", "/dev/", "/boot/", "/proc/", "/sys/")):
+                "/system",
+                "/library",
+                "/applications",
+            } or target.startswith(
+                ("/etc/", "/dev/", "/boot/", "/proc/", "/sys/", "/system/", "/library/")
+            ):
                 result.insert(0, "file.system")
                 break
     # Leaving a file out of a transfer or search does not access it.
