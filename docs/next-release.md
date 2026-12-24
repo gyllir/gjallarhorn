@@ -10,11 +10,15 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   explanation. To keep the denial, set `unclassified = "block"` under
   `[exceptions]` before updating clients.
 - Team and personal denials and team classes now apply to recognized parts of
-  an unclassified command. Newlines, background jobs, shell keywords and
-  redirections no longer hide a literal step from a denial.
+  an unclassified command. Newlines, background jobs, shell keywords,
+  redirections, groups and substitutions no longer hide a literal step from
+  a denial.
 - The default review limit for version 3 policies is 4096 characters, up from
   256. To keep the previous limit, set `max_command_chars = 256` in the
   organization baseline or team policy before updating clients.
+- The example guard policy reviews `shell.dynamic` instead of denying it.
+  Substitutions and here-documents reach the judge. In advise mode they
+  continue. The stricter protected workspace example keeps the denial.
 - Update the central service and reviewers before clients. Older versions
   reject the new audit events. Schema 37 is unchanged.
 

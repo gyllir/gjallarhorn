@@ -10,10 +10,11 @@ from .literal_tools import restrictive
 
 _WORD = re.compile(r"[A-Za-z0-9_./:@+,=-]+")
 _OPERATOR = re.compile(r"(&&|\|\||\||;)")
-# Also split at newlines and background jobs when looking for vetoes. Keep `2>&1` intact.
-_VETO_OPERATOR = re.compile(r"(&&|\|\||\||;|[\r\n]+|(?<![<>&])&(?![&>]))")
+# Also split at newlines, background jobs, groups and substitutions when looking for
+# vetoes. Keep `2>&1` intact.
+_VETO_OPERATOR = re.compile(r"(&&|\|\||\||;|[\r\n]+|(?<![<>&])&(?![&>])|[$<>]?\(|[)`])")
 _REDIRECT = re.compile(r"(?:[0-9]*|&)(?:>>?|<{1,3})&?(.*)")
-_LEADERS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "("}
+_LEADERS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{"}
 _RESERVED = {
     "if",
     "then",

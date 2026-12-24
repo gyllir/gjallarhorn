@@ -838,6 +838,10 @@ def test_partial_analysis_follows_an_ordinary_miss(tmp_path, mode, command):
         "git clean -fd > /dev/null",
         "git clean -fd # tidy up",
         "git clean \\\n  -fd",
+        "(git clean -fd)",
+        'echo "$(git clean -fd)"',
+        "X=`git clean -fd`",
+        "diff <(git clean -fd) /dev/null",
     ],
 )
 def test_partial_analysis_keeps_recognized_denials(scope, command):
