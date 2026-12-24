@@ -430,15 +430,18 @@ class Config:
         return policy
 
 
-def append_event(config: Config, event: dict) -> None:
-    """Append one compact line in a single syscall on a local filesystem."""
+def append_event(config: Config, event: dict, *, repairing: bool = False) -> None:
+    """Append one compact line in a single syscall on a local filesystem.
+
+    A repair replaces records right afterwards, so the queue may exceed its limit until then.
+    """
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     with config.guard_queue(), private_file(config.audit, flags) as fd:
         if config.chain:
             from .integrity import digest, encode_head, head
 
             seq, prev = head(config)
-            if seq == 0 and os.fstat(fd).st_size:
+            if seq == 0 and os.fstat(fd).st_size and not repairing:
                 raise ValueError("Start a fresh chained audit")
             event["chain"] = {"number": seq + 1, "previous": prev}
         line = (json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n").encode()
@@ -446,7 +449,7 @@ def append_event(config: Config, event: dict) -> None:
             raise ValueError("Audit record too large")
         limit = config.audit_queue_bytes
         size = os.fstat(fd).st_size if limit is not None else 0
-        if limit is not None and size + len(line) > limit:
+        if limit is not None and size + len(line) > limit and not repairing:
             raise OSError("Audit queue full")
         if config.chain:
             anchor = encode_head(config, seq + 1, digest(event))

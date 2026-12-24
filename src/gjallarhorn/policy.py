@@ -655,7 +655,9 @@ class Policy:
         if minimum and mode not in (Mode.ENFORCE, minimum):
             raise MinimumError("Below signed minimum mode")
 
-    def evaluate(self, action: Action) -> Decision:
+    def evaluate(self, action: Action, mode: Mode | None = None) -> Decision:
+        """Without a mode, assume one in which an unmatched action escalates."""
+        escalates = self.may_escalate if mode is None else self.escalates(mode)
         if self.agent and action.kind not in self.agent.kinds:
             return Decision(Verdict.DENY, "agent_scope")
         if self.layers:
@@ -670,21 +672,21 @@ class Policy:
                     return 4
                 if choice.verdict is Verdict.DENY:
                     return 3
-                if choice.unmatched and self.may_escalate:
+                if choice.unmatched and escalates:
                     return 2
                 return int(choice.verdict is Verdict.REVIEW)
 
             result = max(
                 (
                     replace(layer, baseline=self.baseline, recovered=self.recovered)._evaluate(
-                        action
+                        action, escalates=escalates
                     )
                     for layer in self.layers
                 ),
                 key=severity,
             )
         else:
-            result = self._evaluate(action)
+            result = self._evaluate(action, escalates=escalates)
         if (
             self.personal
             and result.reason not in ("organization_deny", "organization_class", "split_required")
@@ -701,7 +703,9 @@ class Policy:
     def _structured_shell(self) -> bool:
         return self.version >= 2 or (self.baseline is not None and self.baseline.version >= 2)
 
-    def _evaluate(self, action: Action, *, inherit_structure: bool = False) -> Decision:
+    def _evaluate(
+        self, action: Action, *, inherit_structure: bool = False, escalates: bool = False
+    ) -> Decision:
         key: Action = action
         chain = None
         structured = inherit_structure or self._structured_shell
@@ -768,9 +772,7 @@ class Policy:
         # outage block) for actions without an explicit rule. Matched actions
         # still receive at least the class restriction.
         # A step found in an incomplete analysis does not make the whole action matched.
-        if review and (
-            (review.reason == "review_rule" and not incomplete) or not self.may_escalate
-        ):
+        if review and ((review.reason == "review_rule" and not incomplete) or not escalates):
             return review
         if incomplete:
             # Recognized restrictions were applied above. Never look for an allow.

@@ -1718,3 +1718,72 @@ def test_class_review_still_restricts_exact_matches(effect):
     decision = policy.evaluate(Bash("git status"))
     assert decision.verdict == "review"
     assert decision.reason == ("review_rule" if effect == "review" else "class_rule")
+
+
+@pytest.mark.parametrize(
+    "command, listed",
+    [
+        ("if true; then find /etc -type f; fi | xargs rm", False),
+        ("case x in x) find /etc -type f;; esac | xargs rm", False),
+        ("for x in 1; do find /etc -type f; done 2>/dev/null | xargs rm", False),
+        ("find /etc -type f > list; xargs rm < list", False),
+        ("find /etc -type f >> list\nxargs rm < list", False),
+        ("find /etc -type f 2>/dev/null; echo done", True),
+        ("find /etc -type f 2>&1 | head -5", True),
+        ("find /etc -type f > list", True),
+    ],
+)
+def test_a_listing_that_another_command_can_use_keeps_its_class(command, listed):
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.catalog import recognized
+
+    assert ("file.system" not in recognized(Bash(command))) is listed
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash -Eec 'rm -rf x'",
+        "bash -c -e 'rm -rf x'",
+        "bash -c -- 'rm -rf x'",
+        "bash -euo pipefail -c 'rm -rf x'",
+        "bash -ceuo pipefail 'rm -rf x'",
+        "bash --norc -O extglob -c 'rm -rf x' name",
+    ],
+)
+def test_parser_reads_the_script_behind_other_shell_options(command):
+    pytest.importorskip("tree_sitter_bash")
+    from gjallarhorn.shell_check import commands
+
+    assert ["rm", "-rf", "x"] in commands(command.encode())
+
+
+def test_parser_does_not_take_a_script_file_for_a_command():
+    pytest.importorskip("tree_sitter_bash")
+    from gjallarhorn.shell_check import commands
+
+    assert commands(b"bash 'rm -rf x' -c y") == [["bash", "rm -rf x", "-c", "y"]]
+
+
+def test_advise_keeps_a_matching_class_rule_as_the_reason():
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.policy import Mode, Policy
+
+    def reason(mode, extra=""):
+        policy = Policy.parse(
+            f"""version=3
+revision="r"
+rules=[]
+[judge]
+profile="p"
+share="command"
+{extra}
+[classes]
+"git.force"="review"
+""".encode()
+        )
+        decision = policy.evaluate(Bash("git push --force"), mode)
+        return decision.reason, decision.rule_id
+
+    assert reason(Mode.ADVISE) == ("class_rule", "git.force")
+    assert reason(Mode.GUARD) == reason(Mode.ADVISE, "escalate=true") == ("no_match", None)

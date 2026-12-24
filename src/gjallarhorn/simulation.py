@@ -108,7 +108,7 @@ def _review_settings(policy: Policy):
         "exceptions": dict(policy.exceptions),
         "max_command_chars": policy.max_command_chars,
         "receipt_mode": policy.receipt_mode,
-        **({"shell_check": "tree-sitter-bash"} if policy.requires_shell_check else {}),
+        **({"shell_check": policy.shell_parser} if policy.requires_shell_check else {}),
         **({"judge_outage": policy.outage_mode} if policy.may_escalate else {}),
     }
 
@@ -123,8 +123,8 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     for action in subjects(current, candidate):
         if action in labeled:
             continue
-        before = current.evaluate(action)
-        after = candidate.evaluate(action)
+        before = current.evaluate(action, mode)
+        after = candidate.evaluate(action, mode)
         # A v2 allow can also accept spacing variants that v1 did not.
         expanded = (
             current.version == 1
@@ -146,7 +146,9 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     for case in cases:
         # No model runs here. Only an outage mode that a policy sets replaces the review.
         before, after = (
-            policy.route(policy.evaluate(case.action), mode, unavailable=policy.outage_configured)
+            policy.route(
+                policy.evaluate(case.action, mode), mode, unavailable=policy.outage_configured
+            )
             for policy in (current, candidate)
         )
         results.append(

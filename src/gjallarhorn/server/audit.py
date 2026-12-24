@@ -25,8 +25,13 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     return actual == Decision(Verdict(event.verdict), event.reason, event.rule_id)
 
 
-def authorize(db, scope, event: Event, team: Policy, baseline: Policy | None) -> None:
-    """Raise ValueError unless this organization policy accepts the signed answer."""
+def authorize(
+    db, scope, event: Event, team: Policy, baseline: Policy | None, *, earlier: bool = False
+) -> None:
+    """Raise ValueError unless this organization policy accepts the signed answer.
+
+    Clients up to v0.4.0a7 did not ask for the review factor on an escalated denial.
+    """
     assert event.confirmation and event.confirmation.outcome != "unavailable"
     reviewer = event.confirmation.reviewer
     if not baseline or reviewer not in (baseline.reviewer_keys or ()):
@@ -53,7 +58,7 @@ def authorize(db, scope, event: Event, team: Policy, baseline: Policy | None) ->
     pin = effective.verification(
         event.verdict,
         reviewer,
-        event.reason,
+        "" if earlier and event.reason == "judge_escalation" else event.reason,
         event.denial_explanation,
         rule_id=event.rule_id,
     )
@@ -90,7 +95,7 @@ def validate_event(db, scope, event: Event) -> int | None:
     baseline = Policy.parse(layer["policy"].encode(), deny_only=True) if layer else None
     if event.confirmation and event.confirmation.outcome != "unavailable":
         try:
-            authorize(db, scope, event, team, baseline)
+            authorize(db, scope, event, team, baseline, earlier=True)
         except ValueError:
             raise HTTPException(422, "Unapproved exception") from None
         # A device cannot establish current authority by citing an old grant.
@@ -100,7 +105,8 @@ def validate_event(db, scope, event: Event) -> int | None:
         ).fetchone()
         try:
             latest = Policy.parse(current["policy"].encode(), deny_only=True)
-            authorize(db, scope, event, team, latest)
+            for layer in (baseline, latest):
+                authorize(db, scope, event, team, layer)
         except ValueError:
             superseded = current["generation"]
     unmatched = Decision(Verdict(event.verdict), event.reason).unmatched

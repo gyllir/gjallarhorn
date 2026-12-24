@@ -106,3 +106,5 @@ def test_outage_and_parser_constraints(database, server, tmp_path):
     assert plan["constraints"]["after"]["judge_outage"] == "block"
     assert "blocked" in plan["shell_warning"]
     assert plan["constraints"]["after"]["shell_check"] == "tree-sitter-bash"
+    plain = b'version=3\nrevision="two"\nrules=[]'
+    assert impact(database, "constraints", plain)["constraints"]["after"]["judge_outage"] is None

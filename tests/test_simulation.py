@@ -235,3 +235,16 @@ def test_only_a_configured_outage_mode_changes_an_expected_review(outage, verdic
     cases = [Case("gray", Bash("make release"), "review")]
     report = simulate(policy, policy, cases, Mode.GUARD)
     assert report["results"][0]["after"] == verdict
+
+
+def test_comparison_names_the_required_parser():
+    from gjallarhorn.policy import Mode, Policy
+    from gjallarhorn.simulation import simulate
+
+    text = 'version=3\nrevision="{0}"\nshell_check="{0}"\nrules=[{{id="ok",effect="allow",argv=["pwd"]}}]'
+    before, after = (
+        Policy.parse(text.format(n).encode()) for n in ("tree-sitter-bash", "external")
+    )
+    settings = simulate(before, after, [], Mode.GUARD)["review_settings"]
+    assert settings["before"]["shell_check"] == "tree-sitter-bash"
+    assert settings["after"]["shell_check"] == "external"

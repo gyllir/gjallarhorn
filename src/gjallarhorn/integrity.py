@@ -161,10 +161,10 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
 
     if not config.chain:
         raise ValueError("Audit chain required")
-    linked: list[bytes] = []
-    loose: list[dict] = []
     evidence = None
-    with config.guard_queue():
+
+    def scan() -> tuple[bytes, list[tuple[bytes, dict]], list[tuple[bytes, dict]]]:
+        linked, loose = [], []
         position, expected = head(config)
         with (
             private_file(config.audit, os.O_RDONLY) as fd,
@@ -178,19 +178,25 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
                 record = decode_json(line)
                 link = record["chain"]
                 if position and digest(record) == expected and link["number"] == position:
-                    linked.append(line)
+                    linked.append((line, record))
                     position, expected = position - 1, link["previous"]
                     continue
                 if link != {"number": position + 1, "previous": expected}:
                     raise AuditMismatch
                 _event(config, line)
-                loose.append(record)
+                loose.append((line, record))
             except (ValueError, TypeError, KeyError, RecursionError):
                 raise AuditMismatch from None
         if position and not config.audit_queue_bytes:
             raise AuditMismatch
-        loose.reverse()
-        notes = [_interrupted(record) for record in loose]
+        return original, linked[::-1], loose[::-1]
+
+    with config.guard_queue():
+        original, linked, loose = scan()
+        present = {record["request_id"] for _, record in linked}
+        # A stopped repair can leave its own note behind as another interrupted record.
+        lost = {record["request_id"]: record for _, record in loose}
+        notes = [_interrupted(record) for key, record in lost.items() if key not in present]
         for note in notes:
             Event.model_validate(note)
         if apply and loose:
@@ -201,13 +207,18 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
                 if os.write(out, original) != len(original):
                     raise OSError("Evidence copy interrupted")
                 os.fsync(out)
-            atomic_write(config.audit, b"".join(reversed(linked)))
     if evidence:
-        # Leave a trace in the chain itself, which the next refresh delivers.
+        # Leave a trace in the chain before removing anything. A repair that stops in
+        # between can run again.
         for note in notes:
-            append_event(config, note)
+            append_event(config, note, repairing=True)
+        with config.guard_queue():
+            _, linked, remaining = scan()
+            if not {r["request_id"] for _, r in remaining} <= {r["request_id"] for _, r in linked}:
+                raise OSError("Another write was interrupted. Run the repair again.")
+            atomic_write(config.audit, b"".join(line for line, _ in linked))
     return {
-        "interrupted": [record["request_id"] for record in loose],
+        "interrupted": list(lost),
         "applied": evidence is not None,
         "evidence": str(evidence) if evidence else None,
     }

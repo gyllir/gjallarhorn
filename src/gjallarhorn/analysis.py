@@ -10,6 +10,14 @@ from . import shell
 from .catalog import detect, only_displayed
 from .literal_tools import restrictive
 
+_PASSED_ON = re.compile(
+    r"[$<>]\(|`"
+    # A group or compound statement, with any redirections, before a pipe.
+    r"|(?:[)}]|\b(?:done|esac|fi))(?:\s*\d*[<>]+&?\s*[^\s|;&<>]+)*\s*\|(?!\|)"
+    # A file that a later command can read.
+    r"|>\|?\s*(?!&|/dev/(?:null|stdout|stderr|tty)\b)[^\s;&|<>()][^;&|\n]*[;&|\n]\s*\S"
+)
+
 
 @dataclass(frozen=True)
 class Analysis:
@@ -22,8 +30,8 @@ class Analysis:
 
 
 def substitutes(command: str) -> bool:
-    """Whether a substitution or a piped group can pass output on to another command."""
-    return bool(re.search(r"[$<>]\(|`|(?:[)}]|\bdone)\s*\|(?!\|)", command))
+    """Whether a substitution, a piped group or a file can pass output on to another command."""
+    return bool(_PASSED_ON.search(command))
 
 
 def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False) -> Analysis:

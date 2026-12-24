@@ -188,3 +188,48 @@ public_key="{approver}"
         # The route itself refuses, so an older client cannot be released either.
         reject(422, device.request, "POST", "/v1/events", event)
         assert upload(device, config, incremental=True) == 2
+
+
+def test_escalated_denial_from_a_previous_client_does_not_stop_the_queue(
+    database, server, tmp_path, approver, monkeypatch
+):
+    """v0.4.0a7 did not ask for the review factor after a high-risk rating."""
+    org = "previous-factor"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY + JUDGE)
+    organization(database, org, 0, approver)
+    team.path.write_text(
+        team.path.read_text()
+        + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
+        + """
+[judge]
+profile="demo"
+model="fake"
+port=1
+provider="ollama_chat"
+timeout_ms=1000
+max_calls_per_day=9
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    team.sync()
+    high = {"status": "ok", "verdict": "deny", "risk": "high"}
+    monkeypatch.setattr("gjallarhorn.judge.advise", lambda *args, **kwargs: dict(high))
+    assert evaluate(team, "git status -s")["response"] == "continue"
+    event = last(team)
+    assert event["reason"] == "judge_escalation" and event["confirmation"]["count"] == 2
+
+    organization(database, org, 1, approver, '[confirmation]\nreview="fido2"\n')
+    event = {**event, "request_id": str(uuid4()), "baseline_revision": "r1"}
+    del event["confirmation"]
+    event["confirmation"] = Reviewer.ask(None, event, None, None, 2)
+    team.device.request("POST", "/v1/events", event)
+    assert superseded(database, org)[event["request_id"]] == 2
+
+    # The factor for the denial itself was already required.
+    organization(database, org, 2, approver, '[confirmation]\ndeny="fido2"\n')
+    event = {**event, "request_id": str(uuid4()), "baseline_revision": "r2"}
+    del event["confirmation"]
+    event["confirmation"] = Reviewer.ask(None, event, None, None, 2)
+    reject(422, team.device.request, "POST", "/v1/events", event)

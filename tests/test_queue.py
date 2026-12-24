@@ -681,3 +681,34 @@ def test_integrity_exit_code_reports_contradicted_evidence(
     monkeypatch.setattr(Client, "request", lambda *args, **kwargs: rows)
     options = ["--url", "http://127.0.0.1:1", "--team", "A", "--token-file", str(token)]
     assert control(capsys, "integrity", *options) == (code, rows, "")
+
+
+@pytest.mark.parametrize("point", ["busy", "head", "rewrite"])
+def test_stopped_repair_can_run_again(chain, monkeypatch, capsys, point):
+    from gjallarhorn import local
+    from gjallarhorn.integrity import repair, verify
+
+    path, config, _ = chain
+    assert run_hook(path, EVENT) == ""
+    stop_after_write(path, monkeypatch)
+    lost = ids(config)[1:]
+    real = local.atomic_write
+
+    def fail(target, raw):
+        if target == (config.anchor if point == "head" else config.audit):
+            raise OSError("no space")
+        real(target, raw)
+
+    def busy(*args, **kwargs):
+        raise BlockingIOError("no space")
+
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="no space"):
+        if point == "busy":
+            patch.setattr(local, "append_event", busy)
+        else:
+            patch.setattr(local, "atomic_write", fail)
+        repair(config, apply=True)
+    assert repair(config, apply=True)["applied"]
+    assert verify(config)[0] == 2
+    rows = [json.loads(line) for line in config.audit.read_text().splitlines()]
+    assert [(r["request_id"], r["reason"]) for r in rows[1:]] == [(lost[0], "engine_failure")]

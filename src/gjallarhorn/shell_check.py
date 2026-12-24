@@ -45,6 +45,25 @@ def _word(node) -> str:
     return re.sub(r"\\(.)", r"\1", text) if node.type == "word" else text
 
 
+def _script(args: list[str]) -> str | None:
+    """Find the operand of `-c`. Other options may stand on either side of it."""
+    given = False
+    words = iter(args)
+    for word in words:
+        if word in ("-", "--"):
+            word = next(words, "")
+        elif word[:1] in ("-", "+") and len(word) > 1:
+            if word in ("--rcfile", "--init-file"):
+                next(words, None)
+            elif not word.startswith("--"):
+                given = given or (word[0] == "-" and "c" in word)
+                for _ in range(word.count("o") + word.count("O")):
+                    next(words, None)
+            continue
+        return word if given else None
+    return None
+
+
 def commands(raw: bytes, depth: int = 0) -> list[list[str]]:
     """List simple commands anywhere in the tree, including text passed to a shell."""
     from .literal_tools import restrictive
@@ -70,8 +89,7 @@ def commands(raw: bytes, depth: int = 0) -> list[list[str]]:
         plain = restrictive(words) or words
         script = None
         if plain[0].rsplit("/", 1)[-1] in _SHELLS:
-            flag = next((i for i, w in enumerate(plain) if re.fullmatch("-[a-z]*c[a-z]*", w)), None)
-            script = " ".join(plain[flag + 1 : flag + 2]) if flag else None
+            script = _script(plain[1:])
         elif plain[0] == "eval":
             script = " ".join(plain[1:])
         if script and depth < 4:

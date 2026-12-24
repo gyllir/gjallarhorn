@@ -192,7 +192,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         decision = (
             Decision(Verdict.DENY, "agent_scope")
             if policy.agent and not policy.agent.permits(source, kind)
-            else policy.evaluate(action)
+            else policy.evaluate(action, config.mode)
         )
         if (
             isinstance(action, Bash)
@@ -210,7 +210,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 print("Gjallarhorn: shell_parser_unavailable", file=sys.stderr)
                 raise
             policy = replace(policy, recovered=syntax.commands)
-            decision = policy.evaluate(action)
+            decision = policy.evaluate(action, config.mode)
             if decision.verdict is Verdict.ALLOW and syntax.chain != shell.parse(action.command):
                 # Two readings of the same text. A person decides.
                 decision = Decision(
