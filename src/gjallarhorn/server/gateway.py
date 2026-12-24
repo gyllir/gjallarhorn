@@ -510,6 +510,8 @@ def valid_action(action, language):
         or not isinstance(names, list)
         or not names
         or not all(isinstance(n, str) and n in CATALOG for n in names)
+        # Distinct catalog names also bound the prompt and what it can cost.
+        or len(set(names)) != len(names)
         or not _tree(action.get("tree"))
         or action.get("policy", "deny") != "deny"
         or set(action)

@@ -125,6 +125,7 @@ def test_analysis_vocabulary():
     assert "private-filename" not in json.dumps(action)
     assert not valid_action(dict(action, extra="arbitrary"), "de")
     assert not valid_action(dict(action, categories=["arbitrary"]), "de")
+    assert not valid_action(dict(action, categories=action["categories"][:1] * 2), "de")
     assert not valid_action(
         dict(action, reference={"category": "shell.exec", "text": "arbitrary"}), "de"
     )
