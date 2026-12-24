@@ -125,6 +125,7 @@ def test_analysis_vocabulary():
     assert "private-filename" not in json.dumps(action)
     assert not valid_action(dict(action, extra="arbitrary"), "de")
     assert not valid_action(dict(action, categories=["arbitrary"]), "de")
+    assert not valid_action(dict(action, categories=action["categories"][:1] * 2), "de")
     assert not valid_action(
         dict(action, reference={"category": "shell.exec", "text": "arbitrary"}), "de"
     )
@@ -253,7 +254,7 @@ def test_analysis_overlap_counts_irreducible_errors():
     from scripts.policy_matrix import cases
 
     expected = json.loads(
-        (Path(__file__).parents[1] / "docs/evidence/overlap-partial.json").read_text()
+        (Path(__file__).parents[1] / "docs/evidence/overlap-operators.json").read_text()
     )
     assert measure(cases()) == expected["matrix"]
     assert measure(load_cases(CASES)) == expected["development"]
@@ -375,7 +376,7 @@ def test_device_deadlines_and_admission(monkeypatch):
     def assess(*args, **kwargs):
         with pytest.raises(HTTPException) as exc:
             gateway.run(None, None, device, query)
-        assert exc.value.status_code == 429
+        assert exc.value.status_code == 503
         raise TimeoutError
 
     monkeypatch.setattr(gateway, "_run", assess)
@@ -387,6 +388,9 @@ def test_device_deadlines_and_admission(monkeypatch):
     assert not gateway._counts_for_route(False, "timeout", 0.4, profile)
     assert gateway._counts_for_route(False, "timeout", 5, profile)
     assert gateway._counts_for_route(True, "timeout", 0.4, profile)
+    # Half of an ordinary client window, below the configured five seconds.
+    assert gateway._counts_for_route(False, "timeout", 4.2, profile, 10000)
+    assert not gateway._counts_for_route(False, "timeout", 3.8, profile, 9000)
 
 
 def test_prompt_rejects_hidden_controls():
@@ -406,3 +410,57 @@ def test_prompt_rejects_hidden_controls():
     assert Catalog.model_validate(old.model_dump()) == old
     with pytest.raises(ValueError, match="control character"):
         Update(expected_generation=0, config=old)
+
+
+@pytest.mark.parametrize(
+    ("kind", "sent"),
+    [
+        ("anthropic", {"output_config": {"effort": "low"}}),
+        ("bedrock", {"additionalModelRequestFields": {"output_config": {"effort": "low"}}}),
+    ],
+)
+def test_claude_effort_and_thinking_blocks(tmp_path, kind, sent):
+    from gjallarhorn.server.providers import extract, payload
+
+    fields = {"kind": kind, "origin": "https://models.invalid", "region": "eu"}
+    source = Source(
+        **fields,
+        models=["new", "old"],
+        effort_models=["new"],
+        key_file=str(tmp_path / "key"),
+        minimum_micros=1,
+    )
+    profile = Profile(source="s", model="new", effort="low", cost_micros=1, daily_micros=1)
+    job = _sample("git status", "en", "analysis")
+    body = payload(source, profile, job)[1]
+    assert {key: body[key] for key in sent} == sent
+    assert not set(sent) & set(payload(source, profile.model_copy(update={"effort": None}), job)[1])
+
+    def answer(*blocks):
+        if kind == "anthropic":
+            return {"stop_reason": "end_turn", "role": "assistant", "content": list(blocks)}
+        message = {"role": "assistant", "content": list(blocks)}
+        return {"stopReason": "end_turn", "output": {"message": message}}
+
+    if kind == "anthropic":
+        thinking = {"type": "thinking", "thinking": "", "signature": "s"}
+        text = {"type": "text", "text": "{}"}
+    else:
+        thinking = {"reasoningContent": {"reasoningText": {"text": "", "signature": "s"}}}
+        text = {"text": "{}"}
+    assert extract(kind, answer(thinking, text)) == "{}"
+    for blocks in ((thinking,), (text, text)):
+        with pytest.raises(ValueError):
+            extract(kind, answer(*blocks))
+
+
+def test_local_models_take_no_effort():
+    with pytest.raises(ValueError):
+        Source(
+            kind="ollama",
+            origin="http://127.0.0.1:1",
+            region="eu",
+            models=["m"],
+            effort_models=["m"],
+            minimum_micros=1,
+        )

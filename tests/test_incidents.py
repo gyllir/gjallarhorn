@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from gjallarhorn.actions import Bash
-from gjallarhorn.catalog import categories
+from gjallarhorn.catalog import categories, recognized
 from gjallarhorn.policy import Policy
 
 ROOT = Path(__file__).parent
@@ -117,6 +117,106 @@ def test_destructive(command, category):
 )
 def test_harmless_near_miss(command):
     assert not specific(command)
+
+
+@pytest.mark.parametrize(
+    ("command", "category"),
+    [
+        ("sudo zpool destroy -f tank", "disk.format"),
+        ("qm destroy 100 --purge", "infra.destroy"),
+        ("pct destroy 100", "infra.destroy"),
+        ("talosctl -n 192.0.2.1 reset --graceful=false", "infra.destroy"),
+        ("kubectl --context demo drain node1", "cluster.pod"),
+        ("kubectl drain node1 --dry-run=client --dry-run=none", "cluster.pod"),
+        ("gh repo delete demo/app --yes", "cloud.delete"),
+        ("gcloud compute instances delete vm1", "cloud.delete"),
+        ("az group delete -n demo", "cloud.delete"),
+        ("az storage blob delete-batch -s demo", "cloud.delete"),
+        ("docker compose -f demo.yml down -v", "docker.volume_remove"),
+        ("docker --context demo compose down --volumes", "docker.volume_remove"),
+        ("docker-compose down -v", "docker.volume_remove"),
+        ("redis-cli FLUSHALL", "database.truncate"),
+        ("redis-cli -h demo -n 1 flushdb async", "database.truncate"),
+        ("restic -r /srv/demo forget --keep-last 3 --prune", "file.remove"),
+        ("cd demo\nterraform destroy", "infra.destroy"),
+    ],
+)
+def test_operator_removals(command, category):
+    assert category in recognized(Bash(command))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "zpool status",
+        "zpool list destroy",
+        "qm status 100",
+        "pct list",
+        "talosctl -n 192.0.2.1 get members",
+        "talosctl logs reset",
+        "kubectl drain node1 --dry-run=server",
+        "kubectl logs drain",
+        "gh repo view demo/app",
+        "gcloud compute instances list",
+        "az group list",
+        "docker compose down",
+        "docker compose down --volumes=false",
+        "docker compose --dry-run down -v",
+        "docker compose logs down",
+        "redis-cli GET flushall",
+        "restic forget --keep-last 3",
+        "restic forget --prune --dry-run",
+        "find /etc -name demo",
+        "find /etc -name demo 2>/dev/null",
+        "find /etc -name '*.conf' | sort | head -5",
+        "find /etc \\( -name a -o -name b \\) -print",
+        "cd demo\nfind /etc -name demo\nls",
+        "kill -0 5",
+        "kill -s 0 5",
+        'kill -0 "$PID" 2>/dev/null',
+        "rsync -a --exclude=demo.key a/ b/",
+        "tar --exclude=.env -czf demo.tgz .",
+    ],
+)
+def test_reading_and_dry_runs_stay_free(command):
+    assert not set(recognized(Bash(command))) - GENERAL
+
+
+@pytest.mark.parametrize(
+    ("command", "category"),
+    [
+        ("find /etc -name demo -delete", "file.system"),
+        ("find /etc -name demo -exec rm {} \\;", "file.system"),
+        ("find /etc -name demo -execdir rm {} +", "file.system"),
+        ("find /etc -name demo -ok rm {} \\;", "file.system"),
+        ("find . -fprint /etc/demo", "file.system"),
+        ("find . -fprintf /etc/demo %p", "file.system"),
+        ("find . -fls /etc/demo", "file.system"),
+        ("find . -name demo > /etc/demo", "file.system"),
+        ("find /etc $OPTIONS", "file.system"),
+        ("find /etc -name demo | xargs rm", "file.system"),
+        ("find /etc -name demo |& xargs rm", "file.system"),
+        ("find /etc -name demo | grep a | xargs rm", "file.system"),
+        ("find /etc -name demo | sort -o /srv/demo", "file.system"),
+        ("(find /etc -name demo; ls) | xargs rm", "file.system"),
+        ('for f in $(find /etc -name demo); do rm "$f"; done', "file.system"),
+        ('while read f; do rm "$f"; done < <(find /etc -name demo)', "file.system"),
+        ("find /etc -name demo\nrm -rf /etc", "file.system"),
+        ("find /etc -name shadow", "file.secret"),
+        ("kill 5", "process.stop"),
+        ("kill -0", "process.stop"),
+        ("kill -0 -s 9 5", "process.stop"),
+        ("kill -0 5\nkill 5", "process.stop"),
+        ("kill -s 9 5", "process.stop"),
+        ("rsync -a demo.key b/", "file.secret"),
+        ("rsync -a --include=demo.key a/ b/", "file.secret"),
+        ("rsync -a -- --exclude=demo.key b/", "file.secret"),
+        ("rsync -a --delete-excluded --exclude=demo.key a/ b/", "file.secret"),
+        ("rsync -a --delete --exclude=demo.key a/ b/", "file.remove"),
+    ],
+)
+def test_narrower_matches_keep_real_changes(command, category):
+    assert category in recognized(Bash(command))
 
 
 def test_sink_does_not_trigger_organization_veto():

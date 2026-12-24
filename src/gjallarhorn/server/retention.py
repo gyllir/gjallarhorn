@@ -114,7 +114,7 @@ def retire(
                     raise RuntimeError("Archive retirement changed")
             result = db.execute(
                 f"""UPDATE audit_events
-                         SET event=NULL
+                         SET event=NULL,superseded_by=NULL
                          WHERE {eligible}""",
                 params,
             )

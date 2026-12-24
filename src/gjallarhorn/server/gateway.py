@@ -510,6 +510,8 @@ def valid_action(action, language):
         or not isinstance(names, list)
         or not names
         or not all(isinstance(n, str) and n in CATALOG for n in names)
+        # Distinct catalog names also bound the prompt and what it can cost.
+        or len(set(names)) != len(names)
         or not _tree(action.get("tree"))
         or action.get("policy", "deny") != "deny"
         or set(action)
@@ -618,15 +620,22 @@ _active_devices: set[tuple[str, str, str]] = set()
 _device_lock = threading.Lock()
 
 
+# A client that allows less time cannot move its whole team to the fallback.
+HEALTH_TIMEOUT_MS = 10000
+
+
 def _counts_for_route(
-    success: bool, failure: str, available: float, profile: Profile, *, full_window=False
+    success: bool, failure: str, available: float, profile: Profile, client_ms: int = 0
 ) -> bool:
-    # A shorter client deadline is not evidence that the upstream missed
-    # the operator's deadline. A primary gets at most half the 12s window.
+    # The primary gets at most half the gateway window, so its configured
+    # timeout can be out of reach even for a client with an ordinary limit.
     return (
         success
         or failure != "timeout"
-        or (available > 0 and (full_window or available >= profile.timeout_ms / 1000))
+        or (
+            available > 0
+            and (client_ms >= HEALTH_TIMEOUT_MS or available >= profile.timeout_ms / 1000)
+        )
     )
 
 
@@ -636,7 +645,8 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
         device = (principal["organization"], principal["team"], principal["id"])
         with _device_lock:
             if device in _active_devices:
-                raise HTTPException(429, "Device already has an active assessment")
+                # Devices read 429 as an exhausted budget. This is a short overlap.
+                raise HTTPException(503, "Device already has an active assessment")
             _active_devices.add(device)
     try:
         if not _live_slots.acquire(blocking=False):
@@ -764,7 +774,8 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
         if (
             fallback
             and target == name
-            and _counts_for_route(ok, failure, available, profile, full_window=window == 12.0)
+            and isinstance(query, Query)
+            and _counts_for_route(ok, failure, available, profile, query.timeout_ms)
         ):
             _primary_result(db, route, ok, first.fallback_requests)
         db.commit()

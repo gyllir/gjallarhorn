@@ -14,6 +14,26 @@ gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" 
   --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
 ```
 
+## Forward during the day
+
+Export one closed UTC hour at a time to keep the delay below about 75 minutes
+plus the interval of the job. Run it once per hour, at least 15 minutes after
+the hour ends. This example uses GNU `date`.
+
+```sh
+before=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:00Z)
+since=$(date -u -d "$before - 1 hour" +%Y-%m-%dT%H:00Z)
+gjallarhorn control export-events --org "$org" --team "$team" \
+  --since "$since" --before "$before" --output "$file" > "$file.json"
+```
+
+Keep the last successful cutoff and use it as the next `since` after an
+outage. A gap then closes with one larger slice and nothing is sent twice.
+The limit of one hour is deliberate. Every slice stays a closed file with
+its own checksum. Receipt time counts, so an offline device's events appear
+in the hour they arrive. For faster detection of silent or changed devices
+use the integrity snapshots below. They show the current state.
+
 ## Wazuh
 
 Provision a private directory owned by the sender. Give the local agent
@@ -52,8 +72,11 @@ sourcetype="gjallarhorn:audit" product=gjallarhorn verdict=deny confirmation=con
 ## Delivery and interpretation
 
 Wazuh gets one JSON object per line. Splunk receives that object under
-event. Both omit the action, operator, device, model text, signatures and
-case evidence. Treat request IDs, timestamps, team and revision names as
+event. Alert on `superseded_by`. It marks a confirmation that the newest
+[organization policy](organization-rollout.md#late-records-after-a-policy-change)
+no longer accepted on receipt. Both destinations omit the action, operator,
+device, model text, signatures and case evidence. Treat request IDs,
+timestamps, team and revision names as
 correlatable. Keep names neutral. Limit access and retention accordingly.
 
 A successful command means synced file writes or HEC acceptance. Verify
@@ -67,7 +90,8 @@ from a confirmation. Reconcile execution with an independent host record.
 Provision a dedicated technical token on the operator host after schema 35.
 Use the operations URL for this feed, including in specialist-only deployments.
 The token reads the team's integrity snapshot and the rollout status of its devices. A general reader is
-disabled in specialist mode.
+disabled in specialist mode. Only this credential receives exact heartbeat
+times. Admin and reader credentials get the UTC day.
 
 ```sh
 gjallarhorn control enroll --org "$org" --team "$team" --kind integrity \
@@ -82,13 +106,18 @@ digest for retries. Use an empty private directory for this example.
 ```sh
 umask 077
 file=$(mktemp ./fleet.XXXXXXXX)
-gjallarhorn control integrity --url "$api" --team "$team" --token-file "$integrity_token" > "$file" || exit 1
+gjallarhorn control integrity --url "$api" --team "$team" --token-file "$integrity_token" > "$file" || [ $? -eq 2 ] || exit 1
 sum=$(sha256sum "$file" | cut -d' ' -f1)
 gjallarhorn control forward-events --integrity --org "$org" --team "$team" \
   --export "$file" --sha256 "$sum" --wazuh /var/log/gjallarhorn/integrity.jsonl
 gjallarhorn control forward-events --integrity --org "$org" --team "$team" \
   --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
 ```
+
+`control integrity` exits 2 if any device is `changed`, `broken`, `rollback`
+or `mismatch`. The snapshot is complete in that case and must still be
+forwarded. Exit 1 means that no snapshot was read. Missing and stale devices
+leave the exit code at 0.
 
 The Splunk source type is `gjallarhorn:integrity`. Both destinations receive
 product, kind, organization, team, device, last heartbeat in UTC and status.
@@ -114,3 +143,19 @@ and JSON file collector. It checks the decoded manager archive and the
 absence of the synthetic device name. The container is removed at exit.
 Full JSON archival is enabled only in that isolated fixture. Validate
 remote agents, index retention and alert routing separately.
+
+## Send to a local syslog
+
+Another collector on the export host can receive the same records as Unix
+datagrams. Use the same private [NDJSON export](audit-data.md#export-audit-events)
+and its trusted SHA-256.
+
+```sh
+gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --syslog /dev/log
+```
+
+The sender omits device identifiers, signatures, evidence, raw actions,
+classes and rule names. Request IDs and timing can still permit correlation.
+A send can partially succeed. Deduplicate by scope and request ID on
+retry. Tests use a real Unix socket and a local HTTPS receiver with a
+test CA. Verify indexing and retention with your deployed collector.

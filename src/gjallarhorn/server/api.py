@@ -37,7 +37,7 @@ from .publication import (
     resolve,
     submit,
 )
-from .requests import AccessLog
+from .requests import AccessLog, record_lookup
 from .requests import json_body as validated_body
 from .store import digest, registration, schema_current
 
@@ -690,10 +690,10 @@ def create_app(
 
     @app.get("/v1/teams/{team}/integrity")
     def fleet(team: str, principal=authenticated, db=connection):
-        rows = integrity.fleet(db, check(principal, team, "admin", "reader", "integrity"))
-        return rows
+        scope = check(principal, team, "admin", "reader", "integrity")
+        return integrity.fleet(db, scope, exact=principal["kind"] == "integrity")
 
-    def persist(event: Event, principal, db):
+    def persist(event: Event, principal, db, *, release=False):
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
@@ -704,7 +704,9 @@ def create_app(
                 agent and event.mode not in ("guard", "enforce")
             ):
                 raise HTTPException(422, "Invalid agent scope")
-        validate_event(db, scope, event)
+        superseded = validate_event(db, scope, event)
+        if release and superseded:
+            raise HTTPException(422, "Approval no longer authorized")
         key = (*scope, principal["id"], event.request_id)
         # Required nullable fields are part of the signed record. Never add
         # absent optional fields to a chain or a retry from an older client.
@@ -716,9 +718,9 @@ def create_app(
             }
         )
         result = db.execute(
-            """INSERT INTO audit_events (organization,team,device,request_id,event,received_at)
-               VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
-            (*key, Jsonb(payload)),
+            """INSERT INTO audit_events (organization,team,device,request_id,event,superseded_by,received_at)
+               VALUES (%s,%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
+            (*key, Jsonb(payload), superseded),
         )
         if result.rowcount:
             if events_per_minute:
@@ -775,7 +777,15 @@ def create_app(
 
     @app.post("/v1/events")
     def record(request: Request, event: Event = event_body, principal=authenticated, db=connection):
-        return acknowledge(request, principal, event, {"request_id": persist(event, principal, db)})
+        # A waiting hook releases the action on this receipt. Queued copies of the
+        # same record use the batch route, so refuse a superseded approval here.
+        release = bool(event.receipt_required) and event.response == "continue"
+        return acknowledge(
+            request,
+            principal,
+            event,
+            {"request_id": persist(event, principal, db, release=release)},
+        )
 
     @app.post("/v1/events/batch")
     def batch(
@@ -843,6 +853,7 @@ def create_app(
             (*scope, request_id),
         ).fetchall()
         if len(matches) != 1:
+            record_lookup(principal, scope, request_id, "not_found")
             raise HTTPException(404, "No unique decision")
         return trace(team, matches[0]["device"], request_id, principal, db)
 
@@ -857,7 +868,9 @@ def create_app(
         )
         found = reporting.trace(db, scope, device, request_id)
         if not found or (principal["kind"] == "responder" and found["event"]["verdict"] == "allow"):
+            record_lookup(principal, scope, request_id, "not_found")
             raise HTTPException(404, "Event unavailable")
+        record_lookup(principal, scope, request_id, "found")
         if principal["kind"] == "responder":
             confirmation = db.execute(
                 """SELECT event->'confirmation' AS proof FROM audit_events

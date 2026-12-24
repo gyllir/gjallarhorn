@@ -14,7 +14,7 @@ Qualify other environments separately.
 | Workstation | Local CLI, configuration validation, decision interface and hook settings generator | Trusted executable paths, endpoint provisioning, host configuration, mode selection and filesystem protection |
 | Managed device | Signed assignments, local cache, audit queue, refresh and status commands | Unique device enrollment, credential delivery, trust pins, scheduler, clock and alerting |
 | Service | API, schema migrations, team roles, review and rollout controls | PostgreSQL, TLS, signing key custody, network controls, backups and recovery |
-| Host integration | Typed decisions and [host adapters](guardrails.md#host-adapters) for Linux | Mapping host actions, enforcing responses and independently verifying execution |
+| Host integration | Typed decisions and [host adapters](action-contract.md#host-adapters) for Linux | Mapping host actions, enforcing responses and independently verifying execution |
 
 ## Accept a package
 
@@ -61,7 +61,7 @@ not need a database password, API token or admin rights.
 | Operation | Integration behavior |
 | --- | --- |
 | `gjallarhorn validate --config FILE` | Check the local configuration and policy. Require exit 0. Output is diagnostic text. |
-| `gjallarhorn check --config FILE` | Send one [typed action](policy-v2.md#try-a-decision) as JSON on stdin. Read the JSON response and the exit code together. The check attempts an audit write outside standalone explain mode. |
+| `gjallarhorn check --config FILE` | Send one [typed action](policy.md#try-a-decision) as JSON on stdin. Read the JSON response and the exit code together. The check attempts an audit write outside standalone explain mode. |
 | `gjallarhorn hook --config FILE` | Accept a [Claude Code event](action-contract.md). A denial can exit 0 with JSON on stdout. Empty stdout on success leaves permission handling to the host. |
 | `gjallarhorn control sync` | Perform the first authenticated pull, verify and install the assignment, then report installation. A report failure can leave a valid new cache. |
 | `gjallarhorn control refresh` | Schedule independently of hook execution. Attempt sync, then send up to 100 queued events even on sync failure. Either failure exits nonzero. Only acknowledgments advance the cursor. |
@@ -90,14 +90,14 @@ invoke these commands directly.
   for team reads. Prefer the CLI to implement signed cache replacement
   and idempotent audit delivery.
 - Alert on expired or stale assignments, failed refreshes, queue pressure
-  and unexpected device versions. Compare [team metrics](managed-pilot.md#monitor-one-team)
+  and unexpected device versions. Compare [team metrics](team-operations.md#monitor-one-team)
   with local status and host evidence. An installation report is a device claim.
 - Use matching service and operator builds. Check `api.database_schema`
   before migration. Preserve device state on upgrades. Qualify changes on
   a test group and [rehearse recovery](recovery.md). Keep the previous
   environment and configuration together. Policy rollback requires a
   new revision. Restoring database state requires separate reconciliation.
-- Schema 37 separates operations and reporting by default. Allow for
+- Schema 38 separates operations and reporting by default. Allow for
   `last_24h.suppressed` and null counts in team metrics. The reporting
   window covers the previous complete UTC day. The optional error rate is
   a rounded percentage. A team report contains no individual events or
@@ -105,7 +105,7 @@ invoke these commands directly.
   See [budget fields](model-gateway.md#monthly-limits-and-forecast).
   Use the responder route with a request ID for a specific investigation.
   The package verifier also reads existing v1 artifacts. The HTTP prefix
-  stays /v1. Check contract_version before interpreting a response. See [metrics](managed-pilot.md#monitor-one-team).
+  stays /v1. Check contract_version before interpreting a response. See [metrics](team-operations.md#monitor-one-team).
 - This is a versioned pilot interface. Reject unknown contract versions.
   Consumers should tolerate additional JSON fields and reject unknown
   decision values. Match the package to its contract. The listed routes

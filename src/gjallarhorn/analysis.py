@@ -7,8 +7,16 @@ import shlex
 from dataclasses import dataclass
 
 from . import shell
-from .catalog import detect
+from .catalog import detect, only_displayed
 from .literal_tools import restrictive
+
+_PASSED_ON = re.compile(
+    r"[$<>]\(|`"
+    # A group or compound statement, with any redirections, before a pipe.
+    r"|(?:[)}]|\b(?:done|esac|fi))(?:\s*\d*[<>]+&?\s*[^\s|;&<>]+)*\s*\|(?!\|)"
+    # A file that a later command can read.
+    r"|>\|?\s*(?!&|/dev/(?:null|stdout|stderr|tty)\b)[^\s;&|<>()][^;&|\n]*[;&|\n]\s*\S"
+)
 
 
 @dataclass(frozen=True)
@@ -21,10 +29,16 @@ class Analysis:
         return {"categories": list(self.categories), "tree": self.tree, "supported": self.supported}
 
 
-def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
+def substitutes(command: str) -> bool:
+    """Whether a substitution, a piped group or a file can pass output on to another command."""
+    return bool(_PASSED_ON.search(command))
+
+
+def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False) -> Analysis:
     unknown = Analysis(("shell.unsupported", "shell.exec"), {"type": "unknown"}, False)
     if len(command) > 4096:
         return unknown
+    nested = nested or substitutes(command)
     dynamic = any(token in command for token in ("$(", "`", "\n", "\r", "<(", ">(", "(){", "() {"))
     if dynamic:
         unknown = Analysis(
@@ -59,7 +73,8 @@ def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
         except ValueError:
             return unknown
         if not words:
-            if dynamic and steps and operators[-1] == ";":
+            # A final `;` can also end `find -exec`.
+            if steps and operators[-1] == ";":
                 operators.pop()
             else:
                 return unknown
@@ -68,7 +83,11 @@ def analyze(command: str, *, semantic_hints: bool = False) -> Analysis:
     classes: list[str] = []
     nodes: list[dict] = []
     for i, parts in enumerate(steps):
-        flags = detect(parts)
+        end = i
+        while end < len(operators) and operators[end] == "|":
+            end += 1
+        displayed = not nested and only_displayed(steps[i + 1 : end + 1])
+        flags = detect(parts, displayed=displayed)
         if (
             i
             and operators[i - 1] == "|"

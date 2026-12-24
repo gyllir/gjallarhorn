@@ -4,9 +4,9 @@
 observation trials. Keep delegation confined to isolated tests. Enabling
 a hook on a real workstation is a separate rollout decision.
 
-Gjallarhorn evaluates actions delivered by [registered hooks](guardrails.md#host-adapters).
-The default handler checks foreground Bash. Inputs include the command string, optional working
-directory and trusted policy. The [JSON interface](policy-v2.md) covers
+Gjallarhorn evaluates actions delivered by [registered hooks](action-contract.md#host-adapters).
+The default handler checks Bash, including background commands. Inputs include the command string, optional working
+directory and trusted policy. The [JSON interface](policy.md) covers
 additional actions for integrations that supply their own enforcement. It has no evidence of the user's intent or of the
 behavior of the program that the shell will resolve. Host permissions
 and operating system isolation remain necessary.
@@ -18,15 +18,15 @@ and operating system isolation remain necessary.
 | Can a missing or malformed action receive delegated approval? | [Hook cases](../tests/test_hook.py) cover unexpected field layouts, unsupported options and invalid modes. | Applies only if the handler runs. |
 | Does the host honor the decision? | [Host probe](../scripts/host_probe.py) compares a marker file with the recorded response using the installed CLI. | Print mode, one tool, scripted local messages. A native denial may happen before the hook. |
 | Do file and MCP rules reach the host? | [Isolated tests](action-contract.md#reproduce-the-tool-checks) verify read results, writes on disk and a local MCP receipt. | Explicit registrations, simple text and one local tool. No filesystem isolation or endpoint authentication. |
-| What about Codex and Copilot? | [CLI observations](guardrails.md#host-adapters) and [fixture coverage](../tests/test_guard.py) | Linux shell checks, plus Codex patches. Verify registration and host failures independently. |
+| What about Codex and Copilot? | [CLI observations](action-contract.md#host-adapters) and [fixture coverage](../tests/test_guard.py) | Linux shell checks, plus Codex patches. Verify registration and host failures independently. |
 | Can a user override a denial? | [Reviewer tests](../tests/test_guard.py) and [signed organization limits](../tests/managed/test_guardrails.py) | A team exception can require a security key or be disabled. Organization vetoes remain binding. |
-| What about Kiro? | [Replay](kiro-replay.md) exercises the proposed shell event and exit codes. | One external Kiro CLI 3.11.0 shell trial. Failure behavior remains unverified. Delegation is disabled. |
+| What about Kiro? | [Replay](kiro-replay.md) exercises the proposed shell event and exit codes. | One Kiro CLI 3.11.0 shell trial. Failure behavior remains unverified. Delegation is disabled. |
 | Can teams receive different policies? | [Pilot](../tests/managed/test_pilot.py) checks two workspaces and two teams, an update, rollback and conflicting writers. | One home team owns each device. Up to eight [additional policy teams](organization-rollout.md#apply-more-than-one-teams-rules) can restrict its actions without granting access. |
 | Can an author approve a policy change? | [Independent review tests](../tests/managed/test_review.py) check self-approval, competing reviewers, role revocation and stale inputs. | Enable per team. Distinct accounts require independent control. Organization baselines remain operator-managed. |
 | Can a team override organization denials? | [Rollout tests](../tests/managed/test_rollout.py) cover precedence, independent generations and release under a new revision. | Offline clients keep the previous assignment until expiry. Observation never enforces a denial. |
 | What if a file is replaced or an update fails? | [Bundle tests](../tests/test_bundle.py) cover signatures, identity, interruption, expiry and rollback. | A principal controlling local storage can replace a cache with an older valid snapshot or disable the hook. |
 | Are readers isolated from policy content? | [Access tests](../tests/managed/test_access.py) exercise role and token limits, revocation and team transfer. | [Local Keycloak](federation.md#reproduce-the-keycloak-test) with synthetic accounts. The API process remains trusted across teams. |
-| Is the audit complete? | [Queue tests](../tests/test_queue.py) cover concurrent appends, capacity and interrupted compaction. [Rule checks](../tests/test_audit.py) evaluate reported matches against historical policy. | A [sample comparison](managed-pilot.md#reconcile-a-device-sample-offline) can find missing receipts for recorded actions. Actions absent from both logs and actual execution need independent evidence. |
+| Is the audit complete? | [Queue tests](../tests/test_queue.py) cover concurrent appends, capacity and interrupted compaction. [Rule checks](../tests/test_audit.py) evaluate reported matches against historical policy. | A [sample comparison](audit-data.md#reconcile-a-device-sample-offline) can find missing receipts for recorded actions. Actions absent from both logs and actual execution need independent evidence. |
 | Can an organization require two approvals? | [Organization review](organization-review.md) binds two signatures to one impact plan. [CLI tests](../tests/managed/test_approvals.py) include a read-only reviewer. | A trusted operator controls key enrollment and database writes. |
 | Can a team test a change on selected devices? | [Canary tests](../tests/managed/test_canary.py) cover split assignments, review, promotion, abort and competing decisions. | [Promotion](canary.md) relies on device reports and an admin decision. Offline snapshots can outlive an abort. |
 | Can an older database be recovered? | [Database tests](../tests/managed/test_database.py) restore an archive, reconcile grants and policies, migrate an old schema and use restricted runtime privileges. | Changes after the backup need an independent record. No recovery time guarantee. |
@@ -63,7 +63,7 @@ boundary. Keep evidence in the organization's own restricted storage.
 
 | Boundary | Trusted input | Failure behavior |
 | --- | --- | --- |
-| Host to hook | Registration, executable, local paths and mode | Malformed events block in enforce and delegate. Invalid configuration blocks even if the intended mode was observe. |
+| Host to hook | Registration, executable, local paths and mode | Malformed events block in every mode except explain and observe. Invalid configuration blocks even if the intended mode was observe. |
 | Device to API | TLS server identity, active device token and team assignment | Failed refresh leaves the existing file. An expired file cannot authorize an action. |
 | Signed cache to hook | Pinned public keys, scope, local clock, current file and storage permissions | A signature, scope or expiry failure produces an error verdict. |
 | Operator to database | Owner account, key custody, migrations, independent recovery records | The API refuses an incompatible recorded schema. A compromised operator is outside the pilot's trust model. |
@@ -77,9 +77,9 @@ the queue, database and operator exports. A class or rule ID can
 still reveal an action to anyone who knows its definition. Use neutral IDs
 and restrict access to exported reports and backups. The optional local
 model recorder sends the supplied synthetic commands and brief to the
-explicitly selected loopback service. Separately, a [live judge](policy-v2.md#optional-advisory-judge)
+explicitly selected loopback service. Separately, a [live judge](judge.md#configure-a-local-judge)
 can receive command strings when both device and team opt in. Managed
-devices also require a [signed endpoint approval](guardrails.md#approve-full-commands-for-a-managed-judge).
+devices also require a [signed endpoint approval](judge.md#approve-full-commands-for-a-managed-judge).
 The [repeatability exercise](evaluation.md#repeatability-of-full-command-assessments)
 measures synthetic CLI responses and local replay. It does not validate
 a production inference service or establish the safety of a command.

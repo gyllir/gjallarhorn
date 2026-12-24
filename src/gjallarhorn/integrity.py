@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
     from .local import Config
 
 GENESIS = "0" * 64
+# Missing and stale reports are gaps in the evidence. These states contradict it.
+UNTRUSTED = ("changed", "broken", "rollback", "mismatch")
 
 
 def digest(record: dict) -> str:
@@ -75,38 +78,150 @@ def verify(config: "Config") -> tuple[int, str]:
     from .json_input import decode_json
     from .local import private_file
 
-    with config.guard_queue():
-        end = head(config)
+    with ExitStack() as opened:
+        # Fix one consistent state, then read outside the lock. A hook waits at most
+        # 0.25 seconds for it. Appends only add bytes beyond `size`, and compaction
+        # replaces the file while this descriptor keeps the original.
+        with config.guard_queue():
+            end = head(config)
+            try:
+                fd = opened.enter_context(private_file(config.audit, os.O_RDONLY))
+            except FileNotFoundError:
+                if end[0]:
+                    raise ValueError("Missing audit file") from None
+                return end
+            size = os.fstat(fd).st_size
         latest = None
-        try:
-            with (
-                private_file(config.audit, os.O_RDONLY) as fd,
-                os.fdopen(fd, "rb", closefd=False) as stream,
-            ):
-                while line := stream.readline(4097):
-                    if not line.endswith(b"\n") or len(line) > 4096:
-                        raise ValueError("Truncated queue")
-                    record = decode_json(line)
-                    if not isinstance(record, dict) or not isinstance(record.get("chain"), dict):
-                        raise TypeError("Missing sequence")
-                    link = record["chain"]
-                    if type(link.get("number")) is not int:
-                        raise TypeError("Missing sequence")
-                    parent = (link["number"] - 1, link.get("previous"))
-                    if latest is not None and latest != parent:
-                        raise ValueError("Broken sequence")
-                    if latest is None and not config.audit_queue_bytes and parent != (0, GENESIS):
-                        raise ValueError("Missing prefix")
-                    latest = (link["number"], digest(record))
-        except FileNotFoundError:
-            if end[0]:
-                raise ValueError("Missing audit file") from None
-        if latest is None and config.audit_queue_bytes and end[0]:
-            # Empty after acknowledged compaction. The server independently checks its anchor.
-            return end
-        if (latest or (0, GENESIS)) != end:
-            raise ValueError("Missing tail")
+        stream = opened.enter_context(os.fdopen(fd, "rb", closefd=False))
+        while size:
+            line = stream.readline(4097)
+            size -= len(line)
+            if not line.endswith(b"\n") or len(line) > 4096 or size < 0:
+                raise ValueError("Truncated queue")
+            record = decode_json(line)
+            if not isinstance(record, dict) or not isinstance(record.get("chain"), dict):
+                raise TypeError("Missing sequence")
+            link = record["chain"]
+            if type(link.get("number")) is not int:
+                raise TypeError("Missing sequence")
+            parent = (link["number"] - 1, link.get("previous"))
+            if latest is not None and latest != parent:
+                raise ValueError("Broken sequence")
+            if latest is None and not config.audit_queue_bytes and parent != (0, GENESIS):
+                raise ValueError("Missing prefix")
+            latest = (link["number"], digest(record))
+    if latest is None and config.audit_queue_bytes and end[0]:
+        # Empty after acknowledged compaction. The server independently checks its anchor.
         return end
+    if (latest or (0, GENESIS)) != end:
+        raise ValueError("Missing tail")
+    return end
+
+
+class AuditMismatch(ValueError):
+    """Fixed diagnostic for a queue that an interrupted write cannot explain."""
+
+    def __init__(self):
+        super().__init__(
+            "The queue does not show an interrupted write. Preserve queue, cursor and head "
+            "together and reconcile them with the central receipts."
+        )
+
+
+def _interrupted(record: dict) -> dict:
+    """Describe a decision that never reached the host, without its unverified verdict."""
+    from .policy import Decision, Mode, Verdict
+
+    fields = (
+        *("organization", "team", "device", "request_id", "timestamp", "source", "kind", "mode"),
+        *("revision", "baseline_revision", "peer_generations", "length_band", "action_class"),
+    )
+    reason = "engine_failure" if record["revision"] else record["reason"]
+    return {
+        **{key: record[key] for key in fields if key in record},
+        "rule_id": None,
+        "verdict": Verdict.ERROR,
+        "reason": reason,
+        "response": Decision(Verdict.ERROR, reason).response(Mode(record["mode"])),
+    }
+
+
+def repair(config: "Config", *, apply: bool = False) -> dict:
+    """Set aside records that a stopped hook wrote without advancing the head.
+
+    Such a record claims the same place as the next linked one. All others must still lead
+    to the authenticated head, so a changed, missing or foreign record is never accepted.
+    """
+    import secrets
+
+    from .client import _event
+    from .event import Event
+    from .json_input import decode_json
+    from .local import append_event, atomic_write, private_file
+
+    if not config.chain:
+        raise ValueError("Audit chain required")
+    evidence = None
+
+    def scan() -> tuple[bytes, list[tuple[bytes, dict]], list[tuple[bytes, dict]]]:
+        linked, loose = [], []
+        position, expected = head(config)
+        with (
+            private_file(config.audit, os.O_RDONLY) as fd,
+            os.fdopen(fd, "rb", closefd=False) as stream,
+        ):
+            original = stream.read()
+        if original and not original.endswith(b"\n"):
+            raise AuditMismatch
+        for line in reversed(original.splitlines(keepends=True)):
+            try:
+                record = decode_json(line)
+                link = record["chain"]
+                if position and digest(record) == expected and link["number"] == position:
+                    linked.append((line, record))
+                    position, expected = position - 1, link["previous"]
+                    continue
+                if link != {"number": position + 1, "previous": expected}:
+                    raise AuditMismatch
+                _event(config, line)
+                loose.append((line, record))
+            except (ValueError, TypeError, KeyError, RecursionError):
+                raise AuditMismatch from None
+        if position and not config.audit_queue_bytes:
+            raise AuditMismatch
+        return original, linked[::-1], loose[::-1]
+
+    with config.guard_queue():
+        original, linked, loose = scan()
+        present = {record["request_id"] for _, record in linked}
+        # A stopped repair can leave its own note behind as another interrupted record.
+        lost = {record["request_id"]: record for _, record in loose}
+        notes = [_interrupted(record) for key, record in lost.items() if key not in present]
+        for note in notes:
+            Event.model_validate(note)
+        if apply and loose:
+            evidence = config.audit.with_name(
+                f"{config.audit.name}.interrupted-{secrets.token_hex(8)}"
+            )
+            with private_file(evidence, os.O_CREAT | os.O_WRONLY | os.O_EXCL) as out:
+                if os.write(out, original) != len(original):
+                    raise OSError("Evidence copy interrupted")
+                os.fsync(out)
+    if evidence:
+        # Leave a trace in the chain before removing anything. A repair that stops in
+        # between can run again.
+        for note in notes:
+            append_event(config, note, repairing=True)
+        with config.guard_queue():
+            _, linked, remaining = scan()
+            if not {r["request_id"] for _, r in remaining} <= {r["request_id"] for _, r in linked}:
+                raise OSError("Another write was interrupted. Run the repair again.")
+            atomic_write(config.audit, b"".join(line for line, _ in linked))
+    return {
+        "interrupted": list(lost),
+        "applied": evidence is not None,
+        "evidence": str(evidence) if evidence else None,
+    }
 
 
 def fingerprint(path: Path) -> str:
@@ -273,7 +388,7 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
     result = client.request(
         "POST", "/v1/heartbeat", {"number": number, "digest": tip, "state": state}
     )
-    if result["status"] in ("changed", "broken", "rollback", "mismatch"):
+    if result["status"] in UNTRUSTED:
         raise ValueError("Integrity check failed")
     return result
 

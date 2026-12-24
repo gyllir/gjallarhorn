@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
+import io
 import json
 import socket
 import threading
@@ -164,6 +165,7 @@ def interactive(root, command, answers, *, change=None, wrong=False):
         ("git status", [False], False),
         ('git commit -m "fix bug"', [True], True),
         ('git commit -m "fix bug"', [False], False),
+        ("cd demo\nterraform destroy", [True], True),
     ],
 )
 def test_live_confirmation(tmp_path, command, answers, passed):
@@ -230,6 +232,44 @@ def test_adapter_contract(tmp_path, host, capsys):
             assert not out.out
     for raw in [b"{}", b"not JSON", host_event("Read", {"file_path": "/tmp/path"})]:
         assert assess(cfg, raw, source=host)["reason"] == "invalid_event"
+
+
+@pytest.mark.parametrize("host", ["claude", "codex", "copilot", "kiro"])
+def test_advice_reaches_the_person_and_allows_stay_silent(tmp_path, host, capsys, monkeypatch):
+    from gjallarhorn import cli
+
+    def call(mode, command):
+        args = {"command": command}
+        raw = (
+            json.dumps({"toolName": "bash", "toolArgs": json.dumps(args)}).encode()
+            if host == "copilot"
+            else host_event("shell" if host == "kiro" else "Bash", args)
+        )
+        entry = ["hook"] if host == "claude" else ["host-hook", "--host", host]
+        monkeypatch.setattr(
+            "sys.argv", ["gjallarhorn", *entry, "--config", str(config(tmp_path, mode))]
+        )
+        monkeypatch.setattr("sys.stdin", type("Input", (), {"buffer": io.BytesIO(raw)}))
+        assert cli.main() == 0
+        out = capsys.readouterr()
+        assert not out.err
+        return out.out
+
+    for mode in ("advise", "guard"):
+        assert call(mode, "pwd") == ""
+    text = call("advise", "git status")
+    if host == "kiro":
+        assert "What happens?" in text
+        return
+    assert text.count("\n") <= 1
+    notice = json.loads(text)
+    if host == "copilot":
+        assert notice.pop("type") == "progress"
+        assert set(notice) == {"message"}
+    else:
+        assert set(notice) == {"systemMessage"}
+    (shown,) = notice.values()
+    assert shown.startswith("Gjallarhorn ") and "What happens?" in shown
 
 
 def test_edit_patch_and_mcp(tmp_path):
@@ -407,6 +447,17 @@ share="analysis"
 escalate=true
 """
 )
+LOCAL_JUDGE = """
+[judge]
+profile="local"
+provider="openai_chat"
+model="fake"
+port=8888
+timeout_ms=1500
+max_calls_per_day=5
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
 
 
 @pytest.mark.parametrize("answers", [[True, True], [True, False], [False]])
@@ -429,20 +480,7 @@ def test_escalation_signed_receipt(tmp_path, monkeypatch, answers):
     )
     with interactive(tmp_path, "git status -s", answers) as (cfg, steps):
         (tmp_path / "policy.toml").write_text(ESCALATE)
-        cfg.write_text(
-            cfg.read_text()
-            + """
-[judge]
-profile="local"
-provider="openai_chat"
-model="fake"
-port=8888
-timeout_ms=1500
-max_calls_per_day=5
-cost_per_call_micros=0
-max_cost_per_day_micros=0
-"""
-        )
+        cfg.write_text(cfg.read_text() + LOCAL_JUDGE)
         result = attempt(cfg, "git status -s")
         assert result["reason"] == "judge_escalation"
         assert result["response"] == ("continue" if all(answers) else "block")
@@ -466,12 +504,88 @@ def test_missing_judge_never_removes_review(tmp_path, mode):
     cfg = config(tmp_path, mode)
     (tmp_path / "policy.toml").write_text(ESCALATE)
     result = attempt(cfg, "git status -s")
-    assert result["reason"] == "judge_review"
+    assert (result["verdict"], result["reason"]) == ("deny", "judge_outage")
     assert result["advice"] == {"status": "disabled"}
     assert result["response"] == ("continue" if mode in ("observe", "explain") else "block")
     assert attempt(cfg, "git status")["reason"] == "review_rule"
     assert attempt(cfg, "pwd")["verdict"] == "allow"
     assert attempt(cfg, "git clean -fd")["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("mode", ["advise", "guard", "enforce", "observe"])
+@pytest.mark.parametrize(
+    "advice,confirmations",
+    [
+        ({"status": "ok", "verdict": "allow", "risk": "low"}, 1),
+        ({"status": "ok", "verdict": "review", "risk": "medium"}, 1),
+        ({"status": "ok", "verdict": "deny", "risk": "high"}, 2),
+        ({"status": "uncertain"}, 2),
+        ({"status": "timeout"}, 2),
+        ({"status": "budget"}, 2),
+    ],
+)
+def test_confirmations_without_an_escalation_setting(
+    tmp_path, monkeypatch, mode, advice, confirmations
+):
+    pytest.importorskip("pydantic")
+    from gjallarhorn.event import Event
+    from gjallarhorn.hook import format_reason
+
+    monkeypatch.setattr("gjallarhorn.judge._call", lambda *_: dict(advice))
+    cfg = config(tmp_path, mode)
+    cfg.write_text('language="de"\n' + cfg.read_text() + LOCAL_JUDGE)
+    (tmp_path / "policy.toml").write_text(ESCALATE.replace("escalate=true", ""))
+    result = attempt(cfg, "ls ~/work")
+    record = json.loads((tmp_path / "events").read_text())
+    event = Event.model_validate(record | {"organization": "o", "team": "t", "device": "d"})
+    if mode in ("advise", "observe"):
+        assert (result["verdict"], result["response"]) == ("review", "continue")
+        assert result["reason"] == event.reason == "unclassified"
+    else:
+        assert result["verdict"] == ("deny" if confirmations == 2 else "review")
+        assert result["response"] == "block"
+    if mode != "observe":
+        assert ("auf eigene Verantwortung" in format_reason(result)) == (advice["status"] != "ok")
+
+
+@pytest.mark.parametrize("reason", ["judge_escalation", "judge_outage"])
+def test_a_denial_never_needs_less_than_the_review_it_replaced(reason):
+    policy = Policy.parse((ESCALATE + '[confirmation]\nreview="fido2"\ndeny="standard"\n').encode())
+    with pytest.raises(ValueError, match="not enrolled"):
+        policy.verification("deny", "someone", reason)
+    assert not policy.verification("deny", "someone", "matched")
+
+
+@pytest.mark.parametrize("deny", [None, "standard", "mfa", "fido2", "block"])
+@pytest.mark.parametrize("team", [None, "standard"])
+def test_organization_chooses_the_exception_factor(deny, team):
+    from dataclasses import replace
+
+    from gjallarhorn.policy import JudgeEndpoint, MissingReviewFactor
+
+    endpoint = JudgeEndpoint("local", "ollama_chat", 11434, "fake")
+    baseline = Policy(
+        "org",
+        (),
+        version=3,
+        exceptions=(("unclassified", "explained"),),
+        command_judge=endpoint,
+        confirmation=(("deny", deny),) if deny else (),
+    )
+    text = POLICY + '\n[judge]\nprofile="local"\nshare="command"\n'
+    if team:
+        text += f'[confirmation]\ndeny="{team}"\n'
+    policy = replace(Policy.parse(text.encode()), baseline=baseline)
+    arguments = ("deny", "someone", "unclassified", "available")
+    if deny == "standard":
+        assert policy.verification(*arguments) == ""
+    elif deny == "block":
+        with pytest.raises(ValueError, match="No exception"):
+            policy.verification(*arguments)
+    else:
+        # Without the organization's choice a team cannot lower the default.
+        with pytest.raises(MissingReviewFactor):
+            policy.verification(*arguments)
 
 
 @pytest.mark.parametrize("change", ['share="shape"', "escalate=1", 'escalate="false"'])
@@ -792,12 +906,13 @@ def test_archive_unavailable_blocks_confirmation(tmp_path):
 
 @pytest.mark.parametrize("status", ["timeout", "error", "budget", "uncertain"])
 @pytest.mark.parametrize("accept", [False, True])
-def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, status, accept):
+def test_unavailable_judge_requires_two_signed_decisions(tmp_path, monkeypatch, status, accept):
     pytest.importorskip("cryptography")
     from scripts.judge_stability import configure
 
     monkeypatch.setattr("gjallarhorn.judge._call", lambda *args: {"status": status})
-    with interactive(tmp_path, "git status -s", [accept]) as (reviewer, steps):
+    answers = [True, True] if accept else [False]
+    with interactive(tmp_path, "git status -s", answers) as (reviewer, steps):
         import tomllib
 
         pub = tomllib.loads(reviewer.read_text())["reviewer"]["public_key"]
@@ -808,12 +923,13 @@ def test_unavailable_judge_requires_one_signed_decision(tmp_path, monkeypatch, s
             + reviewer.read_text().split("[reviewer]")[1]
         )
         result = attempt(cfg, "git status -s")
-        assert result["reason"] == "judge_review"
+        assert result["reason"] == "judge_outage"
         assert result["response"] == ("continue" if accept else "block")
-        assert len(steps) == 1
+        assert len(steps) == len(answers)
+        assert result["explanation"]["unassisted"]
     event = json.loads((tmp_path / "events").read_text())
     assert event["advice"]["status"] == status
-    assert event["verdict"] == "review"
+    assert event["verdict"] == "deny"
 
 
 @pytest.mark.parametrize("mode", ["advise", "guard", "enforce"])
@@ -976,11 +1092,11 @@ def test_recognized_step_never_displaces_escalation(tmp_path):
     command = 'printf "a; git status; b"'
     path = tmp_path / "policy.toml"
     path.write_text(ESCALATE)
-    assert attempt(cfg, command)["reason"] == "judge_review"
+    assert attempt(cfg, command)["reason"] == "judge_outage"
     path.write_text(ESCALATE + "required=true\n")
     assert attempt(cfg, command)["reason"] == "judge_required"
     policy = Policy.parse(ESCALATE.encode())
-    assert policy.route(policy.evaluate(Bash(command)), high=True).verdict == "deny"
+    assert policy.route(policy.evaluate(Bash(command)), "guard", high=True).verdict == "deny"
 
 
 def test_incomplete_and_over_limit_has_no_exception():
@@ -1306,28 +1422,73 @@ def test_restrictive_categories(command, category):
     assert policy.evaluate(Bash(command)).reason == "organization_class"
 
 
-@pytest.mark.parametrize("outcome", ["unavailable", "external_reject", "different", "agree"])
-def test_required_shell_check(tmp_path, monkeypatch, outcome):
+PARSER = 'shell_check="tree-sitter-bash"\n'
+
+
+def parsed(monkeypatch, commands=(), chain=None):
+    from gjallarhorn import shell_check
+
+    answer = shell_check.Syntax(tuple(map(tuple, commands)), chain)
+    monkeypatch.setattr(shell_check, "analyze", lambda *_: answer)
+
+
+@pytest.mark.parametrize("mode", ["advise", "guard", "enforce", "observe"])
+def test_required_parser_adds_only_restrictions(tmp_path, monkeypatch, mode):
+    from gjallarhorn import shell
+
+    path = config(tmp_path, mode)
+    (tmp_path / "policy.toml").write_text(PARSER + POLICY)
+    # Agreement keeps an allow. Any other reading asks a person.
+    parsed(monkeypatch, [["pwd"]], shell.parse("pwd"))
+    assert attempt(path, "pwd")["verdict"] == "allow"
+    parsed(monkeypatch, [["pwd"]])
+    assert (r := attempt(path, "pwd"))["verdict"] == "review" and r["reason"] == "unclassified"
+    # A structure without a restricted command stays an ordinary review.
+    parsed(monkeypatch, [["ls", "a b"]])
+    assert attempt(path, "ls 'a b'")["reason"] == "unclassified"
+    # A denied command that only the parser can see is denied.
+    parsed(monkeypatch, [["bash", "-c", "git clean -fd"], ["git", "clean", "-fd"]])
+    result = attempt(path, "bash -c 'git clean -fd'")
+    assert (result["verdict"], result["reason"]) == ("deny", "matched")
+
+
+def test_required_parser_failure_blocks(tmp_path, monkeypatch, capsys):
     from gjallarhorn import shell_check
 
     path = config(tmp_path)
-    (tmp_path / "policy.toml").write_text('shell_check="tree-sitter-bash"\n' + POLICY)
-    monkeypatch.setattr(shell_check, "compare", lambda text: outcome)
+    (tmp_path / "policy.toml").write_text(PARSER + POLICY)
+
+    def missing(*_, **__):
+        raise OSError
+
+    monkeypatch.setattr(shell_check.subprocess, "run", missing)
     result = attempt(path, "pwd")
-    assert result["response"] == ("continue" if outcome == "agree" else "block")
-    if outcome != "agree":
-        assert result["reason"] == "engine_failure"
+    assert (result["response"], result["reason"]) == ("block", "engine_failure")
+    assert "shell_parser_unavailable" in capsys.readouterr().err
+
+
+def test_parser_restrictions_reach_every_layer(monkeypatch):
+    from dataclasses import replace
+
     baseline = Policy.parse(
-        b'version=3\nrevision="org"\nshell_check="tree-sitter-bash"\nrules=[]', deny_only=True
+        b'version=3\nrevision="org"\nshell_check="external"\nrules=[]\n[classes]\n"infra.destroy"="deny"',
+        deny_only=True,
     )
-    assert replace(Policy.parse(POLICY.encode()), baseline=baseline).requires_shell_check
+    policy = replace(Policy.parse((PARSER + POLICY).encode()), baseline=baseline)
+    assert policy.requires_shell_check and policy.shell_parser == "external"
+    action = Bash("bash -c 'terraform destroy'")
+    assert policy.evaluate(action).verdict == "review"
+    seen = replace(policy, recovered=(("terraform", "destroy"),))
+    assert policy.evaluate(action) != seen.evaluate(action)
+    assert seen.evaluate(action).reason == "organization_class"
+    assert seen == policy  # The reload check compares policies, not the action at hand.
     with pytest.raises(ValueError):
         Policy.parse(b'shell_check="arbitrary"\n' + POLICY.encode())
 
 
 def test_optional_bash_parser_worker(tmp_path):
     pytest.importorskip("tree_sitter_bash")
-    from gjallarhorn.shell_check import compare
+    from gjallarhorn.shell_check import analyze, compare
 
     assert compare("git status && pwd | cat; ls -la") == "agree"
     assert compare("head -n 2 README.md") == "agree"
@@ -1335,6 +1496,49 @@ def test_optional_bash_parser_worker(tmp_path):
     marker = tmp_path / "marker"
     assert compare(f"touch {marker}") == "agree"
     assert not marker.exists()
+
+    def found(command):
+        return [" ".join(words) for words in analyze(command).commands]
+
+    assert found("""A=1 git -C "a b" push 'x y' > out""") == ["git -C a b push x y"]
+    assert "terraform destroy" in found("""sudo bash -lc "sh -c 'terraform destroy'" """)
+    assert "rm -rf x" in found('for i in 1; do echo "$(rm -rf x)"; done &')
+    assert "rm x" in found("eval 'rm x'")
+    assert found("echo 'unterminated") == []
+
+
+@pytest.mark.parametrize("answer", ["valid", "invalid", "missing"])
+def test_external_parser_socket(tmp_path, answer):
+    import socket
+    import threading
+
+    path = config(tmp_path)
+    (tmp_path / "policy.toml").write_text('shell_check="external"\n' + POLICY)
+    address = tmp_path / "run" / "parser"
+    address.parent.mkdir(mode=0o700)
+    path.write_text(f'shell_parser_socket="{address}"\n' + path.read_text())
+    received = []
+    with socket.socket(socket.AF_UNIX) as server:
+        if answer != "missing":
+            server.bind(str(address))
+            server.listen()
+
+            def reply():
+                channel, _ = server.accept()
+                with channel, channel.makefile("rb") as stream:
+                    received.append(stream.read())
+                    data = {"commands": [["git", "clean", "-fd"]], "chain": None}
+                    channel.sendall(json.dumps(data if answer == "valid" else []).encode())
+
+            threading.Thread(target=reply, daemon=True).start()
+        result = attempt(path, "bash -c 'git clean -fd'")
+    if answer == "valid":
+        assert received == [b"bash -c 'git clean -fd'"]
+        assert (result["verdict"], result["reason"]) == ("deny", "matched")
+        address.parent.chmod(0o777)
+        assert attempt(path, "pwd")["reason"] == "engine_failure"
+    else:
+        assert (result["response"], result["reason"]) == ("block", "engine_failure")
 
 
 def test_shadow_omits_raw_text(tmp_path, monkeypatch, capsys):
@@ -1362,58 +1566,6 @@ def test_relative_wildcards_are_not_root():
         assert "file.system" not in categories(Bash(command))
     assert "file.system" in categories(Bash("rm /*"))
     assert restrictive(["timeout", "invalid", "pwd"]) is None
-
-
-@pytest.mark.parametrize("mode", ["observe", "advise", "explain", "delegate"])
-def test_required_shell_check_rejects_incompatible_mode(tmp_path, mode):
-    from gjallarhorn.policy import Mode, ShellModeError
-    from gjallarhorn.simulation import simulate
-
-    path = config(tmp_path, mode)
-    candidate = 'shell_check="tree-sitter-bash"\n' + POLICY
-    (tmp_path / "policy.toml").write_text(candidate)
-    result = attempt(path, "pwd")
-    assert (result["response"], result["reason"]) == ("block", "minimum_mode")
-    with pytest.raises(ShellModeError, match="observe"):
-        simulate(Policy("", ()), Policy.parse(candidate.encode()), [], Mode(mode))
-
-
-def test_required_shell_check_inherited_preview_and_unclassified(tmp_path, monkeypatch):
-    from gjallarhorn import shell_check
-    from gjallarhorn.local import Config
-    from gjallarhorn.policy import Mode
-    from gjallarhorn.simulation import simulate
-
-    path = config(tmp_path)
-    baseline = Policy.parse(
-        b"""version=3
-revision="org"
-rules=[]
-[exceptions]
-unclassified="outage"
-split_required="explained"
-[command_judge]
-profile="local"
-provider="ollama_chat"
-port=11434
-model="fake"
-""",
-        deny_only=True,
-    )
-    team = Policy.parse((POLICY + '\n[judge]\nprofile="local"\nshare="command"\n').encode())
-    assert replace(team, baseline=baseline).exception_mode("unclassified") == "outage"
-    policy = replace(team, baseline=replace(baseline, shell_check="tree-sitter-bash"))
-    report = simulate(Policy("", ()), policy, [], Mode.GUARD)
-    assert "guard or enforce" in report["shell_warning"]
-    assert policy.exception_mode("unclassified") == "block"
-    assert policy.exception_mode("split_required") == "explained"
-    with pytest.raises(ValueError, match="No authorized exceptional review"):
-        policy.verification("deny", "unused", "unclassified", "available")
-    monkeypatch.setattr(Config, "load_policy", lambda self: policy)
-    monkeypatch.setattr(shell_check, "compare", lambda text: "agree")
-    result = attempt(path, 'pwd && echo "$HOME"')
-    assert result["reason"] == "unclassified" and result["response"] == "block"
-    assert "confirmation" not in result
 
 
 @pytest.mark.parametrize("outage", ["elevated", "block"])
@@ -1548,8 +1700,8 @@ def test_restrictive_prefix_keeps_unmatched_judge_floor(tmp_path):
     assert (result["reason"], result["response"]) == ("judge_outage", "block")
     policy = Policy.parse(raw.encode())
     decision = policy.evaluate(Bash(action))
-    assert policy.route(decision, high=True).reason == "judge_escalation"
-    assert policy.route(decision, unavailable=False).reason == "judge_review"
+    assert policy.route(decision, "guard", high=True).reason == "judge_escalation"
+    assert policy.route(decision, "guard", unavailable=False).reason == "judge_review"
     path.write_text(raw.replace("escalate=true", "escalate=true\nrequired=true"))
     assert attempt(cfg, action)["reason"] == "judge_required"
     path.write_text(raw.replace('"git.force"="review"', '"git.force"="deny"'))
@@ -1566,3 +1718,72 @@ def test_class_review_still_restricts_exact_matches(effect):
     decision = policy.evaluate(Bash("git status"))
     assert decision.verdict == "review"
     assert decision.reason == ("review_rule" if effect == "review" else "class_rule")
+
+
+@pytest.mark.parametrize(
+    "command, listed",
+    [
+        ("if true; then find /etc -type f; fi | xargs rm", False),
+        ("case x in x) find /etc -type f;; esac | xargs rm", False),
+        ("for x in 1; do find /etc -type f; done 2>/dev/null | xargs rm", False),
+        ("find /etc -type f > list; xargs rm < list", False),
+        ("find /etc -type f >> list\nxargs rm < list", False),
+        ("find /etc -type f 2>/dev/null; echo done", True),
+        ("find /etc -type f 2>&1 | head -5", True),
+        ("find /etc -type f > list", True),
+    ],
+)
+def test_a_listing_that_another_command_can_use_keeps_its_class(command, listed):
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.catalog import recognized
+
+    assert ("file.system" not in recognized(Bash(command))) is listed
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash -Eec 'rm -rf x'",
+        "bash -c -e 'rm -rf x'",
+        "bash -c -- 'rm -rf x'",
+        "bash -euo pipefail -c 'rm -rf x'",
+        "bash -ceuo pipefail 'rm -rf x'",
+        "bash --norc -O extglob -c 'rm -rf x' name",
+    ],
+)
+def test_parser_reads_the_script_behind_other_shell_options(command):
+    pytest.importorskip("tree_sitter_bash")
+    from gjallarhorn.shell_check import commands
+
+    assert ["rm", "-rf", "x"] in commands(command.encode())
+
+
+def test_parser_does_not_take_a_script_file_for_a_command():
+    pytest.importorskip("tree_sitter_bash")
+    from gjallarhorn.shell_check import commands
+
+    assert commands(b"bash 'rm -rf x' -c y") == [["bash", "rm -rf x", "-c", "y"]]
+
+
+def test_advise_keeps_a_matching_class_rule_as_the_reason():
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.policy import Mode, Policy
+
+    def reason(mode, extra=""):
+        policy = Policy.parse(
+            f"""version=3
+revision="r"
+rules=[]
+[judge]
+profile="p"
+share="command"
+{extra}
+[classes]
+"git.force"="review"
+""".encode()
+        )
+        decision = policy.evaluate(Bash("git push --force"), mode)
+        return decision.reason, decision.rule_id
+
+    assert reason(Mode.ADVISE) == ("class_rule", "git.force")
+    assert reason(Mode.GUARD) == reason(Mode.ADVISE, "escalate=true") == ("no_match", None)

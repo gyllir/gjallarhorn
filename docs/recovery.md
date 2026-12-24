@@ -16,6 +16,19 @@ are suggested planning targets. Measure both before adopting them.
 | Home or small office | 24 hours | One working day | Daily encrypted copy, one disconnected copy, quarterly restore to a fresh host |
 | Enterprise | 15 minutes | Four hours | Continuous PostgreSQL log archiving with monitored delay, scheduled base backups, independent immutable copies and monthly isolated restores |
 
+Managed devices do not wait for either RTO. A signed assignment is valid
+for **one hour after issue**, and this lifetime is fixed in the current release.
+Once the last one expires, managed hooks block every action in every mode,
+including actions the policy allows and including `observe`. With refreshes every
+few minutes, devices stop about one hour after the service fails. Plan the
+suggested targets as follows.
+
+- For an RTO below one hour, run several API replicas with database failover and
+  rehearse it. A restore from backup rarely fits into that hour.
+- For a longer RTO, decide in advance how people work without agents, or who may
+  approve removing the managed registration through endpoint management. That
+  suspends the organization rules, so record it and reverse it after recovery.
+
 For a local-only installation preserve the configuration, policies, host
 settings and private audit queue together with its head and cursor. Check
 the recovered queue before enabling hooks. For managed devices keep the
@@ -81,7 +94,7 @@ missing changes and checks that the original client can sync again.
 
 ## Exercise database loss and TLS rotation
 
-Use the local Docker fixture with a cached [pinned PostgreSQL](../README.md#try-the-managed-pilot) image
+Use the local Docker fixture with a cached [pinned PostgreSQL](managed-pilot.md#run-the-demo) image
 and the server extra. The [fault tests](../tests/managed/test_recovery_faults.py)
 create a separate database in a disposable container and bind HTTPS to
 loopback. They do not use the operator's database URL.
@@ -105,79 +118,6 @@ GJALLARHORN_POSTGRES_TEST=1 uv run --locked --extra server pytest -q \
   that an old-only client fails certificate verification and leaves local
   state intact. Remove the old root after verifying the new chain on every
   endpoint. The policy signing key stays unchanged throughout this drill.
-
-## Upgrade an existing pilot
-
-Before deploying clients with [action classes or incident capture](audit-learning.md),
-replace all API replicas and update export and reconciliation tools.
-Older strict readers reject the optional fields and older team views can
-return them. Preserve pending queues and check upload with one device first.
-
-When upgrading from builds through `96dfad4`, stop all old API instances
-before starting new ones. The lock shared between installation reports
-and canary promotion changed. Mixing versions loses this coordination.
-Finish or abort active trials before the transition.
-
-Before upgrading, capture a recovery point as described below. Keep the
-matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 37. Older
-writers cannot account for split assignments during a canary. Then
-install the updated server, run `gjallarhorn control migrate` with the
-operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
-for each team login pair and start both services. Retire the earlier shared operations login. Schema 35 adds the
-team integrity credential. Schema 36 records the peer generation list.
-Sync clients with additional teams before relying on rollout status.
-Schema 37 supports earlier expiry for budget approvals. Existing grants
-keep their previous deadlines. Test both direct SQL visibility and the
-team endpoints after the switch. Restore the complete backup and matching
-service versions if rollback is necessary.
-
-Schema 12 preserves previous organization
-policies in direct mode and adds [optional two-key review](organization-review.md).
-Regenerate any outstanding baseline plans. Migrations serialize on an
-advisory lock and run in a single transaction. An unexpected or missing
-version in the recorded sequence prevents migration.
-
-Before upgrading, validate existing policies with the target build. Install
-the `managed` extra for offline comparisons involving reviewer keys. Check
-that PyNaCl accepts each Ed25519 public key and replace invalid keys through
-the approved policy process. Check legacy commands for hidden controls.
-Existing model catalogs remain readable. Remove invisible control characters
-from prompts before submitting updates and resubmit affected pending changes.
-
-On installations with the decision vault, check capacity before migration.
-
-```sql
-SELECT organization, team, count(*) FROM decision_archives GROUP BY organization, team;
-```
-
-At the default limit of 10,000 archives per team, new deposits return 409.
-After migration, size the limit before restarting writers, for example with
-`gjallarhorn control lifecycle --org demo --team-archive-limit 20000`.
-Regenerate the recovery inventory to include retention, device token lifetime
-and archive limits. Review those settings when comparing older inventories.
-
-Migration connections use a timeout of at most five seconds. A shorter
-explicit DSN timeout is preserved. If the advisory lock times out (normally
-1.5 seconds), wait for the other migration to finish before retrying.
-
-Check `GET /health/ready` on loopback. A 200 response means PostgreSQL is
-reachable and the recorded migration versions match the running build.
-The endpoint requires no credentials and returns only a readiness flag.
-A connection failure or version mismatch yields 503. Requests to the team
-and device endpoints use the same schema check. A successful readiness
-probe cannot verify the actual table definitions, grants or issuer setup.
-Check a real client sync and an authenticated history read before rollout.
-
-The [upgrade test](../tests/managed/test_database.py) starts at schema 2 with
-a policy, two principals and an installation report. It checks refusal
-before migration, two simultaneous migrators, data preservation, a new
-publication and refusal of a newer schema. Legacy reports without key
-information show `unverified` until the next successful sync.
-
-Use a separate restored database with the matching previous build if an
-upgrade must be abandoned. Reconcile all post-backup changes. Editing
-migration rows to force a downgrade is unsupported.
 
 ## Prepare a recovery point
 
@@ -220,7 +160,7 @@ pg_dump -Fc -f gjallarhorn.dump source
 Use the PostgreSQL 16 [archive](https://www.postgresql.org/docs/16/app-pgdump.html)
 and [restore](https://www.postgresql.org/docs/16/app-pgrestore.html) tools
 with a trusted archive and a fresh destination. The recovery drill uses one owner.
-For a separate [runtime login](managed-pilot.md#separate-the-database-roles),
+For a separate [runtime login](database-roles.md#separate-the-database-roles),
 ensure the required roles exist and check effective privileges after restore.
 
 ```sh
@@ -259,7 +199,7 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    covers this case and preservation of two organization signatures.
    Verify an existing client, a revoked identity and the last installed generations. Compare
    inventories again. Reopen access only after discrepancies are resolved.
-5. Reconcile [retired event payloads](managed-pilot.md#retire-older-server-event-payloads)
+5. Reconcile [retired event payloads](audit-data.md#retire-older-server-event-payloads)
    against the recovered data before granting access.
 6. Check event history separately. Replay retained files with `control
    upload`. Matching request IDs are idempotent. Local queues may already
@@ -278,50 +218,47 @@ This detects a single-file rollback. Someone able to replace all local
 state can restore both files. The central installation report and host
 protection remain necessary for independent rollback detection.
 
-### Database enforcement in schema 31
+## Interrupted audit append
 
-Schema 26 permanently removes legacy payload fingerprints. Drain active queues
-and review [retirement and retry behavior](managed-pilot.md#retire-older-server-event-payloads)
-before migrating. Rollback requires a pre-upgrade backup.
-
-Run migrations as the dedicated database owner and keep the API on a
-separate non-owner login. PostgreSQL checks policy and model decisions
-against the stored proposal, reviewer and published contents. A team with
-mandatory policy review also needs a matching approved decision at commit.
-The model registry still determines whether direct catalog publication is
-enabled. PostgreSQL cannot authenticate the human behind an application
-principal or check settings held outside the database.
-
-Statement triggers reject changes to existing history by non-owner roles
-even after accidental grants to update, delete or truncate. Run retirement
-as controlled owner maintenance. The owner and privileged administrators
-remain trusted. Protect and independently test backups against mistakes
-and intentional destruction. Existing history is not retroactively verified.
-
-A canary abort may restore its exact precommitted fallback even if review
-requirements changed during the trial. Schema 23 binds fallback creation
-to candidate publication. The rollback must match the stored revision and
-policy bytes and share a transaction and actor with the abort. PostgreSQL
-does not parse policy TOML. The application validates equivalence to the
-stable rules when the trial starts.
-
-## Rehearse the public alpha upgrade
-
-The pilot CI runs all three upgrade paths on Python 3.13 and 3.14.
-To repeat the check locally, make sure the published commits for v0.2.0a1, v0.3.0a1 and v0.4.0a4 are available in local Git history. Run
-the following in a trusted checkout using the server test environment.
+With `audit_chain = true` a hook writes its record first and the chain head
+second. If the process is killed in between, the queue holds one record the
+head does not know. Every later refresh then reports `broken` and delivers
+nothing. Inspect the queue first.
 
 ```sh
-GJALLARHORN_ALPHA_TEST=1 GJALLARHORN_POSTGRES_TEST=1 \
-  .venv/bin/pytest -q tests/managed/test_alpha_upgrade.py
+gjallarhorn control repair-audit --config "$config"
 ```
 
-The drill runs each pinned alpha source with the current test dependencies
-in a child process. It creates a schema 20, 31 or 34 database, publishes an initial
-revision and revokes a device. The current service migrates twice and
-checks read-only access, denial for the revoked credential and a new
-publication. Also rehearse your own packages, PostgreSQL roles, existing
-queues and restore plan before a real cutover.
+The preview changes nothing and lists the request IDs of such records. It
+exits 1 if anything else is wrong, for example a changed, missing or foreign
+record. Preserve queue, cursor and head in that case and investigate. This
+command never repairs them.
+
+After reviewing the list, stop the agents on that device and add `--apply`.
+The command saves the complete previous queue beside the audit file as
+`*.interrupted-*`, sets the listed records aside and appends one record per
+interruption with the same request ID, the verdict `error` and the reason
+`engine_failure`. The next refresh delivers them, so the central history shows
+each interruption. The verdict in the saved copy is unverified. Keep
+that copy as evidence and check with the host whether the action ran.
+
+## Devices ahead of a restored database
+
+After restoring an older backup, a device with an audit chain can be ahead of
+the server. Its refresh then fails with HTTP 409. If the local queue still
+holds every record after the restored position, replay the whole queue once.
+
+```sh
+gjallarhorn control upload --url "$api" --config "$config" --token-file "$device_token"
+```
+
+Records the server already has are accepted as retries, the missing ones
+follow in order, and normal refreshes continue. If the queue was compacted
+after the backup, the server lacks the records in between and keeps returning
+409. There is no command to skip that gap. Record the missing range, preserve
+queue, cursor and head, revoke the old device identity and enroll the
+workstation under a new name with a fresh audit path. A larger
+`audit_queue_bytes` keeps acknowledged records longer and shortens this gap.
 
 ## Interpreting a local recovery measurement
 
@@ -337,13 +274,3 @@ The timer excludes incident detection, obtaining replacement
 infrastructure, fetching an off-site copy, key recovery, directory
 reconciliation outside this fixture and operator response. Measure those
 stages separately on site before accepting a recovery target.
-
-### Contended migrations
-
-The migration owner uses a five-second connection timeout, a 1.5 second
-lock wait and a five-minute per-statement limit. Shorter database lock and
-statement limits remain in effect. Quiesce writers and check for competing
-migration jobs before retrying. The transaction rolls back on timeout.
-PostgreSQL advisory locks coordinate cooperating writers. A database login
-can still delay operations by holding a conflicting lock. Restrict connectivity
-to the dedicated service and operator accounts and monitor sustained lock waits.

@@ -57,7 +57,7 @@ key enrollment and signer choices with the human.
   require `created: false`. On conflict preserve the existing file.
   A fragment still needs host registration through the approved mechanism.
 - Server: use `docs/organization-rollout.md`. For an upgrade require a
-  verified restore path and the migration window in `docs/recovery.md`.
+  verified restore path and the migration window in `docs/upgrade.md`.
   Keep operator, runtime, reporting and disclosure credentials separate.
   Distribution and directory changes require their own authorized scope.
 
@@ -69,7 +69,7 @@ a disposable allow/block test. For a designated managed pilot also
 validate the real configuration, check an approved harmless test pair
 against the assigned revision, refresh, match new request IDs to central
 receipts and check a real host invocation with the user. Use
-`docs/pilot-day.md` for the separate team and enterprise rehearsals.
+`docs/pilot.md` for the separate team and enterprise rehearsals.
 Never approve a challenge yourself or send live commands to a model for
 a smoke test. Report execution only with independent host evidence.
 

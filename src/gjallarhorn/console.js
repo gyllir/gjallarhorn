@@ -43,6 +43,7 @@ const views = {
 const admin = () => member.kind === "admin";
 const home = () => ({ policy: "Intelligence", responder: "Findings", models: "AI & Models" })[member.kind] || "Overview";
 const ts = (t) => (t ? new Date(t).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—");
+const day = (t) => (t ? ts(t).slice(0, 10) : "—");
 const time = (t) => (t ? ts(t).slice(11, 19) : "—");
 const count = (n) => n.toLocaleString("en-US");
 function el(tag, cls, ...kids) {
@@ -145,10 +146,6 @@ async function rpc(op, params = {}) {
       413: "Input too large. Keep each file below 1 MiB.",
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
-    if (response.status === 422 && (op === "preview" || op === "apply")) {
-      const detail = await response.json().catch(() => null);
-      if (detail?.shell_warning) messages[422] = detail.shell_warning;
-    }
     if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
     if (op === "updateFinding") {
       messages[409] = "Another analyst updated this finding. Reopen it to review their changes.";
@@ -431,6 +428,10 @@ async function trace(e) {
       "Model risk": e.advice?.risk,
       "Judge time": ({under_1s:"<1 s",under_3s:"1–<3 s",at_least_3s:"≥3 s"})[e.judge_delay],
       "Human review": e.confirmation?.outcome,
+      ...(r.superseded_by ? {
+        "Authority on receipt":
+          "No longer accepted by organization generation " + r.superseded_by,
+      } : {}),
       "Confirmed steps": e.confirmation?.count,
     }),
     txt("This record describes a requested response. The host controls execution."),
@@ -450,10 +451,10 @@ function canaryPanel(trial) {
       "   /   Confirmed · " + count + " of " + trial.members.length,
     ),
     table(
-      ["Device", "Installation", "Generation", "Last report", "Expires"],
+      ["Device", "Installation", "Generation", "Last report (UTC day)"],
       trial.members.map((m) => [
         m.id, badge(!m.active ? "revoked" : m.confirmed ? "current" : "pending"),
-        m.generation, ts(m.last_report), ts(m.expires_at),
+        m.generation, day(m.last_report),
       ]),
     ),
   );
@@ -563,7 +564,7 @@ async function devices() {
     );
     target.replaceChildren(
       table(
-        ["Device", "Status", "Integrity", "Revision", "Team gen.", "Org gen.", "Last report", "Expires"],
+        ["Device", "Status", "Integrity", "Revision", "Team gen.", "Org gen.", "Last report (UTC day)"],
         rows.map((d) => [
           d.agent
             ? btn(d.id, () => modal("Registered agent · " + d.id, details(agentDetails(d.agent)),
@@ -574,8 +575,7 @@ async function devices() {
           d.revision ?? "—",
           (d.generation ?? "—") + " / " + (d.target ?? "—"),
           (d.baseline_generation ?? "—") + " / " + (d.baseline_target ?? "—"),
-          ts(d.last_report),
-          ts(d.expires_at),
+          day(d.last_report),
         ]),
         "No devices in this group.",
       ),
@@ -1523,7 +1523,7 @@ async function models() {
             ms += r.latency_ms;
             cost += r.micros;
             const rating = pick(["Helpful", "Unclear", "Incorrect"], "", "Unrated");
-            rating.disabled = !exp;
+            rating.disabled = !(v && exp);
             rating.setAttribute("aria-label", "Explanation rating");
             const profile = state.config.profiles[name];
             measurements.push({
@@ -1539,7 +1539,7 @@ async function models() {
               status: r.assessment.status,
               latency_ms: r.latency_ms,
               reserved_micros: r.micros,
-              has_explanation: Boolean(exp),
+              has_explanation: Boolean(v && exp),
               rating,
             });
             rows.push([

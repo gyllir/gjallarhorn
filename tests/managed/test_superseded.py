@@ -1,0 +1,235 @@
+# SPDX-FileCopyrightText: 2026 Ronny Fauth
+# SPDX-License-Identifier: MPL-2.0
+"""Late records stay deliverable. Late approvals never release an action."""
+
+import hashlib
+import json
+from uuid import uuid4
+
+import pytest
+
+pytest.importorskip("psycopg")
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gjallarhorn.client import Client, Rejected, acknowledge_decision, upload
+from gjallarhorn.confirmation import Reviewer, statement
+from gjallarhorn.server.export import export_events
+from gjallarhorn.server.retention import retire
+from gjallarhorn.server.store import enroll, publish_baseline
+from gjallarhorn.siem import records
+from scripts.demo import running_server
+
+from .support import Team, publish, reject, superseded
+from .test_guardrails import POLICY, evaluate
+
+JUDGE = '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\n'
+
+
+@pytest.fixture
+def approver(monkeypatch):
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes_raw().hex()
+
+    def answer(self, event, action, details, count):
+        digest = hashlib.sha256(event["request_id"].encode()).digest()
+        return {
+            "outcome": "confirmed",
+            "count": count,
+            "reviewer": pub,
+            "challenge": digest.hex(),
+            "signature": key.sign(statement(digest, event, "confirmed", count)).hex(),
+        }
+
+    monkeypatch.setattr(Reviewer, "ask", answer)
+    return pub
+
+
+def organization(database, org, generation, pub, extra="", *, keys=True):
+    raw = f"""version=3
+revision="r{generation}"
+reviewer_keys={json.dumps([pub] if keys else [])}
+rules=[]
+{extra}"""
+    publish_baseline(database, org, raw.encode(), generation)
+
+
+def last(team):
+    return json.loads(team.config.audit.read_text().splitlines()[-1])
+
+
+@pytest.mark.parametrize(
+    ("change", "command", "judge"),
+    [
+        ("revoked", "git status", ""),
+        ('[confirmation]\nreview="fido2"', "git status", ""),
+        ('[exceptions]\nunclassified="block"', 'echo "x"', ""),
+        ("personal_review=true", "git status", ""),
+        ('judge_outage="block"', "git status -s", JUDGE),
+    ],
+)
+def test_tightened_policy_keeps_the_queue_moving(
+    database, server, tmp_path, approver, change, command, judge
+):
+    org = "late" + uuid4().hex[:8]
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY + judge)
+    team.path.write_text(
+        team.path.read_text()
+        + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
+    )
+    organization(database, org, 0, approver)
+    team.sync()
+    assert evaluate(team, command)["response"] == "continue"
+    event = last(team)
+    if change == "revoked":
+        organization(database, org, 1, approver, keys=False)
+    else:
+        organization(database, org, 1, approver, change)
+    team.sync()
+    evaluate(team, "whoami")
+    # A forged answer stays invalid under every policy.
+    forged = dict(event, request_id=str(uuid4()))
+    reject(422, team.device.request, "POST", "/v1/events/batch", {"events": [forged]})
+    assert upload(team.device, team.config, incremental=True) == 2
+    assert upload(team.device, team.config, incremental=True) == 0
+    assert superseded(database, org) == {event["request_id"]: 2}
+
+    responder = Client(server[0], enroll(database, org, "A", "csirt", "responder"))
+    found = responder.request("GET", "/v1/teams/A/incident/" + event["request_id"])
+    assert found["superseded_by"] == 2
+
+
+def test_mark_survives_export_and_leaves_with_the_payload(database, server, tmp_path, approver):
+    import psycopg
+
+    org = "lateexport"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    team.path.write_text(
+        team.path.read_text()
+        + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
+    )
+    organization(database, org, 0, approver)
+    team.sync()
+    evaluate(team, "git status")
+    organization(database, org, 1, approver, keys=False)
+    upload(team.device, team.config)
+    with psycopg.connect(database) as db:
+        db.execute("UPDATE audit_events SET received_at='2025-01-01' WHERE organization=%s", (org,))
+    path = tmp_path / "late.ndjson"
+    plan = export_events(database, org, "A", "2025-02-01", path)["retirement_plan"]
+    assert json.loads(path.read_text())["superseded_by"] == 2
+    with path.open("rb") as stream:
+        (record,) = records(stream, org, "A")
+    assert record["confirmation"] == "confirmed" and record["superseded_by"] == 2
+    assert retire(database, org, "A", "2025-02-01", plan)["applied"]
+    assert superseded(database, org) == {}
+
+
+def test_waiting_hook_never_gets_a_receipt_for_a_stale_approval(
+    database, tls_files, tmp_path, approver, monkeypatch
+):
+    org = "lateonline"
+    with running_server(database, tls=tls_files) as (url, signer):
+        admin = Client(url, enroll(database, org, "A", "lead", "admin"), ca_file=tls_files[0])
+        token = enroll(database, org, "A", "client", "device")
+        device = Client(url, token, ca_file=tls_files[0])
+        secret = tmp_path / "token"
+        secret.write_text(token)
+        secret.chmod(0o600)
+        path = tmp_path / "device.toml"
+        path.write_text(f'''mode="guard"
+policy="snapshot"
+audit="events"
+[managed]
+organization="{org}"
+team="A"
+device="client"
+public_key="{signer}"
+[managed.endpoint]
+url="{url}"
+ca_file="{tls_files[0]}"
+token_file="{secret}"
+[reviewer]
+socket_path="/tmp/unused"
+public_key="{approver}"
+''')
+        from types import SimpleNamespace
+
+        from gjallarhorn.local import Config
+
+        config = Config.load(path)
+        team = SimpleNamespace(path=path, config=config)
+        publish(admin, "A", POLICY)
+        organization(database, org, 0, approver, 'receipt_mode="all"')
+        device.sync(config)
+        assert evaluate(team, "git status")["response"] == "continue"
+        # The key is revoked centrally while the device still trusts its cache.
+        organization(database, org, 1, approver, 'receipt_mode="all"', keys=False)
+        delivered = []
+        original = Client.request
+
+        def race(self, method, target, body=None, **kwargs):
+            if target == "/v1/events" and body["request_id"] not in delivered:
+                # A concurrent refresh archives the same record first.
+                delivered.append(body["request_id"])
+                assert upload(device, config) == len(config.audit.read_text().splitlines())
+            return original(self, method, target, body, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Client, "request", race)
+            result = evaluate(team, "git status")
+        assert result["response"] == "block" and result["reason"] == "receipt_unavailable"
+        event = last(team)
+        assert event["receipt_required"] and event["response"] == "continue"
+        assert superseded(database, org) == {event["request_id"]: 2}
+        with pytest.raises(Rejected, match="422"):
+            acknowledge_decision(config, event)
+        # The route itself refuses, so an older client cannot be released either.
+        reject(422, device.request, "POST", "/v1/events", event)
+        assert upload(device, config, incremental=True) == 2
+
+
+def test_escalated_denial_from_a_previous_client_does_not_stop_the_queue(
+    database, server, tmp_path, approver, monkeypatch
+):
+    """v0.4.0a7 did not ask for the review factor after a high-risk rating."""
+    org = "previous-factor"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY + JUDGE)
+    organization(database, org, 0, approver)
+    team.path.write_text(
+        team.path.read_text()
+        + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
+        + """
+[judge]
+profile="demo"
+model="fake"
+port=1
+provider="ollama_chat"
+timeout_ms=1000
+max_calls_per_day=9
+cost_per_call_micros=0
+max_cost_per_day_micros=0
+"""
+    )
+    team.sync()
+    high = {"status": "ok", "verdict": "deny", "risk": "high"}
+    monkeypatch.setattr("gjallarhorn.judge.advise", lambda *args, **kwargs: dict(high))
+    assert evaluate(team, "git status -s")["response"] == "continue"
+    event = last(team)
+    assert event["reason"] == "judge_escalation" and event["confirmation"]["count"] == 2
+
+    organization(database, org, 1, approver, '[confirmation]\nreview="fido2"\n')
+    event = {**event, "request_id": str(uuid4()), "baseline_revision": "r1"}
+    del event["confirmation"]
+    event["confirmation"] = Reviewer.ask(None, event, None, None, 2)
+    team.device.request("POST", "/v1/events", event)
+    assert superseded(database, org)[event["request_id"]] == 2
+
+    # The factor for the denial itself was already required.
+    organization(database, org, 2, approver, '[confirmation]\ndeny="fido2"\n')
+    event = {**event, "request_id": str(uuid4()), "baseline_revision": "r2"}
+    del event["confirmation"]
+    event["confirmation"] = Reviewer.ask(None, event, None, None, 2)
+    reject(422, team.device.request, "POST", "/v1/events", event)

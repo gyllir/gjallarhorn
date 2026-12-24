@@ -34,6 +34,20 @@ def test_order_independent_memberships():
         intersect(a, [("X", 3, replace(b, version=2))])
 
 
+def test_another_team_denial_keeps_the_review_factor():
+    from gjallarhorn.policy import MissingReviewFactor
+
+    cmd = Bash("whoami")
+    denies = Policy("a", (Rule("stop", cmd, Verdict.DENY),), version=3)
+    needs_key = Policy("b", (), version=3, confirmation=(("review", "fido2"),))
+    for first, second in ((denies, needs_key), (needs_key, denies)):
+        joined = intersect(first, [("T", 1, second)])
+        assert joined.evaluate(cmd).verdict == Verdict.DENY
+        with pytest.raises(MissingReviewFactor):
+            joined.verification("deny", "reviewer", "matched", action=cmd)
+    assert not denies.verification("deny", "reviewer", "matched", action=cmd)
+
+
 def test_per_rule_requirements_cannot_be_masked_by_another_match():
     from gjallarhorn.policy import Mode
 

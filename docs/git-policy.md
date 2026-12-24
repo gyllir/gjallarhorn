@@ -49,7 +49,7 @@ the offline simulation. Validate baseline changes separately.
 
 ## Propose from protected infrastructure
 
-Enable [peer review](managed-pilot.md) on the team. After merge, check
+Enable [peer review](team-console.md#enforce-two-administrators) on the team. After merge, check
 the actual merged commit. Use the commit representing the deployed team
 policy as the base. Omit the base only on first publication. A mismatch
 in organization, team, active baseline or base policy prevents submission.

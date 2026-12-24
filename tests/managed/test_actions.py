@@ -133,14 +133,14 @@ max_cost_per_day_micros=0
     team.sync()
     raw = b'{"kind":"shell.exec","command":"git status -s"}'
     for advice, reason in [
-        ({"status": "error"}, "judge_review"),
+        ({"status": "error"}, "judge_outage"),
         ({"status": "ok", "verdict": "deny", "risk": "high"}, "judge_escalation"),
     ]:
         monkeypatch.setattr("gjallarhorn.judge.advise", lambda *a, value=advice, **kw: value.copy())
         assert assess(team.path, raw, source="action_json")["reason"] == reason
     assert upload(team.device, team.config) == 2
     rows = team.admin.request("GET", "/v1/teams/A/events")
-    assert {row["event"]["reason"] for row in rows} == {"judge_review", "judge_escalation"}
+    assert {row["event"]["reason"] for row in rows} == {"judge_outage", "judge_escalation"}
     forged = dict(rows[0]["event"], request_id=str(uuid4()), reason="no_match", verdict="review")
     reject(422, team.device.request, "POST", "/v1/events", forged)
     report = team.admin.request("GET", "/v1/teams/A/report")

@@ -11,13 +11,13 @@ import psycopg
 
 from gjallarhorn.client import upload
 from gjallarhorn.hook import assess
-from gjallarhorn.integrity import heartbeat, seal, verify
+from gjallarhorn.integrity import digest, heartbeat, repair, seal, verify
 from gjallarhorn.server.export import export_events
 from gjallarhorn.server.learning import proposals
 from gjallarhorn.server.store import publish_baseline
 from gjallarhorn.siem import forward
 
-from .support import Team, backdate, publish, reject, unpublished_counts
+from .support import Team, backdate, publish, reject, superseded, unpublished_counts
 
 POLICY = """version=3
 revision="guard1"
@@ -105,6 +105,61 @@ def test_integrity_delivery_and_tamper(database, server, tmp_path, bands):
     assert evaluate(team, "git status")["response"] == "block"
 
 
+def chained_team(database, server, tmp_path, org):
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    team.path.write_text("audit_chain=true\n" + team.path.read_text())
+    team.sync()
+    return team
+
+
+def test_repaired_queue_reaches_the_server(database, server, tmp_path, monkeypatch):
+    team = chained_team(database, server, tmp_path, "interrupted")
+    evaluate(team, "git status")
+
+    def die(target, raw):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr("gjallarhorn.local.atomic_write", die)
+        with pytest.raises(KeyboardInterrupt):
+            evaluate(team, "whoami")
+    evaluate(team, "git status")
+    with pytest.raises(ValueError):
+        upload(team.device, team.config, incremental=True)
+    with pytest.raises(ValueError):
+        heartbeat(team.device, team.config, team.path)
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "broken"
+    (lost,) = repair(team.config, apply=True)["interrupted"]
+    assert upload(team.device, team.config, incremental=True) == 3
+    assert heartbeat(team.device, team.config, team.path)["status"] == "unchecked"
+    stored = team.admin.request("GET", f"/v1/teams/A/events/client/{lost}")
+    assert stored["event"]["reason"] == "engine_failure"
+
+
+def test_replay_after_restoring_an_older_database(database, server, tmp_path):
+    team = chained_team(database, server, tmp_path, "olderbackup")
+    for command in ("git status", "whoami", "git status"):
+        evaluate(team, command)
+    assert upload(team.device, team.config, incremental=True) == 3
+    first = json.loads(team.config.audit.read_text().splitlines()[0])
+    with psycopg.connect(database) as db:
+        db.execute(
+            "DELETE FROM audit_events WHERE organization='olderbackup' AND request_id<>%s",
+            (first["request_id"],),
+        )
+        db.execute(
+            """UPDATE audit_heads SET position=1,digest=%s,reported_position=NULL,
+            reported_digest=NULL WHERE organization='olderbackup'""",
+            (digest(first),),
+        )
+    evaluate(team, "whoami")
+    reject(409, lambda: upload(team.device, team.config, incremental=True))
+    assert upload(team.device, team.config) == 4
+    evaluate(team, "git status")
+    assert upload(team.device, team.config, incremental=True) == 2
+
+
 def test_mode_floor_and_org_rule(database, server, tmp_path):
     org = "level"
     team = Team(database, server, tmp_path, org, "A")
@@ -150,7 +205,7 @@ max_cost_per_day_micros=0
     )
     team.sync()
     result = evaluate(team, 'echo "test"')
-    assert (result["verdict"], result["reason"]) == ("review", "unclassified")
+    assert (result["verdict"], result["reason"]) == ("review", "judge_review")
     row = json.loads(team.config.audit.read_text().splitlines()[-1])
     assert row["advice"]["status"] == "ok"
     reject(422, team.device.request, "POST", "/v1/events", row | {"rule_id": "stop"})
@@ -455,7 +510,8 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
     pending = json.loads(team.config.audit.read_text().splitlines()[-1])
     baseline = f'version=3\nminimum_mode="guard"\nrevision="owners"\npersonal_review=true\nreviewer_keys=["{pub}"]\nrules=[]'.encode()
     publish_baseline(database, org, baseline, 2)
-    reject(422, team.device.request, "POST", "/v1/events", pending)
+    team.device.request("POST", "/v1/events", pending)
+    assert superseded(database, org) == {pending["request_id"]: 3}
     team.sync()
     assert evaluate(team, "git status")["response"] == "block"
     bind_reviewer(database, org, owner, pub)
@@ -470,7 +526,9 @@ def test_org_pins_and_veto_are_distinct(database, server, tmp_path, monkeypatch)
     assert other.sync().policy.baseline.reviewer_keys == ()
     assert team.config.snapshot().policy.baseline.reviewer_keys == (pub,)
     publish_baseline(database, org, b'version=3\nrevision="revoked"\nrules=[]', 3)
-    reject(422, team.device.request, "POST", "/v1/events", pending)
+    # An identical retry keeps the generation recorded on first receipt.
+    team.device.request("POST", "/v1/events", pending)
+    assert superseded(database, org) == {pending["request_id"]: 3}
 
 
 def test_historical_rule_guidance(database, server, tmp_path):
@@ -629,7 +687,7 @@ max_cost_per_day_micros=0
         publish_baseline(database, org, text.encode(), i)
         team.sync()
         result = evaluate(team, "git diff")
-        assert result["reason"] == ("judge_escalation" if approved else "judge_review")
+        assert result["reason"] == ("judge_escalation" if approved else "judge_outage")
         assert result["response"] == "block"
         assert evaluate(team, "whoami")["response"] == "block"
     assert len(calls) == 2
@@ -1031,7 +1089,8 @@ max_cost_per_day_micros=0
         )
         rotated = baseline.replace("key1", "key2").replace(pin, replacement)
         publish_baseline(database, org, rotated.encode(), 1)
-        reject(422, team.device.request, "POST", "/v1/events", row)
+        team.device.request("POST", "/v1/events", row)
+        assert superseded(database, org) == {row["request_id"]: 2}
         publish_baseline(database, org, baseline.replace("key1", "key3").encode(), 2)
     assert upload(team.device, team.config) == (8 if broker else 7)
 
@@ -1242,7 +1301,7 @@ deny="standard"
     baseline(0, "review")
     earlier = receipt("judge_review", 1)
     baseline(1, "elevated")
-    reject(422, team.device.request, "POST", "/v1/events", earlier)
+    team.device.request("POST", "/v1/events", earlier)
     elevated = receipt("judge_outage", 2)
     proof = elevated["confirmation"].pop("factor")
     reject(422, team.device.request, "POST", "/v1/events", elevated)
@@ -1250,7 +1309,8 @@ deny="standard"
     team.device.request("POST", "/v1/events", elevated)
     pending = receipt("judge_outage", 2)
     baseline(2, "block")
-    reject(422, team.device.request, "POST", "/v1/events", pending)
+    team.device.request("POST", "/v1/events", pending)
+    assert superseded(database, org) == {earlier["request_id"]: 2, pending["request_id"]: 3}
     result = evaluate(team, "git status -s")
     assert result["response"] == "block"
     blocked = json.loads(team.config.audit.read_text().splitlines()[-1])
@@ -1308,3 +1368,44 @@ def test_specialist_status_across_peer_join_and_leave(database, tmp_path):
                 team.device.request("GET", "/v1/assignment")["payload"].get("peers")
             ) == bool(peers)
             previous = name
+
+
+def test_new_default_accepts_events_from_previous_clients(database, server, tmp_path):
+    from uuid import uuid4
+
+    team = Team(database, server, tmp_path, "olddefault", "A")
+    policy = POLICY + '\n[judge]\nprofile="demo"\nshare="analysis"\n'
+    publish(team.admin, "A", policy)
+    baseline = b'version=3\nrevision="org1"\nrules=[]\njudge_outage="elevated"\n'
+    publish_baseline(database, "olddefault", baseline, 0)
+    team.sync()
+
+    def last(command="git status -s"):
+        evaluate(team, command)
+        return json.loads(team.config.audit.read_text().splitlines()[-1])
+
+    def send(event, **changes):
+        event = {**event, "request_id": str(uuid4()), **changes}
+        event.pop("judge_delay", None)
+        return team.device.request("POST", "/v1/events", event)
+
+    current = last()
+    assert (current["verdict"], current["reason"]) == ("deny", "judge_outage")
+    send(current)
+    # v0.4.0a7 recorded one step for the same policy.
+    send(current, verdict="review", reason="no_match")
+    advice = {"status": "ok", "verdict": "deny", "risk": "high"}
+    send(current, reason="judge_escalation", advice=advice)
+    send(current, verdict="review", reason="no_match", advice=advice)
+    # A usable setting stays binding for clients that apply it.
+    reject(422, send, {**current, "verdict": "review", "reason": "judge_review"})
+
+    team.path.write_text(team.path.read_text().replace('"enforce"', '"advise"'))
+    shown = last()
+    assert (shown["mode"], shown["reason"], shown["response"]) == (
+        "advise",
+        "no_match",
+        "continue",
+    )
+    send(shown)
+    reject(422, send, {**shown, "verdict": "deny", "reason": "judge_outage", "response": "block"})

@@ -298,9 +298,8 @@ def respond(
     if verdict not in ("deny", "review") or count != (2 if verdict == "deny" else 1):
         raise ValueError("Invalid confirmation count")
     if verdict == "deny" and event.get("reason") in ("unclassified", "split_required"):
-        if not details.get("security_key") or bool(details.get("model")) != (
-            event.get("denial_explanation") == "available"
-        ):
+        explained = event.get("denial_explanation")
+        if bool(details.get("model")) != (explained == "available") and explained != "uncertain":
             raise ValueError("Incomplete exceptional review")
         if event["reason"] == "unclassified":
             summary = (
@@ -333,9 +332,9 @@ def respond(
         )
     elif event.get("reason") == "judge_outage":
         summary = (
-            "Keine verwertbare KI-Bewertung. Die Folgen sind ungewiss. Eine Ausnahme erfordert zwei Bestätigungen."
+            "Keine verlässliche KI-Bewertung. Die Folgen sind ungewiss. Du entscheidest auf eigene Verantwortung. Zwei Bestätigungen erforderlich."
             if de
-            else "No usable model assessment. Consequences are uncertain. An exception requires two confirmations."
+            else "No reliable AI assessment. The consequences are uncertain. You proceed at your own risk. Confirm twice to proceed."
         )
     elif event.get("reason") == "judge_escalation":
         summary = (
@@ -353,9 +352,9 @@ def respond(
             )
         else:
             summary = (
-                "Keine passende Regel und keine verwertbare KI-Einschätzung. Bitte selbst prüfen."
+                "Keine passende Regel und keine verwertbare KI-Einschätzung. Du entscheidest auf eigene Verantwortung."
                 if de
-                else "No matching rule or usable model assessment. Review the action yourself."
+                else "No matching rule or usable AI assessment. You decide at your own risk."
             )
     elif count == 2:
         summary = (
@@ -367,6 +366,14 @@ def respond(
         summary = (
             "Diese Aktion erfordert deine Freigabe." if de else "This action needs your approval."
         )
+        if event["reason"] in ("no_match", "unclassified") and event.get("advice", {}).get(
+            "status"
+        ) not in ("ok", "cached"):
+            summary += (
+                " Es liegt keine KI-Einschätzung vor. Du entscheidest auf eigene Verantwortung."
+                if de
+                else " No AI assessment is available. You decide at your own risk."
+            )
     if (
         event["kind"] == "shell.exec"
         and (verdict == "review" or event["reason"] not in ("unclassified", "split_required"))

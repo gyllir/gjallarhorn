@@ -51,7 +51,7 @@ local trust and keeps its data in memory. Use synthetic inputs only.
 ## Developer alternatives
 
 With uv, Docker Compose on a local Unix socket and a cached
-[pinned PostgreSQL](../README.md#try-the-managed-pilot) image, run `uv run --locked --extra server python -m scripts.console_demo`.
+[pinned PostgreSQL](managed-pilot.md#run-the-demo) image, run `uv run --locked --extra server python -m scripts.console_demo`.
 This variant runs Python on the host. Type `sync` at the prompt for step 6
 and press Enter on an empty line to shut down.
 
@@ -101,7 +101,7 @@ gateway and may be sent to a configured provider. Use synthetic data.
 
 ## Use an existing API
 
-Stop older writers and follow the [upgrade procedure](recovery.md#upgrade-an-existing-pilot).
+Stop older writers and follow the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot).
 Migration 010 adds review settings, proposals and decisions.
 Migration 011 adds staged distribution and rollback. Reapply the
 [runtime grants](../examples/runtime-grants.sql) as the operator. Run
@@ -168,7 +168,7 @@ with the current setting generation from `control inventory --org pilot`.
 The API login has no grant to alter settings.
 
 - In independent mode the API refuses direct publication. The author
-  runs [control plan](managed-pilot.md#review-a-team-update) as usual.
+  runs [control plan](team-operations.md#review-a-team-update) as usual.
   The preview reports `action = propose`. Applying the digest creates
   a proposal with an ID and leaves device assignments unchanged.
 - The second admin should first inspect the exact candidate. The

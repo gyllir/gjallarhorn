@@ -4,7 +4,7 @@ This runbook takes a **fresh private pilot** from one PostgreSQL database
 to a verified receipt from a Linux workstation. It uses organization
 `pilot`, team `B`, two administrators and observation mode. Choose new
 identifiers for a real deployment. For an existing installation use the
-[upgrade and recovery procedure](recovery.md#upgrade-an-existing-pilot).
+[upgrade and recovery procedure](upgrade.md#upgrade-an-existing-pilot).
 
 The API distributes **policy**. Your endpoint management system distributes
 the CLI, trust settings, device credential, refresh job and Claude Code
@@ -80,7 +80,7 @@ The first enrollment creates the organization and team. Give each admin
 only their token through your secret delivery system. Repeat enrollment
 with different names for additional people. For an existing identity
 provider see [federation](federation.md). Human grants and device enrollment
-are separate. Verify [effective runtime rights](managed-pilot.md#separate-the-database-roles).
+are separate. Verify [effective runtime rights](database-roles.md#separate-the-database-roles).
 
 **API operator.** In a separate account, generate the policy signing key
 once. Give the public file `signer.pub` to the provisioning operator
@@ -109,7 +109,7 @@ Choose one deployment path.
   --key "$state/signer.key" --tls-cert "$state/tls.crt" --tls-key "$state/tls.key"
 ```
 
-Start [reports separately and route its paths](managed-pilot.md#split-audit-access-across-services)
+Start [reports separately and route its paths](database-roles.md#split-audit-access-across-services)
 using `pilot_reports_b` and the public key. Send team B requests to that
 reporting instance. The operations login cannot read audit entries.
 
@@ -234,8 +234,8 @@ Set `handoff` to the private directory you received. Complete the first
 sync, replay, refresh and one-session check. Refresh again after a real
 hook event. Use the same user account for the hook and refresh job.
 
-**Team admin.** Check the device ID, B1, status `current`, recent
-`last_report` and the event's `deny` verdict with `continue` response.
+**Team admin.** Check the device ID, B1, status `current`, today's
+UTC date in `last_report` and the event's `deny` verdict with `continue` response.
 Check the actual host result separately. A device can omit receipts.
 
 ```sh
@@ -292,7 +292,7 @@ journalctl --user -u gjallarhorn-refresh.service -n 10
 
 User timers depend on the user manager running. Monitor last successful
 sync, remaining lifetime, pending bytes, queue capacity and central
-[team metrics](managed-pilot.md#monitor-one-team). A full queue can lose
+[team metrics](team-operations.md#monitor-one-team). A full queue can lose
 observation events. Snapshots last at most one hour. Recheck after sleep
 or prolonged disconnection.
 
@@ -337,12 +337,12 @@ until expiry.
 ```
 
 Check `team_control devices` for `revoked`. Follow the separate procedures
-for [token rotation](managed-pilot.md#replace-a-local-credential) and
-[device transfers](managed-pilot.md#move-a-device-between-teams).
+for [token rotation](team-operations.md#replace-a-local-credential) and
+[device transfers](team-operations.md#move-a-device-between-teams).
 
 ## Require a minimum client version
 
-Set `minimum_client_version = "0.4.0a7"` at the top level of a version 3
+Set `minimum_client_version = "0.5.0a1"` at the top level of a version 3
 organization policy. Use three numeric components with an optional
 `aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
 software distribution channel before activating the requirement.
@@ -380,6 +380,25 @@ An event marked `receipt_required` records the intended policy response
 before delivery. Its `continue` value indicates a confirmed decision
 conditional on receipt. The hook can still return a block if the reply
 is lost. Only independent host evidence can establish what actually ran.
+
+### Late records after a policy change
+
+Organization policy can tighten while a device still holds unsent records.
+The server checks each confirmation against the policy it cites. A forged
+answer or one invalid under that policy is refused and stops the queue. A
+confirmation that was valid then but fails the newest organization policy
+is stored and acknowledged. Its `superseded_by` field holds the newest
+generation at first receipt. Causes include a withdrawn reviewer key, a
+stricter confirmation level, blocked exceptions, personal review and a
+stricter outage mode. Responders see the field in the incident view. Exports
+and SIEM records carry it as well. Retries never change it.
+
+The field documents authority on arrival. It cannot establish whether the
+action ran or whether the key was already compromised when it was used.
+A hook waiting for a signed receipt gets no such allowance. The server
+refuses a superseded approval on that route and the action stays blocked.
+Clients from earlier releases upload queued receipt-bound approvals on the
+same route when they arrive singly. Update these clients to drain them.
 
 ### Revoke every linked workstation
 
@@ -557,7 +576,7 @@ systemctl --user start gjallarhorn-login.service
 Look for a successful initial run with zero pending registrations and
 verify both destinations against the signed manifest. Repeating the unit
 should report `created: false`. Check the distinct device IDs using the
-[operations status route](managed-pilot.md#monitor-one-team). Revoke one
+[operations status route](team-operations.md#monitor-one-team). Revoke one
 grant in the directory, reconcile and repeat the sync on both machines.
 Only the remaining grant should succeed. Check the service log for a
 skipped condition as well as a nonzero exit status.
@@ -589,7 +608,7 @@ follow the [specialist transition](accountability.md#restrict-the-entire-api-to-
 including separate responders. Finish pending changes before switching.
 Prepare [separate services](deployment.md#split-deployments-in-kubernetes)
 and matching grants. Test authorized and denied reads under the
-[reporting row policy](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+[reporting row policy](database-roles.md#restrict-a-reporting-process-to-one-team).
 
 ### 2. Publish team rules and organizational limits
 
@@ -606,7 +625,7 @@ and acknowledgments on the workstation with `control status` and
 `control refresh`, and leave case investigation to a responder.
 
 Add your vetoes, minimum tested client version and
-[installation signer](guardrails.md#require-a-managed-installation) to a
+[installation signer](devices.md#require-a-managed-installation) to a
 private copy of the enterprise baseline. Put top-level keys before any
 table. Keep `reviewer_keys = []` initially. Inspect `control baseline-plan`
 and publish through the [organization approval path](organization-review.md).

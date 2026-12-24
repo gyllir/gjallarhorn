@@ -27,6 +27,10 @@ class EndpointConflict(ValueError):
     """Fixed diagnostic for settings conflicting with a pinned origin."""
 
 
+class AssignmentTime(ValueError):
+    """Fixed diagnostic for a signed assignment outside its validity on this clock."""
+
+
 def validation_hint(error: Exception) -> str:
     """Static categories only. Exception text may include inputs or secrets."""
     from .policy import ShellRuleFormatError
@@ -41,6 +45,8 @@ def validation_hint(error: Exception) -> str:
         )
     if isinstance(error, tomllib.TOMLDecodeError):
         return "invalid_toml: check TOML syntax"
+    if isinstance(error, AssignmentTime):
+        return f"assignment_time: {error}"
     return "validation_failed: check the schema and required fields"
 
 
@@ -196,6 +202,7 @@ class Config:
     integrity_signer: str | None = None
     audit_key_file: Path | None = None
     length_bands: bool = False
+    shell_parser_socket: Path | None = None
 
     @property
     def anchor(self):
@@ -283,6 +290,9 @@ class Config:
                 if options["archive"].queue_for_vault and not trust:
                     raise ValueError("Managed device required for vault deposits")
             reviewer = Reviewer(**options)
+        parser = data.pop("shell_parser_socket", None)
+        if parser is not None and (not isinstance(parser, str) or not Path(parser).is_absolute()):
+            raise ValueError("Expected absolute parser socket")
         bands = data.pop("length_bands", False)
         if type(bands) is not bool or (bands and not trust):
             raise ValueError("Length bands require managed enrollment")
@@ -334,6 +344,7 @@ class Config:
             signer,
             key_file,
             bands,
+            Path(parser) if parser else None,
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")
@@ -419,15 +430,18 @@ class Config:
         return policy
 
 
-def append_event(config: Config, event: dict) -> None:
-    """Append one compact line in a single syscall on a local filesystem."""
+def append_event(config: Config, event: dict, *, repairing: bool = False) -> None:
+    """Append one compact line in a single syscall on a local filesystem.
+
+    A repair replaces records right afterwards, so the queue may exceed its limit until then.
+    """
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     with config.guard_queue(), private_file(config.audit, flags) as fd:
         if config.chain:
             from .integrity import digest, encode_head, head
 
             seq, prev = head(config)
-            if seq == 0 and os.fstat(fd).st_size:
+            if seq == 0 and os.fstat(fd).st_size and not repairing:
                 raise ValueError("Start a fresh chained audit")
             event["chain"] = {"number": seq + 1, "previous": prev}
         line = (json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n").encode()
@@ -435,7 +449,7 @@ def append_event(config: Config, event: dict) -> None:
             raise ValueError("Audit record too large")
         limit = config.audit_queue_bytes
         size = os.fstat(fd).st_size if limit is not None else 0
-        if limit is not None and size + len(line) > limit:
+        if limit is not None and size + len(line) > limit and not repairing:
             raise OSError("Audit queue full")
         if config.chain:
             anchor = encode_head(config, seq + 1, digest(event))

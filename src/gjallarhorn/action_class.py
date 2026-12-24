@@ -4,7 +4,7 @@
 
 from . import shell
 from .actions import Action, Bash, HttpRequest
-from .catalog import CATALOG, categories
+from .catalog import _GENERIC, CATALOG, categories, recognized
 
 # Give common spellings separate buckets. They still require separate policy decisions.
 LITERALS = {
@@ -81,11 +81,17 @@ def classify(action: Action | None) -> str:
         return "http.get" if action.method == "GET" else "http.head"
     if not isinstance(action, Bash):
         return categories(action)[0]
+    chain = shell.parse(action.command)
+    if not chain:
+        # Report the class the person also sees, found in any recognized step.
+        specific = [name for name in recognized(action) if name not in _GENERIC]
+        if specific:
+            first = categories(action)[0]
+            return first if first in specific else specific[-1]
     # Keep existing specific reporting buckets for project tools.
     names = tuple(name for name in categories(action) if name != "code.indirect")
     if names[0] not in {"shell.exec", "shell.chain", "shell.unsupported", "git.inspect"}:
         return names[0]
-    chain = shell.parse(action.command)
     if not chain:
         return "shell.unsupported"
     if len(chain.steps) != 1:

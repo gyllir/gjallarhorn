@@ -160,7 +160,16 @@ def test_mcp_exact_arguments_and_names(tmp_path):
     assert "unsupported_mode" in run_hook(config(tmp_path, "delegate"), raw, source="claude_mcp")
 
 
-@pytest.mark.parametrize("fields", [{"offset": 1}, {"limit": 2}, {"offset": 3, "limit": 4}])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"offset": 1},
+        {"limit": 2},
+        {"offset": 3, "limit": 4},
+        {"allow_large": True},
+        {"pages": "1-3"},
+    ],
+)
 def test_read_range_keeps_path_policy(tmp_path, fields):
     cfg = config(tmp_path)
     for name, allowed in (("private", True), ("other", False)):
@@ -169,7 +178,15 @@ def test_read_range_keeps_path_policy(tmp_path, fields):
 
 
 @pytest.mark.parametrize(
-    "fields", [{"offset": True}, {"limit": 0}, {"limit": "1"}, {"offset": 1, "unknown": True}]
+    "fields",
+    [
+        {"offset": True},
+        {"limit": 0},
+        {"limit": "1"},
+        {"offset": 1, "unknown": True},
+        {"allow_large": 1},
+        {"pages": 3},
+    ],
 )
 def test_read_range_requires_positive_numbers(tmp_path, fields):
     raw = event("Read", file_path="/workspace/private.txt", **fields)

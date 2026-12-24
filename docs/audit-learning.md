@@ -18,14 +18,14 @@ the original ID. Managed clients upload separately with `control refresh`.
 | `allow` | Exact allow | Continue | Continue or explicitly approve in delegate | None |
 | `review` | No matching rule | Continue | Block | Class and optional sealed details |
 | `deny` | Team or organization denial | Continue | Block | Class and optional sealed details |
-| `error` | Invalid input or expired policy | Continue | Block | Class if available, otherwise `unparsed`, and optional sealed details |
+| `error` | Invalid input or policy | Continue. A managed device without a valid assignment blocks. | Block | Class if available, otherwise `unparsed`, and optional sealed details |
 
 The hook records the response it requests. Check host logs to establish
 whether anything ran. A disabled hook, an earlier native denial or invalid
 configuration can leave no record. If the audit write fails, enforcement
 and delegation block. Observation can continue without a receipt. Monitor
 `audit_unavailable`, pending bytes and refresh failures. [Reconcile a
-local sample with receipts](managed-pilot.md#reconcile-a-device-sample-offline) to check delivery.
+local sample with receipts](audit-data.md#reconcile-a-device-sample-offline) to check delivery.
 
 **Upgrade the server and all receipt readers first.** Older strict readers
 can reject new optional event fields. An old API replica could
@@ -38,9 +38,17 @@ A rule or class can identify a particular command.
 ## Give the central policy team a report
 
 On the operator host, install the `server` extra and set
-`GJALLARHORN_DATABASE_URL` using a read-only account with schema access
-and SELECT on `organizations` and `audit_events`. Keep that account with
-the operator. It can read individual records across organizations.
+`GJALLARHORN_DATABASE_URL` using a separate read-only login. As the owner,
+apply the [operator read grants](../examples/operator-read-grants.sql) once:
+
+```sh
+psql -X -v learning_role=gj_learning -f examples/operator-read-grants.sql
+```
+
+They cover `organizations`, `audit_events`, `report_subjects` and
+`report_thresholds` including the row policies needed after the service
+split. Keep that login with the operator. It can read individual records
+across organizations.
 Share only the reviewed JSON report with maintainers.
 
 ```sh
@@ -64,6 +72,13 @@ verdict and response. Older rows without a class and retired rows drop
 out. A class like `git.status.other` groups multiple spellings. Unrecognized
 programs share `shell.other`. No argument values enter the report.
 
+A command that is not fully parsed reports the most specific class found in
+any recognized step, for example `infra.destroy` for `terraform destroy` on a
+second line. Without one it stays `shell.unsupported` or `shell.dynamic`. It
+never reports a literal bucket such as `git.status.plain`, so no allow rule is
+derived from it. Restart a running reviewer together with the client update.
+The reviewer recomputes the class and refuses a request that differs.
+
 Each group needs at least five distinct people. The daily and weekly exports
 separate teams reaching five people from the remaining pooled teams for
 each UTC day. Each class, verdict, response, confirmation outcome and
@@ -81,23 +96,27 @@ stores an organization-scoped digest. Reports exclude unmapped devices.
 Keep shared accounts unbound. The provisioning authority is responsible
 for uniqueness and for keeping the mapping outside the platform team.
 
-An operator can raise the minimum in PostgreSQL. For example, to require
-ten people in the pilot organization, apply the following as the owner.
+An operator can raise the minimum with the owner connection. For example,
+to require ten people in the pilot organization:
 
-```sql
-INSERT INTO report_thresholds (organization, minimum) VALUES ('pilot', 10)
-ON CONFLICT (organization) DO UPDATE SET minimum = EXCLUDED.minimum;
+```sh
+gjallarhorn control lifecycle --org pilot --minimum-people 10
 ```
+
+The command and the database refuse values below five. Without the option it
+shows the current minimum.
 
 The minimum applies to learning reports and proposed drafts. Restricted
 operational receipt views are separate. A person using several devices
 counts once toward the minimum. Attempts can still include repeated
 actions. This reduces exposure of rare attempts. Comparing successive
-reports may reveal changes. Restrict circulation and cadence.
+reports may reveal changes. Subtracting daily counts from a 30-day total
+can expose a day that was hidden because one person was active. Publish one
+reporting period per audience. Restrict circulation and cadence.
 
 For the example above, reproduce the request with synthetic inputs. Include
 nearby actions that must remain blocked. Have another reviewer label the
-cases, [compare the proposed revision](../README.md#preview-a-policy-change)
+cases, [compare the proposed revision](policy.md#preview-a-policy-change)
 and [stage it](canary.md). A high count can indicate a retry loop. A
 `continue` response in observation tells you nothing about whether the
 host approved the action. Counts never change policy.
@@ -186,7 +205,7 @@ reports `incident_unavailable` without changing the decision.
 ## Open one case
 
 Record the reason and authorization in a restricted incident ticket.
-Retrieve the [request ID and scope](managed-pilot.md#trace-one-decision) and verify them
+Retrieve the [request ID and scope](audit-data.md#trace-one-decision) and verify them
 against the ticket. In the following example both custodians use their
 own private directory, key and access log. Set `request_id` to the actual UUID.
 
@@ -338,7 +357,7 @@ and follow the normal approval process. No change is applied by the report.
 ### Central security console
 
 In split deployments grant the designated team pair the aggregate views
-with `-v organization_reports=true` in [runtime grants](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+with `-v organization_reports=true` in [runtime grants](database-roles.md#restrict-a-reporting-process-to-one-team).
 Reports can then read qualifying signals and length bands from the
 organization's last completed 720-hour period. The views keep raw audit
 rows team-scoped. The application requires an explicit grant as well.

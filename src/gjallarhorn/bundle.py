@@ -11,6 +11,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .agent import Agent
+from .local import AssignmentTime
 from .policy import Policy, label
 from .verification import verification_key
 
@@ -164,10 +165,18 @@ class Trust:
         if any(type(p[k]) is not int for k in ("issued", "expires")):
             raise ValueError("Invalid generation or clock")
         now = int(time.time())
-        if p["issued"] > now + 30 or not 0 < p["expires"] - p["issued"] <= LIFETIME:
+        if not 0 < p["expires"] - p["issued"] <= LIFETIME:
             raise ValueError("Invalid assignment")
+        if p["issued"] > now + 30:
+            raise AssignmentTime(
+                "The assignment was issued in the future. The device clock is slow. "
+                "Correct it and retry."
+            )
         if not allow_expired and now >= p["expires"]:
-            raise ValueError("Expired policy")
+            raise AssignmentTime(
+                "Expired assignment. Refresh the device. If a new sync reports this, "
+                "the device clock is fast. Correct it and retry."
+            )
         team = _parse_layer(p)
         if "peers" in p:
             team = with_peers(team, self.team, p["peers"])

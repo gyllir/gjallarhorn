@@ -40,7 +40,7 @@ jobs:
       - name: Test optional Bash syntax cross-check
         run: |
           uv sync --locked --extra shell-check
-          .venv/bin/python -m pytest -q tests/test_guard.py -k "shadow_omits or required_shell_check or optional_bash"
+          .venv/bin/python -m pytest -q tests/test_guard.py -k "shadow_omits or parser"
           .venv/bin/gjallarhorn compare-shell --cases examples/guard-cases.toml
         env:
           UV_PYTHON: ${{ matrix.python }}
@@ -69,3 +69,33 @@ jobs:
         run: .venv/bin/python scripts/package.py --check-install
         env:
           UV_PYTHON: ${{ matrix.python }}
+
+  deployment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.10'
+      - name: Install pinned kubeconform
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/kubeconform.tgz" \
+            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  $RUNNER_TEMP/kubeconform.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP/bin" kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned PostgreSQL for integration tests
+        run: |
+          image=postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+          if ! docker pull "$image"; then
+            docker pull "mirror.gcr.io/library/$image"
+            echo 'GJALLARHORN_POSTGRES_MIRROR=1' >> "$GITHUB_ENV"
+          fi
+      - name: Check the Helm chart and the read-only server image
+        run: scripts/check-deployment.sh
+        env:
+          UV_PYTHON: '3.14'

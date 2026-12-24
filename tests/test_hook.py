@@ -193,8 +193,8 @@ def test_parallel_requests(tmp_path):
 @pytest.mark.parametrize(
     "option",
     [
-        {"run_in_background": True},
         {"run_in_background": "false"},
+        {"dangerouslyDisableSandbox": True},
         {"timeout": True},
         {"timeout": -1},
         {"description": {}},
@@ -210,14 +210,42 @@ def test_unmodeled_execution_options_are_not_delegated(tmp_path, option):
     )
 
 
-def test_documented_foreground_metadata(tmp_path):
+@pytest.mark.parametrize("background", [False, True])
+def test_documented_metadata_keeps_the_decision(tmp_path, background):
     data = json.loads(EVENT)
-    data["tool_input"].update(description="private info", timeout=120000, run_in_background=False)
+    data["tool_input"].update(
+        description="private info", timeout=120000, run_in_background=background
+    )
     assert (
         outcome(cli.run_hook(setup_config(tmp_path, "delegate"), json.dumps(data).encode()))
         == "allow"
     )
     assert "private info" not in str(audit(tmp_path))
+
+
+def test_background_command_is_still_denied(tmp_path):
+    data = json.loads(EVENT)
+    data["tool_input"]["run_in_background"] = True
+    raw = json.dumps(data).encode()
+    assert outcome(cli.run_hook(setup_config(tmp_path, "enforce", DENY), raw)) == "deny"
+    assert audit(tmp_path)[0]["reason"] == "matched"
+
+
+@pytest.mark.parametrize(
+    "option,named",
+    [
+        ("dangerouslyDisableSandbox", "keep the sandbox enabled"),
+        ("new_option", "Unsupported option new_option. Retry without it"),
+        ("secret text\n", "(unprintable name)"),
+    ],
+)
+def test_unsupported_option_names_the_way_out(tmp_path, option, named):
+    data = json.loads(EVENT)
+    data["tool_input"].update({option: "private-value", "command": "private-command"})
+    result = cli.run_hook(setup_config(tmp_path, "enforce"), json.dumps(data).encode())
+    assert outcome(result) == "deny"
+    assert named in result and "invalid_event" in result
+    assert "private" not in result and "secret" not in result
 
 
 @pytest.mark.parametrize("audit_name", ["local.toml", "rules.toml", "./rules.toml"])

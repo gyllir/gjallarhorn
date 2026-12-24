@@ -266,10 +266,7 @@ class Event(BaseModel):
                 if (
                     self.reason in ("split_required", "unclassified")
                     and self.verdict == "deny"
-                    and (
-                        not isinstance(c, VerifiedConfirmation)
-                        or self.denial_explanation in (None, "disabled")
-                    )
+                    and self.denial_explanation in (None, "disabled")
                 ):
                     raise ValueError("Missing elevated review")
                 if c.count != (2 if self.verdict == "deny" else 1):
@@ -343,6 +340,8 @@ class Receipt(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_id: Literal["gjallarhorn.audit.v1"] = Field(alias="schema")
     received_at: str
+    # Organization generation that no longer accepted the answer on receipt.
+    superseded_by: int | None = Field(default=None, ge=1, lt=2**63)
     event: Event
 
     @field_validator("received_at")

@@ -70,8 +70,7 @@ approvals and MFA stay with the human reviewer.
 
 ## Version and maintenance
 
-The v0.4.0a7 wheel includes the operations guide and `--diagnose`. For v0.4.0a1,
-use the expanded skill from a reviewed checkout.
+The wheel includes the skill that matches its version.
 When updating a local copy, compare the new folder with the installed one
 and preserve local changes. Keep the previous version for rollback.
 

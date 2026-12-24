@@ -14,7 +14,7 @@ Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its n
 
 ## Verify locally
 
-Use a local Docker daemon with Buildx, the [pinned PostgreSQL](../README.md#try-the-managed-pilot) test image,
+Use a local Docker daemon with Buildx, the [pinned PostgreSQL](managed-pilot.md#run-the-demo) test image,
 uv, Kubernetes Helm and kubeconform. The first run downloads public build
 images, Python packages and Kubernetes schemas. Run from the checkout.
 
@@ -48,7 +48,7 @@ namespace before any pilot use.
    supply `image` by digest, `imagePullPolicy` and any `imagePullSecrets`.
    No image is published by this repository.
 2. Initialize the separate database using the operator account. Prepare
-   [runtime grants](managed-pilot.md#separate-the-database-roles). Supply
+   [runtime grants](database-roles.md#separate-the-database-roles). Supply
    only the runtime connection string to the API. For a remote database,
    configure server identity verification and a trusted database CA.
    Set `databaseCaConfigMap` to an existing ConfigMap containing `ca.pem`.
@@ -129,7 +129,7 @@ helm template pilot deploy/helm/gjallarhorn --set replicaCount=2
   readiness before a replacement counts as available. Allow capacity
   for a third pod. These settings apply to compatible rollouts only.
   Stop all old writers for a schema change or signer switch. Follow the
-  [upgrade drill](recovery.md#upgrade-an-existing-pilot). A rolling
+  [upgrade drill](upgrade.md#upgrade-an-existing-pilot). A rolling
   transition between two different active policy signers can cause
   mismatched device reports and refused snapshots.
 - The scheduler constraint uses hostnames, a maximum skew of one and
@@ -204,6 +204,11 @@ a bounded method, static handler name and status. Status 401 uses
 `authentication_failed` and 403 uses `access_denied`. Successful readiness
 probes are omitted. The handler name is shared across teams. The logger
 omits addresses, raw paths, query strings, credentials and payloads.
+A lookup of one decision adds a record with organization, team, the
+credential name and role, request ID and `found` or `not_found`. It names
+who looked, never the device or person concerned. The same record can link
+a credential to an investigation, so restrict access and set a retention
+period. Send it to a system that responders cannot edit if you audit them.
 Configure retention and log rotation at the service boundary. Check proxy
 and ingress logging separately. A response status is operational telemetry
 and does not establish that a host executed an action.
@@ -224,7 +229,7 @@ Use mode 0600 or a dedicated service group with mode 0440. The file must
 belong to root or the service account. Protect all parent paths and any
 volume links. Keep the signer and the deployment DSN outside this file.
 
-1. Apply [scoped grants](managed-pilot.md#separate-the-database-roles) to the replacement login for the same team. Verify the replacement against the
+1. Apply [scoped grants](database-roles.md#separate-the-database-roles) to the replacement login for the same team. Verify the replacement against the
    configured database using a private readiness check.
 2. Atomically replace the complete file or update the projected Secret.
    Every new API connection reads one credential pair. In-flight connections
@@ -243,9 +248,9 @@ CA mount configuration or other startup secrets still require a rollout.
 
 Deploy one pair per team, for example ops-a and reports-a behind one
 team-specific origin and ops-b and reports-b behind another. Use a fresh
-[database login pair](managed-pilot.md#restrict-a-reporting-process-to-one-team)
+[database login pair](database-roles.md#restrict-a-reporting-process-to-one-team)
 for each. Use separate release names, Secrets, login credentials and service
-identities for [operations and reports](managed-pilot.md#split-audit-access-across-services).
+identities for [operations and reports](database-roles.md#split-audit-access-across-services).
 Set the following values in addition to the deployment-specific image,
 network, trust and federation settings. The public verification key is
 the 64-character lowercase hex output of `control keygen`.
@@ -278,8 +283,38 @@ Use the separate organization baseline settings for personal confirmations,
 receipt requirements and signed registration checks.
 
 For scoped reports use fresh role grants for every replacement login as
-described in the [row policy procedure](managed-pilot.md#restrict-a-reporting-process-to-one-team).
+described in the [row policy procedure](database-roles.md#restrict-a-reporting-process-to-one-team).
 Do not use the inherited rotation role pattern for those logins.
+
+### Change the database password of one login
+
+A home installation can keep its single database login. Start the service
+with a password-free `GJALLARHORN_DATABASE_URL` with explicit host and
+dbname and `--database-credentials /private/runtime.json`. Remote hosts
+require verified TLS. Then a new password needs no restart.
+
+1. As the service account write the new password to a second private file,
+   `/private/next.json`, with the same `user`. Keep both files at mode 0600.
+2. As the database owner run `\password LOGIN` in `psql`. It asks for the
+   password and sends only a hash, so nothing reaches the shell history or
+   the server log.
+3. As the service account run
+
+```sh
+gjallarhorn control switch-database-login \
+  --current /private/runtime.json --candidate /private/next.json
+```
+
+The command connects with the new password, checks the schema and that the
+login is unprivileged and then replaces the file. If it fails, the
+current file stays in place. New connections get HTTP 503 between steps 2
+and 3. Hooks treat this like any short server outage. Actions that need a
+live receipt block and queued events upload later. Prepare step 3 before step 2 to keep this to seconds. For a change
+without that gap use two logins as described below. Delete `next.json`
+afterwards.
+
+If the password is part of `GJALLARHORN_DATABASE_URL`, change it with
+`\password`, update the protected environment file and restart the service.
 
 ### Switch a small installation to a prepared login
 

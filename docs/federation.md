@@ -49,7 +49,7 @@ workflow if the issuer cannot guarantee trusted, current membership.
 The effective role is the narrower of the token scope and the local
 grant. An admin token with a reader grant can only read telemetry. A read
 token with an admin grant has the same restriction. See the [permission
-matrix](managed-pilot.md#team-permissions).
+matrix](team-operations.md#team-permissions).
 
 The provider must guarantee a stable, unique subject within its issuer.
 Use a dedicated audience and client. A bearer token can be reused until

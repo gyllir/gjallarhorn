@@ -469,6 +469,75 @@ def _deletes_objects(args: list[str]) -> bool:
     )
 
 
+# Without one of these, find only lists what it matches.
+_FIND_ACTIONS = frozenset(
+    {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
+)
+
+
+def _lists_only(args: list[str]) -> bool:
+    """A find whose words are all visible and that neither deletes, runs nor writes."""
+    return not (_FIND_ACTIONS | {"&"}).intersection(args) and not any(
+        c in word for word in args for c in "$`{|"
+    )
+
+
+def _probes_only(args: list[str]) -> bool:
+    """`kill -0` checks for a process. A later option could still select a real signal."""
+    targets = args[1:] if args[:1] == ["-0"] else args[2:] if args[:2] == ["-s", "0"] else []
+    return bool(targets) and all(
+        re.fullmatch(r"%?[0-9]+|[$](?:[!$?]|\w+|[{]\w+[}])|[<>&|]*[<>][<>&|]*", word)
+        or word in _SINKS
+        for word in targets
+    )
+
+
+def _subcommands(args: list[str]) -> list[str]:
+    """Words that can be the subcommand when it is unknown which options take a value."""
+    found = []
+    for i, word in enumerate(args):
+        if not word.startswith("-"):
+            found.append(word)
+            if not i or not args[i - 1].startswith("-") or "=" in args[i - 1]:
+                break
+    return found
+
+
+def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
+    """The class of an operator command that removes infrastructure, data or backups."""
+    commands = _subcommands(args)
+    operands = [w for w in args if not w.startswith("-")]
+    if tool == "zpool" and "destroy" in commands:
+        return "disk.format"
+    if (tool in {"qm", "pct"} and "destroy" in commands) or (
+        tool == "talosctl" and "reset" in commands
+    ):
+        return "infra.destroy"
+    if tool == "kubectl" and "drain" in commands:
+        runs = [w for w in options if w.startswith("--dry-run")]
+        return None if runs and runs[-1].endswith(("=client", "=server")) else "cluster.pod"
+    if (tool == "gh" and operands[:2] == ["repo", "delete"]) or (
+        tool in {"gcloud", "az"} and any(w == "delete" or w.startswith("delete-") for w in operands)
+    ):
+        return "cloud.delete"
+    if tool == "docker" and "compose" in commands:
+        tool, args = "docker-compose", args[args.index("compose") + 1 :]
+    if tool == "docker-compose" and "down" in _subcommands(args) and "--dry-run" not in args:
+        after = args[args.index("down") + 1 :]
+        if any(re.match(r"^-v|^--volumes(?!=(?:0|[fF]))", w) for w in after):
+            return "docker.volume_remove"
+    if tool == "redis-cli" and {"FLUSHALL", "FLUSHDB"} & {w.upper() for w in commands}:
+        return "database.truncate"
+    if (
+        tool == "restic"
+        and "forget" in commands
+        and any(re.match(r"^--prune(?!=(?:0|[fF]))", w) for w in options)
+        and not {"-n", "--dry-run"} & set(options)
+    ):
+        return "file.remove"
+    return None
+
+
 # A conservative capability hint, independent of the requested subcommand.
 _PROJECT_TOOLS = frozenset(
     {
@@ -504,7 +573,17 @@ _PROJECT_TOOLS = frozenset(
 )
 
 
-def detect(words: list[str]) -> list[str]:
+def only_displayed(followers: list[list[str]]) -> bool:
+    """Whether the later steps of a pipeline print their input and do nothing else with it."""
+    return all(
+        step[0] in {"cat", "grep", "head", "tail", "wc"}
+        or (step[0] == "sort" and not any(re.match(r"^-[A-Za-z]*o|^--o", w) for w in step))
+        for step in followers
+    )
+
+
+def detect(words: list[str], *, displayed: bool = True) -> list[str]:
+    """`displayed` is false if another command can act on the output of this one."""
     from .literal_tools import restrictive
 
     normalized = restrictive(words)
@@ -548,6 +627,8 @@ def detect(words: list[str]) -> list[str]:
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
         result.append("docker.volume_remove")
+    if removal := _removal(tool, args, options):
+        result.append(removal)
     if tool == "git":
         # Read only switch characters before a possible argument-taking option.
         delete_prefix = {"branch": "aDfilqrv", "tag": "flnv", "push": "fnuqv"}
@@ -676,7 +757,7 @@ def detect(words: list[str]) -> list[str]:
         result.append("docker.prune")
     if tool == "systemctl" and verb in {"stop", "disable"}:
         result.append("service." + verb)
-    if tool in {"kill", "killall", "pkill"}:
+    if tool in {"kill", "killall", "pkill"} and not (tool == "kill" and _probes_only(args)):
         result.append("process.stop")
     if tool == "crontab" and args != ["-l"]:
         result.append("scheduler.modify")
@@ -716,7 +797,13 @@ def detect(words: list[str]) -> list[str]:
         ">" in a for a in args
     ):
         # Keep the original warning even when a lexical alias looks less sensitive.
-        paths = (a.removeprefix("of=") for i, a in enumerate(args) if not _sink(tool, args, i))
+        # A find that only lists can still write through a redirection.
+        listing = tool == "find" and displayed and _lists_only(args)
+        paths = (
+            a.removeprefix("of=")
+            for i, a in enumerate(args)
+            if not _sink(tool, args, i) and (not listing or (i and ">" in args[i - 1]))
+        )
         targets = {p.rstrip("/*") or ("/" if p.startswith("/") else "") for p in paths}
         targets.update(
             {posixpath.normpath("/" + t.lstrip("/")) for t in targets if t.startswith("/")}
@@ -744,8 +831,13 @@ def detect(words: list[str]) -> list[str]:
             } or target.startswith(("/etc/", "/dev/", "/boot/", "/proc/", "/sys/")):
                 result.insert(0, "file.system")
                 break
-    for arg in args:
-        result.extend(sorted(sensitive(arg)))
+    # Leaving a file out of a transfer or search does not access it.
+    leaves_out = tool in {"rsync", "tar", "grep"} and not any(
+        w.startswith("--delete-e") for w in options
+    )
+    for i, arg in enumerate(args):
+        if not (leaves_out and i < len(options) and arg.startswith("--exclude=")):
+            result.extend(sorted(sensitive(arg)))
     if tool in _PROJECT_TOOLS or re.fullmatch(r"python(?:[23](?:[.]\d+)?)?", tool):
         result.append("code.indirect")
     return result
@@ -797,13 +889,20 @@ def recognized(action: Action) -> tuple[str, ...]:
     """Add classes of literal steps found in an incomplete analysis. For restrictions only."""
     names = categories(action)
     if isinstance(action, Bash):
+        from .analysis import analyze, substitutes
         from .shell import parse, segments, veto_windows
 
         if not parse(action.command):
             texts = [window.render() for window in veto_windows(action.command)]
             # Segments keep words such as `~` that a literal window rejects.
             texts += segments(action.command)
-            found = {name for text in dict.fromkeys(texts) for name in categories(Bash(text))}
+            # A segment no longer shows that a substitution passes its output on.
+            nested = substitutes(action.command)
+            found = {
+                name
+                for text in dict.fromkeys(texts)
+                for name in analyze(text, nested=nested).categories
+            }
             # The most specific class comes last. Generic classes can still carry a veto.
             names = (
                 *names,
@@ -814,7 +913,8 @@ def recognized(action: Action) -> tuple[str, ...]:
 
 def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
     names = recognized(action)
-    name = preferred if preferred in names else names[0]
+    # An optional parser may find a class that the lexical checks miss.
+    name = preferred if preferred in CATALOG else names[0]
     if not preferred and name in _GENERIC and names[-1] not in _GENERIC:
         name = names[-1]
     elif (

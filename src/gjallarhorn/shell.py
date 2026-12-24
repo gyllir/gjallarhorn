@@ -102,6 +102,10 @@ def _valid_step(words: list) -> bool:
     )
 
 
+def literal(words: tuple[str, ...]) -> bool:
+    return _valid_step(list(words))
+
+
 def parse(command: str) -> Chain | None:
     if len(command) > 4096:
         return None

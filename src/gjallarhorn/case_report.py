@@ -138,6 +138,11 @@ def report(args):
         ("Reported hook response", event["response"]),
         *host,
         ("Received", receipt.received_at),
+        *(
+            [("Superseded by organization generation", receipt.superseded_by)]
+            if receipt.superseded_by
+            else []
+        ),
         ("Challenge SHA-256", proof["challenge"]),
         ("Decision SHA-256", hashlib.sha256(encoded(document)).hexdigest()),
     ]

@@ -189,16 +189,3 @@ def test_suspend_cannot_extend_console_session(console):
     console.wall_deadline = 0
     assert request(console, b'{"op":"teams"}')[0] == 403
     assert not console.client.paths
-
-
-def test_incompatible_parser_mode_returns_actionable_preview(console, monkeypatch):
-    from gjallarhorn.policy import SHELL_WARNING, Mode, Policy
-
-    policy = Policy.parse(
-        b'version=3\nrevision="one"\nshell_check="tree-sitter-bash"\nrules=[]', deny_only=True
-    )
-    monkeypatch.setattr(
-        "gjallarhorn.console.dispatch", lambda client, data: policy.check_mode(Mode.OBSERVE)
-    )
-    status, body = request(console, b'{"op":"preview"}')
-    assert status == 422 and json.loads(body) == {"shell_warning": SHELL_WARNING}

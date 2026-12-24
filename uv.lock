@@ -294,7 +294,7 @@ wheels = [
 
 [[package]]
 name = "gjallarhorn"
-version = "0.4.0a7"
+version = "0.5.0a1"
 source = { editable = "." }
 
 [package.optional-dependencies]

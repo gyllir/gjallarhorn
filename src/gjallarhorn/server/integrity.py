@@ -82,7 +82,8 @@ def record(db, identity, report: Heartbeat):
     return {"status": status}
 
 
-def fleet(db, scope):
+def fleet(db, scope, *, exact=False):
+    """Heartbeats for the monitoring feed are exact. Everyone else sees the UTC day."""
     from ..policy import Policy
 
     row = db.execute(
@@ -92,13 +93,14 @@ def fleet(db, scope):
     settings = Policy.parse(row["policy"].encode(), deny_only=True).installation if row else None
     minutes = (settings or {}).get("stale_minutes", 10)
     return db.execute(
-        """SELECT p.organization, p.team, p.id, h.last_heartbeat,
+        """SELECT p.organization, p.team, p.id,
+        CASE WHEN %s THEN h.last_heartbeat ELSE date_trunc('day',h.last_heartbeat,'UTC') END AS last_heartbeat,
         CASE WHEN h.last_heartbeat IS NULL THEN 'missing'
              WHEN h.last_heartbeat < clock_timestamp()-make_interval(mins => %s) THEN 'stale'
              ELSE h.reported_state END AS status
         FROM principals p LEFT JOIN audit_heads h ON (h.organization,h.team,h.device)=(p.organization,p.team,p.id)
         WHERE p.organization=%s AND p.team=%s AND p.active AND p.kind='device' ORDER BY p.id""",
-        (minutes, *scope),
+        (exact, minutes, *scope),
     ).fetchall()
 
 

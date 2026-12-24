@@ -2,7 +2,7 @@
 
 Give each automation or interactive agent its own device credential, policy
 cache, configuration, audit stream and protected execution environment.
-Upgrade the server, clients and [database grants](recovery.md) first.
+Upgrade the server, clients and [database grants](database-roles.md) first.
 Use the [registration example](../examples/agent.toml) with the operator
 database connection.
 
@@ -12,7 +12,7 @@ gjallarhorn control enroll --org pilot --team Platform --kind device \
 ```
 
 Use the registered name as the managed device ID and follow the
-[device deployment guide](managed-pilot.md). Use guard or enforce mode.
+[device deployment guide](devices.md). Use guard or enforce mode.
 A registered agent receives its scope inside the signed assignment.
 In the console, open **Devices** and click the device name. Historical
 decision traces include the registration. Ordinary devices remain unchanged.
@@ -34,7 +34,7 @@ decision traces include the registration. Ordinary devices remain unchanged.
 
 ### Pin the expected registration
 
-For unattended workloads copy the same registration fields into a
+For a registered agent copy the same registration fields into a
 `[managed.agent]` table in the protected device configuration. Preserve
 the order of `kinds`. A pin rejects missing or changed registrations,
 including those in an otherwise valid signed assignment after recovery.

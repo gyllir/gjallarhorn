@@ -1,8 +1,10 @@
-# Guardrails pilot
+# Modes and human approval
 
 A team owns its operational rules. An organization can veto an action
 for every team. A developer can add local restrictions. A reviewer may
-confirm one particular request without modifying any rule.
+confirm one particular request without modifying any rule. This page covers
+the modes and the confirmation. See [policies](policy.md) for rules and
+[models](judge.md) for explanations.
 
 ## Try a decision offline
 
@@ -11,6 +13,7 @@ the repository root. This creates a private test directory. The CLI
 evaluates the strings without executing them.
 
 ```sh
+umask 077
 work=$(mktemp -d)
 cp examples/guard*.toml "$work/"
 gjallarhorn validate --config "$work/guard.toml"
@@ -37,70 +40,17 @@ your own before rolling it out.
 
 Set `language = "de"` at the top level of the device configuration for German explanations. English is the default.
 
-For unmatched actions teams may opt into [escalation](#escalate-unknown-actions), which also changes advise mode.
+With a configured judge, an action without a rule needs [two steps](judge.md#escalate-unknown-actions) in guard and enforce
+when the model rates high risk, is unsure or does not answer.
 
 Steps require an explicitly configured reviewer. Missing reviewer, timeout,
 invalid signature, a changed policy or an incomplete second step means
 block. A successful confirmation returns control to the host. Native
 permissions still apply. The original verdict stays in the receipt.
-`guard` also explains allows. `enforce` keeps allows silent. Explain runs
+Allowed actions produce no message in any mode. `gjallarhorn check` still returns the explanation. Explain runs
 before a tool call. Observation is silent and permits audit failure.
 A missing or invalid configuration blocks before the hook can trust a mode.
 Delegation is limited to the original Claude Bash and typed JSON interfaces.
-
-## Preview the example
-
-The 112 [synthetic regression cases](../examples/guard-cases.toml) cover
-literal rules, near misses, compounds, files, MCP and HTTP. Their expected
-outcomes describe the sample policy. They cannot establish production
-accuracy or the false positive rate of a model.
-
-```sh
-gjallarhorn compare --current examples/actions.toml --candidate examples/guard-policy.toml \
-  --cases examples/guard-cases.toml --mode guard --require-allow-coverage
-```
-
-## Layer rules
-
-Version 3 extends [literal rules](policy-v2.md) with `effect = "review"`
-and a `[classes]` table. Classes can only review or deny. A denial wins
-over a review or allow. List explicit rules first, including `rules = []`
-for a class-only policy. Use the existing approval and rollout process.
-The preview shows class changes separately. Only the supplied test cases
-and known literal actions can be simulated. The preview assumes no
-human override. Add positive and negative cases for every changed class.
-
-An example organization baseline follows. The minimum protects devices
-running a valid signed snapshot against a lower configured mode. A minimum
-of `enforce` accepts only that mode. A minimum of `guard` also accepts
-`enforce`. Omit the minimum for a mixed observation pilot.
-
-```toml
-version = 3
-revision = "org-1"
-minimum_mode = "guard"
-reviewer_keys = []
-rules = []
-
-[classes]
-"file.ssh" = "deny"
-"cluster.namespace" = "deny"
-```
-
-For managed devices a missing baseline or an omitted or empty reviewer list disables exceptions. Populate it with authorized
-Ed25519 public keys as lowercase hex. Standalone clients use their locally configured key. The server checks signed
-outcomes against both the referenced and current organization key lists.
-Before rotating a key, drain pending receipts while both keys are trusted.
-Revocation rejects late uploads signed with that key, which can stall the queue.
-Preserve those local records for investigation. The
-private action is committed by a digest. A device can misreport facts or
-omit events. A receipt proves neither execution nor physical presence.
-
-To tighten local policy, add `personal = "personal.toml"` at the top level
-of the device configuration. The file uses a deny-only policy with its
-own revision. Minimum mode, reviewer selection and advice are forbidden
-there. Personal rule names stay on the device. An organization denial
-always wins in a blocking mode.
 
 ## Confirm a live request
 
@@ -184,395 +134,7 @@ an open tab, browser history or extensions may retain content. Close the
 tab after deciding. Keep the default terminal-only workflow when those
 risks are unacceptable.
 
-## Host adapters
-
-Generate a fragment and review it in an isolated profile. Commands print
-JSON and never edit active settings. Use absolute paths to the installed
-executable and configuration. Configure the host to trust the reviewed
-hook and verify that a known denial leaves a marker file absent.
-
-```sh
-gjallarhorn claude-settings --config "$work/guard.toml" --tool Bash --tool Read --tool Write --tool Edit --tool MCP
-gjallarhorn host-settings --host codex --config "$work/guard.toml"
-gjallarhorn host-settings --host copilot --config "$work/guard.toml"
-gjallarhorn host-settings --host kiro --config "$work/guard.toml"
-```
-
-Linux observations used disposable profiles and scripted loopback model
-responses. No remote model quality or latency was measured.
-
-| Host | Evidence | Limits |
-|---|---|---|
-| [Claude Code](action-contract.md#host-checks) | Bash host matrix, Read, Write, Edit and one MCP namespace | Selected tools only. Edit used a new file. |
-| [Codex CLI](https://developers.openai.com/codex/hooks/) 0.177.3 | Bash allow, deny and no match. Patch allow and deny checked against file creation. | The probe explicitly trusted the freshly generated hook for the process. An unreviewed definition was skipped. Verify trust with `/hooks`. MCP has fixture coverage only. |
-| [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) 1.0.121 | Bash allow, deny and no match checked against file creation | No IDE extension or non-shell coverage. |
-| [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.11.0 | [Protocol fixtures](kiro-replay.md), a v1 registration fragment and one externally reported disposable-host run in which an allowed command ran and denied commands left no marker | Shell matcher only. Hook failure, competing hooks and other tools untested. Keep out of enforcement until tested. |
-
-The launcher can be disabled or bypassed. Test missing executables,
-timeouts, native permissions and competing hooks on every target version.
-Inspect both the audit and the actual effect. The host can return success
-after a blocked request. Local hooks cannot guarantee interception.
-
-## Audit delivery and installation checks
-
-Upgrade operators, database, API replicas and readers to schema 37 and
-[refresh grants](../examples/runtime-grants.sql) before enrolling new
-clients. Drain old queues first. Use a fresh managed audit path for
-`audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
-that setting. The manifest must live in an independently protected
-directory. Pin at least the resolved configuration and host settings.
-Keep a protected copy of the exact approved settings for recovery.
-
-```sh
-gjallarhorn seal-installation --output "$pins" --file "$config" --file "$settings"
-gjallarhorn control refresh --url "$api" --config "$config" --token-file "$device_token"
-gjallarhorn control integrity --url "$api" --team "$team" --token-file "$reader_token"
-```
-
-For offline protection on a fresh chain, set `audit_key_file` alongside
-`audit_chain` before signing the configuration. Generate a unique 32-byte
-random binary secret per enrollment in a separate private directory.
-The hook account must own the file with mode 0600. Keep it outside the
-queue and its backups. Never reuse the API token or a reviewer key.
-
-HMAC-SHA256 binds the local head to the enrollment, sequence and final
-record digest. Changing a queued record and recomputing the hashes fails
-verification without the secret. An existing unsigned head cannot be
-upgraded in place. Drain and reconcile the old enrollment before starting
-a fresh one with a new key. Restoring a complete older copy or deleting
-all local state may still hide an unreported tail. A process with access
-to the key can forge a local head. Use [central receipts](organization-rollout.md#require-central-evidence-before-returning-a-confirmation)
-for decisions that must reach independent storage before release.
-
-Schedule refresh independently of the hook, more often than every ten
-minutes. Review the Devices table. Each receipt links to the previous
-digest. The service checks sequence and digest in the transaction that
-commits the event. A heartbeat can commit a pending tip before it arrives.
-Retries of identical receipts are idempotent. Inspect the following states.
-
-| State | Operator action |
-|---|---|
-| intact | Confirm host coverage periodically with an independent test. |
-| unchecked | No settings check was reported. Verify the manifest configuration. |
-| pending | Drain the queue and check again. Investigate persistent lag. |
-| missing or stale | Check enrollment, independent scheduler and connectivity. The default stale threshold is ten minutes. |
-| changed | Investigate pins and settings. Preserve evidence before recovery. |
-| broken, rollback or mismatch | Isolate the client. Preserve queue, cursor, head and server receipts. Reconcile before re-enrollment. |
-
-A managed endpoint task may opt into repair of **one private settings
-file** by running the following after reporting drift. It requires a
-matching pinned recovery copy. It preserves a changed file alongside the
-target with a quarantine suffix. Use a trusted parent and no concurrent
-editors. Protect and retire quarantined copies like the original.
-
-```sh
-gjallarhorn restore-settings --manifest "$pins" --target "$settings" --source "$known_good"
-```
-
-A missing hook cannot report its own absence. Changes before the first
-external commitment, a fully compromised endpoint and a compromised
-server remain outside this check. Queue and head updates use separate
-writes. An interrupted update can require manual reconciliation. Never
-reset the head or silently disable chaining to clear an alert.
-
-For TLS client authentication supply `control serve --client-ca-file`
-along with the server TLS options. Every TLS connection including probes
-then needs a client certificate. Supply `--client-cert` and `--client-key`
-on API commands. Use private keys. The enrollment bearer still controls
-scope. `--events-per-minute N` limits newly committed events per enrollment
-across replicas. The CLI and Helm chart default to 600 per minute per device.
-Use `eventsPerMinute` to configure the chart. Zero disables the limit. Set it at least as large as the
-upload batch. A 429 rolls back the batch. Keep request rate limits at
-the gateway as well.
-
-## Feed a collector
-
-Use a private [NDJSON export](managed-pilot.md#export-audit-events)
-and its trusted SHA-256. Validate the entire scope before delivery. Choose
-one destination. The local agent receives Unix datagrams. The HTTPS
-option uses [Splunk HEC](https://help.splunk.com/en/splunk-enterprise/get-started/get-data-in/9.1/get-data-with-http-event-collector/set-up-and-use-http-event-collector-in-splunk-web)
-with a separate collector token.
-
-```sh
-gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --syslog /dev/log
-gjallarhorn control forward-events --org "$org" --team "$team" --export "$file" --sha256 "$sum" --hec "$https_origin" --token-file "$hec_token" --ca-file "$ca"
-```
-
-See [Wazuh and Splunk delivery](siem.md) for per-destination setup and retries.
-
-The sender omits device identifiers, signatures, evidence, raw actions,
-classes and rule names. Request IDs and timing can still permit correlation.
-A send can partially succeed. Deduplicate by scope and request ID on
-retry. Tests use a real Unix socket and a local HTTPS receiver with a
-test CA. Verify indexing and retention with your deployed collector.
-
-### Explain a team rule
-
-Version 3 accepts five optional single-line fields on individual rules.
-The owner can use up to 80 characters and each other field up to 300.
-Write for developers and team readers. Keep secrets and personal details
-out of this text. The host can forward explanations to a model.
-
-```toml
-[[rules]]
-id = "build"
-effect = "deny"
-argv = ["touch", "build.flag"]
-description = "Create or update a build marker."
-rationale = "Only the Payments CI pipeline may mark a build."
-impact = "A manual marker could trigger downstream automation."
-alternative = "Start a build through the Payments pipeline."
-owner = "Payments"
-```
-
-The signed assignment includes the text. A reviewer sees the guidance
-alongside the action. The decision trace and team snapshot look up the
-historical revision. Changing the wording requires a new revision and
-does not change past explanations. Class rules retain the built-in text.
-
-## Escalate unknown actions
-
-Upgrade the control plane and clients before enabling this option.
-Older parsers reject the new field and older collectors reject the new
-event reasons. Add this table to a version 3 team policy with a new
-revision and configure the [device profile](policy-v2.md#optional-advisory-judge).
-
-```toml
-[judge]
-profile = "local-review"
-share = "analysis"
-escalate = true
-```
-
-This opt-in changes only unmatched actions on live hooks and local checks.
-A review class by itself does not cancel escalation for an otherwise
-unmatched action. This preserves required-judge and outage handling when
-a catalog upgrade recognizes additional option spellings. A class denial
-still blocks, and a class review still restricts an explicit allow.
-In guard, enforce and **advise**, even a low-risk recommendation requires
-one signed confirmation. A validated high-risk recommendation requires two
-steps by the same reviewer. Without a reviewer the action stays blocked.
-Delegate blocks both outcomes. Observe and explain continue. Kiro replay
-keeps the original deterministic classification.
-
-| Assessment | Event reason | Verdict |
-| --- | --- | --- |
-| Valid deny/high, including a cached result | `judge_escalation` | deny |
-| Valid allow or review | `judge_review` | review |
-| No usable assessment, outage mode `review` | `judge_review` | review |
-| No usable assessment, outage mode `elevated` or `block` | `judge_outage` | deny |
-
-Set **`judge_outage = "elevated"`** at the top level of a v3 baseline
-or team policy, before any TOML table. This applies to unmatched actions
-with signed escalation enabled. The strictest setting across the organization
-and applicable teams wins. Upgrade collectors and clients before enabling it.
-
-- `review` keeps the single confirmation used when the setting is absent.
-- `elevated` requires two steps. The stronger of the review and denial
-  factor requirements applies. The enterprise example selects this mode
-  and requires FIDO2 for denials.
-- `block` offers no exception in enforcement modes.
-
-These modes apply to timeouts, budget exhaustion, errors, unavailable
-profiles and uncertain assessments after any gateway fallback.
-With `required = true`, a missing or disabled integration still blocks
-before this decision. Unclassified commands follow the same routing unless
-an [exception setting](#exceptional-review-of-incomplete-and-over-limit-commands) blocks them.
-
-Explicit rules retain their existing behavior. The model cannot release
-an action or override an organization veto. Rollout simulation uses the
-configured outage decision without contacting a model. Test with your selected
-model before rollout. The collector checks routing against the historical
-policy and validates signed answers. It cannot independently establish
-what the device sent to the model or whether the model was correct.
-
-### Approve full commands for a managed judge
-
-For a [managed gateway](model-gateway.md), also match the host and use the
-gateway route as the model. The registry and team assignment restrict downstream providers.
-
-For a managed device, sharing the full shell command now requires all
-three settings below. This includes advisory requests and explanations
-of denials. Upgrade the collector and clients first. Older versions
-reject the new baseline field and cannot enforce its disclosure rules.
-An existing managed `command` profile without an approved baseline stops
-sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
-
-1. Publish a version 3 organization baseline with a new revision. Preserve
-   existing rules, class restrictions, minimum mode and reviewer keys.
-   Append this table at the end of the baseline.
-
-   ```toml
-   [command_judge]
-   profile = "local-review"
-   provider = "openai_chat"
-   port = 8080
-   model = "local-model"
-   ```
-
-2. Set the version 3 team policy's judge table to request that profile.
-
-   ```toml
-   [judge]
-   profile = "local-review"
-   share = "command"
-   escalate = true
-   ```
-
-3. In the [trusted device profile](policy-v2.md#optional-advisory-judge)
-   match all four endpoint fields exactly and set `allow_command = true`.
-   Keep the existing timeout and budget limits. For explanations set
-   `explain = true` and optionally `semantic_hints = true`. For German
-   set `language = "de"` at the top level. Regenerate host settings if
-   the hook timeout changes.
-
-The control plane signs the assignment containing both policy layers.
-A personal policy cannot supply the approval. The hook checks it before
-consulting cached advice or contacting the configured service. If any gate
-is missing, command escalation makes no model request. The signed
-`judge_outage` policy selects ordinary review, elevated review or blocking.
-Standalone installations can still use advisory command
-sharing. They cannot activate command escalation.
-
-A model name and local port identify a configuration. They cannot attest
-which process owns that port or where it forwards data. A full command
-can include secrets. Approve only a protected endpoint with suitable
-retention and forwarding controls. Removing the table in a new baseline
-revokes approval when each device receives the update. A disconnected
-device can retain its previous signed assignment until expiry.
-
-For opted-in unmatched actions the client records a coarse `judge_delay`
-bucket on valid, failed, uncertain and timed-out assessments. Values are
-`under_1s`, `under_3s` (one to under three seconds) and `at_least_3s`.
-Timing covers the local advice call including setup and validation.
-Cache hits, disabled profiles, exhausted budgets and open circuits have
-no timing. The reviewer signs this field when answering a challenge.
-It excludes human response time. Team reports count measurements and
-the subset taking at least three seconds over the previous UTC day.
-
-## Scope a frequent operation
-
-[Protected workspace](../examples/protected-workspace.toml) is an
-alternative team example for a disposable checkout. It authorizes exactly
-three spellings of Git status in `/workspace`. Extra flags, another
-directory, missing directory information or a new chain still need
-review unless another restriction applies. Choose the actual trusted
-working directory and check that the host provides it. A directory string
-does not authenticate the executable, configuration or repository.
-
-```sh
-gjallarhorn compare --current examples/guard-policy.toml \
-  --candidate examples/protected-workspace.toml \
-  --cases examples/protected-cases.toml --mode guard --require-allow-coverage
-```
-
-This example keeps the original guard class restrictions and strengthens
-selected ones. It replaces the literal rules, including the previous
-unscoped allows for `pwd` and `whoami`. The restrictive classes were
-chosen after inspecting the [development matrix](evaluation.md#deterministic-policy-matrix).
-All 500 critical and compound examples now get deny. All 500 routine
-examples still get review because they lack a working directory and
-use different arguments. These results demonstrate regression coverage
-only. A lexical classifier can miss aliases, nested code, wrappers and
-unfamiliar options. Upgrade readers before activating new classes.
-
-Version 3 also accepts a directory on an explicit chain allow.
-
-```toml
-[[rules]]
-id = "branch-and-summary"
-effect = "allow"
-cwd = "/workspace"
-steps = [["git", "branch", "--show-current"], ["git", "diff", "--stat"]]
-operators = ["&&"]
-```
-
-This example uses TOML array-of-tables syntax. In a policy with an inline
-`rules = [ ... ]` list, add an inline table to that list instead. Do not mix
-both forms. The host must supply the **initial** working directory. The
-rule matches the entire sequence including operators. A different operator,
-another step or a missing directory cannot match this rule. Denied
-fragments and restrictive classes retain precedence. The hook cannot
-track directory changes inside a command. Review each step before allowing
-a sequence. Upgrade all readers before using this version 3 extension.
-
-Managed observation requires a readable, valid signed assignment. A missing,
-expired or corrupt snapshot blocks even in observation mode because the
-organization minimum cannot be verified. Complete initial sync before hook
-registration and refresh before expiry. Standalone observation is unchanged.
-
-## Command review size
-
-With a version 3 policy the default is 4096 Unicode characters, counted
-before whitespace normalization. A version 3 organization baseline can
-set `max_command_chars = 256` at the top level (1–4096) to keep reviews
-short, as the enterprise example does. Teams may lower the limit. A longer
-fully parsed command receives `split_required` unless an organization veto
-already applies. A longer unclassified command is denied without an exception.
-A judge that receives full commands accepts up to 4096 bytes. A command close
-to the default limit with many non-ASCII characters is reviewed without advice. The agent must propose separate actions. Each one
-receives a fresh decision. By default there is no exception. Splitting is never automatic.
-
-For recognized chains the review includes numbered local risk descriptions
-and keeps the original command. Priority is a presentation aid based on
-known classes. It cannot determine runtime effects or branch reachability.
-
-### Sign expected hook registrations
-
-For managed installations generate a dedicated Ed25519 key on a protected
-signing host with `gjallarhorn control keygen --key "$installation_key"`.
-Put the printed public key in the top-level `integrity_signer` setting and
-set `integrity_manifest` to the final signed file path before capturing pins.
-Protect both the config and the verification code through endpoint management.
-
-```sh
-gjallarhorn seal-installation --output "$candidate" --file "$config" --file "$settings"
-# Transfer only the candidate list to the signing host and review each pin.
-gjallarhorn sign-installation --input "$candidate" --key "$installation_key" \
-  --registration "$settings" --output "$signed"
-```
-
-Check that the approved settings actually register the expected hook for all
-required tools. Supply each absolute settings path with a separate
-`--registration`. Distribute the signed JSON to the configured path.
-The payload contains the format, registration file paths and a map of absolute
-paths to SHA-256 digests. The hook and refresh check the complete file bytes,
-so even a formatting change requires approval. Recovery with a signed file
-requires `restore-settings --signer "$public_key"` alongside the usual flags.
-An unsigned replacement fails when the public key is pinned.
-
-An endpoint file monitor can watch every path in `payload.files` and compare
-its hash with the approved inventory. For example, generate a Wazuh syscheck
-entry for each path using the site's XML encoder, such as
-`<directories realtime="yes" check_sha256sum="yes">/etc/gjallarhorn/device.toml</directories>`.
-Use a separately trusted copy for that inventory. Never automatically sign
-pins supplied by an endpoint. This check covers changes to approved files.
-It cannot attest that a host invoked a missing hook or ran the verifier.
-
-### Literal tool prefixes
-
-Structured policies also check restrictive matches after removing known
-literal prefixes such as `sudo -u deploy --`, `env -u TEMP` and
-`nice -n 10`, absolute executable directories and selected global Git,
-Docker and Helm options. An allow still needs the actual submitted words
-and any required working directory. Unknown wrapper options and incomplete
-option operands make the command unclassified. This bounded vocabulary
-does not resolve executable contents, shell aliases or environment state.
-
-The built-in analyzer recognizes common literal process wrappers, including
-`timeout`, `nohup` and `setsid`. It also checks wrapped interpreters in
-pipelines. System path checks consider both the original and lexically
-normalized absolute path, without following symbolic links. Add a
-`"cluster.manifest"` class rule for deletion by manifest or kustomization.
-Gjallarhorn does not read manifests to infer the affected resource types.
-
-For partial parses of up to 4096 characters the engine also checks
-recoverable literal segments before and after the unknown part for
-organization vetoes. A separator inside a quoted string can cause a
-conservative block. Recovered segments never authorize execution.
-Larger inputs stay blocked even when exceptional review is enabled.
-
-### Require a verified security key for exceptions
+## Require a verified security key for exceptions
 
 Managed and server installations include the FIDO2 library. Run
 `gjallarhorn register-factor --output "$runtime/credential"` in a trusted
@@ -619,15 +181,16 @@ hardware provenance or host execution. Validate enrollment independently
 and test the actual authenticator, HID access and PIN path before rollout.
 Automated tests use signed fixtures without a physical token.
 
-### Exceptional review of incomplete and over-limit commands
+## Exceptional review of incomplete and over-limit commands
 
 An incomplete analysis is an ordinary review by default. A configured judge
 explains the command and a person decides, as for any unmatched action.
 Recognized denials and class restrictions still apply. The analysis can miss
 effects inside quotes, substitutions or scripts, so a veto on such a command
 is a best effort. Set `unclassified = "block"` in a team policy or an
-organization baseline where that is unacceptable. A required second shell
-parser has the same effect.
+organization baseline where that is unacceptable. In everyday agent work
+quotes, variables and `~` are common, so this setting stops most commands.
+An [additional shell parser](policy.md#connect-a-shell-parser) looks further into them.
 
 Over-limit commands block by default and must be split. A version 3
 organization baseline can open an exceptional path for either condition.
@@ -651,43 +214,16 @@ a matching organization command judge, a signed team request with
 `share = "command"`, local disclosure consent and explanations enabled.
 The exception request itself opts into explaining this denial.
 
-Both paths require guard or enforce mode, two confirmations and the
-registered FIDO2 credential. An ordinary denial configured as `block`
-also prevents this exception. A recognized organization veto wins.
+Both paths require guard or enforce mode and two confirmations. The
+organization baseline chooses the factor with `[confirmation] deny`, which is
+`standard`, `mfa`, `fido2` or `block`. Without that setting FIDO2 is required,
+and a team cannot lower it. A recognized organization veto wins.
 A command that is both incomplete and over the limit must be rewritten.
 The audit event records the original denial, advice availability and
 confirmation outcome. Only the optional encrypted record captures the
 displayed explanation. Model text cannot establish the actual effect.
 
-### Require a managed installation
-
-The organization can require signed pins in a version 3 baseline. Replace
-the placeholder with the same Ed25519 public key used for the manifest.
-
-```toml
-[installation]
-signer = "<64 lowercase hex characters>"
-on_registration_change = "block"
-stale_minutes = 10
-```
-
-With this section present a missing manifest, wrong signer, invalid
-signature, changed device configuration or changed non-registration file
-blocks the hook. The default `block` also stops a changed or missing
-registration. During deployment `report` lets an invoked hook warn on
-stderr and continue normal policy evaluation for that specific drift.
-The next refresh reports a still-present discrepancy and exits with an
-error. A short-lived discrepancy between refreshes may escape central
-reporting. For independent coverage use endpoint monitoring. Store
-registration files separately from executable code and configuration.
-
-Set the fleet threshold from 1 to 43200 minutes. This changes freshness
-classification only. Schedule refresh through the organization's existing
-scheduler. Stale and missing signals always mean unknown availability.
-The endpoint platform correlates independent online evidence before
-escalation. Enable the Wazuh or Splunk export separately.
-
-### Bind confirmation keys to individual accounts
+## Bind confirmation keys to individual accounts
 
 For a managed workforce set `personal_review = true` at the top of the
 organization's v3 baseline. Keep the approved `reviewer_keys` list.
@@ -711,28 +247,6 @@ operator-controlled. A shared account must never receive a personal
 reference. Key ownership alone cannot prove presence or understanding.
 For higher assurance require user verification on a separate authenticator.
 
-### Tighten individual team rules
-
-A version 3 review or deny rule can set its own stronger requirement.
-
-```toml
-[[rules]]
-id = "review-context"
-effect = "review"
-argv = ["pwd"]
-confirmation = "fido2"
-```
-
-Use `block` to prohibit exceptions. Omit the field for normal inheritance.
-The hook checks overlapping literal rules across all assigned teams,
-including each recognized step in a chain. A weaker first match cannot
-cancel another matching rule's restriction. For exceptional review of a
-partially analyzed or oversized action the strictest individual requirement
-in the assignment applies. Use guard or enforce. Review the settings
-comparison even if a simulation shows the same verdict for both revisions.
-The server can verify the cited rule independently. It cannot reconstruct
-every overlapping match from a minimized event without the action.
-
 ### Size a reviewer directory
 
 A v3 organization baseline accepts up to 4,096 reviewer public keys.
@@ -745,102 +259,3 @@ keys can be correlated across devices. Keep the identity register private.
 Check the 1 MiB policy limit with actual factor mappings and rules before
 distribution. Upgrade older clients with the former 256-key organization
 limit before publishing a larger directory.
-
-### Historical receipts and offline limits
-
-An uploaded event describes the team revision the client cited. Intake can
-accept delayed events after a new revision is published. There is no team
-revision age cutoff on historical intake. Current reviewer authorization
-and applicable organization checks still apply. A valid receipt does not
-prove the latest policy was present when the action was requested.
-
-Signed snapshots live for at most 3600 seconds. A process with control of
-local state may restore an older, still-valid snapshot and its local markers.
-Protect the endpoint and monitor revision drift independently. Availability
-of a Git server alone establishes neither control API reachability nor freshness.
-Use online receipts for decisions that must reach the service before release.
-Test disconnected operation and renewal before rollout.
-
-Use v3 policies to enforce the command review length limit. A deployment
-using only legacy v1/v2 policies has no such limit. Preserve native host
-protections and verify the installed hook independently.
-
-### Require a second shell parser
-
-Install the `shell-check` extra in the hook's virtual environment before
-publishing this top-level setting in a version 3 organization or team policy.
-
-```toml
-shell_check = "tree-sitter-bash"
-```
-
-**Check client modes before publishing.** A mandatory parser requires
-`guard` or `enforce`. In `observe`, `advise`, `explain` and `delegate` the
-hook blocks **every action**, including file operations and ordinary allows,
-with `minimum_mode`. This also applies to an inherited requirement. Keep
-observation pilots on a compatible policy. Test the parser and the intended
-enforcement mode on a separate pilot before expanding the rollout.
-A policy preview cannot establish which clients have the worker installed.
-
-In guard and enforce modes the hook requires agreement on literal words,
-command boundaries and operators before a shell action can proceed. A
-required worker that fails, times out after two seconds, or disagrees causes
-a blocking engine error. Existing organization vetoes remain binding.
-A command that the built-in parser cannot classify cannot receive an
-exception under this setting. All applicable teams inherit the requirement.
-
-The hook starts a fixed Python worker in isolated mode with an empty
-environment. It sends command bytes over stdin. No shell is invoked.
-The worker runs with the hook's OS privileges. Protect the installed
-environment and dependencies. This is a syntax check. Neither parser
-knows the contents of scripts, the live filesystem or runtime expansion.
-Policy simulation alone does not run the optional worker.
-
-### Compare parsers before rollout
-
-Run `gjallarhorn compare-shell --cases examples/guard-cases.toml` with
-the optional extra installed. The offline comparison reads a local test
-corpus and emits counts only. It never issues approvals or runs commands.
-`agree` means both parsers recognized the same steps. Inspect
-`external_reject`, `local_reject`, `both_reject`, `different` and
-`too_long` before requiring agreement. Non-shell cases count as
-`not_shell`. A missing or failed worker stops the comparison with exit 1
-and an incomplete count. Agreement says nothing about whether an operation
-is safe in its intended environment.
-
-## Programs that load more code
-
-An allow for `git status` checks the command. Depending on the repository,
-Git can also run [hooks](https://git-scm.com/docs/githooks). A test runner
-can execute a test the agent just wrote. The original tool request does
-not describe every operation inside that process.
-
-Run `gjallarhorn validate --config /absolute/path/device.toml` or preview
-the candidate policy with `compare` or the team console. The warning
-identifies up to eight allow rules by ID, even when another restriction
-already applies. It never includes the arguments. There is no extra prompt
-for an ordinary allow unless you configure a restriction.
-
-For a team that wants to review these calls, try this version 3 example
-in observation first. It reviews even the exact Git allow below.
-
-```toml
-version = 3
-revision = "project-1"
-rules = [{id="status",effect="allow",argv=["git","status"]}]
-
-[classes]
-"code.indirect" = "review"
-```
-
-The class covers Git, common build tools, package managers, test runners,
-shells and interpreters by executable name. The [catalog](../src/gjallarhorn/catalog.py)
-lists the recognized names. This is intentionally broad across subcommands.
-It can include a help request and miss a renamed executable. A version 3
-organization baseline can use `deny` to veto the whole class. Evaluate
-the impact on normal work first. No additional policy is enabled on upgrade.
-
-A [control-file rule](action-contract.md#protect-control-files) covers
-selected direct writes. It cannot inspect code already in a project.
-Keep unfamiliar repositories and build jobs in an isolated environment
-with limited credentials and native tool restrictions.

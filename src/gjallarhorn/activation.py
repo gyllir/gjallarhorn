@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from . import claude, hosts
+from .json_input import decode_json
 from .local import Config, read_limited
 
 PROFILES = {
@@ -19,6 +20,45 @@ PROFILES = {
     "standard": ("Bash", "Write", "Edit"),
     "extended": ("Bash", "Write", "Edit", "Read", "MCP"),
 }
+
+
+class RegistrationConflict(ValueError):
+    """Fixed diagnostic. Never include a path or the contents of a settings file."""
+
+
+def _values(node, names: tuple[str, ...]) -> list[str]:
+    if isinstance(node, dict):
+        return [
+            text
+            for key, value in node.items()
+            for text in (
+                [value] if key in names and isinstance(value, str) else _values(value, names)
+            )
+        ]
+    return (
+        [text for item in node for text in _values(item, names)] if isinstance(node, list) else []
+    )
+
+
+def _conflict(existing: bytes, planned: bytes) -> RegistrationConflict:
+    """Name what differs between two registrations for the same host."""
+    try:
+        old, new = decode_json(existing), decode_json(planned)
+    except (ValueError, RecursionError):
+        old = new = None
+    programs = ("command", "bash")
+    if not _values(old, programs):
+        cause = "The existing file is not a registration from this tool."
+    elif _values(old, ("matcher",)) != _values(new, ("matcher",)):
+        cause = "It covers a different tool profile. Repeat the original --profile or --tool."
+    elif _values(old, programs) != _values(new, programs):
+        cause = "It uses a different program or configuration path. Check both."
+    else:
+        cause = "Its failure setting or timeout differs. Check mode, reviewer and judge settings."
+    return RegistrationConflict(
+        f"Conflicting registration, left unchanged. {cause} "
+        "Review and remove the old file before a deliberate change."
+    )
 
 
 def add_selection(parser: argparse.ArgumentParser) -> None:
@@ -77,8 +117,8 @@ def _publish(target, content):
         try:
             os.link(tmp.name, target)
         except FileExistsError:
-            if read_limited(target, trusted=True) != content:
-                raise ValueError("Conflicting host settings") from None
+            if (existing := read_limited(target, trusted=True)) != content:
+                raise _conflict(existing, content) from None
             return False
     fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -132,20 +172,25 @@ def activate(args):
             args.profile if host == "claude" else None,
         )
         content = (json.dumps(data, indent=2) + "\n").encode()
-        if os.path.lexists(target) and read_limited(target, trusted=True) != content:
-            raise ValueError("Conflicting host settings")
+        if os.path.lexists(target) and (existing := read_limited(target, trusted=True)) != content:
+            raise _conflict(existing, content)
         planned[str(target)] = content
     pending = 0
     if config.manifest:
         registered: set[str] = set()
         pins = _pins(config.manifest, config.integrity_signer, registered)
         if str(path) not in pins or str(path) in registered:
-            raise ValueError("Missing installation configuration pin")
+            raise RegistrationConflict(
+                "The signed installation does not pin this configuration path. Check --config."
+            )
         for name, content in planned.items():
             if (config.integrity_signer and name not in registered) or pins.get(
                 name
             ) != hashlib.sha256(content).hexdigest():
-                raise ValueError("Unapproved registration")
+                raise RegistrationConflict(
+                    "The signed installation approves a different registration. Check the output "
+                    "path, tool profile and program path against the approved values."
+                )
         for name, value in pins.items():
             if name in planned:
                 continue
@@ -155,7 +200,9 @@ def activate(args):
                 pending += 1
                 continue
             if fingerprint(Path(name)) != value:
-                raise ValueError("Changed installation")
+                raise RegistrationConflict(
+                    "Changed installation. A pinned file differs from its approved digest."
+                )
     if (
         Config.load(path) != config
         or snapshot.policy != config.snapshot().policy

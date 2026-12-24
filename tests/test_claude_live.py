@@ -28,7 +28,7 @@ def test_recorded_claude_code_event_decodes():
     [
         # A real Claude Code Bash parameter: it runs the command outside the sandbox.
         ({"dangerouslyDisableSandbox": True}, "Unknown Bash option"),
-        ({"run_in_background": True}, "Unsupported background option"),
+        ({"run_in_background": "true"}, "Invalid background option"),
         ({"unexpected": 1}, "Unknown Bash option"),
         ({"timeout": 0}, "Invalid timeout"),
     ],
