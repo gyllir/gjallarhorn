@@ -64,6 +64,13 @@ verdict and response. Older rows without a class and retired rows drop
 out. A class like `git.status.other` groups multiple spellings. Unrecognized
 programs share `shell.other`. No argument values enter the report.
 
+A command that is not fully parsed reports the most specific class found in
+any recognized step, for example `infra.destroy` for `terraform destroy` on a
+second line. Without one it stays `shell.unsupported` or `shell.dynamic`. It
+never reports a literal bucket such as `git.status.plain`, so no allow rule is
+derived from it. Restart a running reviewer together with the client update.
+The reviewer recomputes the class and refuses a request that differs.
+
 Each group needs at least five distinct people. The daily and weekly exports
 separate teams reaching five people from the remaining pooled teams for
 each UTC day. Each class, verdict, response, confirmation outcome and

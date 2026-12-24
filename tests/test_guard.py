@@ -165,6 +165,7 @@ def interactive(root, command, answers, *, change=None, wrong=False):
         ("git status", [False], False),
         ('git commit -m "fix bug"', [True], True),
         ('git commit -m "fix bug"', [False], False),
+        ("cd demo\nterraform destroy", [True], True),
     ],
 )
 def test_live_confirmation(tmp_path, command, answers, passed):

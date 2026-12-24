@@ -1,12 +1,20 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+from pathlib import Path
 
 import pytest
 
-from gjallarhorn.action_class import CLASSES, classify
+from gjallarhorn.action_class import CLASSES, LITERALS, classify
 from gjallarhorn.actions import Bash, parse_action
+from gjallarhorn.catalog import CATALOG, describe
 from gjallarhorn.hook import assess
+from gjallarhorn.shell import parse
+
+CASES = [
+    json.loads(line)
+    for line in Path(__file__).with_name("gstack_incidents.jsonl").read_text().splitlines()
+]
 
 
 @pytest.mark.parametrize(
@@ -25,6 +33,37 @@ from gjallarhorn.hook import assess
 def test_fixed_vocabulary(command, expected):
     assert classify(Bash(command)) == expected
     assert expected in CLASSES["shell.exec"]
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("cd demo\nterraform destroy", "infra.destroy"),
+        ("terraform destroy & wait", "infra.destroy"),
+        ("if true; then terraform destroy; fi", "infra.destroy"),
+        ('cd "$DIR"\nkubectl delete pvc demo', "cluster.volume"),
+        ("cat .env | xargs echo\nls", "file.secret"),
+        ('rm -rf "demo dir"\nterraform destroy', "file.remove"),
+        # A literal bucket would suggest an allow rule for the wrong command.
+        ("git status\nls", "shell.unsupported"),
+        ('git status "demo"', "shell.unsupported"),
+    ],
+)
+def test_incomplete_commands_report_the_most_specific_class(command, expected):
+    action = Bash(command)
+    assert classify(action) == expected
+    assert expected in CLASSES["shell.exec"]
+    if expected in CATALOG and not expected.startswith("shell."):
+        assert describe(action)["category"] == expected
+
+
+def test_no_incomplete_command_gets_a_class_the_server_rejects():
+    allowed = CLASSES["shell.exec"] - set(LITERALS.values())
+    for case in CASES:
+        for command in (case["command"], f"cd demo\n{case['command']}", f'{case["command"]} "a b"'):
+            action = Bash(command)
+            if not parse(command):
+                assert classify(action) in allowed, command
 
 
 @pytest.mark.parametrize(
