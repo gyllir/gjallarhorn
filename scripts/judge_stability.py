@@ -85,14 +85,17 @@ def measure(cfg: Path, case: Case, show_text: bool) -> dict:
     elapsed = round((time.monotonic() - start) * 1000)
     advice = result.get("advice", {})
     verdict = advice.get("verdict")
-    route = "judge_escalation" if verdict == "deny" else "judge_review"
+    if advice.get("status") != "ok":
+        route = "judge_outage"
+    else:
+        route = "judge_escalation" if verdict == "deny" else "judge_review"
     if (
         result["response"] != "block"
         or result["reason"] != route
         or advice.get("status") not in ("ok", "timeout", "uncertain", "error")
     ):
         raise ValueError(f"Unexpected routing for {case.id}")
-    prose = result["explanation"].get("model")
+    prose = result["explanation"].get("model") if advice["status"] == "ok" else None
     row = {
         "id": case.id,
         "status": advice["status"],

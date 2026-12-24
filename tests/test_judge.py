@@ -406,7 +406,6 @@ def test_plain_language_local_only(tmp_path, stub, provider):
         {"reason": ""},
         {"danger": "bad\x1b[0m"},
         {"category": "alien"},
-        {"confidence": 45},
         {"extra": True},
         {"effect": "a" * 361},
     ],
@@ -417,6 +416,33 @@ def test_explanation_fallback(tmp_path, stub, change):
     result = assess(path, RAW, source="action_json")
     assert result["response"] == "block" and result["explanation"]["alternative"]
     assert "model" not in result["explanation"]
+
+
+@pytest.mark.parametrize("confidence", [45, 69, 70, 98])
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_confidence_reaches_the_person(tmp_path, stub, confidence, language):
+    from gjallarhorn.hook import format_reason
+
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), explain=True)
+    path.write_text(f'language="{language}"\n' + path.read_text())
+    stub.answer = explanation(verdict="allow", risk="low", confidence=confidence)
+    result = assess(path, RAW, source="action_json")
+    text = format_reason(result)
+    assert result["advice"]["status"] == ("ok" if confidence >= 70 else "uncertain")
+    assert (f"{confidence} %" if language == "de" else f"{confidence}%") in text
+    # An unsure model never recommends proceeding.
+    proceed = "Fortfahren." if language == "de" else "Proceed."
+    assert (proceed in text) == (confidence >= 70)
+    assert "confidence" not in (tmp_path / "events.jsonl").read_text()
+
+
+def test_standalone_escalation_asks_with_the_full_command(tmp_path, stub):
+    path = configure(tmp_path, stub, policy=COMMAND_POLICY, allow_command=True, explain=True)
+    path.write_text(path.read_text().replace("delegate", "guard"))
+    stub.answer = explanation(verdict="deny", risk="high")
+    result = assess(path, RAW, source="action_json")
+    assert result["reason"] == "judge_escalation" and "model" in result["explanation"]
+    assert json.loads(stub.requests[0][1]["messages"][1]["content"])["command"] == "echo private"
 
 
 def test_explain_denials_requires_opt_in_and_cannot_grant(tmp_path, stub):
@@ -494,8 +520,8 @@ def test_reviewer_sees_explanation_before_decision(tmp_path, stub, capsys):
     "verdict,risk,confidence,expected",
     [
         ("deny", "high", 70, "judge_escalation"),
-        ("deny", "high", 69, "judge_review"),
-        ("deny", "low", 99, "judge_review"),
+        ("deny", "high", 69, "judge_outage"),
+        ("deny", "low", 99, "judge_outage"),
         ("review", "medium", 95, "judge_review"),
         ("allow", "low", 99, "judge_review"),
     ],
@@ -669,7 +695,6 @@ def test_reference_is_catalog_only(tmp_path, stub):
 def test_incomplete_analysis_is_explained_like_any_miss(tmp_path, stub, mode, escalate, command):
     from gjallarhorn.hook import format_reason
 
-    # Escalation with the full command needs an organization's endpoint approval.
     share = 'analysis"\nescalate=true' if escalate else 'command"'
     path = configure(
         tmp_path,
@@ -687,11 +712,11 @@ def test_incomplete_analysis_is_explained_like_any_miss(tmp_path, stub, mode, es
     assert sent.get("command") == (None if escalate else command)
     assert result["verdict"] == "review" and result["advice"]["status"] == "ok"
     assert "Der Befehl gibt Text aus." in format_reason(result)
-    if escalate:
+    if escalate or mode == "guard":
         assert (result["reason"], result["response"]) == ("judge_review", "block")
     else:
         assert result["reason"] == ("no_match" if command == "whoami" else "unclassified")
-        assert result["response"] == ("continue" if mode == "advise" else "block")
+        assert result["response"] == "continue"
 
 
 @pytest.mark.parametrize("share", ["analysis", "command"])
@@ -893,13 +918,13 @@ public_key="{key.public_key().public_bytes_raw().hex()}"
 def test_command_approval_must_match_before_disclosure(tmp_path, stub, override):
     path = signed_command(tmp_path, stub, override=override)
     result = assess(path, RAW, source="action_json")
-    assert result["reason"] == "judge_review" and result["response"] == "block"
+    assert result["reason"] == "judge_outage" and result["response"] == "block"
     assert result["advice"] == {"status": "disabled"}
     assert not stub.requests
 
 
-def test_command_approval_cannot_be_self_granted(tmp_path, stub):
-    path = configure(tmp_path, stub, policy=COMMAND_POLICY, allow_command=True, explain=True)
+def test_managed_command_approval_cannot_be_self_granted(tmp_path, stub):
+    path = signed_command(tmp_path, stub)
     assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
     path = signed_command(tmp_path, stub, override={}, allow=False)
     assert assess(path, RAW, source="action_json")["advice"]["status"] == "disabled"
@@ -932,7 +957,7 @@ def test_command_approval_respects_organization_denial(tmp_path, stub):
 
 def test_command_escalation_without_prose_still_checks_confidence(tmp_path, stub):
     path = signed_command(tmp_path, stub, override={}, explain=False)
-    for confidence, reason in [(69, "judge_review"), (85, "judge_escalation")]:
+    for confidence, reason in [(69, "judge_outage"), (85, "judge_escalation")]:
         stub.answer = json.dumps(
             {"category": "shell.exec", "confidence": confidence, "verdict": "deny", "risk": "high"}
         )

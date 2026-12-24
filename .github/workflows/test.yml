@@ -40,7 +40,7 @@ jobs:
       - name: Test optional Bash syntax cross-check
         run: |
           uv sync --locked --extra shell-check
-          .venv/bin/python -m pytest -q tests/test_guard.py -k "shadow_omits or required_shell_check or optional_bash"
+          .venv/bin/python -m pytest -q tests/test_guard.py -k "shadow_omits or parser"
           .venv/bin/gjallarhorn compare-shell --cases examples/guard-cases.toml
         env:
           UV_PYTHON: ${{ matrix.python }}

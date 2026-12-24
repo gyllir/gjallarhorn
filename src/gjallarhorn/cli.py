@@ -12,7 +12,7 @@ from . import claude, hosts
 from .hook import HookSource, assess, format_reason, process
 from .json_input import MAX_EVENT
 from .local import Config, validation_hint
-from .policy import Mode, Response, ShellModeError
+from .policy import Mode, Response
 
 
 def _notice(result: dict) -> bool:
@@ -227,9 +227,6 @@ def main() -> int:
             report = compare_files(
                 args.current, args.candidate, args.cases, args.mode, args.baseline
             )
-        except ShellModeError as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
         except ImportError:
             print("Install the managed extra for reviewer key validation", file=sys.stderr)
             return 2

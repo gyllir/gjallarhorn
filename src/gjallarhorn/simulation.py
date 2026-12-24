@@ -78,7 +78,7 @@ def _judge(request: JudgeRequest | None) -> dict | None:
         result["shadow"] = True
     if request.required:
         result["required"] = True
-    if request.escalate:
+    if request.escalate is not False and request.share != "shape":
         result["escalate"] = True
     return result
 
@@ -109,7 +109,7 @@ def _review_settings(policy: Policy):
         "max_command_chars": policy.max_command_chars,
         "receipt_mode": policy.receipt_mode,
         **({"shell_check": "tree-sitter-bash"} if policy.requires_shell_check else {}),
-        **({"judge_outage": policy.outage_mode} if policy.outage_mode != "review" else {}),
+        **({"judge_outage": policy.outage_mode} if policy.may_escalate else {}),
     }
 
 
@@ -144,8 +144,8 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     results = []
     for case in cases:
-        before = current.route(current.evaluate(case.action))
-        after = candidate.route(candidate.evaluate(case.action))
+        before = current.route(current.evaluate(case.action), mode)
+        after = candidate.route(candidate.evaluate(case.action), mode)
         results.append(
             {
                 "case": case.id,

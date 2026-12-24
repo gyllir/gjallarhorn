@@ -145,10 +145,6 @@ async function rpc(op, params = {}) {
       413: "Input too large. Keep each file below 1 MiB.",
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
-    if (response.status === 422 && (op === "preview" || op === "apply")) {
-      const detail = await response.json().catch(() => null);
-      if (detail?.shell_warning) messages[422] = detail.shell_warning;
-    }
     if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
     if (op === "updateFinding") {
       messages[409] = "Another analyst updated this finding. Reopen it to review their changes.";
@@ -1523,7 +1519,7 @@ async function models() {
             ms += r.latency_ms;
             cost += r.micros;
             const rating = pick(["Helpful", "Unclear", "Incorrect"], "", "Unrated");
-            rating.disabled = !exp;
+            rating.disabled = !(v && exp);
             rating.setAttribute("aria-label", "Explanation rating");
             const profile = state.config.profiles[name];
             measurements.push({
@@ -1539,7 +1535,7 @@ async function models() {
               status: r.assessment.status,
               latency_ms: r.latency_ms,
               reserved_micros: r.micros,
-              has_explanation: Boolean(exp),
+              has_explanation: Boolean(v && exp),
               rating,
             });
             rows.push([

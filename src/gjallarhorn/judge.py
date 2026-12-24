@@ -96,7 +96,7 @@ def advise(
         if local.structured_output:
             job["structured_output"] = True
         explain = local.explain and request.share in ("analysis", "command")
-        if explain or (request.share == "command" and request.escalate):
+        if explain or (request.share == "command" and request.escalate is not False):
             from .catalog import categories
 
             job["action"]["categories"] = list(categories(action))
@@ -242,8 +242,13 @@ def _assessment(job: dict, raw: object) -> dict:
         or RISK[answer["verdict"]] != answer["risk"]
     ):
         raise ValueError("Inconsistent advice")
+    result: dict = {"status": "ok", **answer}
+    recommendation = answer["verdict"]
     if confidence < 70:
-        return {"status": "uncertain"}
+        # Show the text with its low confidence, but never recommend proceeding from it.
+        result = {"status": "uncertain"}
+        recommendation = "review" if recommendation == "allow" else recommendation
     if prose and (text := _prose(prose, action.get("command"))):
-        answer["explanation"] = text
-    return {"status": "ok", **answer}
+        shown = {"confidence": confidence} if "categories" in action else {}
+        result["explanation"] = {**text, **shown, "recommendation": recommendation}
+    return result

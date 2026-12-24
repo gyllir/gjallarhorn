@@ -12,7 +12,7 @@ from functools import cached_property
 from . import shell
 from .actions import Action, Bash, label, parse_action
 from .agent import Agent
-from .catalog import CATALOG, categories, recognized
+from .catalog import CATALOG, categories, detect, recognized
 
 
 class MissingReviewFactor(ValueError):
@@ -27,13 +27,9 @@ class MinimumError(ValueError):
     pass
 
 
-class ShellModeError(MinimumError):
-    """Fixed public diagnostic for a required parser in an incompatible mode."""
-
-
 SHELL_WARNING = (
-    "Required Bash cross-check blocks every action in observe, advise, explain and delegate. "
-    "Install the shell-check extra and verify guard or enforce on affected clients before rollout."
+    "A required shell parser must answer on every client. Without it each shell command is "
+    "blocked. Install the shell-check extra or start the external parser before rollout."
 )
 
 
@@ -121,7 +117,8 @@ class JudgeEndpoint:
 class JudgeRequest:
     profile: str
     share: str
-    escalate: bool = False
+    # Unset escalates wherever a person confirms. See Policy.escalates.
+    escalate: bool | None = None
     shadow: bool = False
     required: bool = False
 
@@ -131,7 +128,9 @@ class JudgeRequest:
             raise ValueError("Required judge needs escalation")
         if type(self.shadow) is not bool or (self.shadow and self.share != "analysis"):
             raise ValueError("Shadow comparisons require analysis")
-        if type(self.escalate) is not bool or (self.escalate and self.share == "shape"):
+        if self.escalate not in (None, False, True) or type(self.escalate) is int:
+            raise ValueError("Expected boolean")
+        if self.escalate and self.share == "shape":
             raise ValueError("Escalation requires analysis or command")
         if self.share not in ("shape", "command", "analysis"):
             raise ValueError("Invalid disclosure")
@@ -211,10 +210,26 @@ class Policy:
     receipt_mode: str | None = None
     judge_outage: str | None = None
     shell_check: str | None = None
+    # Commands an optional parser found in the current action. For restrictions only.
+    recovered: tuple[tuple[str, ...], ...] = dc_field(default=(), compare=False, repr=False)
 
     @property
     def requires_shell_check(self) -> bool:
         return bool(self.shell_check or (self.baseline and self.baseline.shell_check))
+
+    @property
+    def shell_parser(self) -> str:
+        # The organization's choice wins over a team's.
+        return str((self.baseline and self.baseline.shell_check) or self.shell_check)
+
+    @cached_property
+    def _recovered_fragments(self) -> tuple[Bash, ...]:
+        return tuple(
+            fragment
+            for words in self.recovered
+            if shell.literal(words)
+            for fragment in shell.Chain((" ".join(words),), ()).fragments()
+        )
 
     @property
     def command_limit(self) -> int | None:
@@ -228,13 +243,11 @@ class Policy:
         return "all" in modes or ("elevated" in modes and (verdict == "deny" or factor))
 
     def exception_mode(self, reason: str) -> str:
-        # Syntax agreement cannot establish that the policy classified the action.
-        if reason == "unclassified":
-            if self.requires_shell_check:
-                return "block"
-            # Without an explicit restriction this is an ordinary review.
-            if not any(reason in dict(p.exceptions) for p in (self, self.baseline) if p):
-                return "review"
+        # Without an explicit restriction an incomplete analysis is an ordinary review.
+        if reason == "unclassified" and not any(
+            reason in dict(p.exceptions) for p in (self, self.baseline) if p
+        ):
+            return "review"
         if (
             not self.baseline
             or not self.judge
@@ -264,6 +277,7 @@ class Policy:
                 candidates.update(
                     chain.fragments() if chain else shell.veto_fragments(action.command)
                 )
+                candidates.update(self._recovered_fragments)
         return [
             r.confirmation
             for r in restricted
@@ -272,9 +286,22 @@ class Policy:
 
     @property
     def outage_mode(self) -> str:
+        """Without a usable assessment, ask twice unless the policy says otherwise."""
         levels = ("review", "elevated", "block")
         return max(
-            (p.judge_outage or "review" for p in (self, self.baseline) if p), key=levels.index
+            (p.judge_outage for p in (self, self.baseline) if p and p.judge_outage),
+            key=levels.index,
+            default="elevated",
+        )
+
+    @property
+    def may_escalate(self) -> bool:
+        return bool(self.judge and self.judge.share != "shape" and self.judge.escalate is not False)
+
+    def escalates(self, mode: Mode) -> bool:
+        # Advise shows the assessment and continues. Only an explicit setting stops there.
+        return self.may_escalate and bool(
+            (self.judge and self.judge.escalate) or mode in (Mode.GUARD, Mode.ENFORCE)
         )
 
     def verification(
@@ -293,9 +320,13 @@ class Policy:
             for layer in (self, self.baseline)
             if layer
         ]
-        if reason == "judge_outage":
-            if self.outage_mode == "block":
-                raise ValueError("Judge assessment required")
+        if reason == "judge_outage" and self.outage_mode == "block":
+            raise ValueError("Judge assessment required")
+        # A denial never needs less than the review it replaced, whether a model rating
+        # or another team turned that review into a denial.
+        if reason in ("judge_outage", "judge_escalation") or (
+            verdict == "deny" and self.memberships
+        ):
             levels.extend(
                 dict(p.confirmation).get("review", "standard") for p in (self, self.baseline) if p
             )
@@ -317,7 +348,9 @@ class Policy:
                 explanation != "available" and not (mode == "outage" and outage)
             ):
                 raise ValueError("No authorized exceptional review")
-            levels.append("fido2")
+            # The organization chooses the factor. A team cannot lower the default.
+            if not self.baseline or "deny" not in dict(self.baseline.confirmation):
+                levels.append("fido2")
         if "block" in levels:
             raise ValueError("No exception permitted")
         if "fido2" not in levels and "mfa" not in levels:
@@ -350,7 +383,7 @@ class Policy:
         if version == 3:
             if "shell_check" in data:
                 shell_check = data.pop("shell_check")
-                if shell_check != "tree-sitter-bash":
+                if shell_check not in ("tree-sitter-bash", "external"):
                     raise ValueError("Invalid shell check")
             if "judge_outage" in data:
                 judge_outage = data.pop("judge_outage")
@@ -483,6 +516,9 @@ class Policy:
             allowed = required | {"escalate", "shadow", "required"} if version == 3 else required
             if not isinstance(options, dict) or not required <= options.keys() <= allowed:
                 raise ValueError("Invalid judge request")
+            # Version 2 has no setting to opt out, so it never escalates.
+            if version == 2:
+                options["escalate"] = False
             judge = JudgeRequest(**options)
         if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
             raise ValueError("Expected revision and rules")
@@ -579,17 +615,15 @@ class Policy:
         return next((dict(rule.guidance) for rule in self.rules if rule.id == rule_id), {})
 
     def route(
-        self, decision: Decision, *, high: bool = False, unavailable: bool = True
+        self, decision: Decision, mode: Mode, *, high: bool = False, unavailable: bool = True
     ) -> Decision:
-        if decision.unmatched and self.judge and self.judge.escalate:
+        if decision.unmatched and self.escalates(mode):
             if unavailable and not high and self.outage_mode != "review":
                 return Decision(Verdict.DENY, "judge_outage")
             return judge_decision(high)
         return decision
 
     def check_mode(self, mode: Mode):
-        if self.requires_shell_check and mode not in (Mode.GUARD, Mode.ENFORCE):
-            raise ShellModeError(SHELL_WARNING)
         if mode not in (Mode.GUARD, Mode.ENFORCE) and any(rule.confirmation for rule in self.rules):
             raise MinimumError("Restricted rules require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):
@@ -632,12 +666,17 @@ class Policy:
                     return 4
                 if choice.verdict is Verdict.DENY:
                     return 3
-                if choice.unmatched and self.judge and self.judge.escalate:
+                if choice.unmatched and self.may_escalate:
                     return 2
                 return int(choice.verdict is Verdict.REVIEW)
 
             result = max(
-                (replace(layer, baseline=self.baseline)._evaluate(action) for layer in self.layers),
+                (
+                    replace(layer, baseline=self.baseline, recovered=self.recovered)._evaluate(
+                        action
+                    )
+                    for layer in self.layers
+                ),
                 key=severity,
             )
         else:
@@ -647,7 +686,9 @@ class Policy:
             and result.reason not in ("organization_deny", "organization_class", "split_required")
             and (result.reason != "unclassified" or result.unmatched)
         ):
-            restriction = self.personal._evaluate(action, inherit_structure=self._structured_shell)
+            restriction = replace(self.personal, recovered=self.recovered)._evaluate(
+                action, inherit_structure=self._structured_shell
+            )
             if restriction.verdict is Verdict.DENY:
                 return Decision(Verdict.DENY, "personal_deny", restriction.rule_id)
         return result
@@ -670,6 +711,8 @@ class Policy:
             fragments = tuple(chain.fragments())
         elif isinstance(action, Bash) and partial:
             fragments = shell.veto_fragments(action.command)
+        if structured:
+            fragments += self._recovered_fragments
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (
@@ -679,6 +722,8 @@ class Policy:
         classes: set[str] = set()
         if self.class_rules or (self.baseline and self.baseline.class_rules):
             classes.update(recognized(action) if structured else categories(action))
+            if structured:
+                classes.update(name for words in self.recovered for name in detect(list(words)))
         review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
@@ -720,8 +765,7 @@ class Policy:
         # still receive at least the class restriction.
         # A step found in an incomplete analysis does not make the whole action matched.
         if review and (
-            (review.reason == "review_rule" and not incomplete)
-            or not (self.judge and self.judge.escalate)
+            (review.reason == "review_rule" and not incomplete) or not self.may_escalate
         ):
             return review
         if incomplete:

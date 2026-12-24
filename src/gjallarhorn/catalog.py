@@ -814,7 +814,8 @@ def recognized(action: Action) -> tuple[str, ...]:
 
 def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
     names = recognized(action)
-    name = preferred if preferred in names else names[0]
+    # An optional parser may find a class that the lexical checks miss.
+    name = preferred if preferred in CATALOG else names[0]
     if not preferred and name in _GENERIC and names[-1] not in _GENERIC:
         name = names[-1]
     elif (

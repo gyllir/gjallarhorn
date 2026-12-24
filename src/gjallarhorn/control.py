@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID
 
 from .local import Config, EndpointConflict, private_file, read_limited
-from .policy import Mode, ShellModeError, ShellRuleFormatError, label
+from .policy import Mode, ShellRuleFormatError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
 
@@ -1111,7 +1111,6 @@ def main(argv):
         EndpointConflict,
         MissingEndpoint,
         Rejected,
-        ShellModeError,
     ) as exc:
         print(str(exc), file=sys.stderr)
         return 1

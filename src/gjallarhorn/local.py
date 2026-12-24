@@ -196,6 +196,7 @@ class Config:
     integrity_signer: str | None = None
     audit_key_file: Path | None = None
     length_bands: bool = False
+    shell_parser_socket: Path | None = None
 
     @property
     def anchor(self):
@@ -283,6 +284,9 @@ class Config:
                 if options["archive"].queue_for_vault and not trust:
                     raise ValueError("Managed device required for vault deposits")
             reviewer = Reviewer(**options)
+        parser = data.pop("shell_parser_socket", None)
+        if parser is not None and (not isinstance(parser, str) or not Path(parser).is_absolute()):
+            raise ValueError("Expected absolute parser socket")
         bands = data.pop("length_bands", False)
         if type(bands) is not bool or (bands and not trust):
             raise ValueError("Length bands require managed enrollment")
@@ -334,6 +338,7 @@ class Config:
             signer,
             key_file,
             bands,
+            Path(parser) if parser else None,
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")

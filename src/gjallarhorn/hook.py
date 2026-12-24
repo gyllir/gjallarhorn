@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from . import claude, hosts, kiro
+from . import claude, hosts, kiro, shell
 from .action_class import classify
 from .actions import Action, Bash, parse_action
 from .catalog import describe
@@ -85,8 +85,8 @@ def _judge_enabled(config: Config, policy: Policy) -> bool:
     if not local.allow_command:
         return False
     if not config.trust:
-        # Standalone command advice remains available, never command escalation.
-        return not request.escalate
+        # The same person owns the policy and the device setting. Advice never approves.
+        return True
     approval = policy.baseline.command_judge if policy.baseline else None
     return approval == JudgeEndpoint(
         local.profile, local.provider, local.port, local.model, host=local.host
@@ -163,16 +163,28 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         if (
             isinstance(action, Bash)
             and policy.requires_shell_check
+            and len(action.command) <= 4096
             and decision.reason not in ("organization_deny", "organization_class", "agent_scope")
-            and (
-                decision.reason not in ("split_required", "unclassified")
-                or policy.exception_mode(decision.reason) != "block"
-            )
         ):
-            from .shell_check import compare
+            from . import shell_check
 
-            if compare(action.command) != "agree":
-                raise ValueError("Required syntax check failed")
+            try:
+                syntax = shell_check.analyze(
+                    action.command, policy.shell_parser, config.shell_parser_socket
+                )
+            except (OSError, ValueError):
+                print("Gjallarhorn: shell_parser_unavailable", file=sys.stderr)
+                raise
+            policy = replace(policy, recovered=syntax.commands)
+            decision = policy.evaluate(action)
+            if decision.verdict is Verdict.ALLOW and syntax.chain != shell.parse(action.command):
+                # Two readings of the same text. A person decides.
+                decision = Decision(
+                    Verdict.REVIEW
+                    if policy.exception_mode("unclassified") == "review"
+                    else Verdict.DENY,
+                    "unclassified",
+                )
         special = decision.verdict is Verdict.DENY and decision.reason in (
             "unclassified",
             "split_required",
@@ -216,7 +228,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 advice = {"status": "disabled"}
             if (
                 decision.unmatched
-                and policy.judge.escalate
+                and policy.escalates(config.mode)
                 and advice
                 and advice.get("status") in ("ok", "timeout", "error", "uncertain")
             ):
@@ -225,7 +237,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                     "under_1s" if elapsed < 1 else "under_3s" if elapsed < 3 else "at_least_3s"
                 )
             if advice and (words := advice.pop("explanation", None)):
-                model_text = {**words, "recommendation": advice["verdict"]}
+                model_text = words
             if denied:
                 if advice:
                     denial_explanation = advice["status"]
@@ -245,6 +257,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         if source != "kiro_replay":
             routed = policy.route(
                 decision,
+                config.mode,
                 high=bool(advice and advice.get("verdict") == "deny"),
                 unavailable=not advice or advice.get("status") not in ("ok", "cached"),
             )
@@ -295,11 +308,16 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             description["revision"] = layer.revision
     if description and model_text:
         description["model"] = model_text
-    elif description and decision.reason in ("judge_review", "judge_escalation", "judge_outage"):
+    elif description and (
+        decision.reason in ("judge_review", "judge_escalation", "judge_outage")
+        or (decision.verdict is Verdict.REVIEW and policy.judge)
+    ):
         # Never suggest execution from a missing or unusable explanation.
         description["local_recommendation"] = (
             "deny" if decision.verdict is Verdict.DENY else "review"
         )
+        if not advice or advice["status"] not in ("ok", "cached"):
+            description["unassisted"] = True
     event: dict = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
@@ -538,6 +556,16 @@ def model_sections(details: dict) -> list[tuple[str, str]]:
         for label, k in zip(labels, ("effect", "danger", "recovery", "alternative"), strict=True)
     ]
     title = "Empfehlung" if de else "Recommendation"
+    if "confidence" in model:
+        # The model supplies this number. It is a self-assessment, never evidence.
+        sections.append(
+            (
+                "Wie sicher ist sich die KI?" if de else "How sure is the AI?",
+                f"{model['confidence']} %. Eigene Angabe der KI, sie kann falsch liegen."
+                if de
+                else f"{model['confidence']}%. The model's own estimate. It may be wrong.",
+            )
+        )
     sections.append((title, choices[model["recommendation"]] + ". " + model["reason"]))
     return sections
 
@@ -568,6 +596,12 @@ def explain_text(details: dict) -> str:
                 "Zuerst Ziel und Auswirkungen prüfen. Bei Unsicherheit abbrechen."
                 if de
                 else "Check the target and consequences first. Cancel if unsure."
+            )
+        if details.get("unassisted"):
+            text += "\n" + (
+                "Keine nutzbare KI-Einschätzung. Du entscheidest ohne diese Unterstützung und auf eigene Verantwortung."
+                if de
+                else "No usable AI assessment. You decide without that assistance and at your own risk."
             )
         text += ("\nLokale Empfehlung · " if de else "\nLocal recommendation · ") + recommendation
     return text

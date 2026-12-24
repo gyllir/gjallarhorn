@@ -95,7 +95,7 @@ semantic_hints={json.dumps(hints)}
                 not in (
                     ("no_match", "unclassified")
                     if command
-                    else ("judge_review", "judge_escalation")
+                    else ("judge_review", "judge_escalation", "judge_outage")
                 )
                 or result["response"] != "block"
             ):
@@ -194,6 +194,9 @@ def _validate(data: dict, cases: list[Case], original: list[Case]) -> dict:
         ):
             raise ValueError("Invalid trial status")
         route = "judge_escalation" if prediction == "deny" else "judge_review"
+        if status != "ok" and row["route"] == "judge_outage":
+            # Earlier recordings used judge_review without a usable assessment.
+            route = "judge_outage"
         if data.get("share") == "command":
             # Earlier recordings used no_match before incomplete input had its own reason.
             route = "unclassified" if key in unclassified else "no_match"

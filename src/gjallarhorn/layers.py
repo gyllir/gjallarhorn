@@ -70,7 +70,8 @@ def intersect(primary: Policy, peers: list[tuple[str, int, Policy]]) -> Policy:
             ),
             ["outage", "explained", "block"],
         ),
-        shell_check=next((p.shell_check for p in layers if p.shell_check), None),
+        # A team's own external parser is stricter to operate. Prefer it over the extra.
+        shell_check=min((p.shell_check for p in layers if p.shell_check), default=None),
         judge_outage=max(
             (p.judge_outage for p in layers if p.judge_outage),
             key=("review", "elevated", "block").index,
