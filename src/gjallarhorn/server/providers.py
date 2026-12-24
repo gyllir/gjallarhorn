@@ -191,6 +191,8 @@ def payload(source: Source, p: Profile, job: dict) -> tuple[str, dict]:
             "model": p.model,
             "stream": False,
             "messages": messages,
+            # Reasoning would use up the short answer. Models without it accept this.
+            "think": False,
             "options": {"num_predict": p.max_tokens, **temp},
             "format": schema,
         }

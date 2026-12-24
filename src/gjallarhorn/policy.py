@@ -295,6 +295,10 @@ class Policy:
         )
 
     @property
+    def outage_configured(self) -> bool:
+        return any(p.judge_outage for p in (self, self.baseline) if p)
+
+    @property
     def may_escalate(self) -> bool:
         return bool(self.judge and self.judge.share != "shape" and self.judge.escalate is not False)
 

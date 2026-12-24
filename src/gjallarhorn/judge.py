@@ -187,6 +187,10 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
         return _assessment(job, decode_json(result.stdout))
     except subprocess.TimeoutExpired:
         return {"status": "timeout"}
+    except subprocess.CalledProcessError as exc:
+        from .judge_worker import BUDGET_EXIT
+
+        return {"status": "budget" if exc.returncode == BUDGET_EXIT else "error"}
     except Exception:  # noqa: BLE001 - never expose model or transport errors
         return {"status": "error"}
 

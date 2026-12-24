@@ -92,8 +92,9 @@ For managed devices a missing baseline or an omitted or empty reviewer list disa
 Ed25519 public keys as lowercase hex. Standalone clients use their locally configured key. The server checks signed
 outcomes against both the referenced and current organization key lists.
 Before rotating a key, drain pending receipts while both keys are trusted.
-Revocation rejects late uploads signed with that key, which can stall the queue.
-Preserve those local records for investigation. The
+After revocation, late uploads signed with that key are stored and marked `superseded_by`.
+They never release a waiting action. Records invalid under their cited policy
+are still refused and stop the queue. Preserve refused local records for investigation. The
 private action is committed by a digest. A device can misreport facts or
 omit events. A receipt proves neither execution nor physical presence.
 
@@ -216,7 +217,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 37 and
+Upgrade operators, database, API replicas and readers to schema 38 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside

@@ -144,8 +144,11 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     results = []
     for case in cases:
-        before = current.route(current.evaluate(case.action), mode)
-        after = candidate.route(candidate.evaluate(case.action), mode)
+        # No model runs here. Only an outage mode that a policy sets replaces the review.
+        before, after = (
+            policy.route(policy.evaluate(case.action), mode, unavailable=policy.outage_configured)
+            for policy in (current, candidate)
+        )
         results.append(
             {
                 "case": case.id,

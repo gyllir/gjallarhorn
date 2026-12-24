@@ -7,7 +7,7 @@ from dataclasses import replace
 from fastapi import HTTPException
 
 from ..event import Event
-from ..policy import Decision, Policy, Verdict
+from ..policy import Decision, Mode, Policy, Verdict
 
 
 def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
@@ -46,6 +46,7 @@ def authorize(db, scope, event: Event, team: Policy, baseline: Policy | None) ->
         event.reason == "judge_review"
         and event.advice
         and event.advice.status not in ("ok", "cached")
+        and effective.outage_configured
         and effective.outage_mode != "review"
     ):
         raise ValueError("Outage review requirements changed")
@@ -111,7 +112,9 @@ def validate_event(db, scope, event: Event) -> int | None:
         raise HTTPException(422, "Incomplete analysis must block")
     if event.rule_id or event.advice or event.denial_explanation or unmatched:
         if unmatched or event.reason in ("judge_review", "judge_escalation", "judge_outage"):
-            enabled = bool(team.judge and team.judge.escalate and event.source != "kiro_replay")
+            enabled = team.escalates(Mode(event.mode)) and event.source != "kiro_replay"
+            # Clients up to v0.4.0a7 asked for one step unless the team set escalate.
+            legacy = enabled and unmatched and not (team.judge and team.judge.escalate)
             if (
                 team.judge
                 and team.judge.required
@@ -119,13 +122,20 @@ def validate_event(db, scope, event: Event) -> int | None:
                 and event.advice.status == "disabled"
             ):
                 raise HTTPException(422, "Required judge disabled")
-            if enabled and event.advice and event.advice.status not in ("ok", "cached"):
+            if (
+                enabled
+                and not legacy
+                and event.advice
+                and event.advice.status not in ("ok", "cached")
+            ):
                 effective = replace(team, baseline=baseline)
-                if (effective.outage_mode != "review") != (event.reason == "judge_outage"):
+                if effective.outage_configured and (effective.outage_mode != "review") != (
+                    event.reason == "judge_outage"
+                ):
                     raise HTTPException(422, "Unexpected outage routing")
                 if effective.outage_mode == "block" and event.confirmation:
                     raise HTTPException(422, "Outage exceptions disabled")
-            if enabled == unmatched:
+            if enabled == unmatched and not legacy:
                 raise HTTPException(422, "Unexpected judge routing")
         if event.denial_explanation and (not team.judge or team.judge.share == "shape"):
             raise HTTPException(422, "Unexpected explanation")
@@ -136,7 +146,11 @@ def validate_event(db, scope, event: Event) -> int | None:
             and team.judge.share == "command"
             and (
                 (event.denial_explanation and event.denial_explanation != "disabled")
-                or (team.judge.escalate and event.advice and event.advice.status != "disabled")
+                or (
+                    (team.judge.escalate or not unmatched)
+                    and event.advice
+                    and event.advice.status != "disabled"
+                )
             )
             and (
                 not baseline

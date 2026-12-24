@@ -205,7 +205,7 @@ max_cost_per_day_micros=0
     )
     team.sync()
     result = evaluate(team, 'echo "test"')
-    assert (result["verdict"], result["reason"]) == ("review", "unclassified")
+    assert (result["verdict"], result["reason"]) == ("review", "judge_review")
     row = json.loads(team.config.audit.read_text().splitlines()[-1])
     assert row["advice"]["status"] == "ok"
     reject(422, team.device.request, "POST", "/v1/events", row | {"rule_id": "stop"})
@@ -687,7 +687,7 @@ max_cost_per_day_micros=0
         publish_baseline(database, org, text.encode(), i)
         team.sync()
         result = evaluate(team, "git diff")
-        assert result["reason"] == ("judge_escalation" if approved else "judge_review")
+        assert result["reason"] == ("judge_escalation" if approved else "judge_outage")
         assert result["response"] == "block"
         assert evaluate(team, "whoami")["response"] == "block"
     assert len(calls) == 2
@@ -1368,3 +1368,44 @@ def test_specialist_status_across_peer_join_and_leave(database, tmp_path):
                 team.device.request("GET", "/v1/assignment")["payload"].get("peers")
             ) == bool(peers)
             previous = name
+
+
+def test_new_default_accepts_events_from_previous_clients(database, server, tmp_path):
+    from uuid import uuid4
+
+    team = Team(database, server, tmp_path, "olddefault", "A")
+    policy = POLICY + '\n[judge]\nprofile="demo"\nshare="analysis"\n'
+    publish(team.admin, "A", policy)
+    baseline = b'version=3\nrevision="org1"\nrules=[]\njudge_outage="elevated"\n'
+    publish_baseline(database, "olddefault", baseline, 0)
+    team.sync()
+
+    def last(command="git status -s"):
+        evaluate(team, command)
+        return json.loads(team.config.audit.read_text().splitlines()[-1])
+
+    def send(event, **changes):
+        event = {**event, "request_id": str(uuid4()), **changes}
+        event.pop("judge_delay", None)
+        return team.device.request("POST", "/v1/events", event)
+
+    current = last()
+    assert (current["verdict"], current["reason"]) == ("deny", "judge_outage")
+    send(current)
+    # v0.4.0a7 recorded one step for the same policy.
+    send(current, verdict="review", reason="no_match")
+    advice = {"status": "ok", "verdict": "deny", "risk": "high"}
+    send(current, reason="judge_escalation", advice=advice)
+    send(current, verdict="review", reason="no_match", advice=advice)
+    # A usable setting stays binding for clients that apply it.
+    reject(422, send, {**current, "verdict": "review", "reason": "judge_review"})
+
+    team.path.write_text(team.path.read_text().replace('"enforce"', '"advise"'))
+    shown = last()
+    assert (shown["mode"], shown["reason"], shown["response"]) == (
+        "advise",
+        "no_match",
+        "continue",
+    )
+    send(shown)
+    reject(422, send, {**shown, "verdict": "deny", "reason": "judge_outage", "response": "block"})

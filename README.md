@@ -15,7 +15,7 @@ can override.
 *Two devices. One got the memo.* The team console shows which devices
 still need a policy update. All screenshots use synthetic data.
 
-**v0.4.0a7** requires schema 37. Before upgrading a managed server,
+This version requires schema 38. Before upgrading a managed server,
 [back up and migrate](docs/recovery.md#upgrade-an-existing-pilot), then
 [apply split grants](docs/managed-pilot.md#separate-the-database-roles).
 The CLI and chart start the operations service by default. Start reports

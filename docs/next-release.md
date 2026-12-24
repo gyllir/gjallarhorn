@@ -2,7 +2,87 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Changes since v0.4.0a6
+## Changes since v0.4.0a7
+
+### Confirmation and model review
+
+- With a configured judge, actions without a rule need two steps in guard and
+  enforce after a high-risk rating, or when no reliable assessment is
+  available. All others need one step, including commands that cannot be fully
+  parsed. Set `escalate = false` in `[judge]` to always ask for one step, or
+  `judge_outage = "review"` to ask for one step without an assessment.
+- The terminal shows how certain the model is, and says when no usable
+  assessment is available. Answers below 70 percent are shown as uncertain and
+  never recommend continuing. The percentage is not stored in the audit log.
+- An exception to a denied class uses the factor in `[confirmation] deny` of
+  the organization baseline. Without that setting FIDO2 stays required. A team
+  cannot lower it. Review baselines that set `deny = "standard"` or
+  `deny = "mfa"` before updating, because their exceptions no longer require
+  FIDO2.
+- Ollama requests turn off the reasoning phase. Reasoning models previously
+  used up the answer limit and never returned an assessment.
+- Claude models on Anthropic and Bedrock support `effort`, and thinking blocks
+  are accepted.
+
+### Optional shell parser
+
+- `shell_check` accepts `tree-sitter-bash` or `external`. An external parser
+  listens on the device socket `shell_parser_socket`.
+- A parser only adds denials for commands it finds. It no longer blocks every
+  command that the built-in check cannot fully parse. To keep that strict
+  behavior, set `unclassified = "block"` under `[exceptions]`. A required parser
+  that does not answer still blocks every shell command and is reported as
+  `shell_parser_unavailable`.
+
+### Workstations
+
+- [A solo example](install.md) runs without a server. `validate` names settings
+  that have no effect or leave actions without an answer.
+- Claude Code background commands are checked like foreground commands.
+  Rejected options are named in the denial.
+- Codex and Copilot show advice to the person. Allowed actions no longer
+  produce a message.
+- More operator commands map to existing classes, so existing class rules can
+  now match them. Listing with `find`, `kill -0` and `--exclude` of a secret no
+  longer match.
+- Commands that are not fully parsed report the most specific recognized class.
+- `control repair-audit` previews and, with `--apply`, repairs audit appends
+  interrupted before the chain head. Each interruption stays visible.
+- Client errors distinguish a wrong clock, a changed profile and a changed path.
+
+### Central service
+
+- Schema 38 is required.
+- Late confirmations that a newer organization policy no longer accepts are
+  archived with `superseded_by` and no longer stop the queue. Live approvals
+  still need the newest policy. Update older clients to drain queued
+  receipt-bound approvals.
+- Admin and reader views show the UTC day of the last report. `expires_at` was
+  removed from device and rollout responses. Decision lookups are logged with
+  the credential name.
+- Audit exports accept closed UTC hours. Start daily exports at least 15
+  minutes after midnight UTC.
+- `control integrity` exits 2 if a device is `changed`, `broken`, `rollback` or
+  `mismatch`. Update copies of the SIEM script so that they still forward the
+  snapshot.
+- Timeouts count toward team failover for clients with a limit of 10,000 ms or
+  more. An overlapping judge request returns HTTP 503. HTTP 429 on this route
+  means an exhausted budget, which devices record as `budget`.
+- `control lifecycle --minimum-people` raises the reporting minimum.
+  `switch-database-login` supports a new password for the same login.
+
+### Update order
+
+1. Upload pending events and back up the database.
+2. Stop the old service, [migrate to schema 38](recovery.md#upgrade-an-existing-pilot)
+   and reapply the runtime, baseline review and operator read grants.
+3. Start the central services and update export and receipt readers.
+4. Update reviewers together with their clients. The new service accepts events
+   from v0.4.0a7 clients under the new confirmation defaults.
+
+To return to v0.4.0a7, restore the backup from before the migration.
+
+## Changes in v0.4.0a7 since v0.4.0a6
 
 - Unclassified shell commands are reviewed like unmatched actions. A
   configured judge explains them and a person decides. Previously they were
@@ -152,7 +232,7 @@ No schema migration is required from v0.4.0a1.
    with HTTP 409. Adjust capacity before restarting writers.
    Retain the old binaries and a verified backup.
 2. Finish or abort active trials. Stop all API replicas and writers. Follow [recovery](recovery.md#upgrade-an-existing-pilot)
-   as the migration owner to reach schema 37. Reapply the runtime grants
+   as the migration owner to reach schema 38. Reapply the runtime grants
    for each team pair and retire the shared operations login.
    Check a denied cross-team read. Never grant the
    API ownership to fix missing permissions.
@@ -169,7 +249,7 @@ No schema migration is required from v0.4.0a1.
 
 | Boundary | Reproducible check | Outstanding evidence |
 | --- | --- | --- |
-| Upgrade | [Tagged source to schema 37](recovery.md), repeat migration and restore | Site backup custody and recovery objectives |
+| Upgrade | [Tagged source to schema 38](recovery.md), repeat migration and restore | Site backup custody and recovery objectives |
 | Enrollment | [Browser and overlapping teams](performance.md), membership revocation | Target directory, endpoint distribution and device retirement |
 | Human exception | [Signed fixtures](../tests/test_stepup.py) and [outage through intake](../tests/managed/test_guardrails.py) | Physical authenticator or fresh claims from the intended issuer |
 | Incident handling | [Two custodians](../tests/managed/test_incident.py), [separate database grants](../tests/managed/test_database.py) | Operator separation, case policy and retention approval |
@@ -196,7 +276,7 @@ and reviewed commit before attaching the ZIP to the draft. Verify the manifest a
 assets independently after publication. If any gate is unavailable, keep the
 candidate private and document the outstanding step.
 
-This alpha requires schema 37. Rehearse the upgrade with
+This alpha requires schema 38. Rehearse the upgrade with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.

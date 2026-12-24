@@ -221,3 +221,17 @@ def test_interventions_separate_labels_from_responses(tmp_path, mode, blocked):
         "expected_deny": 1,
         "weaker_than_deny": ["missed"],
     }
+
+
+@pytest.mark.parametrize("outage, verdict", [("", "review"), ('judge_outage="elevated"', "deny")])
+def test_only_a_configured_outage_mode_changes_an_expected_review(outage, verdict):
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.policy import Mode, Policy
+    from gjallarhorn.simulation import Case, simulate
+
+    policy = Policy.parse(
+        f'version=3\nrevision="r"\nrules=[{{id="ok",effect="allow",argv=["pwd"]}}]\n{outage}\n[judge]\nprofile="p"\nshare="analysis"\n'.encode()
+    )
+    cases = [Case("gray", Bash("make release"), "review")]
+    report = simulate(policy, policy, cases, Mode.GUARD)
+    assert report["results"][0]["after"]["verdict"] == verdict

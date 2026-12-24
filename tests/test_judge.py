@@ -1046,3 +1046,21 @@ runpy.run_module("gjallarhorn.judge_worker", run_name="__main__")
         timeout=10,
     )
     assert result.returncode == code and result.stdout == b""
+
+
+def test_central_budget_is_told_apart_from_a_failure(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from gjallarhorn import judge
+    from gjallarhorn.judge_worker import BUDGET_EXIT
+
+    monkeypatch.setattr(judge, "_reserve", lambda *args: True)
+    local = SimpleNamespace(provider="ollama_chat", timeout_ms=1000)
+    for code, status in ((BUDGET_EXIT, "budget"), (1, "error")):
+
+        def run(*args, code=code, **kwargs):
+            raise subprocess.CalledProcessError(code, "worker")
+
+        monkeypatch.setattr(judge.subprocess, "run", run)
+        assert judge._call(None, local, {}) == {"status": status}

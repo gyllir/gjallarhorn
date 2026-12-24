@@ -288,7 +288,7 @@ max_cost_per_day_micros=0
         assert "private" not in (tmp_path / "log").read_text()
         assert _accounting(database, org)["live"]["reserved_micros"] == 20
         admin.request("PUT", ROOT, {"expected_generation": 1, "config": dict(cfg, teams={})})
-        assert assess(path, raw, source="action_json")["reason"] == "judge_review"
+        assert assess(path, raw, source="action_json")["reason"] == "judge_outage"
         assert len(calls) == 2
 
         # A device-specific candidate takes precedence over the inherited route.
@@ -445,7 +445,10 @@ def test_evaluation_failure_is_a_measured_sample(database, tmp_path, monkeypatch
             ROOT + "/evaluate",
             {"generation": 1, "profile": "primary", "command": "echo simulated"},
         )
-        assert result["assessment"] == {"status": status}
+        # An uncertain answer keeps its text for the person. Its verdict is dropped.
+        assessment = result["assessment"]
+        assert assessment.pop("status") == status
+        assert set(assessment) == ({"explanation"} if status == "uncertain" else set())
         assert result["micros"] == 10 and result["latency_ms"] >= 0
         assert "sensitive" not in json.dumps(result)
         _private_catalog(team.admin)
