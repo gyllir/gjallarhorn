@@ -566,6 +566,18 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
         with psycopg.connect(database) as db:
             db.execute("ALTER ROLE runtime_a NOLOGIN")
         assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+
+        # Change the password of the login in use.
+        changed = secrets.token_urlsafe(32)
+        candidate.write_text(json.dumps({"user": "runtime_b", "password": changed}))
+        with pytest.raises(psycopg.OperationalError):
+            switch_login(make_conninfo(**params), path, candidate, False)
+        with psycopg.connect(database) as db:
+            db.execute(sql.SQL("ALTER ROLE runtime_b PASSWORD {}").format(sql.Literal(changed)))
+        reject(503, client.request, "GET", "/v1/memberships")
+        switch_login(make_conninfo(**params), path, candidate, False)
+        assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
+        passwords["runtime_b"] = changed
         path.write_text("{}")
         reject(503, client.request, "GET", "/v1/memberships")
         rotate("runtime_b", passwords["runtime_b"])

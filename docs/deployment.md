@@ -286,6 +286,36 @@ For scoped reports use fresh role grants for every replacement login as
 described in the [row policy procedure](managed-pilot.md#restrict-a-reporting-process-to-one-team).
 Do not use the inherited rotation role pattern for those logins.
 
+### Change the database password of one login
+
+A home installation can keep its single database login. Start the service
+with a password-free `GJALLARHORN_DATABASE_URL` with explicit host and
+dbname and `--database-credentials /private/runtime.json`. Remote hosts
+require verified TLS. Then a new password needs no restart.
+
+1. As the service account write the new password to a second private file,
+   `/private/next.json`, with the same `user`. Keep both files at mode 0600.
+2. As the database owner run `\password LOGIN` in `psql`. It asks for the
+   password and sends only a hash, so nothing reaches the shell history or
+   the server log.
+3. As the service account run
+
+```sh
+gjallarhorn control switch-database-login \
+  --current /private/runtime.json --candidate /private/next.json
+```
+
+The command connects with the new password, checks the schema and that the
+login is unprivileged and then replaces the file. If it fails, the
+current file stays in place. New connections get HTTP 503 between steps 2
+and 3. Hooks treat this like any short server outage. Actions that need a
+live receipt block and queued events upload later. Prepare step 3 before step 2 to keep this to seconds. For a change
+without that gap use two logins as described below. Delete `next.json`
+afterwards.
+
+If the password is part of `GJALLARHORN_DATABASE_URL`, change it with
+`\password`, update the protected environment file and restart the service.
+
 ### Switch a small installation to a prepared login
 
 When using local private credential files and the supplied row policies, provision the new PostgreSQL login with the same grants first.
