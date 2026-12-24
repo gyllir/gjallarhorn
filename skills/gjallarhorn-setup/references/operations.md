@@ -58,6 +58,18 @@ array in v2/v3 shell rules. Older clients may only say `validation_failed`.
 | Approval unavailable before a prompt | Check the listener and current baseline reviewer list. For personal review verify device enrollment and reviewer binding use the same private subject reference. Keep that reference on the provisioning host. |
 | Confirmation fails | Check the assigned reviewer, policy revision, clock and configured factor. Leave the actual confirmation to the person. Never reduce the required factor. |
 
+## Read a reason or status code
+
+| Reason or code | Next check and stopping point |
+| --- | --- |
+| `unclassified` | No rule covers the action, or the command could not be fully parsed. This is a normal decision. Suggest single literal commands without substitutions. Reproduce with a synthetic command through `gjallarhorn check`. The policy owner decides whether to add a rule through the review process. |
+| `minimum_mode` | The device mode is below the organization or parser requirement, or the managed installation could not be verified. Compare the configured mode with the policy and run the local diagnosis. Raise the device mode with approval. Never lower the policy minimum as a fix. |
+| `invalid_event` | The host sent an unsupported tool, option or field. The Claude Code hook names an unsupported option and the way out in its block reason. Compare host and client versions with `docs/action-contract.md`. Never unregister the hook to get past it. |
+| `assignment_time` | The device clock or an expired assignment prevents loading. Correct the clock first, then refresh. |
+| HTTP 409 on upload | The local chain and the server disagree. A hook stopped during an append or a restored database can cause this. Preview with `control repair-audit --config "$config"` and follow `docs/recovery.md`. Only the audit owner approves `--apply` or a replay. |
+| HTTP 422 on upload | The server rejected a record. Compare client and server versions and update the server first. Otherwise check whether policy, reviewers or factors changed after the decision. Records after it wait too. Preserve the queue and escalate. Never remove the record. |
+| `control integrity` exits 2 | At least one device is `changed`, `broken`, `rollback` or `mismatch`. The output is complete. Preserve that device's files and escalate. Exit 1 means no result was read. |
+
 ## Check the service and team
 
 Only contact a known destination within the requested scope. Use the site's
