@@ -44,6 +44,9 @@ For each enabled flow assign a named owner and deadlines using the
 The [operational summary](managed-pilot.md) publishes only the previous
 UTC day when all populated hourly outcome groups meet the minimum.
 The integrity credential can list the team’s device status and timestamps.
+Admins and readers see status and the UTC day of the last report.
+Looking up one decision [records the credential](deployment.md#http-operational-log)
+that opened it.
 Keep it with endpoint operations. The budget endpoint uses a signed group
 claim or a dedicated secret. It records a digest identifying the delegate
 along with the ticket and any earlier expiry. Treat the digest as linkable.

@@ -69,7 +69,8 @@ from a confirmation. Reconcile execution with an independent host record.
 Provision a dedicated technical token on the operator host after schema 35.
 Use the operations URL for this feed, including in specialist-only deployments.
 The token reads the team's integrity snapshot and the rollout status of its devices. A general reader is
-disabled in specialist mode.
+disabled in specialist mode. Only this credential receives exact heartbeat
+times. Admin and reader credentials get the UTC day.
 
 ```sh
 gjallarhorn control enroll --org "$org" --team "$team" --kind integrity \

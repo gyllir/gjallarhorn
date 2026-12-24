@@ -53,6 +53,18 @@ def json_body(model: type[BaseModel], limit: int, authenticated):
     return validate
 
 
+def record_lookup(principal, scope, request_id, outcome):
+    """Name who opened one person's decision. Every value is a validated identifier."""
+    logging.getLogger("gjallarhorn.access").info(
+        "lookup organization=%s team=%s actor=%s role=%s request_id=%s outcome=%s",
+        *scope,
+        principal["id"],
+        principal["kind"],
+        request_id,
+        outcome,
+    )
+
+
 class AccessLog:
     """Emit only fixed route names and outcome codes. Omit all caller input."""
 

@@ -372,3 +372,29 @@ def test_peer_change_blocks_promotion_until_next_sync(database, server, tmp_path
     reject(409, a.admin.request, "POST", path, {"decision": "promoted"})
     a.sync()
     assert a.admin.request("POST", path, {"decision": "promoted"})["decision"] == "promoted"
+
+
+def test_only_the_monitoring_feed_sees_when_a_device_was_active(database, server, tmp_path):
+    from gjallarhorn.integrity import GENESIS
+
+    org = "worktime"
+    team, _, _ = setup(database, server, tmp_path, org)
+    start(team)
+    team.sync()
+    pulse = {"number": 0, "digest": GENESIS, "state": "intact"}
+    team.device.request("POST", "/v1/heartbeat", pulse)
+    with psycopg.connect(database) as db:
+        stamp = "date_trunc('day',now(),'UTC')+interval '12:34:56.789'"
+        db.execute(f"UPDATE device_reports SET last_report={stamp} WHERE organization=%s", (org,))
+        db.execute(f"UPDATE audit_heads SET last_heartbeat={stamp} WHERE organization=%s", (org,))
+    for kind in ("admin", "reader"):
+        viewer = Client(server[0], enroll(database, org, "A", "view-" + kind, kind))
+        seen = [
+            viewer.request("GET", "/v1/teams/A/" + p)
+            for p in ("devices", "integrity", "report", "rollout")
+        ]
+        text = json.dumps(seen)
+        assert "T00:00:00" in text and ":34:56" not in text and "expires_at" not in text
+        assert seen[3]["members"][0]["confirmed"] and seen[3]["members"][0]["last_report"]
+    feed = Client(server[0], enroll(database, org, "A", "feed", "integrity"))
+    assert ":34:56" in feed.request("GET", "/v1/teams/A/integrity")[0]["last_heartbeat"]

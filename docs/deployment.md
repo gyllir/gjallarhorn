@@ -204,6 +204,11 @@ a bounded method, static handler name and status. Status 401 uses
 `authentication_failed` and 403 uses `access_denied`. Successful readiness
 probes are omitted. The handler name is shared across teams. The logger
 omits addresses, raw paths, query strings, credentials and payloads.
+A lookup of one decision adds a record with organization, team, the
+credential name and role, request ID and `found` or `not_found`. It names
+who looked, never the device or person concerned. The same record can link
+a credential to an investigation, so restrict access and set a retention
+period. Send it to a system that responders cannot edit if you audit them.
 Configure retention and log rotation at the service boundary. Check proxy
 and ingress logging separately. A response status is operational telemetry
 and does not establish that a host executed an action.

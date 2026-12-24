@@ -234,8 +234,8 @@ Set `handoff` to the private directory you received. Complete the first
 sync, replay, refresh and one-session check. Refresh again after a real
 hook event. Use the same user account for the hook and refresh job.
 
-**Team admin.** Check the device ID, B1, status `current`, recent
-`last_report` and the event's `deny` verdict with `continue` response.
+**Team admin.** Check the device ID, B1, status `current`, today's
+UTC date in `last_report` and the event's `deny` verdict with `continue` response.
 Check the actual host result separately. A device can omit receipts.
 
 ```sh

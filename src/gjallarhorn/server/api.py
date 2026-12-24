@@ -37,7 +37,7 @@ from .publication import (
     resolve,
     submit,
 )
-from .requests import AccessLog
+from .requests import AccessLog, record_lookup
 from .requests import json_body as validated_body
 from .store import digest, registration, schema_current
 
@@ -690,8 +690,8 @@ def create_app(
 
     @app.get("/v1/teams/{team}/integrity")
     def fleet(team: str, principal=authenticated, db=connection):
-        rows = integrity.fleet(db, check(principal, team, "admin", "reader", "integrity"))
-        return rows
+        scope = check(principal, team, "admin", "reader", "integrity")
+        return integrity.fleet(db, scope, exact=principal["kind"] == "integrity")
 
     def persist(event: Event, principal, db, *, release=False):
         scope = check(principal, principal["team"], "device")
@@ -853,6 +853,7 @@ def create_app(
             (*scope, request_id),
         ).fetchall()
         if len(matches) != 1:
+            record_lookup(principal, scope, request_id, "not_found")
             raise HTTPException(404, "No unique decision")
         return trace(team, matches[0]["device"], request_id, principal, db)
 
@@ -867,7 +868,9 @@ def create_app(
         )
         found = reporting.trace(db, scope, device, request_id)
         if not found or (principal["kind"] == "responder" and found["event"]["verdict"] == "allow"):
+            record_lookup(principal, scope, request_id, "not_found")
             raise HTTPException(404, "Event unavailable")
+        record_lookup(principal, scope, request_id, "found")
         if principal["kind"] == "responder":
             confirmation = db.execute(
                 """SELECT event->'confirmation' AS proof FROM audit_events

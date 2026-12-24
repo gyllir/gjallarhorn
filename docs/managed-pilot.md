@@ -350,8 +350,15 @@ fails after installation, the local file stays in place. Retry sync.
 A device reports the signer’s public key and expiry alongside the installed
 generations. The API compares the additional team generations in assignment
 order. A team-scoped reports process can lack access to a peer target.
-Use operations to check that device before promotion. Check `last_report` as well. A client can go offline after
+Use operations to check that device before promotion. A client can go offline after
 reporting. The report is a client claim and cannot prove enforcement.
+
+Admins and readers see `last_report` and `last_heartbeat` as the start of
+the UTC day. Exact times would show when a person starts and stops working.
+The status covers snapshot expiry and overdue heartbeats, so a rollout can
+be followed without them. Repeated queries can still show when a status
+changes. Only the separate `integrity` credential for the
+[monitoring feed](siem.md#device-integrity-snapshots) reads exact heartbeats.
 
 | Status | Meaning |
 | --- | --- |
