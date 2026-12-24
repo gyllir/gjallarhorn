@@ -12,6 +12,7 @@ before provisioning a managed client.
 | What you want to do | Profile | Continue after installation |
 | --- | --- | --- |
 | Try a local rule without a server or model | `standalone` | [Local policy](#local-policy) |
+| Have commands explained by a local model | `standalone` | [Local policy](#local-policy), then [explanations](#have-commands-explained) |
 | Confirm local exceptions without a server | `managed` | [Local policy](#local-policy), then [reviewer setup](guardrails.md#confirm-a-live-request) |
 | Use your team's signed policy | `managed` | [Managed device](#managed-device) |
 | Review policies as a team admin | `managed` | [Team instructions](organization-rollout.md#publish-the-first-policy) |
@@ -94,6 +95,82 @@ TOML
 Continue with [check the installation](#check-the-installation).
 Edit `rules.toml` to change your local rules. Use a fresh revision and
 [validate the syntax](policy-v2.md) before the next session.
+
+## Have commands explained
+
+Do this once the [installation check](#check-the-installation) works. In
+`advise` mode a model on your machine explains each command that no rule
+covers, and the command continues. The listed classes block. You need a
+running model service such as [Ollama](https://docs.ollama.com/) with a model you have
+already loaded. Small models often misjudge. Read the
+[measured results](evaluation.md) before you rely on one.
+
+Put your model name in place of `your-model`.
+
+```sh
+cat > "$state/solo-policy.toml" <<'TOML'
+# A small starting point for one person on one machine.
+# Everything without a rule goes to the model. It explains, you decide.
+version = 3
+revision = "solo-1"
+rules = [{ id = "location", effect = "allow", argv = ["pwd"] }]
+
+[classes]
+"account.modify" = "deny"
+"cluster.namespace" = "deny"
+"database.drop" = "deny"
+"disk.format" = "deny"
+"disk.write" = "deny"
+"file.system" = "deny"
+"firewall.clear" = "deny"
+"firewall.disable" = "deny"
+"infra.destroy" = "deny"
+"network.execute" = "deny"
+
+[judge]
+profile = "local"
+# The model needs the command to explain it. It can contain secrets.
+share = "command"
+TOML
+cat > "$state/solo.toml" <<'TOML'
+mode = "advise"
+language = "en"
+policy = "solo-policy.toml"
+audit = "solo-events.jsonl"
+
+[judge]
+profile = "local"
+# Ollama on this machine. Use openai_chat for llama.cpp and similar servers.
+provider = "ollama_chat"
+port = 11434
+model = "your-model"
+allow_command = true
+explain = true
+structured_output = true
+semantic_hints = true
+timeout_ms = 15000
+max_calls_per_day = 2000
+cost_per_call_micros = 0
+max_cost_per_day_micros = 0
+TOML
+"$gj" validate --config "$state/solo.toml"
+echo '{"kind":"shell.exec","command":"ls ~/work"}' | "$gj" check --config "$state/solo.toml"
+```
+
+`validate` names a setting that would keep the model from being asked. In
+the second output `advice` should show `"status": "ok"` and `explanation` should
+contain a `model` entry. `timeout` means the model needs longer than 15
+seconds. Load it first or choose a smaller one. `error` means the service did
+not answer in the expected format. Check port, provider and model name.
+
+Then [create the hook settings](#try-one-claude-code-session) with
+`--config "$state/solo.toml"`. The full command goes to the local service and can
+contain secrets. Check what that service stores or forwards.
+
+**To confirm each command yourself**, install the `managed` profile, follow the
+[reviewer setup](guardrails.md#confirm-a-live-request) and change `mode` to
+`guard`. You then confirm once, or twice if the model rates high risk, is unsure or
+does not answer.
 
 ## Managed device
 

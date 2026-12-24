@@ -449,9 +449,9 @@ Explicit local decisions keep their usual behavior.
 
 A configured provider that times out or runs out of budget follows the
 [guardrail policy](guardrails.md). Set the top-level v3 field
-`judge_outage = "block"` to require a usable result on unmatched actions
-with escalation enabled. Choose `"elevated"` for a two-step exception.
-Omitting the field retains the original `"review"` behavior. This flag cannot prove that a compromised client really contacted
+`judge_outage = "block"` to require a usable result on unmatched actions.
+Without the field, `"elevated"` applies and an exception needs two steps.
+Choose `"review"` for a single step. This flag cannot prove that a compromised client really contacted
 a provider. Leave it unset for optional advice. Deploy compatible clients
 before publishing the new field.
 

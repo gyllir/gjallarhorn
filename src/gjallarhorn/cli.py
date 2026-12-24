@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import claude, hosts
-from .hook import HookSource, assess, format_reason, process
+from .hook import HookSource, assess, format_reason, process, setup_warnings
 from .json_input import MAX_EVENT
 from .local import Config, validation_hint
 from .policy import Mode, Response
@@ -268,6 +268,8 @@ def main() -> int:
                 print("Invalid config or policy", file=sys.stderr)
             return 1
         if warning := policy.indirect_warning():
+            print(warning, file=sys.stderr)
+        for warning in setup_warnings(config, policy):
             print(warning, file=sys.stderr)
         print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
         if policy.baseline:

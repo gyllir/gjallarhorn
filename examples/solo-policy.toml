@@ -1,0 +1,22 @@
+# A small starting point for one person on one machine.
+# Everything without a rule goes to the model. It explains, you decide.
+version = 3
+revision = "solo-1"
+rules = [{ id = "location", effect = "allow", argv = ["pwd"] }]
+
+[classes]
+"account.modify" = "deny"
+"cluster.namespace" = "deny"
+"database.drop" = "deny"
+"disk.format" = "deny"
+"disk.write" = "deny"
+"file.system" = "deny"
+"firewall.clear" = "deny"
+"firewall.disable" = "deny"
+"infra.destroy" = "deny"
+"network.execute" = "deny"
+
+[judge]
+profile = "local"
+# The model needs the command to explain it. It can contain secrets.
+share = "command"

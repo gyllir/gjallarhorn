@@ -37,7 +37,8 @@ your own before rolling it out.
 
 Set `language = "de"` at the top level of the device configuration for German explanations. English is the default.
 
-For unmatched actions teams may opt into [escalation](#escalate-unknown-actions), which also changes advise mode.
+With a configured judge, an action without a rule needs [two steps](#escalate-unknown-actions) in guard and enforce
+when the model rates high risk, is unsure or does not answer.
 
 Steps require an explicitly configured reviewer. Missing reviewer, timeout,
 invalid signature, a changed policy or an incomplete second step means
@@ -206,7 +207,7 @@ responses. No remote model quality or latency was measured.
 | [Claude Code](action-contract.md#host-checks) | Bash host matrix, Read, Write, Edit and one MCP namespace | Selected tools only. Edit used a new file. |
 | [Codex CLI](https://developers.openai.com/codex/hooks/) 0.177.3 | Bash allow, deny and no match. Patch allow and deny checked against file creation. | The probe explicitly trusted the freshly generated hook for the process. An unreviewed definition was skipped. Verify trust with `/hooks`. MCP has fixture coverage only. |
 | [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) 1.0.121 | Bash allow, deny and no match checked against file creation | No IDE extension or non-shell coverage. |
-| [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.11.0 | [Protocol fixtures](kiro-replay.md), a v1 registration fragment and one externally reported disposable-host run in which an allowed command ran and denied commands left no marker | Shell matcher only. Hook failure, competing hooks and other tools untested. Keep out of enforcement until tested. |
+| [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.11.0 | [Protocol fixtures](kiro-replay.md), a v1 registration fragment and one run on a disposable host in which an allowed command ran and denied commands left no marker | Shell matcher only. Hook failure, competing hooks and other tools untested. Keep out of enforcement until tested. |
 
 The launcher can be disabled or bypassed. Test missing executables,
 timeouts, native permissions and competing hooks on every target version.
@@ -332,26 +333,35 @@ does not change past explanations. Class rules retain the built-in text.
 
 ## Escalate unknown actions
 
-Upgrade the control plane and clients before enabling this option.
-Older parsers reject the new field and older collectors reject the new
-event reasons. Add this table to a version 3 team policy with a new
+Add this table to a version 3 team policy with a new
 revision and configure the [device profile](policy-v2.md#optional-advisory-judge).
 
 ```toml
 [judge]
 profile = "local-review"
 share = "analysis"
-escalate = true
 ```
 
-This opt-in changes only unmatched actions on live hooks and local checks.
-A review class by itself does not cancel escalation for an otherwise
+The judge explains every action without a matching rule. That includes
+commands the built-in analysis cannot fully resolve. In guard and enforce
+one confirmation is enough when the model gives a usable low or medium
+rating. Two are needed when it rates high risk, is less than 70% sure or
+does not answer. Advise mode shows the explanation and continues.
+
+| `escalate` | Guard and enforce | Advise |
+| --- | --- | --- |
+| Not set | One or two steps as described | Explain and continue |
+| `true` | One or two steps as described | One or two steps as well |
+| `false` | Always one step | Explain and continue |
+
+`share = "shape"` and version 2 policies never escalate. The settings
+affect only unmatched actions on live hooks and local checks. A review class by itself does not cancel escalation for an otherwise
 unmatched action. This preserves required-judge and outage handling when
 a catalog upgrade recognizes additional option spellings. A class denial
 still blocks, and a class review still restricts an explicit allow.
-In guard, enforce and **advise**, even a low-risk recommendation requires
-one signed confirmation. A validated high-risk recommendation requires two
-steps by the same reviewer. Without a reviewer the action stays blocked.
+Even a low-risk recommendation requires one signed confirmation wherever
+these steps apply. Two steps come from the same reviewer. Without a reviewer
+the action stays blocked.
 Delegate blocks both outcomes. Observe and explain continue. Kiro replay
 keeps the original deterministic classification.
 
@@ -362,21 +372,23 @@ keeps the original deterministic classification.
 | No usable assessment, outage mode `review` | `judge_review` | review |
 | No usable assessment, outage mode `elevated` or `block` | `judge_outage` | deny |
 
-Set **`judge_outage = "elevated"`** at the top level of a v3 baseline
-or team policy, before any TOML table. This applies to unmatched actions
-with signed escalation enabled. The strictest setting across the organization
-and applicable teams wins. Upgrade collectors and clients before enabling it.
+Set `judge_outage` at the top level of a v3 baseline or team policy, before
+any TOML table. The strictest setting across the organization and applicable
+teams wins.
 
-- `review` keeps the single confirmation used when the setting is absent.
-- `elevated` requires two steps. The stronger of the review and denial
-  factor requirements applies. The enterprise example selects this mode
-  and requires FIDO2 for denials.
+- `review` asks for a single confirmation.
+- `elevated` requires two steps. It is the default. The stronger of the
+  review and denial factor requirements applies, as for a high-risk rating.
 - `block` offers no exception in enforcement modes.
 
 These modes apply to timeouts, budget exhaustion, errors, unavailable
 profiles and uncertain assessments after any gateway fallback.
 With `required = true`, a missing or disabled integration still blocks
-before this decision. Unclassified commands follow the same routing unless
+before this decision. The prompt tells the person that no reliable
+assessment exists and that they decide at their own risk. Text from an
+unsure model stays visible with its confidence, but it never recommends
+proceeding. Size `max_calls_per_day` for real use, because an exhausted
+budget also needs two steps. Unclassified commands follow the same routing unless
 an [exception setting](#exceptional-review-of-incomplete-and-over-limit-commands) blocks them.
 
 Explicit rules retain their existing behavior. The model cannot release
@@ -416,7 +428,6 @@ sending commands after upgrade. Keep `analysis` if disclosure is unsuitable.
    [judge]
    profile = "local-review"
    share = "command"
-   escalate = true
    ```
 
 3. In the [trusted device profile](policy-v2.md#optional-advisory-judge)
@@ -431,8 +442,7 @@ A personal policy cannot supply the approval. The hook checks it before
 consulting cached advice or contacting the configured service. If any gate
 is missing, command escalation makes no model request. The signed
 `judge_outage` policy selects ordinary review, elevated review or blocking.
-Standalone installations can still use advisory command
-sharing. They cannot activate command escalation.
+A standalone installation needs only the team table and the device profile.
 
 A model name and local port identify a configuration. They cannot attest
 which process owns that port or where it forwards data. A full command
@@ -626,8 +636,9 @@ explains the command and a person decides, as for any unmatched action.
 Recognized denials and class restrictions still apply. The analysis can miss
 effects inside quotes, substitutions or scripts, so a veto on such a command
 is a best effort. Set `unclassified = "block"` in a team policy or an
-organization baseline where that is unacceptable. A required second shell
-parser has the same effect.
+organization baseline where that is unacceptable. In everyday agent work
+quotes, variables and `~` are common, so this setting stops most commands.
+An [additional shell parser](#connect-a-shell-parser) looks further into them.
 
 Over-limit commands block by default and must be split. A version 3
 organization baseline can open an exceptional path for either condition.
@@ -651,9 +662,10 @@ a matching organization command judge, a signed team request with
 `share = "command"`, local disclosure consent and explanations enabled.
 The exception request itself opts into explaining this denial.
 
-Both paths require guard or enforce mode, two confirmations and the
-registered FIDO2 credential. An ordinary denial configured as `block`
-also prevents this exception. A recognized organization veto wins.
+Both paths require guard or enforce mode and two confirmations. The
+organization baseline chooses the factor with `[confirmation] deny`, which is
+`standard`, `mfa`, `fido2` or `block`. Without that setting FIDO2 is required,
+and a team cannot lower it. A recognized organization veto wins.
 A command that is both incomplete and over the limit must be rewritten.
 The audit event records the original denial, advice availability and
 confirmation outcome. Only the optional encrypted record captures the
@@ -765,36 +777,52 @@ Use v3 policies to enforce the command review length limit. A deployment
 using only legacy v1/v2 policies has no such limit. Preserve native host
 protections and verify the installed hook independently.
 
-### Require a second shell parser
+### Connect a shell parser
 
-Install the `shell-check` extra in the hook's virtual environment before
-publishing this top-level setting in a version 3 organization or team policy.
+The built-in analysis is lexical and does not follow every Bash construct.
+An organization that does not accept that can connect a real parser. None is
+bundled. The parser supplies structure and the policy decides.
 
 ```toml
-shell_check = "tree-sitter-bash"
+shell_check = "external"
 ```
 
-**Check client modes before publishing.** A mandatory parser requires
-`guard` or `enforce`. In `observe`, `advise`, `explain` and `delegate` the
-hook blocks **every action**, including file operations and ordinary allows,
-with `minimum_mode`. This also applies to an inherited requirement. Keep
-observation pilots on a compatible policy. Test the parser and the intended
-enforcement mode on a separate pilot before expanding the rollout.
-A policy preview cannot establish which clients have the worker installed.
+Set this at the top level of a version 3 baseline or team policy. The
+baseline's choice wins.
 
-In guard and enforce modes the hook requires agreement on literal words,
-command boundaries and operators before a shell action can proceed. A
-required worker that fails, times out after two seconds, or disagrees causes
-a blocking engine error. Existing organization vetoes remain binding.
-A command that the built-in parser cannot classify cannot receive an
-exception under this setting. All applicable teams inherit the requirement.
+| Value | Parser |
+| --- | --- |
+| `external` | Your own service on the device. Set `shell_parser_socket = "/run/example/parser.sock"` at the top level of the device configuration. |
+| `tree-sitter-bash` | A worker using the optional `shell-check` extra. Install it in the hook's virtual environment from your package source. |
 
-The hook starts a fixed Python worker in isolated mode with an empty
-environment. It sends command bytes over stdin. No shell is invoked.
-The worker runs with the hook's OS privileges. Protect the installed
-environment and dependencies. This is a syntax check. Neither parser
-knows the contents of scripts, the live filesystem or runtime expansion.
-Policy simulation alone does not run the optional worker.
+- Commands found by the parser can add denials, class restrictions and
+  per-rule requirements, including inside `bash -c "..."`, `eval` and
+  substitutions. They never create an allow.
+- Everything else stays an ordinary review with a model explanation.
+- An allow also needs the parser to read the same literal words and
+  operators. If the readings differ, a person decides.
+- The setting is a requirement. If the parser is missing, fails or takes
+  more than two seconds, guard, enforce and advise block each shell command
+  and print `shell_parser_unavailable`. Run `gjallarhorn validate` on a pilot
+  client before rollout. A policy preview cannot check clients.
+
+An external parser accepts a connection on the Unix socket, reads the command
+until the end of the stream, writes one JSON object and closes. The socket
+and its directory must belong to root or the current user, and others must not
+be able to write to the directory.
+
+```json
+{"commands": [["git", "status"], ["tail", "-n", "5"]], "chain": [["git status", "tail -n 5"], ["|"]]}
+```
+
+`commands` lists each simple command with quotes removed. Leave it empty for
+a syntax error. `chain` holds steps and operators if the whole input is a
+plain chain of literal words, otherwise `null`. The command text can contain
+secrets. The parser must not run it.
+
+The worker for `tree-sitter-bash` starts for each shell command in isolated
+mode with an empty environment. No shell is invoked. Neither parser knows the
+contents of scripts, the live filesystem or runtime expansion.
 
 ### Compare parsers before rollout
 

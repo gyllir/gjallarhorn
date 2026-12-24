@@ -3,6 +3,7 @@
 version = 3
 revision = "enterprise-1"
 minimum_mode = "guard"
+# Short reviews. Agents often write longer commands and must then split them.
 max_command_chars = 256
 judge_outage = "elevated"
 receipt_mode = "elevated"
@@ -15,6 +16,8 @@ rules = []
 review = "standard"
 deny = "fido2"
 
+# Strict. Quotes, variables and ~ are common in agent commands and are blocked here.
+# Remove this line to let a configured model explain them and a person decide.
 [exceptions]
 unclassified = "block"
 split_required = "block"

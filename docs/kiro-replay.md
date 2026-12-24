@@ -2,7 +2,7 @@
 
 This command exercises a **synthetic Linux shell fixture** and a second one reconstructed from a
 shell event recorded from Kiro CLI 3.11.0 (`examples/kiro-live.json`). The [live adapter](guardrails.md#host-adapters) uses the same decoder.
-An external tester using Kiro CLI 3.11.0 on a disposable Linux host reported an allowed command running and
+In one trial with Kiro CLI 3.11.0 on a disposable Linux host an allowed command ran and
 denied commands leaving no marker file. Hook failure, competing hooks and tools other than
 shell are untested. Keep it out of active hook settings until you have tested them.
 

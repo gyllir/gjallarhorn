@@ -93,6 +93,40 @@ def _judge_enabled(config: Config, policy: Policy) -> bool:
     )
 
 
+def setup_warnings(config: Config, policy: Policy) -> list[str]:
+    """Settings that are valid but silently leave out advice or a required parser."""
+    found = []
+    request, local = policy.judge, config.judge
+    if request and not _judge_enabled(config, policy):
+        if not local:
+            why = "The device configuration has no [judge] table."
+        elif local.profile != request.profile:
+            why = "The judge profile names differ between policy and device."
+        elif request.share == "command" and not local.allow_command:
+            why = "Set allow_command on the device to share full commands."
+        else:
+            why = "The organization has not approved this model endpoint."
+        found.append(f"The policy asks for AI advice, but this device never requests it. {why}")
+    elif local and not request:
+        found.append(
+            "The device has a judge, but the policy has no [judge] table. It is never asked."
+        )
+    elif local and not local.explain:
+        found.append(
+            "The judge rates risk without a plain-language explanation. Set explain = true."
+        )
+    if policy.requires_shell_check:
+        from .shell_check import analyze
+
+        try:
+            analyze("pwd", policy.shell_parser, config.shell_parser_socket)
+        except (OSError, ValueError):
+            found.append(
+                "The required shell parser does not answer. Every shell command is blocked."
+            )
+    return found
+
+
 def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["action_json"]) -> dict:
     request_id = str(uuid4())
     kind = (

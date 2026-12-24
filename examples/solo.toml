@@ -1,0 +1,19 @@
+mode = "advise"
+language = "en"
+policy = "solo-policy.toml"
+audit = "solo-events.jsonl"
+
+[judge]
+profile = "local"
+# Ollama on this machine. Use openai_chat for llama.cpp and similar servers.
+provider = "ollama_chat"
+port = 11434
+model = "your-model"
+allow_command = true
+explain = true
+structured_output = true
+semantic_hints = true
+timeout_ms = 15000
+max_calls_per_day = 2000
+cost_per_call_micros = 0
+max_cost_per_day_micros = 0

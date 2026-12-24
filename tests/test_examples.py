@@ -32,3 +32,57 @@ def test_examples_and_links():
         for link in re.findall(r"\]\(([^)]+)\)", text):
             if not link.startswith(("https://", "http://", "#")):
                 assert (path.parent / link.partition("#")[0]).is_file(), link
+
+
+def test_solo_example_explains_and_validates(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from gjallarhorn import cli
+    from gjallarhorn.hook import assess, format_reason
+
+    text = (ROOT / "docs/install.md").read_text()
+    for name in ("solo.toml", "solo-policy.toml"):
+        example = (ROOT / "examples" / name).read_text()
+        assert example in text  # The guide works without a checkout.
+        (tmp_path / name).write_text(example)
+    device = tmp_path / "solo.toml"
+
+    def validate():
+        monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(device)])
+        assert cli.main() == 0
+        return capsys.readouterr().err
+
+    assert validate() == ""
+    words = {
+        "effect": "It lists the files in your work folder.",
+        "danger": "Nothing changes. File names become visible.",
+        "recovery": "There is nothing to undo here.",
+        "reason": "The command only reads.",
+        "alternative": "Open the folder in a file manager.",
+        "confidence": 91,
+        "recommendation": "allow",
+    }
+    advice = {"status": "ok", "verdict": "allow", "risk": "low", "explanation": words}
+    monkeypatch.setattr("gjallarhorn.judge._call", lambda *_: dict(advice))
+    for command, response in (("ls ~/work", "continue"), ("terraform destroy", "block")):
+        raw = json.dumps({"kind": "shell.exec", "command": command}).encode()
+        result = assess(device, raw, source="action_json")
+        assert result["response"] == response
+        assert (words["effect"] in format_reason(result)) == (response == "continue")
+    original = device.read_text()
+    for old, new, expected in (
+        ("allow_command = true\n", "", "allow_command"),
+        ('profile = "local"', 'profile = "other"', "names differ"),
+        (
+            original[original.index("explain = true") :],
+            """timeout_ms = 1500
+max_calls_per_day = 5
+cost_per_call_micros = 0
+max_cost_per_day_micros = 0
+""",
+            "plain-language",
+        ),
+        (original[original.index("[judge]") :], "", "no [judge] table"),
+    ):
+        device.write_text(original.replace(old, new))
+        assert expected in validate()

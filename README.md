@@ -64,7 +64,7 @@ reviewer terminal. Continuing requires typing a fresh code for each step.
 | Policy decision | What happens |
 | --- | --- |
 | Explicit allow | The host's own permission checks still apply. |
-| Review, no matching rule or incomplete analysis | One deliberate confirmation by default. Teams can [escalate high-risk assessments](docs/guardrails.md#escalate-unknown-actions) to two. |
+| Review, no matching rule or incomplete analysis | One deliberate confirmation. Two if a configured model [rates high risk, is unsure or does not answer](docs/guardrails.md#escalate-unknown-actions). |
 | Team denial | If exceptions are allowed, two confirmations by the same reviewer authorize one attempt. The original denial remains in the audit record. |
 | Over the review limit | Ask for smaller steps. Policy v3 defaults to 4096 characters and can be set lower, for example to 256. Each new proposal gets a fresh check. |
 | Organization veto | The hook blocks the action. There is no local exception. |
@@ -75,11 +75,11 @@ resolve. A configured judge explains both in plain language and a person
 decides. An unclassified command never receives an allow, and recognized
 denials still apply. The [exception settings](docs/guardrails.md#exceptional-review-of-incomplete-and-over-limit-commands)
 let an organization block unclassified commands or require two confirmations
-with a registered security key. The model cannot lift a veto.
+with a factor of its choice. The model cannot lift a veto.
 Teams can tighten requirements. Across multiple teams the strictest
 applicable rule wins.
 
-Organizations can [require an independent Bash syntax check](docs/guardrails.md#require-a-second-shell-parser) before a shell action proceeds.
+Organizations that need deeper shell analysis can [connect their own parser](docs/guardrails.md#connect-a-shell-parser).
 
 A missing reviewer leaves confirmation requests blocked. Approval of one
 action does not change policy. When policy requires a second factor, successful
@@ -98,9 +98,9 @@ rules and check what the proposed action would affect.
 We gave Haiku 5.5 the same [250 synthetic actions twice](docs/evaluation.md#repeatability-of-full-command-assessments).
 Its recommendations matched our provisional labels in 225 cases (90%) and
 222 cases (88.8%). Of the 80 critical cases, 74 triggered escalation both
-times and two did so once. With [escalation enabled](docs/guardrails.md#escalate-unknown-actions),
-an unmatched action in guard mode with optional advice falls back to one signed confirmation
-if the judge times out or returns an unusable answer. Without a reviewer,
+times and two did so once. In these trials
+an unmatched action in guard mode fell back to one signed confirmation
+if the judge timed out or returned an unusable answer. The [current default](docs/guardrails.md#escalate-unknown-actions) asks for two. Without a reviewer,
 all 500 replayed attempts stayed blocked.
 
 These are historical trials. Current policies can require a usable judge

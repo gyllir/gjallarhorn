@@ -34,7 +34,7 @@ decision traces include the registration. Ordinary devices remain unchanged.
 
 ### Pin the expected registration
 
-For unattended workloads copy the same registration fields into a
+For a registered agent copy the same registration fields into a
 `[managed.agent]` table in the protected device configuration. Preserve
 the order of `kinds`. A pin rejects missing or changed registrations,
 including those in an otherwise valid signed assignment after recovery.

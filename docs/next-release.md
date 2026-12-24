@@ -7,8 +7,11 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 - Unclassified shell commands are reviewed like unmatched actions. A
   configured judge explains them and a person decides. Previously they were
   denied without asking the judge. In advise mode they now continue with the
-  explanation. To keep the denial, set `unclassified = "block"` under
-  `[exceptions]` before updating clients.
+  explanation. To keep the denial, upload pending events and update clients
+  first. Then set `unclassified = "block"` under `[exceptions]`, only with
+  advise, guard or enforce clients. With this setting v0.4.0a6 clients in
+  observe or advise mode and v0.4.0a7 clients in observe mode block every
+  action.
 - Team and personal denials and team classes now apply to recognized parts of
   an unclassified command. Newlines, background jobs, shell keywords,
   redirections, groups and substitutions separate steps for this check. It
@@ -106,8 +109,7 @@ minimum client version before publishing policies with new classes.
 - Personal v1 denials inherit structured shell matching from v2/v3 team
   and organization policies. Rehearse affected decisions before rollout.
 - The [Kiro adapter](kiro-replay.md) accepts validated shell metadata
-  from Kiro CLI 3.11.0. Coverage includes one externally reported Linux
-  trial. Test failure handling and competing hooks before enforcement.
+  from Kiro CLI 3.11.0. Coverage includes one Linux trial. Test failure handling and competing hooks before enforcement.
 - Regression tests use reconstructed events from Kiro CLI 3.11.0 and
   Claude Code 2.1.345. The Claude decoder is unchanged.
 
@@ -198,5 +200,5 @@ This alpha requires schema 37. Rehearse the upgrade with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.
-A required parser blocks all actions outside `guard` and `enforce`, even on
-observation clients. [Check affected devices first](guardrails.md#require-a-second-shell-parser).
+A client without a working parser blocks every shell command outside
+observation. [Check affected devices first](guardrails.md#connect-a-shell-parser).

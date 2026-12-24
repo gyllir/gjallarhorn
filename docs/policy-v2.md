@@ -114,7 +114,7 @@ arbitrary filesystem, HTTP or tool activity on the machine.
 
 By default only a deterministic `review` requests advice. A recommendation,
 including `allow`, leaves the original verdict and host response intact by default.
-Version 3 teams can opt into [escalation](guardrails.md#escalate-unknown-actions).
+Version 3 teams in guard or enforce ask for [two confirmations](guardrails.md#escalate-unknown-actions) after a high-risk rating or without a reliable one.
 Without a [reviewer](guardrails.md), enforcement and delegation block a review. Observation continues.
 The Kiro replay, policy comparison and rollout preview never call a judge.
 
@@ -253,8 +253,8 @@ forward model text. For detailed advisory explanations, prefer `command`
 only when the organization approves the exact endpoint for raw shell
 input and the device allows it. Check forwarding and retention settings.
 Using the same model name in the host does not establish those conditions.
-No automatic secret removal takes place in this mode. Full-command
-escalation requires a signed organization approval. Keep `shape` for
+No automatic secret removal takes place in this mode. On managed devices
+sharing the command requires a signed organization approval. Keep `shape` for
 the older verdict-only protocol.
 
 For pending reviews the explanation request omits the policy verdict.
@@ -276,7 +276,9 @@ The client rejects duplicate fields of prose, nonprintable text, values
 outside 8–360 characters, HTTP links, backticks and verbatim copies of
 commands at least eight characters long. These checks cannot guarantee
 accuracy, plain language or removal of sensitive fragments. An invalid
-risk pair or low confidence leaves the assessment unavailable. The budget and circuit breaker still apply.
+risk pair leaves the assessment unavailable. The person sees the model's own
+confidence as a percentage. Below 70 the assessment counts as `uncertain`. Its
+text stays visible and never recommends proceeding. The budget and circuit breaker still apply.
 Explanation mode bypasses the verdict cache. Prose is shown locally
 and omitted from receipts. Pending reviews use `advice`. A fixed policy
 denial can carry the separate `denial_explanation` status when denial
