@@ -116,6 +116,101 @@ def verify(config: "Config") -> tuple[int, str]:
     return end
 
 
+class AuditMismatch(ValueError):
+    """Fixed diagnostic for a queue that an interrupted write cannot explain."""
+
+    def __init__(self):
+        super().__init__(
+            "The queue does not show an interrupted write. Preserve queue, cursor and head "
+            "together and reconcile them with the central receipts."
+        )
+
+
+def _interrupted(record: dict) -> dict:
+    """Describe a decision that never reached the host, without its unverified verdict."""
+    from .policy import Decision, Mode, Verdict
+
+    fields = (
+        *("organization", "team", "device", "request_id", "timestamp", "source", "kind", "mode"),
+        *("revision", "baseline_revision", "peer_generations", "length_band", "action_class"),
+    )
+    reason = "engine_failure" if record["revision"] else record["reason"]
+    return {
+        **{key: record[key] for key in fields if key in record},
+        "rule_id": None,
+        "verdict": Verdict.ERROR,
+        "reason": reason,
+        "response": Decision(Verdict.ERROR, reason).response(Mode(record["mode"])),
+    }
+
+
+def repair(config: "Config", *, apply: bool = False) -> dict:
+    """Set aside records that a stopped hook wrote without advancing the head.
+
+    Such a record claims the same place as the next linked one. All others must still lead
+    to the authenticated head, so a changed, missing or foreign record is never accepted.
+    """
+    import secrets
+
+    from .client import _event
+    from .event import Event
+    from .json_input import decode_json
+    from .local import append_event, atomic_write, private_file
+
+    if not config.chain:
+        raise ValueError("Audit chain required")
+    linked: list[bytes] = []
+    loose: list[dict] = []
+    evidence = None
+    with config.guard_queue():
+        position, expected = head(config)
+        with (
+            private_file(config.audit, os.O_RDONLY) as fd,
+            os.fdopen(fd, "rb", closefd=False) as stream,
+        ):
+            original = stream.read()
+        if original and not original.endswith(b"\n"):
+            raise AuditMismatch
+        for line in reversed(original.splitlines(keepends=True)):
+            try:
+                record = decode_json(line)
+                link = record["chain"]
+                if position and digest(record) == expected and link["number"] == position:
+                    linked.append(line)
+                    position, expected = position - 1, link["previous"]
+                    continue
+                if link != {"number": position + 1, "previous": expected}:
+                    raise AuditMismatch
+                _event(config, line)
+                loose.append(record)
+            except (ValueError, TypeError, KeyError, RecursionError):
+                raise AuditMismatch from None
+        if position and not config.audit_queue_bytes:
+            raise AuditMismatch
+        loose.reverse()
+        notes = [_interrupted(record) for record in loose]
+        for note in notes:
+            Event.model_validate(note)
+        if apply and loose:
+            evidence = config.audit.with_name(
+                f"{config.audit.name}.interrupted-{secrets.token_hex(8)}"
+            )
+            with private_file(evidence, os.O_CREAT | os.O_WRONLY | os.O_EXCL) as out:
+                if os.write(out, original) != len(original):
+                    raise OSError("Evidence copy interrupted")
+                os.fsync(out)
+            atomic_write(config.audit, b"".join(reversed(linked)))
+    if evidence:
+        # Leave a trace in the chain itself, which the next refresh delivers.
+        for note in notes:
+            append_event(config, note)
+    return {
+        "interrupted": [record["request_id"] for record in loose],
+        "applied": evidence is not None,
+        "evidence": str(evidence) if evidence else None,
+    }
+
+
 def fingerprint(path: Path) -> str:
     from .local import read_limited
 

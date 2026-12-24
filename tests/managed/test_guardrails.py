@@ -11,7 +11,7 @@ import psycopg
 
 from gjallarhorn.client import upload
 from gjallarhorn.hook import assess
-from gjallarhorn.integrity import heartbeat, seal, verify
+from gjallarhorn.integrity import digest, heartbeat, repair, seal, verify
 from gjallarhorn.server.export import export_events
 from gjallarhorn.server.learning import proposals
 from gjallarhorn.server.store import publish_baseline
@@ -103,6 +103,61 @@ def test_integrity_delivery_and_tamper(database, server, tmp_path, bands):
         pulse()
     assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "changed"
     assert evaluate(team, "git status")["response"] == "block"
+
+
+def chained_team(database, server, tmp_path, org):
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    team.path.write_text("audit_chain=true\n" + team.path.read_text())
+    team.sync()
+    return team
+
+
+def test_repaired_queue_reaches_the_server(database, server, tmp_path, monkeypatch):
+    team = chained_team(database, server, tmp_path, "interrupted")
+    evaluate(team, "git status")
+
+    def die(target, raw):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr("gjallarhorn.local.atomic_write", die)
+        with pytest.raises(KeyboardInterrupt):
+            evaluate(team, "whoami")
+    evaluate(team, "git status")
+    with pytest.raises(ValueError):
+        upload(team.device, team.config, incremental=True)
+    with pytest.raises(ValueError):
+        heartbeat(team.device, team.config, team.path)
+    assert team.admin.request("GET", "/v1/teams/A/integrity")[0]["status"] == "broken"
+    (lost,) = repair(team.config, apply=True)["interrupted"]
+    assert upload(team.device, team.config, incremental=True) == 3
+    assert heartbeat(team.device, team.config, team.path)["status"] == "unchecked"
+    stored = team.admin.request("GET", f"/v1/teams/A/events/client/{lost}")
+    assert stored["event"]["reason"] == "engine_failure"
+
+
+def test_replay_after_restoring_an_older_database(database, server, tmp_path):
+    team = chained_team(database, server, tmp_path, "olderbackup")
+    for command in ("git status", "whoami", "git status"):
+        evaluate(team, command)
+    assert upload(team.device, team.config, incremental=True) == 3
+    first = json.loads(team.config.audit.read_text().splitlines()[0])
+    with psycopg.connect(database) as db:
+        db.execute(
+            "DELETE FROM audit_events WHERE organization='olderbackup' AND request_id<>%s",
+            (first["request_id"],),
+        )
+        db.execute(
+            """UPDATE audit_heads SET position=1,digest=%s,reported_position=NULL,
+            reported_digest=NULL WHERE organization='olderbackup'""",
+            (digest(first),),
+        )
+    evaluate(team, "whoami")
+    reject(409, lambda: upload(team.device, team.config, incremental=True))
+    assert upload(team.device, team.config) == 4
+    evaluate(team, "git status")
+    assert upload(team.device, team.config, incremental=True) == 2
 
 
 def test_mode_floor_and_org_rule(database, server, tmp_path):

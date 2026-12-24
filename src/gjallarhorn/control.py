@@ -381,6 +381,15 @@ def parser():
     status = sub.add_parser("status", help="Inspect a managed cache and queue locally")
     status.add_argument("--config", type=Path, required=True)
     status.add_argument("--url")
+    repair = sub.add_parser(
+        "repair-audit", help="Find records a stopped hook left outside the local audit chain"
+    )
+    repair.add_argument("--config", type=Path, required=True)
+    repair.add_argument(
+        "--apply",
+        action="store_true",
+        help="Keep a full copy, set the records aside and log each interruption",
+    )
     for cmd in (
         "sync",
         "upload",
@@ -1023,6 +1032,7 @@ def main(argv):
     args = parser().parse_args(argv)
     try:
         from .client import CachedSnapshotError, MissingEndpoint, Rejected
+        from .integrity import AuditMismatch
 
         if args.cmd == "login-sync":
             from .activation import login_sync
@@ -1085,6 +1095,11 @@ def main(argv):
             result = status(Config.load(args.config), args.url)
             print(json.dumps(result, indent=2))
             return 0 if result["ok"] else 1
+        if args.cmd == "repair-audit":
+            from .integrity import repair
+
+            print(json.dumps(repair(Config.load(args.config), apply=args.apply), indent=2))
+            return 0
         if hasattr(args, "url"):
             result = remote(args)
             print(json.dumps(result, indent=2))
@@ -1107,6 +1122,7 @@ def main(argv):
         print(f"{args.cmd} failed [{validation_hint(exc)}]", file=sys.stderr)
         return 1
     except (
+        AuditMismatch,
         CachedSnapshotError,
         EndpointConflict,
         MissingEndpoint,
