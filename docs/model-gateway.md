@@ -410,8 +410,15 @@ HTTP 429. This concurrency limit is local to each process. Team and
 organization spending limits still apply across replicas.
 
 A timeout caused by a shorter client window can trigger a retry for this
-request. It counts against shared primary health only when the gateway
-had its full window or the primary received its configured timeout.
+request. It counts against shared primary health only when the client
+allowed at least 10,000 ms or the primary received its configured timeout.
+At 10,000 ms the primary has about 4.2 seconds. Two consecutive misses
+then move the whole team to the fallback for `fallback_requests` requests,
+including clients with longer limits. Below 10,000 ms a missed answer only
+triggers the retry for that request, so one device with an extreme limit
+cannot switch the team. To count timeouts there as well, set the primary's
+`timeout_ms` below 42 percent of the client limit. Provider errors always
+count.
 A reservation that expires before commit is rolled back. Committed attempts
 remain charged even if the caller disconnects.
 

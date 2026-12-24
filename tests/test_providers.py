@@ -387,6 +387,9 @@ def test_device_deadlines_and_admission(monkeypatch):
     assert not gateway._counts_for_route(False, "timeout", 0.4, profile)
     assert gateway._counts_for_route(False, "timeout", 5, profile)
     assert gateway._counts_for_route(True, "timeout", 0.4, profile)
+    # Half of an ordinary client window, below the configured five seconds.
+    assert gateway._counts_for_route(False, "timeout", 4.2, profile, 10000)
+    assert not gateway._counts_for_route(False, "timeout", 3.8, profile, 9000)
 
 
 def test_prompt_rejects_hidden_controls():
