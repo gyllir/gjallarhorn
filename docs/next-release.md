@@ -11,8 +11,9 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   `[exceptions]` before updating clients.
 - Team and personal denials and team classes now apply to recognized parts of
   an unclassified command. Newlines, background jobs, shell keywords,
-  redirections, groups and substitutions no longer hide a literal step from
-  a denial.
+  redirections, groups and substitutions separate steps for this check. It
+  stays a bounded lexical check. Commands inside quoted arguments or
+  variables can still escape a denial and then need review.
 - The default review limit for version 3 policies is 4096 characters, up from
   256. To keep the previous limit, set `max_command_chars = 256` in the
   organization baseline or team policy before updating clients.

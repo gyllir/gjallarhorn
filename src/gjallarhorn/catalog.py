@@ -5,6 +5,7 @@
 import posixpath
 import re
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 
 from .actions import Action, Bash, FileEdit, FilePatch, FileRead, FileWrite, HttpRequest
 
@@ -791,18 +792,18 @@ def categories(action: Action) -> tuple[str, ...]:
     return (action.kind,)
 
 
+@lru_cache(maxsize=16)
 def recognized(action: Action) -> tuple[str, ...]:
     """Add classes of literal steps found in an incomplete analysis. For restrictions only."""
     names = categories(action)
     if isinstance(action, Bash):
-        from .shell import parse, veto_windows
+        from .shell import parse, segments, veto_windows
 
         if not parse(action.command):
-            found = {
-                name
-                for window in veto_windows(action.command)
-                for name in categories(Bash(window.render()))
-            }
+            texts = [window.render() for window in veto_windows(action.command)]
+            # Segments keep words such as `~` that a literal window rejects.
+            texts += segments(action.command)
+            found = {name for text in dict.fromkeys(texts) for name in categories(Bash(text))}
             # The most specific class comes last. Generic classes can still carry a veto.
             names = (
                 *names,

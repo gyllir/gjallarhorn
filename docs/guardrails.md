@@ -508,7 +508,9 @@ before whitespace normalization. A version 3 organization baseline can
 set `max_command_chars = 256` at the top level (1–4096) to keep reviews
 short, as the enterprise example does. Teams may lower the limit. A longer
 fully parsed command receives `split_required` unless an organization veto
-already applies. A longer unclassified command is denied without an exception. The agent must propose separate actions. Each one
+already applies. A longer unclassified command is denied without an exception.
+A judge that receives full commands accepts up to 4096 bytes. A command close
+to the default limit with many non-ASCII characters is reviewed without advice. The agent must propose separate actions. Each one
 receives a fresh decision. By default there is no exception. Splitting is never automatic.
 
 For recognized chains the review includes numbered local risk descriptions

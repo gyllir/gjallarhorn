@@ -4,6 +4,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .actions import Bash
 from .literal_tools import restrictive
@@ -12,15 +13,36 @@ _WORD = re.compile(r"[A-Za-z0-9_./:@+,=-]+")
 _OPERATOR = re.compile(r"(&&|\|\||\||;)")
 # Also split at newlines, background jobs, groups and substitutions when looking for
 # vetoes. Keep `2>&1` intact.
-_VETO_OPERATOR = re.compile(r"(&&|\|\||\||;|[\r\n]+|(?<![<>&])&(?![&>])|[$<>]?\(|[)`])")
+_SEPARATOR = r"&&|\|\||;|[\r\n]+|(?<![<>&])&(?![&>])|[$<>]?\(|[)`]"
+_SEGMENT = re.compile(_SEPARATOR)
+_VETO_OPERATOR = re.compile(rf"({_SEPARATOR}|(?<!>)\|)")
+# A comment or an escaped backslash does not continue on the next line.
+_CONTINUATION = re.compile(r"((?<!\S)#[^\r\n]*|\\[^\r\n])|\\\r?\n")
+_OPEN_OPERATOR = re.compile(r"(&&|\|\|?)[ \t]*[\r\n]\s*")
+_LEADING = re.compile(
+    r"\s*(?:(?:if|then|else|elif|while|until|do|!|\{|time(?:\s+-p)?|coproc|function\s+\S+)\s+)*"
+)
 # Quoted text stays. A comment and any redirection with its target are removed.
 _NOISE = re.compile(
-    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<!\S)\#.*|(?:(?<!\S)[0-9]+|&)?(?:<{1,3}|>>?)&?\s*
+    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<!\S)\#.*|(?:(?<!\S)[0-9]+|&)?(?:<{1,3}|>\||>>?)&?\s*
     (?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\<>])*""",
     re.DOTALL | re.VERBOSE,
 )
-_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
-_LEADERS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "coproc"}
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.DOTALL)
+_LEADERS = {
+    "if",
+    "then",
+    "else",
+    "elif",
+    "while",
+    "until",
+    "do",
+    "!",
+    "{",
+    "time",
+    "coproc",
+    "function",
+}
 _RESERVED = {
     "if",
     "then",
@@ -140,9 +162,31 @@ def _command_words(text: str) -> list[str]:
 
     words = shlex.split(_NOISE.sub(lambda m: m[1] or " ", text), comments=False, posix=True)
     while words and (words[0] in _LEADERS or _ASSIGNMENT.fullmatch(words[0])):
-        if words.pop(0) == "time" and words[:1] == ["-p"]:
+        word = words.pop(0)
+        if (word == "time" and words[:1] == ["-p"]) or (word == "function" and words):
             words.pop(0)
     return words
+
+
+def _joined(command: str) -> str:
+    command = _CONTINUATION.sub(lambda m: m[1] or "", command)
+    return _OPEN_OPERATOR.sub(r"\1 ", command)
+
+
+def segments(command: str) -> list[str]:
+    """Split into candidate pipelines for restrictions only."""
+    if len(command) > 4096:
+        return []
+    parts = (_LEADING.sub("", part, count=1) for part in _SEGMENT.split(_joined(command)))
+    return list(dict.fromkeys(part for part in parts if part.strip()))
+
+
+@lru_cache(maxsize=16)
+def veto_fragments(command: str) -> tuple[Bash, ...]:
+    """List each recovered fragment once. Several policy layers check the same command."""
+    return tuple(
+        dict.fromkeys(part for window in veto_windows(command) for part in window.fragments())
+    )
 
 
 def veto_windows(command: str):
@@ -153,7 +197,7 @@ def veto_windows(command: str):
         return
     # Preserve complete segments even if another segment cannot be tokenized.
     # An apparent separator inside a quoted value may overblock. It cannot grant.
-    parts = _VETO_OPERATOR.split(re.sub(r"\\\r?\n", "", command))
+    parts = _VETO_OPERATOR.split(_joined(command))
     steps: list[str] = []
     operators: list[str] = []
     separator = ";"

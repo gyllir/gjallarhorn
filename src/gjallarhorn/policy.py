@@ -261,8 +261,9 @@ class Policy:
             candidates.add(action)
             if isinstance(action, Bash):
                 chain = shell.parse(action.command)
-                for window in (chain,) if chain else shell.veto_windows(action.command):
-                    candidates.update(window.fragments())
+                candidates.update(
+                    chain.fragments() if chain else shell.veto_fragments(action.command)
+                )
         return [
             r.confirmation
             for r in restricted
@@ -664,11 +665,11 @@ class Policy:
             if structured:
                 chain = shell.parse(action.command)
         partial = isinstance(action, Bash) and structured and not chain
-        windows = (
-            tuple(shell.veto_windows(action.command))
-            if isinstance(action, Bash) and partial
-            else ()
-        )
+        fragments: tuple[Bash, ...] = ()
+        if chain:
+            fragments = tuple(chain.fragments())
+        elif isinstance(action, Bash) and partial:
+            fragments = shell.veto_fragments(action.command)
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (
@@ -701,15 +702,14 @@ class Policy:
                         )
                     if review is None:
                         review = Decision(effect, "class_rule", name)
-            for candidates in (chain,) if chain else windows:
-                # Structured rules already store canonical words and operators.
-                index = layer._index if layer.version >= 2 else layer._legacy_denials
-                for fragment in candidates.fragments():
-                    veto = index.get(fragment)
-                    if veto and veto.effect is Verdict.REVIEW:
-                        review = Decision(Verdict.REVIEW, "review_rule", veto.id)
-                    if veto and veto.effect is Verdict.DENY:
-                        return Decision(Verdict.DENY, reason, veto.id)
+            # Structured rules already store canonical words and operators.
+            index = layer._index if layer.version >= 2 else layer._legacy_denials
+            for fragment in fragments:
+                veto = index.get(fragment)
+                if veto and veto.effect is Verdict.REVIEW:
+                    review = Decision(Verdict.REVIEW, "review_rule", veto.id)
+                if veto and veto.effect is Verdict.DENY:
+                    return Decision(Verdict.DENY, reason, veto.id)
             if not chain:
                 veto = layer._index.get(key)
                 if veto and veto.effect is Verdict.DENY:
