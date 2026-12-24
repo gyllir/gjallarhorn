@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from .local import Config
 
 GENESIS = "0" * 64
+# Missing and stale reports are gaps in the evidence. These states contradict it.
+UNTRUSTED = ("changed", "broken", "rollback", "mismatch")
 
 
 def digest(record: dict) -> str:
@@ -375,7 +377,7 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
     result = client.request(
         "POST", "/v1/heartbeat", {"number": number, "digest": tip, "state": state}
     )
-    if result["status"] in ("changed", "broken", "rollback", "mismatch"):
+    if result["status"] in UNTRUSTED:
         raise ValueError("Integrity check failed")
     return result
 

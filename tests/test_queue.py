@@ -650,3 +650,34 @@ def test_repair_refuses_anything_but_an_interrupted_append(chain, capsys):
         assert "Preserve queue, cursor and head" in error
         assert config.audit.read_bytes() == changed
     assert not list(path.parent.glob("*interrupted*"))
+
+
+def test_every_control_command_has_a_description():
+    from gjallarhorn.control import parser
+
+    (commands,) = (a for a in parser()._actions if a.dest == "cmd")
+    described = {action.dest for action in commands._choices_actions if action.help}
+    assert described == set(commands.choices)
+
+
+@pytest.mark.parametrize(
+    "states,code",
+    [
+        (["intact", "pending", "unchecked", "missing", "stale"], 0),
+        (["intact", "broken"], 2),
+        (["changed"], 2),
+        (["rollback"], 2),
+        (["mismatch"], 2),
+        ([], 0),
+    ],
+)
+def test_integrity_exit_code_reports_contradicted_evidence(
+    tmp_path, monkeypatch, capsys, states, code
+):
+    token = tmp_path / "reader.token"
+    token.write_text("x" * 43)
+    token.chmod(0o600)
+    rows = [{"id": f"device{i}", "status": state} for i, state in enumerate(states)]
+    monkeypatch.setattr(Client, "request", lambda *args, **kwargs: rows)
+    options = ["--url", "http://127.0.0.1:1", "--team", "A", "--token-file", str(token)]
+    assert control(capsys, "integrity", *options) == (code, rows, "")
