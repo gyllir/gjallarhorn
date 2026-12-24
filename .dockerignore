@@ -57,9 +57,9 @@
 !src/gjallarhorn/organization.html
 !src/gjallarhorn/planning.py
 !src/gjallarhorn/policy.py
+!src/gjallarhorn/powershell.py
 !src/gjallarhorn/reconcile.py
 !src/gjallarhorn/review.html
-!src/gjallarhorn/review_page.py
 !src/gjallarhorn/server/001.sql
 !src/gjallarhorn/server/002.sql
 !src/gjallarhorn/server/003.sql
@@ -125,15 +125,15 @@
 !src/gjallarhorn/server/stepup.py
 !src/gjallarhorn/server/store.py
 !src/gjallarhorn/server/vault.py
+!src/gjallarhorn/review_page.py
 !src/gjallarhorn/shell.py
 !src/gjallarhorn/shell_check.py
 !src/gjallarhorn/siem.py
-!src/gjallarhorn/simulation.py
 !src/gjallarhorn/skills/gjallarhorn-setup/SKILL.md
 !src/gjallarhorn/skills/gjallarhorn-setup/agents/openai.yaml
 !src/gjallarhorn/skills/gjallarhorn-setup/scripts/preflight.py
+!src/gjallarhorn/simulation.py
 !src/gjallarhorn/stepup.py
-!src/gjallarhorn/verification.py
 !scripts/__init__.py
 !scripts/demo.py
 !scripts/console_demo.py
@@ -141,3 +141,5 @@
 !examples/team-b.toml
 !examples/status.json
 !src/gjallarhorn/skills/gjallarhorn-setup/references/operations.md
+!src/gjallarhorn/verification.py
+!src/gjallarhorn/windows.py
