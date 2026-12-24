@@ -1,5 +1,5 @@
 [build-system]
-requires = ["uv_build>=0.11,<0.14"]
+requires = ["uv_build>=0.11,<0.15"]
 build-backend = "uv_build"
 
 [project]
@@ -41,8 +41,8 @@ dev = [
 ]
 
 [tool.uv]
-# Keep the resolution cutoff in sync with uv.lock on clean checkouts.
-exclude-newer = "2026-12-10T18:00:07Z"
+# Resolve only releases that have been public for a week.
+exclude-newer = "7 days"
 
 [tool.ruff]
 line-length = 100

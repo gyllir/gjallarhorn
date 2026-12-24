@@ -30,7 +30,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.10'
+          version: '0.14.0'
       - name: Test the default installation before adding server dependencies
         run: |
           uv sync --locked
@@ -79,7 +79,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.10'
+          version: '0.14.0'
       - name: Install pinned kubeconform
         run: |
           curl -fsSL -o "$RUNNER_TEMP/kubeconform.tgz" \
