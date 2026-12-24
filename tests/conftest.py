@@ -23,7 +23,6 @@ POSIX_ONLY = {
     "test_escalation_signed_receipt",
     "test_explicit_registration_and_execution",
     "test_external_parser_socket",
-    "test_interrupted_activation_preserves_last_good_snapshot",
     "test_invalid_prose_retains_signed_escalation",
     "test_isolated_worker_uses_parent_package_without_site_packages",
     "test_live_confirmation",

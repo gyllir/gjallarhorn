@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ from gjallarhorn.hook import assess
 from gjallarhorn.local import Config
 from gjallarhorn.policy import Policy
 
+REPLACE = "gjallarhorn.windows.replace" if sys.platform == "win32" else "os.replace"
 POLICY = """version=2
 revision="v"
 rules=[{id="yes",effect="allow",argv=["pwd"]},{id="no",effect="deny",argv=["date"]}]
@@ -260,8 +262,6 @@ def test_budget_lock_cannot_alias_policy(tmp_path, stub):
 
 
 def test_interrupted_budget_reservation_preserves_previous_state(tmp_path, stub, monkeypatch):
-    import os
-
     path = configure(tmp_path, stub, max_calls_per_day=2)
     budget = Config.load(path).budget
 
@@ -271,7 +271,7 @@ def test_interrupted_budget_reservation_preserves_previous_state(tmp_path, stub,
     for index in range(2):
         before = budget.read_bytes() if index else None
         with monkeypatch.context() as patch:
-            patch.setattr(os, "replace", interrupt)
+            patch.setattr(REPLACE, interrupt)
             assert assess(path, RAW, source="action_json")["advice"]["status"] == "error"
         assert (budget.read_bytes() if budget.exists() else None) == before
         assert len(stub.requests) == index

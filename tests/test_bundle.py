@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
-import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +15,8 @@ from gjallarhorn.local import Config, validation_hint
 from gjallarhorn.policy import Mode
 
 POLICY = (Path(__file__).parents[1] / "examples/team-a.toml").read_text()
+
+REPLACE = "gjallarhorn.windows.replace" if sys.platform == "win32" else "os.replace"
 
 
 @pytest.fixture
@@ -79,7 +81,7 @@ def test_interrupted_activation_preserves_last_good_snapshot(signed, monkeypatch
     def interrupted(*args):
         raise OSError("no space")
 
-    monkeypatch.setattr(os, "replace", interrupted)
+    monkeypatch.setattr(REPLACE, interrupted)
     with pytest.raises(OSError):
         activate(config, bundle.issue(key, dict(data, generation=2)))
     assert config.policy.read_bytes() == before
