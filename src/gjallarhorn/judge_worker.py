@@ -167,7 +167,8 @@ def ask(job: dict) -> str:
         body.update(max_tokens=tokens, temperature=0, response_format={"type": "json_object"})
     elif job["provider"] == "ollama_chat":
         endpoint = "/api/chat"
-        body.update(format="json", options={"temperature": 0, "num_predict": tokens})
+        # Reasoning would use up the short answer. Models without it accept the setting.
+        body.update(format="json", think=False, options={"temperature": 0, "num_predict": tokens})
     else:
         raise ValueError("Invalid provider")
     if job.get("structured_output"):
