@@ -450,17 +450,22 @@ class Config:
 
         if not self.trust:
             raise ValueError("Managed assignment required")
-        active = read_limited(self.policy, MAX_BUNDLE, trusted=True)
-        snapshot = self.trust.verify(decode_json(active), allow_expired=allow_expired)
-        try:
-            floor = read_limited(self.policy_floor, MAX_BUNDLE, trusted=True)
-        except FileNotFoundError:
-            if self.endpoint or self.policy.with_name(self.policy.name + ".lock").exists():
-                raise ValueError("Missing assignment floor. Sync before use.") from None
+        # A sync replaces the floor first and the policy right after it. A hook that
+        # reads in between sees two versions, so look again before refusing them.
+        for wait in (0.02, 0.05, 0.1, 0.2, 0):
+            active = read_limited(self.policy, MAX_BUNDLE, trusted=True)
+            try:
+                floor = read_limited(self.policy_floor, MAX_BUNDLE, trusted=True)
+            except FileNotFoundError:
+                if self.endpoint or self.policy.with_name(self.policy.name + ".lock").exists():
+                    raise ValueError("Missing assignment floor. Sync before use.") from None
+                break
+            if active == floor:
+                break
+            time.sleep(wait)
         else:
-            if active != floor:
-                raise ValueError("Assignment changed outside sync. Refresh required.")
-        return snapshot
+            raise ValueError("Assignment changed outside sync. Refresh required.")
+        return self.trust.verify(decode_json(active), allow_expired=allow_expired)
 
     def load_policy(self) -> Policy:
         if self.trust:

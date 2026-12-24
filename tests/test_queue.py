@@ -3,6 +3,7 @@
 """Managed queue recovery, consent and local concurrency."""
 
 import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -613,7 +614,8 @@ def test_repair_after_interrupted_append(chain, monkeypatch, capsys, before, aft
     _, report, _ = control(capsys, *command, "--apply")
     evidence = Path(report["evidence"])
     assert report["interrupted"] == lost and report["applied"]
-    assert evidence.read_bytes() == broken and evidence.stat().st_mode & 0o777 == 0o600
+    assert evidence.read_bytes() == broken
+    assert sys.platform == "win32" or evidence.stat().st_mode & 0o777 == 0o600
     total = before + after + len(lost)
     assert verify(config)[0] == total
     rows = [json.loads(line) for line in config.audit.read_text().splitlines()]

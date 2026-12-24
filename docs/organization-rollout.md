@@ -290,6 +290,33 @@ systemctl --user list-timers gjallarhorn-refresh.timer
 journalctl --user -u gjallarhorn-refresh.service -n 10
 ```
 
+**On macOS** use a launch agent. It runs while the user is logged in.
+
+```sh
+agent="$HOME/Library/LaunchAgents/org.gyllir.gjallarhorn-refresh.plist"
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$agent" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.gyllir.gjallarhorn-refresh</string>
+  <key>ProgramArguments</key><array>
+    <string>$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn</string>
+    <string>control</string><string>refresh</string>
+    <string>--config</string><string>$HOME/.config/gjallarhorn/device.toml</string>
+    <string>--token-file</string><string>$HOME/.config/gjallarhorn/device.token</string>
+  </array>
+  <key>Umask</key><integer>63</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>120</integer>
+</dict></plist>
+PLIST
+launchctl bootstrap "gui/$(id -u)" "$agent"
+launchctl print "gui/$(id -u)/org.gyllir.gjallarhorn-refresh" | grep 'last exit code'
+```
+
+**On Windows** use a [scheduled task](windows.md#managed-device).
+
 User timers depend on the user manager running. Monitor last successful
 sync, remaining lifetime, pending bytes, queue capacity and central
 [team metrics](team-operations.md#monitor-one-team). A full queue can lose

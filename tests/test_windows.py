@@ -18,7 +18,7 @@ if sys.platform != "win32":
 from gjallarhorn import confirmation, hosts, windows
 from gjallarhorn.claude import hook_settings
 from gjallarhorn.hook import assess
-from gjallarhorn.local import Config, private_file, read_limited, try_lock
+from gjallarhorn.local import Config, atomic_write, private_file, read_limited, try_lock
 from gjallarhorn.policy import Mode
 
 EVERYONE, USERS = "*S-1-1-0", "*S-1-5-32-545"
@@ -114,10 +114,24 @@ def test_parallel_audit_keeps_every_line(tmp_path):
     assert len([json.loads(line) for line in raw.splitlines()]) == 161
 
 
-def test_managed_configuration_is_refused(tmp_path):
-    config = configure(tmp_path, '[managed]\norganization="a"\n')
+@pytest.mark.parametrize(
+    "extra", ["shell_parser_socket='parser'", "[managed]\n[incident]\nrecipients='x'"]
+)
+def test_unix_functions_are_refused(tmp_path, extra):
+    config = configure(tmp_path, extra)
     result = assess(config, event("git push"), source="claude_powershell")
-    assert (result["response"], result["reason"]) == ("block", "invalid_config")
+    assert result["response"] == "block" and result["reason"] == "invalid_config"
+
+
+def test_replace_a_file_that_others_read(tmp_path):
+    target = tmp_path / "queue"
+    atomic_write(target, b"old\r\n\x1a")
+    with private_file(target, os.O_RDWR) as fd:
+        try_lock(fd)
+        atomic_write(target, b"new")
+        # The lock leaves the content readable, also through another descriptor.
+        assert os.read(fd, 9) == b"old\r\n\x1a" and os.fstat(fd).st_ino != target.stat().st_ino
+    assert target.read_bytes() == b"new" and [p.name for p in tmp_path.iterdir()] == ["queue"]
 
 
 @pytest.fixture

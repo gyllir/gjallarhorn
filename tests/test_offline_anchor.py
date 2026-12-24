@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from gjallarhorn.integrity import digest, verify
-from gjallarhorn.local import Config, append_event
+from gjallarhorn.local import Config, append_event, private_file
 
 
 def test_authenticated_anchor(tmp_path):
@@ -91,7 +91,10 @@ def test_hooks_append_and_queue_compacts_during_verification(tmp_path, monkeypat
         seen.append(record)
         if len(seen) == 1:
             append_event(config, {"test": "concurrent"})
-            with config.audit.open("rb") as stream:
+            with (
+                private_file(config.audit, os.O_RDONLY) as fd,
+                os.fdopen(fd, "rb", closefd=False) as stream,
+            ):
                 stream.seek(0, os.SEEK_END)
                 client._compact(config, stream)
             append_event(config, {"test": "after compaction"})

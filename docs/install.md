@@ -1,7 +1,7 @@
 # Install Gjallarhorn on a workstation
 
 Use this guide for Linux. [macOS](#on-macos) and
-[Windows](windows.md) work for a trial on a single machine. You need Python 3.13 or 3.14,
+[Windows](windows.md) work with a few differences. You need Python 3.13 or 3.14,
 `uv` and an approved [pilot package](packages.md). Claude Code is optional
 until the session test. No GitHub account or checkout is needed if your
 organization supplies the package. The workstation also needs no Git
@@ -185,8 +185,8 @@ same steps with these differences.
   `csrutil`, `security` and `brew uninstall` have an
   [action class](reference.md#action-classes). Other macOS tools can be missing.
   They stay unmatched and need a decision.
-- Managed devices are not supported yet. Their files work locally, but nobody
-  has tested enrollment and delivery against a server.
+- A managed device needs a [launch agent](organization-rollout.md#keep-devices-current)
+  instead of the systemd timer.
 
 ## Managed device
 

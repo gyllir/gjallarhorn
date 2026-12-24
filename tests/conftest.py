@@ -7,13 +7,14 @@ import time
 
 import pytest
 
-# These tests set file modes, use Unix sockets, symbolic links or managed devices.
+# These tests set file modes or use Unix sockets, symbolic links or shell scripts.
 # test_windows.py and test_powershell.py cover the Windows counterparts.
 POSIX_ONLY = {
     "test_adapter_contract",
     "test_advice_reaches_the_person_and_allows_stay_silent",
     "test_archive_unavailable_blocks_confirmation",
     "test_audit_symlink_refused",
+    "test_authenticated_anchor",
     "test_changed_policy_or_wrong_key",
     "test_claude_profiles",
     "test_command_approval_must_match_before_disclosure",
@@ -22,6 +23,7 @@ POSIX_ONLY = {
     "test_escalation_signed_receipt",
     "test_explicit_registration_and_execution",
     "test_external_parser_socket",
+    "test_interrupted_activation_preserves_last_good_snapshot",
     "test_invalid_prose_retains_signed_escalation",
     "test_isolated_worker_uses_parent_package_without_site_packages",
     "test_live_confirmation",
@@ -39,8 +41,11 @@ POSIX_ONLY = {
     "test_sealed_steps_and_case_scope",
     "test_settings_are_scoped_and_executable",
     "test_signed_full_command_two_steps",
+    "test_skill_checks_real_managed_state_without_disclosing_scope",
+    "test_status_cache_and_queue_failures_remain_separate",
     "test_terminal_input_line",
     "test_terminal_reviewer_roundtrip",
+    "test_tls_configuration_requires_both_files_and_private_key",
     "test_unavailable_judge_requires_two_signed_decisions",
     "test_unexpected_allow_fails_without_executing_or_printing",
     "test_validate_safe_hints",

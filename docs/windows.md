@@ -1,6 +1,6 @@
 # Use Gjallarhorn on Windows
 
-Gjallarhorn runs natively on Windows 11 for one person on one machine. It
+Gjallarhorn runs natively on Windows 11 as a workstation for one person. It
 checks Claude Code and Codex CLI, understands PowerShell and Git Bash, and can
 ask you to confirm an action in a separate window. WSL is not needed.
 
@@ -16,12 +16,14 @@ Some things work differently than on Linux. This page describes them.
 | Confirm actions yourself | Yes, over a named pipe |
 | Local model that explains commands | Yes, only tested with a simulated service |
 | Copilot CLI, Kiro | No. `host-settings` refuses them. |
-| Managed devices, sync, server | No. A configuration with `[managed]` is refused and blocks. |
-| Browser view, sealed decision archive, external parser socket | No |
+| [Managed device](#managed-device) with sync and delivery | Yes |
+| The server itself | No. Run it on Linux. |
+| Browser view, sealed decision archive, incident capture, login activation, external parser socket | No |
 
 **Checked** on Windows 11 with Python 3.14 and Windows PowerShell 5.1. Claude
 Code 2.1.358 and Codex CLI 0.180.0 each ran an allowed command and blocked a
 denied and an unmatched one. A local stand-in answered instead of a real model.
+The same sessions passed on a managed device with a policy from a server.
 
 ## Install
 
@@ -112,6 +114,10 @@ Bash commands from Git Bash are read as on Linux. Windows tools have the same
 in Windows folders count as `file.system`, and turning off Defender protection
 or changing the execution policy counts as `mac.disable`.
 
+**Values keep their case.** `New-Item a -ItemType File` becomes
+`new-item a -itemtype File`. A rule with `file` does not match. Take the words
+from a real command instead of guessing.
+
 ## Paths in rules for files
 
 Write a path with drive letter, for example `c:/work/secret.txt`. Case and the
@@ -156,6 +162,34 @@ account and administrators can send requests through the pipe. The reviewer also
 proves with its key that it is the right one before it sees a command.
 [Confirm a live request](guardrails.md#confirm-a-live-request) explains the
 prompts and their limits.
+
+## Managed device
+
+Install as above and copy the three files from your
+[operator](organization-rollout.md#prepare-a-device) into the state folder. Then
+sync once and create a task that repeats it. A policy is valid for one hour at
+most, so the device blocks when the task stops.
+
+```powershell
+Copy-Item "$handoff\device.toml", "$handoff\device.token", "$handoff\ca.pem" $state
+& $gj control sync --token-file "$state\device.token" --config "$state\device.toml"
+
+$arguments = "--headless `"$gj`" control refresh --token-file `"$state\device.token`" --config `"$state\device.toml`""
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument $arguments
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 2)
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+Register-ScheduledTask GjallarhornRefresh -Action $action -Trigger $trigger -Settings $settings
+& $gj control status --config "$state\device.toml"
+```
+
+The task runs while you are logged in. `conhost.exe --headless` keeps a window
+from opening every two minutes. Check `remaining_seconds` in the status after a
+few minutes. It should stay close to 3600.
+
+**For team admins:** The server and Linux computers cannot read PowerShell. In
+rules and in the cases for a proposal, write the normalized reading as described
+[above](#how-powershell-commands-are-read). A case with the same mistake as its
+rule passes the preview. Try each new rule on one Windows device first.
 
 ## Speed and timeouts
 

@@ -375,6 +375,18 @@ def test_restore_of_older_cache_does_not_restore_authority(signed):
         config.load_policy()
 
 
+def test_hook_between_the_two_replacements_of_a_sync(signed, monkeypatch):
+    from gjallarhorn import local
+
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    newer = bundle.encoded(bundle.issue(key, dict(data, generation=2)))
+    # The sync has replaced the floor. The policy follows while the hook waits.
+    config.policy_floor.write_bytes(newer)
+    monkeypatch.setattr(local.time, "sleep", lambda _: config.policy.write_bytes(newer))
+    assert config.snapshot().generation == 2
+
+
 @pytest.mark.parametrize("size", [255, 256, 257, 2000, 4096, 4097])
 def test_large_organization_personal_assignment(signed, size):
     import json
