@@ -234,13 +234,14 @@ Set `handoff` to the private directory you received. Complete the first
 sync, replay, refresh and one-session check. Refresh again after a real
 hook event. Use the same user account for the hook and refresh job.
 
-**Team admin.** Check the device ID, B1, status `current`, today's
-UTC date in `last_report` and the event's `deny` verdict with `continue` response.
-Check the actual host result separately. A device can omit receipts.
+**Team admin.** Check the device ID, B1, status `current` and today's
+UTC date in `last_report`. Single events are not shown to admins, and
+`metrics` stays suppressed for small teams. Let the device owner show the
+last line of the local audit file, with `deny` as verdict and `continue` as
+response. Check the actual host result separately. A device can omit receipts.
 
 ```sh
 team_control devices
-team_control events
 team_control metrics
 ```
 
@@ -290,6 +291,35 @@ systemctl --user list-timers gjallarhorn-refresh.timer
 journalctl --user -u gjallarhorn-refresh.service -n 10
 ```
 
+**On macOS** use a launch agent. This one also runs without a graphical login.
+
+```sh
+agent="$HOME/Library/LaunchAgents/org.gyllir.gjallarhorn-refresh.plist"
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$agent" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.gyllir.gjallarhorn-refresh</string>
+  <key>ProgramArguments</key><array>
+    <string>$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn</string>
+    <string>control</string><string>refresh</string>
+    <string>--config</string><string>$HOME/.config/gjallarhorn/device.toml</string>
+    <string>--token-file</string><string>$HOME/.config/gjallarhorn/device.token</string>
+  </array>
+  <key>LimitLoadToSessionType</key><string>Background</string>
+  <key>Umask</key><integer>63</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>120</integer>
+</dict></plist>
+PLIST
+launchctl bootstrap "user/$(id -u)" "$agent"
+sleep 5
+launchctl print "user/$(id -u)/org.gyllir.gjallarhorn-refresh" | grep 'last exit code'
+```
+
+**On Windows** use a [scheduled task](windows.md#managed-device).
+
 User timers depend on the user manager running. Monitor last successful
 sync, remaining lifetime, pending bytes, queue capacity and central
 [team metrics](team-operations.md#monitor-one-team). A full queue can lose
@@ -328,6 +358,10 @@ required evidence before removing local credentials, units and state.
 systemctl --user disable --now gjallarhorn-refresh.timer
 ```
 
+On macOS stop the launch agent with
+`launchctl bootout "user/$(id -u)/org.gyllir.gjallarhorn-refresh"` and delete its
+file. On Windows [remove the task](windows.md#upgrade-or-remove).
+
 The database operator revokes the exact identity. For a lost or compromised
 device revoke immediately. Existing offline snapshots may remain valid
 until expiry.
@@ -342,7 +376,7 @@ for [token rotation](team-operations.md#replace-a-local-credential) and
 
 ## Require a minimum client version
 
-Set `minimum_client_version = "0.5.0a1"` at the top level of a version 3
+Set `minimum_client_version = "0.5.0a2"` at the top level of a version 3
 organization policy. Use three numeric components with an optional
 `aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
 software distribution channel before activating the requirement.

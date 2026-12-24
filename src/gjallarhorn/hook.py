@@ -7,12 +7,12 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 from uuid import uuid4
 
 from . import claude, hosts, kiro, shell
 from .action_class import classify
-from .actions import Action, Bash, parse_action
+from .actions import Action, Bash, PowerShell, analyzed, parse_action
 from .catalog import describe
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
@@ -30,6 +30,7 @@ from .policy import (
 
 type HookSource = Literal[
     "claude_code",
+    "claude_powershell",
     "claude_read",
     "claude_write",
     "claude_mcp",
@@ -175,6 +176,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         elif source in hosts.HOSTS:
             action = hosts.decode(source, raw)
             kind = action.kind
+        elif source == "claude_powershell":
+            action = claude.decode(raw, "PowerShell")
         elif source == "claude_edit":
             action = claude.decode_edit(raw)
         elif source == "claude_mcp":
@@ -189,13 +192,27 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         if policy.baseline:
             baseline_revision = policy.baseline.revision
         failure = "engine_failure"
+        if source == "claude_powershell" or (
+            sys.platform == "win32" and source == "codex" and isinstance(action, Bash)
+        ):
+            # Codex runs its shell commands in PowerShell on Windows.
+            from . import powershell
+
+            try:
+                action, commands = powershell.read(cast(Bash, action))
+            except (OSError, ValueError):
+                print("Gjallarhorn: shell_parser_unavailable", file=sys.stderr)
+                raise
+            policy = replace(policy, recovered=commands)
+        view = analyzed(action)
         decision = (
             Decision(Verdict.DENY, "agent_scope")
             if policy.agent and not policy.agent.permits(source, kind)
-            else policy.evaluate(action, config.mode)
+            else policy.evaluate(view, config.mode)
         )
         if (
             isinstance(action, Bash)
+            and not isinstance(action, PowerShell)
             and policy.requires_shell_check
             and len(action.command) <= 4096
             and decision.reason not in ("organization_deny", "organization_class", "agent_scope")
@@ -256,7 +273,11 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             started = time.monotonic()
             if _judge_enabled(config, policy):
                 advice = advise(
-                    config, policy.judge, action, f"{revision}/{baseline_revision}", denied=denied
+                    config,
+                    policy.judge,
+                    action if policy.judge.share == "command" else view,
+                    f"{revision}/{baseline_revision}",
+                    denied=denied,
                 )
             else:
                 advice = {"status": "disabled"}
@@ -321,7 +342,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     response = decision.response(config.mode)
     description = (
         describe(
-            action,
+            analyzed(action),
             decision.rule_id if decision.reason in ("class_rule", "organization_class") else None,
             config.language,
         )
@@ -390,7 +411,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             device=config.trust.device,
         )
     if decision.verdict is not Verdict.ALLOW:
-        event["action_class"] = classify(action)
+        event["action_class"] = classify(analyzed(action) if action else None)
     if decision.reason == "personal_deny":
         event["rule_id"] = None
     if (
@@ -429,7 +450,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 decision.reason,
                 denial_explanation,
                 rule_id=decision.rule_id,
-                action=action,
+                action=analyzed(action),
             )
             if pin:
                 description = {**description, "security_key": pin}

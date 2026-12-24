@@ -43,6 +43,10 @@ If an unexpected payload reaches that dedicated handler, treat it as an
 input error. The [JSON adapter](policy.md) accepts separate typed payloads
 for file operations, HTTP requests and MCP calls.
 
+On Windows a separate handler reads the `PowerShell` tool with source
+`claude_powershell`. The action then has an additional `reading`, to which
+rules and classes apply. See [Windows](windows.md#how-powershell-commands-are-read).
+
 Load the mode and policy from trusted local configuration. In the managed
 pilot, take the team and client identity from the authenticated assignment.
 Ignore any claimed identity, policy, mode or verdict in the host event.
@@ -56,6 +60,8 @@ Choose coverage for `claude-settings` or `control activate-hooks --host claude`.
 | `--profile minimal` | Bash | Shell-only pilot or delegate mode |
 | `--profile standard` | Bash, Write, Edit | Recommended for a new pilot |
 | `--profile extended` | Bash, Write, Edit, Read, MCP | Observe file access and external tools too |
+
+On Windows every profile also includes PowerShell.
 
 Existing commands with neither flag keep Bash only and print a reminder
 on stderr. Existing registrations stay unchanged. Choose a profile or
@@ -338,7 +344,7 @@ responses. No remote model quality or latency was measured.
 | Host | Evidence | Limits |
 |---|---|---|
 | [Claude Code](#host-checks) | Bash host matrix, Read, Write, Edit and one MCP namespace | Selected tools only. Edit used a new file. |
-| [Codex CLI](https://developers.openai.com/codex/hooks/) 0.177.3 | Bash allow, deny and no match. Patch allow and deny checked against file creation. | The probe explicitly trusted the freshly generated hook for the process. An unreviewed definition was skipped. Verify trust with `/hooks`. MCP has fixture coverage only. |
+| [Codex CLI](https://developers.openai.com/codex/hooks/) 0.177.3 | Bash allow, deny and no match. Patch allow and deny checked against file creation. | The probe explicitly trusted the freshly generated hook for the process. An unreviewed definition was skipped. Verify trust with `/hooks`. MCP has fixture coverage only. On macOS 27.2.1 version 0.178.0 passed the same three Bash cases. Patches were not repeated there. |
 | [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) 1.0.121 | Bash allow, deny and no match checked against file creation | No IDE extension or non-shell coverage. |
 | [Kiro CLI](https://kiro.dev/docs/cli/v3/hooks-migration/) 3.11.0 | [Protocol fixtures](kiro-replay.md), a v1 registration fragment and one run on a disposable host in which an allowed command ran and denied commands left no marker | Shell matcher only. Hook failure, competing hooks and other tools untested. Keep out of enforcement until tested. |
 
@@ -349,7 +355,7 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 ## Replay a host event
 
-Use Linux, Python 3.13 or 3.14 and uv. The hook itself uses the standard
+Use Linux, macOS or [Windows](windows.md), Python 3.13 or 3.14 and uv. The hook itself uses the standard
 library in standalone mode. The following replay does not execute the command in the event or
 install a hook.
 

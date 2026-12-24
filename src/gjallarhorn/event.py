@@ -70,6 +70,7 @@ class Event(BaseModel):
     timestamp: str = Field(max_length=40)
     source: Literal[
         "claude_code",
+        "claude_powershell",
         "claude_read",
         "claude_write",
         "claude_mcp",

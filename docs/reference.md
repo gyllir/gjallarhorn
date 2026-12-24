@@ -38,7 +38,7 @@ directory unless the table says otherwise. *Managed* settings need a
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `socket_path` | Required | Absolute path of the [reviewer socket](guardrails.md#confirm-a-live-request) |
+| `socket_path` | Required | Absolute path of the [reviewer socket](guardrails.md#confirm-a-live-request), or a [named pipe](windows.md#confirm-actions-yourself) on Windows |
 | `public_key` | Required | Reviewer's public key |
 | `timeout` | `20` | Seconds for all steps together, 1 to 60 |
 | `[reviewer.archive]` | None | `directory` (absolute), `first`, `second` and `queue_for_vault` (default `false`). [Keeps sealed decisions](decision-evidence.md#configure-the-reviewer). |

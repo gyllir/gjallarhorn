@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from .actions import Action, parse_action
@@ -21,21 +22,22 @@ TOOL_KINDS = {
 # A new host option must not inherit a decision made without it.
 OPTIONS = {
     "Bash": {"command", "description", "timeout", "run_in_background"},
+    "PowerShell": {"command", "description", "timeout", "run_in_background"},
     "Read": {"file_path", "offset", "limit", "pages", "allow_large"},
 }
 
 
-def decode(raw: bytes) -> Bash:
+def decode(raw: bytes, tool_name: str = "Bash") -> Bash:
     if len(raw) > MAX_EVENT:
         raise ValueError("Oversized event")
     event = decode_json(raw)
     if not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse":
         raise ValueError("Unexpected event")
     tool = event.get("tool_input")
-    if event.get("tool_name") != "Bash" or not isinstance(tool, dict):
-        raise ValueError("Expected Bash")
-    if set(tool) - OPTIONS["Bash"]:
-        raise ValueError("Unknown Bash option")
+    if event.get("tool_name") != tool_name or not isinstance(tool, dict):
+        raise ValueError(f"Expected {tool_name}")
+    if set(tool) - OPTIONS[tool_name]:
+        raise ValueError(f"Unknown {tool_name} option")
     # The same command runs with the same rights, so it gets the same decision.
     if type(tool.get("run_in_background", False)) is not bool:
         raise ValueError("Invalid background option")
@@ -179,17 +181,20 @@ def hook_settings(
     if (
         not tools
         or len(set(tools)) != len(tools)
-        or set(tools) - {"Bash", "Read", "Write", "Edit", "MCP"}
+        or set(tools) - {"Bash", "PowerShell", "Read", "Write", "Edit", "MCP"}
     ):
         raise ValueError("Invalid tool selection")
     handlers = []
     for tool in tools:
         args = [str(binary), "hook", "--config", str(config)]
         if tool != "Bash":
-            if mode is Mode.DELEGATE:
+            if mode is Mode.DELEGATE and tool != "PowerShell":
                 raise ValueError("Delegation unavailable for this tool")
             args.extend(["--tool", tool])
         hook = {"type": "command", "command": shlex.join(args), "timeout": timeout}
+        if sys.platform == "win32":
+            # Without a shell the paths need no quoting for either Git Bash or PowerShell.
+            hook.update(command=args[0], args=args[1:])
         if mode is not Mode.OBSERVE:
             hook["onFailure"] = "block"
         matcher = "^mcp__" if tool == "MCP" else f"^{tool}$"

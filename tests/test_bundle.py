@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
-import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +15,8 @@ from gjallarhorn.local import Config, validation_hint
 from gjallarhorn.policy import Mode
 
 POLICY = (Path(__file__).parents[1] / "examples/team-a.toml").read_text()
+
+REPLACE = "gjallarhorn.windows.replace" if sys.platform == "win32" else "os.replace"
 
 
 @pytest.fixture
@@ -79,7 +81,7 @@ def test_interrupted_activation_preserves_last_good_snapshot(signed, monkeypatch
     def interrupted(*args):
         raise OSError("no space")
 
-    monkeypatch.setattr(os, "replace", interrupted)
+    monkeypatch.setattr(REPLACE, interrupted)
     with pytest.raises(OSError):
         activate(config, bundle.issue(key, dict(data, generation=2)))
     assert config.policy.read_bytes() == before
@@ -373,6 +375,18 @@ def test_restore_of_older_cache_does_not_restore_authority(signed):
     config.policy_floor.unlink()
     with pytest.raises(ValueError, match="Missing assignment floor"):
         config.load_policy()
+
+
+def test_hook_between_the_two_replacements_of_a_sync(signed, monkeypatch):
+    from gjallarhorn import local
+
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    newer = bundle.encoded(bundle.issue(key, dict(data, generation=2)))
+    # The sync has replaced the floor. The policy follows while the hook waits.
+    config.policy_floor.write_bytes(newer)
+    monkeypatch.setattr(local.time, "sleep", lambda _: config.policy.write_bytes(newer))
+    assert config.snapshot().generation == 2
 
 
 @pytest.mark.parametrize("size", [255, 256, 257, 2000, 4096, 4097])

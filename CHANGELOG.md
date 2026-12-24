@@ -2,10 +2,27 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased
+## v0.5.0a2
+
+This release adds macOS and Windows workstations. Coming from v0.5.0a1 it needs
+no database migration. Update the server before Windows devices, because older
+servers reject events from the PowerShell tool.
 
 - Dependencies are updated, including FastAPI, Uvicorn and tree-sitter 0.27.
   Builds are tested with uv 0.14.0.
+- [macOS](docs/install.md#on-macos) works for a trial, standalone or as a managed
+  device. Common macOS administration commands map to existing classes, so
+  existing class rules can now match them. System paths are recognized
+  regardless of case and below `/private`.
+- [Windows](docs/windows.md) works for a trial with Claude Code and Codex CLI,
+  standalone or as a managed device. PowerShell commands are read with the parser
+  of the system, and Windows commands map to existing classes. Before, the
+  command stopped there with an import error and code 1, after which an agent
+  host can continue with the action. Do not use earlier versions on Windows.
+- A hook that runs exactly while a sync replaces the policy no longer blocks
+  with `invalid_policy`. It reads both files again.
+- Class rules now also recognize Windows commands such as `cmd /c rd /s` in
+  Bash.
 
 ## v0.5.0a1
 

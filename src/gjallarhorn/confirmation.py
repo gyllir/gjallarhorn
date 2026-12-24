@@ -5,12 +5,14 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import select
 import socket
 import stat
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,11 +22,14 @@ if TYPE_CHECKING:
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from .actions import Action
+from .actions import Action, Bash
 from .bundle import encoded
 from .json_input import decode_json
 from .local import private_file
 from .verification import verification_key
+
+if sys.platform == "win32":
+    from . import windows
 
 DOMAIN = b"gjallarhorn:confirmation:v1\0"
 
@@ -41,6 +46,7 @@ class Reviewer:
             not Path(self.socket_path).is_absolute()
             or type(self.timeout) is not int
             or not 1 <= self.timeout <= 60
+            or (sys.platform == "win32" and self.archive)
         ):
             raise ValueError("Invalid reviewer")
         if len(self.public_key) != 64 or bytes.fromhex(self.public_key).hex() != self.public_key:
@@ -62,14 +68,7 @@ class Reviewer:
         raw = encoded(challenge)
         if len(raw) > 1024 * 1024:
             raise ValueError("Challenge too large")
-        path = Path(self.socket_path)
-        private_directory(path)
-        info = path.lstat()
-        if info.st_uid != os.getuid() or not stat.S_ISSOCK(info.st_mode):
-            raise ValueError("Invalid reviewer socket")
-        with socket.socket(socket.AF_UNIX) as channel:
-            channel.settimeout(self.timeout)
-            channel.connect(self.socket_path)
+        with _connect(self.socket_path, self.timeout) as channel:
             nonce = secrets.token_bytes(32)
             channel.sendall(nonce)
             # Authenticate before sending command text or tool arguments.
@@ -106,6 +105,49 @@ class Reviewer:
             "challenge": digest.hex(),
             "signature": result["signature"],
         }
+
+
+def _connect(path: str, timeout: float):
+    # A reviewer proves its identity with the pinned key before it receives the action.
+    if sys.platform == "win32":
+        _pipe_name(path)
+        channel = windows.Pipe.connect(path)
+        channel.settimeout(timeout)
+        return channel
+    private_directory(Path(path))
+    info = Path(path).lstat()
+    if info.st_uid != os.getuid() or not stat.S_ISSOCK(info.st_mode):
+        raise ValueError("Invalid reviewer socket")
+    channel = socket.socket(socket.AF_UNIX)
+    try:
+        channel.settimeout(timeout)
+        channel.connect(path)
+    except BaseException:
+        channel.close()
+        raise
+    return channel
+
+
+@contextmanager
+def _listen(path: Path):
+    if sys.platform == "win32":
+        _pipe_name(str(path))
+        with windows.PipeListener(str(path)) as pipe:
+            yield pipe
+        return
+    private_directory(path)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(path))
+        try:
+            listener.listen(4)
+            yield listener
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def _pipe_name(path: str) -> None:
+    if not re.fullmatch(r"\\\\\.\\pipe\\[A-Za-z0-9_.-]{1,64}", path):
+        raise ValueError(r"Expected a pipe such as \\.\pipe\gjallarhorn")
 
 
 HELLO = b"gjallarhorn:reviewer:hello:v1\0"
@@ -197,7 +239,7 @@ def verify_receipt(event: dict):
 
 def _validate_request(raw: bytes) -> dict:
     from .action_class import classify
-    from .actions import McpCall, parse_action
+    from .actions import McpCall, PowerShell, analyzed, parse_action
     from .catalog import describe
     from .event import Event
 
@@ -246,15 +288,19 @@ def _validate_request(raw: bytes) -> dict:
         fields.pop("cwd", None)
     if parsed.kind == McpCall.kind:
         fields["arguments"] = decode_json(fields.pop("arguments_json").encode())
+    reading = fields.pop("reading", None)
     action = parse_action({**fields, "kind": parsed.kind})
+    if isinstance(reading, str) and isinstance(action, Bash):
+        action = PowerShell(action.command, action.cwd, reading)
+    seen = analyzed(action)
     if (
         encoded(asdict(action)) != encoded(challenge["action"])
-        or classify(action) != parsed.action_class
+        or classify(seen) != parsed.action_class
     ):
         raise ValueError("Action mismatch")
     details = challenge["details"]
     preferred = parsed.rule_id if parsed.reason == "class_rule" else None
-    expected = describe(action, preferred, details.get("language", "en"))
+    expected = describe(seen, preferred, details.get("language", "en"))
     if details.get("steps") != expected.get("steps") or any(
         details.get(k) != v for k, v in expected.items()
     ):
@@ -377,7 +423,7 @@ def respond(
     if (
         event["kind"] == "shell.exec"
         and (verdict == "review" or event["reason"] not in ("unclassified", "split_required"))
-        and incomplete(challenge["action"]["command"])
+        and incomplete(challenge["action"].get("reading") or challenge["action"]["command"])
     ):
         summary = (
             "Der Befehl konnte nicht vollständig geprüft werden. "
@@ -444,6 +490,8 @@ def _terminal_prompt(deadline: float):
     def ask(message: str):
         print(message, end="", file=sys.stderr, flush=True)
         remaining = deadline - time.monotonic()
+        if sys.platform == "win32":
+            return windows.read_line(deadline)
         if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
             raise TimeoutError
         # The terminal already echoes the line. Avoid readline redisplay.
@@ -491,37 +539,33 @@ def serve(
 ):
     if not sys.stdin.isatty() or not sys.stderr.isatty() or not sys.stdout.isatty():
         raise ValueError("A trusted interactive terminal is required")
-    private_directory(path)
+    if browser_view and sys.platform == "win32":
+        raise ValueError("The browser view is unavailable on Windows")
     with private_file(key_file, os.O_RDONLY) as fd:
         key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(os.read(fd, 256).decode().strip()))
-    with socket.socket(socket.AF_UNIX) as listener:
-        listener.bind(str(path))
-        try:
-            listener.listen(4)
-            while True:
-                connection, _ = listener.accept()
-                with connection:
-                    try:
-                        authenticate(connection, key)
-                        raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
-                        reply = respond(
-                            raw,
-                            key,
-                            None,
-                            credential=credential,
-                            view=path.parent if browser_view else None,
-                        )
-                        connection.sendall(encoded(reply))
-                    except (
-                        KeyError,
-                        ValueError,
-                        OSError,
-                        TypeError,
-                        RecursionError,
-                        AttributeError,
-                        IndexError,
-                        OverflowError,
-                    ):
-                        print("Expired or invalid request", file=sys.stderr)
-        finally:
-            path.unlink(missing_ok=True)
+    with _listen(path) as listener:
+        while True:
+            connection, _ = listener.accept()
+            with connection:
+                try:
+                    authenticate(connection, key)
+                    raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
+                    reply = respond(
+                        raw,
+                        key,
+                        None,
+                        credential=credential,
+                        view=path.parent if browser_view else None,
+                    )
+                    connection.sendall(encoded(reply))
+                except (
+                    KeyError,
+                    ValueError,
+                    OSError,
+                    TypeError,
+                    RecursionError,
+                    AttributeError,
+                    IndexError,
+                    OverflowError,
+                ):
+                    print("Expired or invalid request", file=sys.stderr)

@@ -6,19 +6,20 @@ import argparse
 import hashlib
 import json
 import os
-import stat
 import sys
 import tempfile
 from pathlib import Path
 
 from . import claude, hosts
 from .json_input import decode_json
-from .local import Config, read_limited
+from .local import Config, read_limited, sync_directory, trusted_directory
 
+# A handler for Bash alone never fires where Claude Code only offers PowerShell.
+_SHELLS = ("Bash", "PowerShell") if sys.platform == "win32" else ("Bash",)
 PROFILES = {
-    "minimal": ("Bash",),
-    "standard": ("Bash", "Write", "Edit"),
-    "extended": ("Bash", "Write", "Edit", "Read", "MCP"),
+    "minimal": _SHELLS,
+    "standard": (*_SHELLS, "Write", "Edit"),
+    "extended": (*_SHELLS, "Write", "Edit", "Read", "MCP"),
 }
 
 
@@ -79,7 +80,14 @@ def add_selection(parser: argparse.ArgumentParser) -> None:
 
 def fragment(config, path, host, tools, profile=None):
     binary = Path(sys.argv[0]).absolute()
-    timeout = 5 + (config.reviewer.timeout if config.reviewer else 0)
+    if sys.platform == "win32" and not binary.suffix:
+        # Claude Code starts the program without a shell and needs the real file name.
+        binary = binary.with_suffix(".exe")
+    # Python and PowerShell start slowly on a busy Windows system. A host can let the action
+    # continue after a timeout, so leave a wide margin.
+    timeout = (30 if sys.platform == "win32" else 5) + (
+        config.reviewer.timeout if config.reviewer else 0
+    )
     if config.endpoint and config.endpoint.token_file:
         timeout += 6
     if config.judge and config.judge.explain:
@@ -99,12 +107,7 @@ def fragment(config, path, host, tools, profile=None):
 def _check_destination(target):
     if not target.is_absolute():
         raise ValueError("Expected absolute target")
-    parent = target.parent.lstat()
-    if (
-        not stat.S_ISDIR(parent.st_mode)
-        or parent.st_uid not in (0, os.getuid())
-        or parent.st_mode & 0o022
-    ):
+    if not trusted_directory(target.parent):
         raise ValueError("Untrusted target directory")
 
 
@@ -120,11 +123,7 @@ def _publish(target, content):
             if (existing := read_limited(target, trusted=True)) != content:
                 raise _conflict(existing, content) from None
             return False
-    fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    sync_directory(target.parent)
     return True
 
 

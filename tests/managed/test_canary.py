@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -383,8 +384,10 @@ def test_only_the_monitoring_feed_sees_when_a_device_was_active(database, server
     team.sync()
     pulse = {"number": 0, "digest": GENESIS, "state": "intact"}
     team.device.request("POST", "/v1/heartbeat", pulse)
+    # Half a day away, so no other time in the responses can match by chance.
+    active = f"{(datetime.now(UTC).hour + 12) % 24:02}:34:56"
     with psycopg.connect(database) as db:
-        stamp = "date_trunc('day',now(),'UTC')+interval '12:34:56.789'"
+        stamp = f"date_trunc('day',now(),'UTC')+interval '{active}.789'"
         db.execute(f"UPDATE device_reports SET last_report={stamp} WHERE organization=%s", (org,))
         db.execute(f"UPDATE audit_heads SET last_heartbeat={stamp} WHERE organization=%s", (org,))
     for kind in ("admin", "reader"):
@@ -394,7 +397,7 @@ def test_only_the_monitoring_feed_sees_when_a_device_was_active(database, server
             for p in ("devices", "integrity", "report", "rollout")
         ]
         text = json.dumps(seen)
-        assert "T00:00:00" in text and ":34:56" not in text and "expires_at" not in text
+        assert "T00:00:00" in text and active not in text and "expires_at" not in text
         assert seen[3]["members"][0]["confirmed"] and seen[3]["members"][0]["last_report"]
     feed = Client(server[0], enroll(database, org, "A", "feed", "integrity"))
-    assert ":34:56" in feed.request("GET", "/v1/teams/A/integrity")[0]["last_heartbeat"]
+    assert active in feed.request("GET", "/v1/teams/A/integrity")[0]["last_heartbeat"]

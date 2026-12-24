@@ -12,7 +12,7 @@ and check its first sync before you generate hook settings.
 
 | Your role | Guide |
 | --- | --- |
-| Individual user | [Install the CLI](install.md), [have commands explained](install.md#have-commands-explained), [confirm them yourself](guardrails.md#confirm-a-live-request) |
+| Individual user | [Install the CLI](install.md) on Linux or [macOS](install.md#on-macos), [use it on Windows](windows.md), [have commands explained](install.md#have-commands-explained), [confirm them yourself](guardrails.md#confirm-a-live-request) |
 | Managed workstation owner | [Install the managed profile](install.md#install-the-cli), then [sync your team's rules](install.md#managed-device) |
 | Platform operator | [Roll out to an organization](organization-rollout.md), or start with the [restricted enterprise sequence](organization-rollout.md#start-a-restricted-enterprise-pilot) |
 | Enterprise integrator | [Integration contract](integration.md) and [SBOMs](packages.md#software-bill-of-materials) |
@@ -24,7 +24,8 @@ and check its first sync before you generate hook settings.
 
 ## Use it
 
-- [Install](install.md) on a workstation
+- [Install](install.md) on a workstation with Linux or macOS
+- [Windows](windows.md): installation, PowerShell rules and what differs
 - [Modes and human approval](guardrails.md), including security keys
 - [Write and test policies](policy.md)
 - [Have a model explain actions](judge.md)

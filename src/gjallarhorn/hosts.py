@@ -4,7 +4,9 @@
 
 import hashlib
 import json
+import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from .json_input import MAX_EVENT, decode_json
 from .policy import Mode, Response
 
 HOSTS = ("codex", "copilot", "kiro")
+_ABSOLUTE = re.compile(r"/|[A-Za-z]:[\\/]")
 DYNAMIC = {"codex", "copilot"}
 
 
@@ -65,10 +68,10 @@ def _patch(data: dict) -> Action:
         else:
             operation = marker
         can_move = marker == "*** Update File"
-        if not name.startswith("/"):
-            if not isinstance(cwd, str) or not cwd.startswith("/"):
+        if not _ABSOLUTE.match(name):
+            if not isinstance(cwd, str) or not _ABSOLUTE.match(cwd):
                 raise ValueError("Missing working directory")
-            name = cwd.rstrip("/") + "/" + name
+            name = cwd.rstrip("/\\") + "/" + name
         paths.append(name)
     return parse_action(
         {"kind": "file.patch", "paths": paths, "sha256": hashlib.sha256(text.encode()).hexdigest()}
@@ -113,7 +116,12 @@ def settings(host: str, binary: Path, path: Path, mode: Mode, timeout: int) -> d
         or any(not str(p).isprintable() for p in (binary, path))
     ):
         raise ValueError("Unsupported host settings")
-    tool = shlex.join([str(binary), "host-hook", "--host", host, "--config", str(path)])
+    args = [str(binary), "host-hook", "--host", host, "--config", str(path)]
+    tool = shlex.join(args)
+    if sys.platform == "win32":
+        if host != "codex":
+            raise ValueError("Unsupported host on Windows")
+        tool = subprocess.list2cmdline(args)
     if host == "codex":
         return {
             "hooks": {

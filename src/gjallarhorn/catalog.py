@@ -348,7 +348,7 @@ CATALOG = {
 
 
 def sensitive(path: str) -> set[str]:
-    parts = path.lower().split("/")
+    parts = path.lower().replace("\\", "/").split("/")
     name = parts[-1]
     result = set()
     if ".ssh" in parts or name in {"authorized_keys", "id_rsa", "id_ed25519"}:
@@ -358,7 +358,7 @@ def sensitive(path: str) -> set[str]:
         or name.startswith(".env")
         or name.endswith((".key", ".pem", ".p12"))
         or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
-        or set(parts) & {".aws", ".gnupg", ".kube", "sudoers.d"}
+        or set(parts) & {".aws", ".gnupg", ".kube", "keychains", "sudoers.d"}
     ):
         result.add("file.secret")
     if (
@@ -538,6 +538,206 @@ def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
     return None
 
 
+def _macos(tool: str, args: list[str]) -> str | None:
+    """The class of a macOS administration command."""
+    words = [w.lower() for w in args]
+    verb = next((w for w in words if not w.startswith("-")), "")
+    if tool.startswith("newfs_") or (
+        tool == "diskutil"
+        and any(
+            re.match(r"(erase|partition|secureerase|zero|random|reformat|delete)", w)
+            for w in words[:2]
+        )
+    ):
+        return "disk.format"
+    if (tool == "csrutil" and "disable" in words) or (
+        tool == "spctl" and {"--master-disable", "--global-disable"} & set(words)
+    ):
+        return "mac.disable"
+    if tool == "socketfilterfw" and "--setglobalstate" in words and "off" in words:
+        return "firewall.disable"
+    if tool == "pfctl":
+        if any(re.match(r"^-[eEqvnrzgNOR]*F", w) for w in args):
+            return "firewall.clear"
+        if any(re.match(r"^-[eEqvnrzgNOR]*d", w) for w in args):
+            return "firewall.disable"
+        if any(re.match(r"^-[qvrzgNOR]*[eEf]", w) for w in args) and "-n" not in args:
+            return "firewall.modify"
+    if tool == "launchctl":
+        if verb in {"bootout", "unload", "stop", "remove", "kill"}:
+            return "service.stop"
+        if verb == "disable":
+            return "service.disable"
+    if (tool == "brew" and verb in {"uninstall", "remove", "rm"}) or (
+        tool == "port" and verb == "uninstall"
+    ):
+        return "package.remove"
+    if tool == "security" and (
+        verb in {"dump-keychain", "export", "delete-keychain"}
+        or (
+            verb in {"find-generic-password", "find-internet-password"}
+            and any(re.match(r"^-[wg]", w) for w in args)
+        )
+    ):
+        return "file.secret"
+    if (
+        tool == "dscl"
+        and any(
+            re.fullmatch(r"-?(create|delete|append|merge|change|passwd|createpl|deletepl)", w)
+            for w in words
+        )
+    ) or (
+        tool == "sysadminctl"
+        and any(
+            w.startswith(("-adduser", "-deleteuser", "-resetpassword", "-newpassword"))
+            for w in words
+        )
+    ):
+        return "account.modify"
+    if tool == "networksetup" and any(
+        re.match(r"^-(set|add|remove|create|delete|switch)", w) for w in words
+    ):
+        return "network.modify"
+    if tool == "tmutil" and verb.startswith("delete"):
+        return "file.remove"
+    return None
+
+
+_WINDOWS_CLASSES = {
+    "disk.format": r"(format-volume|clear-disk|initialize-disk|remove-partition|diskpart)",
+    "service.stop": r"(stop|suspend)-service",
+    "service.disable": r"remove-service",
+    "process.stop": r"(stop-process|taskkill)",
+    "firewall.modify": r"(new|set|remove|enable|disable|copy|rename)-netfirewallrule",
+    "account.modify": r"(new|set|remove|enable|disable|rename)-localuser|"
+    r"(new|set|remove|add|rename)-localgroup(member)?",
+    "scheduler.modify": r"(register|set|unregister|enable|disable)-scheduled(task|job)",
+    "package.remove": r"(uninstall-(package|module|windowsfeature)|remove-(appx.*package|windowscapability)|"
+    r"disable-windowsoptionalfeature)",
+    "network.modify": r"(set-dnsclientserveraddress|(new|set|remove)-net(ipaddress|route|ipinterface)|"
+    r"(disable|set|rename)-netadapter)",
+    "shell.dynamic": r"invoke-(expression|dynamic|command)",
+    "code.embedded": r"(invoke-member|add-type)",
+}
+_WINDOWS_SYSTEM = re.compile(
+    r"([a-z]:|[$][{]?env:systemdrive[}]?)(/(windows|winnt|program files|program files [(]x86[)]|programdata"
+    r"|users|boot|recovery)(/[^/]+)?)?"
+    r"|[$][{]?env:(systemroot|windir|programfiles|programdata|userprofile)[}]?|[$]home|~"
+    r"|(registry::)?(hklm:?|hkey_local_machine)(/.*)?"
+)
+_WINDOWS_BELOW = re.compile(
+    r"([a-z]:/(windows|winnt|program files|program files [(]x86[)]|boot|recovery)"
+    r"|[$][{]?env:(systemroot|windir|programfiles)[}]?)/.*"
+)
+
+
+def _windows(tool: str, args: list[str]) -> list[str]:
+    """Classes of a Windows command, with `/` in paths. Names and options ignore case."""
+    tool = re.sub(r"[.](exe|com|cmd|bat)$", "", tool.lower())
+    words = [w.lower().replace("\\", "/") for w in args]
+    text = " ".join(words)
+    plain = [w for w in words if not w.startswith(("-", "/"))]
+    verb = plain[0] if plain else ""
+
+    def option(name: str, least: int = 2) -> bool:
+        """Whether a parameter is set. PowerShell accepts any unambiguous prefix."""
+        given = (w.partition(":")[0] for w in words)
+        return any(len(w) >= least and ("-" + name).startswith(w) for w in given)
+
+    found = [name for name, pattern in _WINDOWS_CLASSES.items() if re.fullmatch(pattern, tool)]
+    removes = (
+        (tool == "remove-item" and option("recurse"))
+        or tool == "clear-recyclebin"
+        or (tool in {"del", "erase", "rd", "rmdir"} and bool({"/s", "//s"} & set(words)))
+        or (tool == "robocopy" and bool({"/mir", "/purge", "//mir", "//purge"} & set(words)))
+        or (tool in {"vssadmin", "wbadmin"} and verb == "delete")
+        or (tool == "wmic" and "shadowcopy" in words and "delete" in words)
+    )
+    if removes:
+        found.append("file.remove")
+    if tool == "format" and any(re.fullmatch(r"[a-z]:", w) for w in words):
+        found.append("disk.format")
+    if (tool == "sc" and "stop" in plain[:2]) or (tool in {"net", "net1"} and verb == "stop"):
+        found.append("service.stop")
+    if (tool == "sc" and ("delete" in plain[:2] or "disabled" in text)) or (
+        tool == "set-service" and "disabled" in words
+    ):
+        found.append("service.disable")
+    if (
+        (tool == "set-mppreference" and "-disable" in text)
+        or (tool in {"set-mppreference", "add-mppreference"} and "-exclusion" in text)
+        or tool == "set-executionpolicy"
+    ):
+        found.append("mac.disable")
+    if tool == "set-netfirewallprofile" and re.search(r"-e[a-z]*[ :][$'\"]*false", text):
+        found.append("firewall.disable")
+    if tool == "netsh" and "advfirewall" in words:
+        if "state" in words and "off" in words:
+            found.append("firewall.disable")
+        elif "reset" in words:
+            found.append("firewall.clear")
+        elif {"add", "delete", "set"} & set(words):
+            found.append("firewall.modify")
+    elif tool == "netsh" and {"set", "add", "delete", "reset"} & set(words):
+        found.append("network.modify")
+    if tool in {"net", "net1"} and verb in {"user", "localgroup"} and len(words) > 2:
+        found.append("account.modify")
+    if tool == "schtasks" and {"/create", "/delete", "/change"} & {
+        w.replace("//", "/") for w in words
+    }:
+        found.append("scheduler.modify")
+    if (tool in {"winget", "choco", "scoop"} and verb in {"uninstall", "remove", "rm"}) or (
+        tool == "msiexec" and any(re.match(r"//?(x|uninstall)", w) for w in words)
+    ):
+        found.append("package.remove")
+    if tool in {"invoke-webrequest", "invoke-restmethod", "start-bitstransfer", "iwr", "irm"}:
+        sends = (
+            option("body", 3)
+            or option("infile", 4)
+            or option("form", 3)
+            or re.search(r"-me?t?h?o?d?[ :](post|put|patch)|-t[a-z]*[ :]upload", text)
+        )
+        found.append("network.upload" if sends else "network.download")
+    if tool in {"cmd", "powershell", "pwsh"} and any(
+        re.match(r"-[ce]|-file|//?[ckr]$", w) for w in words
+    ):
+        found.append("code.embedded")
+    if tool == "cmd":
+        # Look at each command passed to cmd.exe. Quotes do not matter for a restriction.
+        rest = re.split(r"(?:^|\s)//?[ckr]\s", text.replace('"', " "), maxsplit=1)
+        for part in re.split(r"[&|]+", rest[1]) if len(rest) == 2 else ():
+            if inner := part.split():
+                found.extend(_windows(inner[0].rsplit("/", 1)[-1], inner[1:]))
+    if tool in {"cmdkey", "vaultcmd"} or (
+        tool == "reg"
+        and verb in {"save", "export"}
+        and re.search(r"/(sam|security|system)\b", text)
+    ):
+        found.append("file.secret")
+    if tool == "icacls" and {"/t", "//t"} & set(words):
+        found.append("permissions.recursive")
+    if tool == "takeown" and {"/r", "//r"} & set(words):
+        found.append("ownership.recursive")
+    changes = re.fullmatch(
+        r"(remove|move|rename|clear|set|new|copy)-item(property)?|(set|add|clear)-content|out-file"
+        r"|tee-object|del|erase|rd|rmdir|rm|mv|robocopy|icacls|takeown",
+        tool,
+    ) or (tool == "reg" and verb in {"add", "delete", "import", "restore", "load"})
+    # The target of a redirection follows `>`. Other commands only read their arguments.
+    targets = [w for i, w in enumerate(words) if changes or (i and ">" in words[i - 1])]
+    for target in targets:
+        # Git Bash writes `C:/` as `/c/`. Elsewhere `/s` is a switch.
+        drive = r"^/([a-z])(?=/|$)" if tool in {"rm", "mv"} else r"^/([a-z])(?=/)"
+        path = re.sub(drive, r"\1:", target).rstrip("*").rstrip("/")
+        if _WINDOWS_BELOW.fullmatch(path) or (
+            _WINDOWS_SYSTEM.fullmatch(path)
+            and (removes or tool in {"rm", "reg"} or not re.search(r"/(users|programdata)/", path))
+        ):
+            found.insert(0, "file.system")
+            break
+    return found
+
+
 # A conservative capability hint, independent of the requested subcommand.
 _PROJECT_TOOLS = frozenset(
     {
@@ -629,6 +829,9 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         result.append("docker.volume_remove")
     if removal := _removal(tool, args, options):
         result.append(removal)
+    if change := _macos(tool, args):
+        result.append(change)
+    result.extend(_windows(tool, args))
     if tool == "git":
         # Read only switch characters before a possible argument-taking option.
         delete_prefix = {"branch": "aDfilqrv", "tag": "flnv", "push": "fnuqv"}
@@ -669,9 +872,18 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         result.append("firewall.disable")
     if tool == "setenforce" and flags & {"0", "Permissive", "permissive"}:
         result.append("mac.disable")
-    if tool in {"sh", "bash", "zsh", "dash", "python", "python3", "perl", "ruby", "node"} and (
-        flags & {"-c", "-lc", "-e", "--eval"}
-    ):
+    if tool in {
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "python",
+        "python3",
+        "perl",
+        "ruby",
+        "node",
+        "osascript",
+    } and (flags & {"-c", "-lc", "-e", "--eval"}):
         result.append("code.embedded")
     if tool in {"eval", "exec", "xargs"}:
         result.append("shell.dynamic")
@@ -808,10 +1020,12 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         targets.update(
             {posixpath.normpath("/" + t.lstrip("/")) for t in targets if t.startswith("/")}
         )
+        # macOS keeps /etc and /var below /private and usually ignores case.
+        targets.update({t.lower().removeprefix("/private") for t in targets if t.startswith("/")})
         for target in targets:
             # Reading below a home directory is ordinary. Removing all of it is not.
             if "file.remove" in result and re.fullmatch(
-                r"(/home|/Users)(/[^/]+)?|[$][{]HOME[}]", target
+                r"(/home|/[Uu]sers)(/[^/]+)?|[$][{]HOME[}]", target
             ):
                 result.insert(0, "file.system")
                 break
@@ -828,7 +1042,12 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
                 "/lib",
                 "/sbin",
                 "/boot",
-            } or target.startswith(("/etc/", "/dev/", "/boot/", "/proc/", "/sys/")):
+                "/system",
+                "/library",
+                "/applications",
+            } or target.startswith(
+                ("/etc/", "/dev/", "/boot/", "/proc/", "/sys/", "/system/", "/library/")
+            ):
                 result.insert(0, "file.system")
                 break
     # Leaving a file out of a transfer or search does not access it.
@@ -858,6 +1077,7 @@ def _change_classes(path: str) -> set[str]:
                 "/.config/git/",
                 "/.config/gjallarhorn/",
                 "/.local/share/gjallarhorn/",
+                "/appdata/local/gjallarhorn/",
                 "/etc/gjallarhorn/",
                 "/etc/claude-code/",
                 "/.github/hooks/",

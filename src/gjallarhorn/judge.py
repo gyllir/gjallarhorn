@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Optional review advice, isolated from policy evaluation and approval."""
 
-import fcntl
 import json
 import os
 import subprocess
@@ -13,8 +12,16 @@ from pathlib import Path
 from . import shell
 from .actions import Action, Bash
 from .json_input import decode_json
-from .local import Config, JudgeConfig, atomic_write, private_file
+from .local import Config, JudgeConfig, atomic_write, private_file, try_lock
 from .policy import JudgeRequest
+
+
+def clean_environment() -> dict[str, str]:
+    """Pass nothing to a worker except the one variable that Windows needs for sockets."""
+    if sys.platform != "win32":
+        return {}
+    return {"SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
+
 
 RISK = {"allow": "low", "review": "medium", "deny": "high"}
 
@@ -24,7 +31,7 @@ def _reserve(device: Config, config: JudgeConfig) -> bool:
     # Lock the stable sidecar across read and atomic replacement. A crash
     # before rename leaves either the prior reservation or no ledger at all.
     with private_file(device.budget_guard, os.O_CREAT | os.O_RDWR) as guard:
-        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try_lock(guard)
         today = datetime.now(UTC).date().toordinal()
         calls = cost = 0
         try:
@@ -180,8 +187,8 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=local.timeout_ms / 1000,
-            cwd="/",
-            env={},
+            cwd=Path(sys.executable).anchor,
+            env=clean_environment(),
             check=True,
         )
         return _assessment(job, decode_json(result.stdout))

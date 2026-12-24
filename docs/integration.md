@@ -5,7 +5,9 @@ delivery system. Start with the [machine-readable contract](../contracts/integra
 Each [private package](packages.md) includes the same file as
 `integration.json`. Read it before installing anything. The pilot has
 been exercised on Linux with Python 3.13 and 3.14. Device state relies
-on POSIX permissions, advisory locks and atomic file replacement.
+on POSIX permissions, advisory locks and atomic file replacement. A
+workstation can also run macOS or [Windows](windows.md), which uses access lists
+instead.
 Qualify other environments separately.
 
 | Boundary | Gjallarhorn provides | The organization supplies |
@@ -14,7 +16,7 @@ Qualify other environments separately.
 | Workstation | Local CLI, configuration validation, decision interface and hook settings generator | Trusted executable paths, endpoint provisioning, host configuration, mode selection and filesystem protection |
 | Managed device | Signed assignments, local cache, audit queue, refresh and status commands | Unique device enrollment, credential delivery, trust pins, scheduler, clock and alerting |
 | Service | API, schema migrations, team roles, review and rollout controls | PostgreSQL, TLS, signing key custody, network controls, backups and recovery |
-| Host integration | Typed decisions and [host adapters](action-contract.md#host-adapters) for Linux | Mapping host actions, enforcing responses and independently verifying execution |
+| Host integration | Typed decisions and [host adapters](action-contract.md#host-adapters), tested on Linux and partly on macOS and [Windows](windows.md) | Mapping host actions, enforcing responses and independently verifying execution |
 
 ## Accept a package
 
