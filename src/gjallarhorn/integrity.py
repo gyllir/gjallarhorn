@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -75,38 +76,44 @@ def verify(config: "Config") -> tuple[int, str]:
     from .json_input import decode_json
     from .local import private_file
 
-    with config.guard_queue():
-        end = head(config)
+    with ExitStack() as opened:
+        # Fix one consistent state, then read outside the lock. A hook waits at most
+        # 0.25 seconds for it. Appends only add bytes beyond `size`, and compaction
+        # replaces the file while this descriptor keeps the original.
+        with config.guard_queue():
+            end = head(config)
+            try:
+                fd = opened.enter_context(private_file(config.audit, os.O_RDONLY))
+            except FileNotFoundError:
+                if end[0]:
+                    raise ValueError("Missing audit file") from None
+                return end
+            size = os.fstat(fd).st_size
         latest = None
-        try:
-            with (
-                private_file(config.audit, os.O_RDONLY) as fd,
-                os.fdopen(fd, "rb", closefd=False) as stream,
-            ):
-                while line := stream.readline(4097):
-                    if not line.endswith(b"\n") or len(line) > 4096:
-                        raise ValueError("Truncated queue")
-                    record = decode_json(line)
-                    if not isinstance(record, dict) or not isinstance(record.get("chain"), dict):
-                        raise TypeError("Missing sequence")
-                    link = record["chain"]
-                    if type(link.get("number")) is not int:
-                        raise TypeError("Missing sequence")
-                    parent = (link["number"] - 1, link.get("previous"))
-                    if latest is not None and latest != parent:
-                        raise ValueError("Broken sequence")
-                    if latest is None and not config.audit_queue_bytes and parent != (0, GENESIS):
-                        raise ValueError("Missing prefix")
-                    latest = (link["number"], digest(record))
-        except FileNotFoundError:
-            if end[0]:
-                raise ValueError("Missing audit file") from None
-        if latest is None and config.audit_queue_bytes and end[0]:
-            # Empty after acknowledged compaction. The server independently checks its anchor.
-            return end
-        if (latest or (0, GENESIS)) != end:
-            raise ValueError("Missing tail")
+        stream = opened.enter_context(os.fdopen(fd, "rb", closefd=False))
+        while size:
+            line = stream.readline(4097)
+            size -= len(line)
+            if not line.endswith(b"\n") or len(line) > 4096 or size < 0:
+                raise ValueError("Truncated queue")
+            record = decode_json(line)
+            if not isinstance(record, dict) or not isinstance(record.get("chain"), dict):
+                raise TypeError("Missing sequence")
+            link = record["chain"]
+            if type(link.get("number")) is not int:
+                raise TypeError("Missing sequence")
+            parent = (link["number"] - 1, link.get("previous"))
+            if latest is not None and latest != parent:
+                raise ValueError("Broken sequence")
+            if latest is None and not config.audit_queue_bytes and parent != (0, GENESIS):
+                raise ValueError("Missing prefix")
+            latest = (link["number"], digest(record))
+    if latest is None and config.audit_queue_bytes and end[0]:
+        # Empty after acknowledged compaction. The server independently checks its anchor.
         return end
+    if (latest or (0, GENESIS)) != end:
+        raise ValueError("Missing tail")
+    return end
 
 
 def fingerprint(path: Path) -> str:
