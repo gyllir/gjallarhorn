@@ -209,19 +209,26 @@ def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatc
     data = proposals(database, org)
     assert data["proposals"][0]["candidate"] == {"argv": ["git", "status"], "effect": "allow"}
     assert "reviewer" not in json.dumps(data)
+    # So does one declined incomplete command next to five confirmations.
+    assert evaluate(team, "git status")["response"] == "continue"
+    extra = json.loads(team.config.audit.read_text().splitlines()[-1])["request_id"]
+    assert upload(team.device, team.config) == 2
+    backdate(database, org)
+    assert proposals(database, org)["proposals"]
+    with psycopg.connect(database) as db:
+        changed = db.execute(
+            """UPDATE audit_events SET event=jsonb_set(jsonb_set(event,
+          '{reason}',to_jsonb('unclassified'::text)),'{confirmation,outcome}',to_jsonb('declined'::text))
+          WHERE organization=%s AND event->>'request_id'=%s""",
+            (org, extra),
+        )
+        assert changed.rowcount == 1
+    assert not proposals(database, org)["proposals"]
     # One dissenting outage vote defeats unanimity.
     with psycopg.connect(database) as db:
         db.execute(
             """UPDATE audit_events SET event=jsonb_set(jsonb_set(event,
           '{reason}',to_jsonb('judge_outage'::text)),'{confirmation,outcome}',to_jsonb('declined'::text))
-          WHERE organization=%s AND team='blue'""",
-            (org,),
-        )
-    assert not proposals(database, org)["proposals"]
-    # One team declining an incomplete command also breaks unanimity.
-    with psycopg.connect(database) as db:
-        db.execute(
-            """UPDATE audit_events SET event=event || '{"reason":"unclassified","verdict":"review"}'
           WHERE organization=%s AND team='blue'""",
             (org,),
         )
