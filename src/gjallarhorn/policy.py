@@ -593,6 +593,8 @@ class Policy:
             raise MinimumError("Restricted rules require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):
             raise MinimumError("Online approvals require enforcement")
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and self.memberships:
+            raise MinimumError("Additional memberships require enforcement")
         # A plain block needs no reviewer, and advise already enforces it.
         if mode not in (Mode.ENFORCE, Mode.GUARD) and any(
             mode is not Mode.ADVISE or setting != "block"
@@ -667,9 +669,8 @@ class Policy:
             if isinstance(action, Bash) and partial
             else ()
         )
-        ambiguous = chain and any(shell.restrictive(step.split()) is None for step in chain.steps)
         # An incomplete analysis over the limit must be rewritten, without an exception.
-        incomplete = partial or ambiguous
+        incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (
             self.exception_mode("unclassified") != "review"
             or (isinstance(action, Bash) and len(action.command) > (self.command_limit or 4096))

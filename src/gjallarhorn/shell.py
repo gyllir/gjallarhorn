@@ -20,7 +20,7 @@ _NOISE = re.compile(
     re.DOTALL | re.VERBOSE,
 )
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
-_LEADERS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{"}
+_LEADERS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "coproc"}
 _RESERVED = {
     "if",
     "then",
@@ -140,7 +140,8 @@ def _command_words(text: str) -> list[str]:
 
     words = shlex.split(_NOISE.sub(lambda m: m[1] or " ", text), comments=False, posix=True)
     while words and (words[0] in _LEADERS or _ASSIGNMENT.fullmatch(words[0])):
-        words.pop(0)
+        if words.pop(0) == "time" and words[:1] == ["-p"]:
+            words.pop(0)
     return words
 
 
@@ -155,19 +156,25 @@ def veto_windows(command: str):
     parts = _VETO_OPERATOR.split(re.sub(r"\\\r?\n", "", command))
     steps: list[str] = []
     operators: list[str] = []
+    separator = ";"
     for i, part in enumerate(parts[::2]):
+        # `a &&`, a newline and `b` remain one chain. So do blank and comment lines.
+        if i and (not _OPERATOR.fullmatch(separator) or not steps):
+            separator = parts[2 * i - 1]
         try:
             words = _command_words(part)
         except ValueError:
-            words = []
+            words = [""]
+        if not words:
+            continue
         if not _valid_step(words):
             if steps:
                 yield Chain(tuple(steps), tuple(operators))
             steps, operators = [], []
             continue
         if steps:
-            separator = parts[2 * i - 1]
             operators.append(separator if _OPERATOR.fullmatch(separator) else ";")
+        separator = "\n"
         steps.append(" ".join(words))
         if len(steps) == 8:
             yield Chain(tuple(steps), tuple(operators))
@@ -175,3 +182,9 @@ def veto_windows(command: str):
             operators.pop(0)
     if steps:
         yield Chain(tuple(steps), tuple(operators))
+
+
+def incomplete(command: str) -> bool:
+    """Report input that the literal checks cannot fully resolve."""
+    chain = parse(command)
+    return not chain or any(restrictive(step.split()) is None for step in chain.steps)

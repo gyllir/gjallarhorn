@@ -282,7 +282,7 @@ def respond(
         raise ValueError("Invalid request")
     # JSON escapes terminal control characters and Unicode direction overrides.
     from .hook import explain_text
-    from .shell import parse
+    from .shell import incomplete
 
     details = challenge["details"]
     de = details.get("language") == "de"
@@ -369,11 +369,8 @@ def respond(
         )
     if (
         event["kind"] == "shell.exec"
-        and (
-            (event["reason"] == "unclassified" and verdict == "review")
-            or event["reason"].startswith("judge_")
-        )
-        and parse(challenge["action"]["command"]) is None
+        and (verdict == "review" or event["reason"] not in ("unclassified", "split_required"))
+        and incomplete(challenge["action"]["command"])
     ):
         summary = (
             "Der Befehl konnte nicht vollständig geprüft werden. "

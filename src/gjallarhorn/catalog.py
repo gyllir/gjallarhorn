@@ -803,7 +803,11 @@ def recognized(action: Action) -> tuple[str, ...]:
                 for window in veto_windows(action.command)
                 for name in categories(Bash(window.render()))
             }
-            names = (*names, *sorted(found.difference(names, _GENERIC)))
+            # The most specific class comes last. Generic classes can still carry a veto.
+            names = (
+                *names,
+                *sorted(found.difference(names), key=lambda name: (name not in _GENERIC, name)),
+            )
     return names
 
 

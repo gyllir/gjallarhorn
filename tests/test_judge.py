@@ -694,6 +694,33 @@ def test_incomplete_analysis_is_explained_like_any_miss(tmp_path, stub, mode, es
         assert result["response"] == ("continue" if mode == "advise" else "block")
 
 
+@pytest.mark.parametrize("share", ["analysis", "command"])
+def test_recognized_step_is_valid_for_the_gateway(tmp_path, stub, share):
+    pytest.importorskip("fastapi")
+    from gjallarhorn.model_sample import sample_action
+    from gjallarhorn.server.gateway import valid_action
+
+    command = "pwd\ngit clean -fd"
+    path = configure(
+        tmp_path,
+        stub,
+        policy=POLICY.replace("shape", share),
+        explain=True,
+        allow_command=True,
+        semantic_hints=True,
+    )
+    stub.answer = explanation()
+    raw = json.dumps({"kind": "shell.exec", "command": command}).encode()
+    assess(path, raw, source="action_json")
+    [(_, body)] = stub.requests
+    for action in (
+        json.loads(body["messages"][1]["content"]),
+        sample_action(command, "en", share),
+    ):
+        assert action["reference"]["category"] == "git.clean"
+        assert valid_action(action, "en")
+
+
 def test_synthetic_trial_is_bounded_and_excludes_text(stub):
     import runpy
     from pathlib import Path

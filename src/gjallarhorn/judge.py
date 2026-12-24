@@ -118,6 +118,11 @@ def advise(
             # A pending review is not evidence of risk. Only denials constrain the explanation.
             if denied:
                 job["action"]["policy"] = "deny"
+        if "categories" in job["action"]:
+            from .catalog import recognized
+
+            # The reference may name a step found in an incomplete analysis.
+            job["action"]["categories"] = list(recognized(action))
         if local.provider == "gateway":
             if not config.trust or not explain or not isinstance(action, Bash):
                 return {"status": "disabled"}

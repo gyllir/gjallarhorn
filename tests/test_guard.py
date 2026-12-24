@@ -843,6 +843,8 @@ def test_partial_analysis_follows_an_ordinary_miss(tmp_path, mode, command):
         "git clean 2>/dev/null -fd >>'my log'",
         "git clean -fd # user's files",
         "LC_ALL=C git clean -fd 2>&1",
+        "time git clean -fd",
+        "time -p sudo -n git clean -fd",
         'A="b c" git clean -fd',
         "(git clean -fd)",
         'echo "$(git clean -fd)"',
@@ -872,6 +874,51 @@ def test_partial_analysis_applies_team_classes_and_never_allows():
     assert policy.evaluate(Bash('echo "x"\nkubectl delete ns demo')).verdict == "deny"
     for command in ("pwd 2>/dev/null", "pwd # note", '"pwd"', "pwd\n"):
         assert policy.evaluate(Bash(command)).verdict == "review"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["pwd &&\nwhoami", "pwd && # note\n\n  whoami", "pwd 2>&1 && (whoami)", "pwd && time whoami"],
+)
+def test_partial_analysis_keeps_chain_vetoes(command):
+    policy = Policy.parse(
+        b'version=3\nrevision="r"\nrules=[{id="pair",effect="deny",'
+        b'steps=[["pwd"],["whoami"]],operators=["&&"]}]'
+    )
+    assert policy.evaluate(Bash(command)).rule_id == "pair"
+    assert policy.evaluate(Bash(command.replace("&&", ";"))).verdict == "review"
+
+
+@pytest.mark.parametrize("name", ["code.indirect", "shell.chain", "git.inspect"])
+def test_generic_class_veto_applies_to_recognized_steps(name):
+    from dataclasses import replace
+
+    baseline = Policy.parse(
+        f'version=3\nrevision="o"\nrules=[]\n[classes]\n"{name}"="deny"'.encode(), deny_only=True
+    )
+    policy = replace(Policy("team", (), version=3), baseline=baseline)
+    command = Bash("pwd; " * 8 + "git status; npm test")
+    assert policy.evaluate(command).rule_id == name
+
+
+@pytest.mark.parametrize("mode", ["advise", "observe", "delegate"])
+def test_additional_memberships_need_enforcement(mode):
+    from gjallarhorn.layers import intersect
+    from gjallarhorn.policy import MinimumError, Mode
+
+    team = Policy("team", (), version=3)
+    policy = intersect(team, [("B", 1, team)])
+    with pytest.raises(MinimumError):
+        policy.check_mode(Mode(mode))
+    policy.check_mode(Mode.GUARD)
+
+
+@pytest.mark.parametrize("command", ["git status\necho a", "nice -n", 'echo "x"', "git status"])
+def test_reviewer_is_told_about_incomplete_analysis(tmp_path, capfd, command):
+    with interactive(tmp_path, command, [True]) as (cfg, steps):
+        assert attempt(cfg, command)["response"] == "continue"
+    text = steps[0] + capfd.readouterr().err
+    assert ("could not be fully analyzed" in text) == (command != "git status")
 
 
 def test_quoted_redirection_and_comment_characters_stay_arguments():
