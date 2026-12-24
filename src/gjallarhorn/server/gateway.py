@@ -645,7 +645,8 @@ def run(db, registry: Registry, principal, query: Query | TestCase, *, backgroun
         device = (principal["organization"], principal["team"], principal["id"])
         with _device_lock:
             if device in _active_devices:
-                raise HTTPException(429, "Device already has an active assessment")
+                # Devices read 429 as an exhausted budget. This is a short overlap.
+                raise HTTPException(503, "Device already has an active assessment")
             _active_devices.add(device)
     try:
         if not _live_slots.acquire(blocking=False):

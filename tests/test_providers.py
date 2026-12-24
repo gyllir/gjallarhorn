@@ -376,7 +376,7 @@ def test_device_deadlines_and_admission(monkeypatch):
     def assess(*args, **kwargs):
         with pytest.raises(HTTPException) as exc:
             gateway.run(None, None, device, query)
-        assert exc.value.status_code == 429
+        assert exc.value.status_code == 503
         raise TimeoutError
 
     monkeypatch.setattr(gateway, "_run", assess)

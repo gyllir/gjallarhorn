@@ -669,27 +669,29 @@ share="analysis"
             return ANSWER.copy()
 
         monkeypatch.setattr("gjallarhorn.server.providers.infer", infer)
+        query = {
+            "timeout_ms": limit,
+            "profile": "ai",
+            "route": "managed",
+            "share": "analysis",
+            "revision": "r1/None",
+            "language": "en",
+            "action": {
+                "kind": "shell.exec",
+                "categories": ["shell.exec"],
+                "supported": True,
+                "tree": {"type": "unknown"},
+            },
+        }
+        busy = {(org, "A", "client")}
+        with monkeypatch.context() as patch:
+            patch.setattr("gjallarhorn.server.gateway._active_devices", busy)
+            # Only an exhausted budget answers 429.
+            reject(503, team.device.request, "POST", "/v1/judge", query)
         seen = []
         for _ in expected:
             calls.clear()
-            team.device.request(
-                "POST",
-                "/v1/judge",
-                {
-                    "timeout_ms": limit,
-                    "profile": "ai",
-                    "route": "managed",
-                    "share": "analysis",
-                    "revision": "r1/None",
-                    "language": "en",
-                    "action": {
-                        "kind": "shell.exec",
-                        "categories": ["shell.exec"],
-                        "supported": True,
-                        "tree": {"type": "unknown"},
-                    },
-                },
-            )
+            team.device.request("POST", "/v1/judge", query)
             seen.append("".join(calls))
         assert seen == expected
 

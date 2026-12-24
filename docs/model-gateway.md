@@ -406,7 +406,7 @@ container limits. Provider workers run under the API service account.
 Allow 1,000 to 15,000 ms for managed requests. Upgrade shorter client
 timeouts before rollout. Each gateway process admits one live request per
 organization, team and device at a time. An overlapping request receives
-HTTP 429. This concurrency limit is local to each process. Team and
+HTTP 503. HTTP 429 always means an exhausted budget. This concurrency limit is local to each process. Team and
 organization spending limits still apply across replicas.
 
 A timeout caused by a shorter client window can trigger a retry for this
