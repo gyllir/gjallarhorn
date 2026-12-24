@@ -507,7 +507,8 @@ With a version 3 policy the default is 4096 Unicode characters, counted
 before whitespace normalization. A version 3 organization baseline can
 set `max_command_chars = 256` at the top level (1–4096) to keep reviews
 short, as the enterprise example does. Teams may lower the limit. A longer
-command receives `split_required` unless an organization veto already applies. The agent must propose separate actions. Each one
+fully parsed command receives `split_required` unless an organization veto
+already applies. A longer unclassified command is denied without an exception. The agent must propose separate actions. Each one
 receives a fresh decision. By default there is no exception. Splitting is never automatic.
 
 For recognized chains the review includes numbered local risk descriptions

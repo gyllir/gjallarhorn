@@ -12,7 +12,7 @@ from functools import cached_property
 from . import shell
 from .actions import Action, Bash, label, parse_action
 from .agent import Agent
-from .catalog import CATALOG, categories
+from .catalog import CATALOG, categories, recognized
 
 
 class MissingReviewFactor(ValueError):
@@ -312,7 +312,7 @@ class Policy:
                 "no_text",
                 "uncertain",
             )
-            if mode == "block" or (
+            if mode in ("block", "review") or (
                 explanation != "available" and not (mode == "outage" and outage)
             ):
                 raise ValueError("No authorized exceptional review")
@@ -593,8 +593,12 @@ class Policy:
             raise MinimumError("Restricted rules require enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and self.needs_receipt("deny", True):
             raise MinimumError("Online approvals require enforcement")
-        if mode not in (Mode.ENFORCE, Mode.GUARD) and (
-            self.exceptions or (self.baseline and self.baseline.exceptions)
+        # A plain block needs no reviewer, and advise already enforces it.
+        if mode not in (Mode.ENFORCE, Mode.GUARD) and any(
+            mode is not Mode.ADVISE or setting != "block"
+            for layer in (self, self.baseline)
+            if layer
+            for _, setting in layer.exceptions
         ):
             raise MinimumError("Exceptional reviews need enforcement")
         if mode not in (Mode.ENFORCE, Mode.GUARD) and any(
@@ -664,17 +668,15 @@ class Policy:
             else ()
         )
         ambiguous = chain and any(shell.restrictive(step.split()) is None for step in chain.steps)
-        # Neither the bounded checks nor a judge can cover a longer command.
+        # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = partial or ambiguous
         blocked = incomplete and (
             self.exception_mode("unclassified") != "review"
-            or (isinstance(action, Bash) and len(action.command) > 4096)
+            or (isinstance(action, Bash) and len(action.command) > (self.command_limit or 4096))
         )
         classes: set[str] = set()
         if self.class_rules or (self.baseline and self.baseline.class_rules):
-            classes.update(categories(action))
-            for window in windows:
-                classes.update(categories(Bash(window.render())))
+            classes.update(recognized(action) if structured else categories(action))
         review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
@@ -715,7 +717,11 @@ class Policy:
         # A broader class match must not replace escalation (including an
         # outage block) for actions without an explicit rule. Matched actions
         # still receive at least the class restriction.
-        if review and (review.reason == "review_rule" or not (self.judge and self.judge.escalate)):
+        # A step found in an incomplete analysis does not make the whole action matched.
+        if review and (
+            (review.reason == "review_rule" and not incomplete)
+            or not (self.judge and self.judge.escalate)
+        ):
             return review
         if incomplete:
             # Recognized restrictions were applied above. Never look for an allow.

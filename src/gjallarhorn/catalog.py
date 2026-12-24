@@ -384,6 +384,16 @@ def abbreviates(words: list[str], *names: str) -> bool:
 
 
 # Discarding output here changes nothing. Removing or replacing the node itself still counts.
+_GENERIC = frozenset(
+    {
+        "code.indirect",
+        "git.inspect",
+        "shell.chain",
+        "shell.dynamic",
+        "shell.exec",
+        "shell.unsupported",
+    }
+)
 _SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
 
 
@@ -781,10 +791,32 @@ def categories(action: Action) -> tuple[str, ...]:
     return (action.kind,)
 
 
-def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
+def recognized(action: Action) -> tuple[str, ...]:
+    """Add classes of literal steps found in an incomplete analysis. For restrictions only."""
     names = categories(action)
+    if isinstance(action, Bash):
+        from .shell import parse, veto_windows
+
+        if not parse(action.command):
+            found = {
+                name
+                for window in veto_windows(action.command)
+                for name in categories(Bash(window.render()))
+            }
+            names = (*names, *sorted(found.difference(names, _GENERIC)))
+    return names
+
+
+def describe(action: Action, preferred: str | None = None, language: str = "en") -> dict:
+    names = recognized(action)
     name = preferred if preferred in names else names[0]
-    if not preferred and name == "git.inspect" and "shell.chain" in names:
+    if not preferred and name in _GENERIC and names[-1] not in _GENERIC:
+        name = names[-1]
+    elif (
+        not preferred
+        and name == "git.inspect"
+        and {"shell.chain", "shell.dynamic", "shell.unsupported"}.intersection(names)
+    ):
         # A leading read must not hide a later mutation in the static fallback.
         name = next((item for item in names if item != "git.inspect"), "shell.chain")
     result = category_text(name, language)

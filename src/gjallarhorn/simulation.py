@@ -94,7 +94,8 @@ def _interventions(rows: list[dict]) -> dict:
         "unmatched_after": [
             r["case"]
             for r in routine
-            if r["after_reason"] in ("no_match", "unclassified", "judge_review", "judge_outage")
+            if r["after_reason"] in ("no_match", "judge_review", "judge_outage")
+            or (r["after_reason"] == "unclassified" and r["after"] == Verdict.REVIEW)
         ],
         "expected_deny": len(critical),
         "weaker_than_deny": [r["case"] for r in critical if r["after"] != Verdict.DENY],

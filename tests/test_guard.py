@@ -838,6 +838,12 @@ def test_partial_analysis_follows_an_ordinary_miss(tmp_path, mode, command):
         "git clean -fd > /dev/null",
         "git clean -fd # tidy up",
         "git clean \\\n  -fd",
+        "git clean -fd>/dev/null",
+        "git clean -fd &>/dev/null",
+        "git clean 2>/dev/null -fd >>'my log'",
+        "git clean -fd # user's files",
+        "LC_ALL=C git clean -fd 2>&1",
+        'A="b c" git clean -fd',
         "(git clean -fd)",
         'echo "$(git clean -fd)"',
         "X=`git clean -fd`",
@@ -866,6 +872,68 @@ def test_partial_analysis_applies_team_classes_and_never_allows():
     assert policy.evaluate(Bash('echo "x"\nkubectl delete ns demo')).verdict == "deny"
     for command in ("pwd 2>/dev/null", "pwd # note", '"pwd"', "pwd\n"):
         assert policy.evaluate(Bash(command)).verdict == "review"
+
+
+def test_quoted_redirection_and_comment_characters_stay_arguments():
+    from gjallarhorn.shell import veto_windows
+
+    [window] = veto_windows("X=1 git log 'c' \"d\" 2>&1 # e")
+    assert window.steps == ("git log c d",)
+    assert not list(veto_windows("git log a#b"))
+    assert not list(veto_windows("git log '>' b"))
+
+
+def test_recognized_step_never_displaces_escalation(tmp_path):
+    cfg = config(tmp_path, "advise")
+    command = 'printf "a; git status; b"'
+    path = tmp_path / "policy.toml"
+    path.write_text(ESCALATE)
+    assert attempt(cfg, command)["reason"] == "judge_review"
+    path.write_text(ESCALATE + "required=true\n")
+    assert attempt(cfg, command)["reason"] == "judge_required"
+    policy = Policy.parse(ESCALATE.encode())
+    assert policy.route(policy.evaluate(Bash(command)), high=True).verdict == "deny"
+
+
+def test_incomplete_and_over_limit_has_no_exception():
+    from dataclasses import replace
+
+    policy = Policy.parse(
+        POLICY.replace("version = 3", "version = 3\nmax_command_chars=256").encode()
+    )
+    baseline = Policy("org", (), version=3, exceptions=(("split_required", "outage"),))
+    policy = replace(policy, baseline=baseline)
+    long = Bash('echo "' + "a" * 300 + '"')
+    result = policy.evaluate(long)
+    assert (result.verdict, result.reason) == ("deny", "unclassified")
+    for explanation in ("available", "timeout"):
+        with pytest.raises(ValueError, match="No authorized"):
+            policy.verification("deny", "unused", "unclassified", explanation)
+
+
+def test_explanation_names_the_recognized_step(tmp_path):
+    result = attempt(config(tmp_path), "git status\nkubectl delete ns demo")
+    assert result["rule_id"] == result["explanation"]["category"] == "cluster.namespace"
+    result = attempt(config(tmp_path), 'git status; echo "$X"')
+    assert result["explanation"]["category"] != "git.inspect"
+
+
+def test_plain_block_keeps_advise_usable(tmp_path):
+    from gjallarhorn.policy import Mode
+    from gjallarhorn.simulation import Case, simulate
+
+    cfg = config(tmp_path, "advise")
+    raw = POLICY + '\n[exceptions]\nunclassified="block"\n'
+    (tmp_path / "policy.toml").write_text(raw)
+    assert attempt(cfg, "pwd")["response"] == "continue"
+    assert attempt(cfg, 'echo "x"')["response"] == "block"
+    (tmp_path / "policy.toml").write_text(raw.replace('"block"', '"outage"'))
+    assert attempt(cfg, "pwd")["reason"] == "minimum_mode"
+    for text, unmatched in ((raw, []), (POLICY, ["one"])):
+        candidate = Policy.parse(text.encode())
+        case = Case("one", Bash('echo "x"'), "allow")
+        report = simulate(Policy("", ()), candidate, [case], Mode.GUARD)
+        assert report["interventions"]["unmatched_after"] == unmatched
 
 
 @pytest.mark.parametrize("setting", ["block", "explained", "outage"])

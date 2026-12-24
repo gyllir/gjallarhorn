@@ -13,7 +13,13 @@ _OPERATOR = re.compile(r"(&&|\|\||\||;)")
 # Also split at newlines, background jobs, groups and substitutions when looking for
 # vetoes. Keep `2>&1` intact.
 _VETO_OPERATOR = re.compile(r"(&&|\|\||\||;|[\r\n]+|(?<![<>&])&(?![&>])|[$<>]?\(|[)`])")
-_REDIRECT = re.compile(r"(?:[0-9]*|&)(?:>>?|<{1,3})&?(.*)")
+# Quoted text stays. A comment and any redirection with its target are removed.
+_NOISE = re.compile(
+    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<!\S)\#.*|(?:(?<!\S)[0-9]+|&)?(?:<{1,3}|>>?)&?\s*
+    (?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\<>])*""",
+    re.DOTALL | re.VERBOSE,
+)
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
 _LEADERS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{"}
 _RESERVED = {
     "if",
@@ -125,28 +131,21 @@ def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     return Bash(command, cwd)
 
 
-def _command_words(words: list[str]) -> list[str]:
-    """Drop leading keywords, redirections and a trailing comment. For vetoes only."""
-    while words and words[0] in _LEADERS:
-        words = words[1:]
-    result = []
-    skip = False
-    for word in words:
-        if skip:
-            skip = False
-        elif word.startswith("#"):
-            break
-        elif match := _REDIRECT.fullmatch(word):
-            skip = not match[1]
-        else:
-            result.append(word)
-    return result
+def _command_words(text: str) -> list[str]:
+    """Tokenize without leading keywords, assignments, redirections or a comment.
+
+    For vetoes only. An allow never uses this normalization.
+    """
+    import shlex
+
+    words = shlex.split(_NOISE.sub(lambda m: m[1] or " ", text), comments=False, posix=True)
+    while words and (words[0] in _LEADERS or _ASSIGNMENT.fullmatch(words[0])):
+        words.pop(0)
+    return words
 
 
 def veto_windows(command: str):
     """Recover bounded candidate windows for vetoes only. Never infer execution."""
-    import shlex
-
     if len(command) > 4096:
         if prefix := literal_prefix(command):
             yield prefix
@@ -158,7 +157,7 @@ def veto_windows(command: str):
     operators: list[str] = []
     for i, part in enumerate(parts[::2]):
         try:
-            words = _command_words(shlex.split(part, comments=False, posix=True))
+            words = _command_words(part)
         except ValueError:
             words = []
         if not _valid_step(words):
