@@ -234,13 +234,14 @@ Set `handoff` to the private directory you received. Complete the first
 sync, replay, refresh and one-session check. Refresh again after a real
 hook event. Use the same user account for the hook and refresh job.
 
-**Team admin.** Check the device ID, B1, status `current`, today's
-UTC date in `last_report` and the event's `deny` verdict with `continue` response.
-Check the actual host result separately. A device can omit receipts.
+**Team admin.** Check the device ID, B1, status `current` and today's
+UTC date in `last_report`. Single events are not shown to admins, and
+`metrics` stays suppressed for small teams. Let the device owner show the
+last line of the local audit file, with `deny` as verdict and `continue` as
+response. Check the actual host result separately. A device can omit receipts.
 
 ```sh
 team_control devices
-team_control events
 team_control metrics
 ```
 
@@ -290,7 +291,7 @@ systemctl --user list-timers gjallarhorn-refresh.timer
 journalctl --user -u gjallarhorn-refresh.service -n 10
 ```
 
-**On macOS** use a launch agent. It runs while the user is logged in.
+**On macOS** use a launch agent. This one also runs without a graphical login.
 
 ```sh
 agent="$HOME/Library/LaunchAgents/org.gyllir.gjallarhorn-refresh.plist"
@@ -306,13 +307,15 @@ cat > "$agent" <<PLIST
     <string>--config</string><string>$HOME/.config/gjallarhorn/device.toml</string>
     <string>--token-file</string><string>$HOME/.config/gjallarhorn/device.token</string>
   </array>
+  <key>LimitLoadToSessionType</key><string>Background</string>
   <key>Umask</key><integer>63</integer>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>120</integer>
 </dict></plist>
 PLIST
-launchctl bootstrap "gui/$(id -u)" "$agent"
-launchctl print "gui/$(id -u)/org.gyllir.gjallarhorn-refresh" | grep 'last exit code'
+launchctl bootstrap "user/$(id -u)" "$agent"
+sleep 5
+launchctl print "user/$(id -u)/org.gyllir.gjallarhorn-refresh" | grep 'last exit code'
 ```
 
 **On Windows** use a [scheduled task](windows.md#managed-device).
