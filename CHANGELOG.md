@@ -2,6 +2,11 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- `gjallarhorn rule` [drafts a rule](docs/policy.md#draft-a-rule-from-a-command)
+  and a test case from a command. It prints them and changes no file.
+
 ## v0.5.0a2
 
 This release adds macOS and Windows workstations. Coming from v0.5.0a1 it needs

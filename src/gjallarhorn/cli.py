@@ -115,7 +115,33 @@ def main() -> int:
     sub.add_parser("validate").add_argument("--config", type=Path, required=True)
     shadow = sub.add_parser("compare-shell", help="Compare two syntax parsers on a local corpus")
     shadow.add_argument("--cases", type=Path, required=True)
+    drafting = sub.add_parser("rule", help="Draft a policy rule for a command and print it")
+    effect = drafting.add_mutually_exclusive_group(required=True)
+    effect.add_argument("--allow", metavar="COMMAND", help="Allow it in the current folder")
+    effect.add_argument("--deny", metavar="COMMAND", help="Deny it in every folder")
+    drafting.add_argument("--anywhere", action="store_true", help="Allow it in every folder")
+    drafting.add_argument(
+        "--shell",
+        choices=("bash", "powershell"),
+        default="powershell" if sys.platform == "win32" else "bash",
+        help="Default: %(default)s",
+    )
     args = parser.parse_args()
+    if args.command == "rule":
+        from .rule_draft import draft
+
+        try:
+            text = draft(
+                args.deny if args.allow is None else args.allow,
+                allow=args.allow is not None,
+                cwd=None if args.anywhere else str(Path.cwd()),
+                powershell=args.shell == "powershell",
+            )
+        except (OSError, ValueError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        sys.stdout.write(text)
+        return 0
     if args.command == "compare-shell":
         from .actions import Bash
         from .shell_check import compare as compare_shell

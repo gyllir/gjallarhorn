@@ -115,8 +115,14 @@ in Windows folders count as `file.system`, and turning off Defender protection
 or changing the execution policy counts as `mac.disable`.
 
 **Values keep their case.** `New-Item a -ItemType File` becomes
-`new-item a -itemtype File`. A rule with `file` does not match. Take the words
-from a real command instead of guessing.
+`new-item a -itemtype File`. A rule with `file` does not match. Let
+[`gjallarhorn rule`](policy.md#draft-a-rule-from-a-command) write the rule from a
+real command. Use single quotes inside the command, because PowerShell 5.1 drops
+double quotes when it starts a program.
+
+```powershell
+& $gj rule --allow 'New-Item a -ItemType File'
+```
 
 ## Paths in rules for files
 
