@@ -376,7 +376,7 @@ for [token rotation](team-operations.md#replace-a-local-credential) and
 
 ## Require a minimum client version
 
-Set `minimum_client_version = "0.5.0a2"` at the top level of a version 3
+Set `minimum_client_version = "0.5.0a3"` at the top level of a version 3
 organization policy. Use three numeric components with an optional
 `aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
 software distribution channel before activating the requirement.

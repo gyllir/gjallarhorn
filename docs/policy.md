@@ -114,6 +114,39 @@ the digest, prevent changes after assessment, check redirects separately
 and reject unmodeled execution options. These checks do not intercept
 arbitrary filesystem, HTTP or tool activity on the machine.
 
+## Draft a rule from a command
+
+`gjallarhorn rule` reads a command the way the hook does and prints a rule with a
+matching test case. Run it in the folder where the agent works.
+
+```sh
+gjallarhorn rule --allow 'npm test'
+gjallarhorn rule --deny 'git push --force origin main'
+```
+
+```toml
+[[rules]]
+id = "npm-test"
+effect = "allow"
+argv = ["npm", "test"]
+cwd = "/home/me/project"
+```
+
+- An allow applies to the current folder. `--anywhere` removes this limit. The
+  folder must be spelled as the host reports it, which matters with symbolic
+  links.
+- A denial applies in every folder. If an [action class](reference.md#action-classes)
+  covers similar commands, the output names it.
+- A command with variables, quotes or redirections gets no rule. For a denial you
+  get the class instead, if there is one.
+- On Windows the command is read as PowerShell. Use `--shell bash` for Git Bash.
+
+The command writes nothing. **Review the rule and add it to the policy yourself.**
+If the policy has a list `rules = [ ... ]`, use the printed one-line form.
+Anyone who can run commands can also draft a rule, including an agent. The policy
+needs `version = 3`. Then [preview the change](#preview-a-policy-change) with the
+test case.
+
 ## Layer rules
 
 Version 3 extends [literal rules](#matching) with `effect = "review"`
