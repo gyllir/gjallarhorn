@@ -60,6 +60,7 @@
 !src/gjallarhorn/powershell.py
 !src/gjallarhorn/reconcile.py
 !src/gjallarhorn/review.html
+!src/gjallarhorn/rule_draft.py
 !src/gjallarhorn/server/001.sql
 !src/gjallarhorn/server/002.sql
 !src/gjallarhorn/server/003.sql
