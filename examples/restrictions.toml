@@ -1,0 +1,23 @@
+# Restrict file changes by path and MCP tools by name.
+version = 3
+revision = "restrictions-1"
+
+[[rules]]
+id = "pipelines"
+effect = "deny"
+action = { kind = "file.change", path = ".github/workflows" }
+
+[[rules]]
+id = "migrations"
+effect = "review"
+action = { kind = "file.change", path = "migrations" }
+
+[[rules]]
+id = "delete-repository"
+effect = "deny"
+action = { kind = "mcp.call", server = "github", tool = "delete_repository" }
+
+[[rules]]
+id = "mail"
+effect = "review"
+action = { kind = "mcp.call", server = "mail" }

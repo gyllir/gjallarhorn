@@ -78,6 +78,78 @@ max_cost_per_day_micros=0
     assert release["new_allows"] == 1 and release["teams"][0]["deny_to_allow"] == ["inspect"]
 
 
+def test_path_and_tool_rules_reach_the_server(database, server, tmp_path):
+    from uuid import uuid4
+
+    from .support import publish
+
+    team = Team(database, server, tmp_path, "patterns", "A")
+    publish(
+        team.admin,
+        "A",
+        """version=3
+revision="team1"
+[[rules]]
+id="home"
+effect="review"
+action={kind="file.change",path="/home"}
+[[rules]]
+id="release"
+effect="deny"
+action={kind="file.change",path="migrations"}
+[[rules]]
+id="remove"
+effect="review"
+action={kind="mcp.call",server="github",tool="delete_repo"}
+[classes]
+"file.system"="deny"
+""",
+    )
+    organization = b"""version=3
+revision="org1"
+[[rules]]
+id="mail"
+effect="deny"
+action={kind="mcp.call",server="mail"}
+"""
+    report = impact(database, "patterns", organization)
+    assert report["teams"][0]["review_to_deny"] == 1
+    publish_baseline(database, "patterns", organization, 0, reviewed=report["plan"])
+    team.sync()
+
+    def call(server, tool):
+        return {"kind": "mcp.call", "server": server, "tool": tool, "arguments": {"a": 1}}
+
+    digest = "a" * 64
+    # The rule path itself has a class that files below it do not have.
+    for action, reason, rule in (
+        ({"kind": "file.write", "path": "/home/me/a", "sha256": digest}, "review_rule", "home"),
+        ({"kind": "file.edit", "path": "/w/migrations/1", "sha256": digest}, "matched", "release"),
+        (
+            {"kind": "file.patch", "paths": ["/w/a", "/w/migrations/1"], "sha256": digest},
+            "matched",
+            "release",
+        ),
+        (call("github", "delete_repo"), "review_rule", "remove"),
+        (call("mail", "send"), "organization_deny", "mail"),
+    ):
+        result = assess(team.path, json.dumps(action).encode(), source="action_json")
+        assert (result["reason"], result["rule_id"]) == (reason, rule)
+    assert upload(team.device, team.config) == 5
+    rows = {
+        r["event"]["rule_id"]: r["event"] for r in team.admin.request("GET", "/v1/teams/A/events")
+    }
+    for name, change in (
+        ("home", {"kind": "file.read"}),
+        ("home", {"verdict": "deny", "reason": "matched"}),
+        ("release", {"verdict": "allow"}),
+        ("remove", {"kind": "file.write"}),
+        ("mail", {"reason": "matched"}),
+    ):
+        forged = dict(rows[name], request_id=str(uuid4()), **change)
+        reject(422, team.device.request, "POST", "/v1/events", forged)
+
+
 def test_installed_host_respects_scoped_policy(database, server, tmp_path):
     import os
 

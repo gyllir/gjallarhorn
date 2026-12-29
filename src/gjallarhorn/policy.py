@@ -4,6 +4,7 @@
 
 import re
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from enum import StrEnum
@@ -13,6 +14,7 @@ from . import shell
 from .actions import Action, Bash, label, parse_action
 from .agent import Agent
 from .catalog import CATALOG, categories, detect, recognized
+from .patterns import BroadRuleError, Pattern, parse_pattern
 
 
 class MissingReviewFactor(ValueError):
@@ -139,7 +141,7 @@ class JudgeRequest:
 @dataclass(frozen=True)
 class Rule:
     id: str
-    action: Action
+    action: Action | Pattern
     effect: Verdict
     guidance: tuple[tuple[str, str], ...] = ()
     confirmation: str | None = None
@@ -161,7 +163,7 @@ def guidance(item: dict) -> tuple[tuple[str, str], ...]:
     return tuple(result)
 
 
-def _action(version: int, fields: dict, effect: Verdict) -> Action:
+def _action(version: int, fields: dict, effect: Verdict) -> Action | Pattern:
     if version == 1:
         if set(fields) != {"command"}:
             raise ValueError("Expected command")
@@ -176,6 +178,10 @@ def _action(version: int, fields: dict, effect: Verdict) -> Action:
             "Shell rules in v2/v3 use argv or steps with operators, not command"
         )
     if set(fields) == {"action"}:
+        if version == 3 and (pattern := parse_pattern(fields["action"])):
+            if effect is Verdict.ALLOW:
+                raise BroadRuleError("Broad rules may restrict only")
+            return pattern
         action = parse_action(fields["action"])
         if isinstance(action, Bash):
             raise ValueError("Use argv or steps for shell rules")
@@ -269,8 +275,9 @@ class Policy:
             return []
         if reason in ("unclassified", "split_required") and self.exception_mode(reason) != "review":
             return [r.confirmation for r in restricted]
-        candidates = set()
+        candidates: set[Action | Pattern] = set()
         if action:
+            candidates.update(rule.action for rule in self._covering(action))
             candidates.add(action)
             if isinstance(action, Bash):
                 chain = shell.parse(action.command)
@@ -578,13 +585,26 @@ class Policy:
         )
 
     @cached_property
-    def _index(self) -> dict[Action, Rule]:
-        index: dict[Action, Rule] = {}
+    def _index(self) -> dict[Action | Pattern, Rule]:
+        index: dict[Action | Pattern, Rule] = {}
         for rule in self.rules:
             previous = index.get(rule.action)
             if not previous or previous.effect is Verdict.ALLOW or rule.effect is Verdict.DENY:
                 index[rule.action] = rule
         return index
+
+    @cached_property
+    def _patterns(self) -> tuple[Rule, ...]:
+        # Denials first, then in the order of the policy.
+        rules = [rule for rule in self.rules if isinstance(rule.action, Pattern)]
+        return tuple(sorted(rules, key=lambda rule: rule.effect is not Verdict.DENY))
+
+    def _covering(self, action: Action) -> Iterator[Rule]:
+        return (
+            rule
+            for rule in self._patterns
+            if isinstance(rule.action, Pattern) and rule.action.covers(action)
+        )
 
     @cached_property
     def _legacy_denials(self) -> dict[Action, Rule]:
@@ -767,6 +787,10 @@ class Policy:
                 veto = layer._index.get(key)
                 if veto and veto.effect is Verdict.DENY:
                     return Decision(Verdict.DENY, reason, veto.id)
+                if broad := next(layer._covering(action), None):
+                    if broad.effect is Verdict.DENY:
+                        return Decision(Verdict.DENY, reason, broad.id)
+                    review = Decision(Verdict.REVIEW, "review_rule", broad.id)
 
         # A broader class match must not replace escalation (including an
         # outage block) for actions without an explicit rule. Matched actions

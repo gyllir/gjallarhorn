@@ -7,6 +7,7 @@ from dataclasses import replace
 from fastapi import HTTPException
 
 from ..event import Event
+from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
 
 
@@ -19,7 +20,16 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     if not source:
         return False
     rule = next((r for r in source.rules if r.id == event.rule_id), None)
-    if not rule or rule.action.kind != event.kind:
+    if not rule:
+        return False
+    if isinstance(rule.action, Pattern):
+        # The event omits the path and the tool, so precedence cannot be checked.
+        reason = "review_rule" if rule.effect is Verdict.REVIEW else "matched"
+        return event.kind in rule.action.kinds and (event.verdict, event.reason) == (
+            rule.effect,
+            "organization_deny" if source is baseline else reason,
+        )
+    if rule.action.kind != event.kind:
         return False
     actual = replace(team, baseline=baseline).evaluate(rule.action)
     return actual == Decision(Verdict(event.verdict), event.reason, event.rule_id)

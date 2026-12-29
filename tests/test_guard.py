@@ -384,6 +384,8 @@ def test_terminal_reviewer_roundtrip(tmp_path, browser_view):
                 stdin=slave,
                 stdout=slave,
                 stderr=slave,
+                # A background shell hands down SIGINT as ignored.
+                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),  # noqa: PLW1509
             ) as terminal:
                 try:
                     deadline = monotonic() + 5

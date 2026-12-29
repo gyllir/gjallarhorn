@@ -3,11 +3,13 @@
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .actions import Action, parse_action
 from .local import read_limited
+from .patterns import Pattern
 from .policy import SHELL_WARNING, Bash, Decision, JudgeRequest, Mode, Policy, Verdict, label
 
 
@@ -56,13 +58,15 @@ def parse_cases(raw: bytes, *, typed: bool) -> list[Case]:
     return cases
 
 
-def subjects(*policies: Policy) -> dict[Action, None]:
+def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, None]:
+    """One input per rule. A broad rule gives an example unless a given case stands for it."""
     return dict.fromkeys(
-        rule.action
+        rule.action.example() if isinstance(rule.action, Pattern) else rule.action
         for policy in policies
         for layer in (policy, policy.baseline)
         if layer
         for rule in layer.rules
+        if not (isinstance(rule.action, Pattern) and any(map(rule.action.covers, cases)))
     )
 
 
@@ -120,7 +124,13 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     labeled = {case.action for case in cases}
     uncovered = []
-    for action in subjects(current, candidate):
+    # A case with the same verdict before and after says nothing about a wider rule.
+    changed = {
+        action
+        for action in labeled
+        if current.evaluate(action, mode).verdict != candidate.evaluate(action, mode).verdict
+    }
+    for action in subjects(current, candidate, cases=changed):
         if action in labeled:
             continue
         before = current.evaluate(action, mode)

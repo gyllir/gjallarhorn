@@ -2,6 +2,18 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+Update the server before the devices, and the devices before you publish a policy
+with the new rules. Version 0.5.0a4 and older refuse such a policy. No database
+migration is needed.
+
+- A rule can [deny or review file changes by path](docs/policy.md#restrict-a-path-or-an-mcp-tool)
+  with `action = { kind = "file.change", path = "migrations" }`. It covers Write, Edit
+  and patches.
+- A rule can deny or review an MCP tool, or every tool of a server, with any
+  arguments. Leave out `arguments`, or `tool` and `arguments`.
+
 ## v0.5.0a4
 
 This release corrects class rules, the gateway and several failure paths. Coming

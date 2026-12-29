@@ -105,7 +105,8 @@ For Edit, compute SHA-256 over Python's ASCII JSON encoding of
 `[old_string,new_string,replace_all]` with compact separators and default
 false. For Codex `file.patch`, hash the exact UTF-8 patch and list the
 absolute paths in header order including move destinations. Relative names
-are prefixed by the host cwd. A rule must match the digest and paths.
+are prefixed by the host cwd. An allow must match the digest and paths. A
+[restriction](policy.md#restrict-a-path-or-an-mcp-tool) can name only a path.
 Read ranges, pages and the host's size limit retain whole-path authorization. The audit record does not attest to individual lines.
 Shell-mediated changes and unregistered tools have no file handler.
 Keep OS isolation and host controls in place.

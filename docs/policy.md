@@ -98,7 +98,8 @@ applies everywhere, so remove broad rules when introducing a restriction.
 
 Non-shell rules and labeled cases use `action = { ... }` with the same
 fields as the JSON adapter. All fields are matched exactly. Unknown fields
-and duplicate JSON keys are errors.
+and duplicate JSON keys are errors. To cover a whole folder or tool, use a
+[broad restriction](#restrict-a-path-or-an-mcp-tool).
 
 | Kind | Required fields besides `kind` | Boundary |
 | --- | --- | --- |
@@ -113,6 +114,67 @@ to a destination or verify an MCP server. The integration must compute
 the digest, prevent changes after assessment, check redirects separately
 and reject unmodeled execution options. These checks do not intercept
 arbitrary filesystem, HTTP or tool activity on the machine.
+
+## Restrict a path or an MCP tool
+
+A version 3 policy can deny or review every file change below a path and every
+call of an MCP tool, whatever the content or the arguments are.
+
+```toml
+[[rules]]
+id = "migrations"
+effect = "review"
+action = { kind = "file.change", path = "migrations" }
+
+[[rules]]
+id = "delete-repository"
+effect = "deny"
+action = { kind = "mcp.call", server = "github", tool = "delete_repository" }
+
+[[rules]]
+id = "mail"
+effect = "deny"
+action = { kind = "mcp.call", server = "mail" }
+```
+
+| Action | Covers |
+| --- | --- |
+| `file.change` with an absolute `path` | Write, Edit and patch of this file, or of anything below this folder |
+| `file.change` with a relative `path` | The same in every folder. `migrations` matches `/work/app/migrations/1.sql`. It is not relative to the working directory. |
+| `mcp.call` with `server` and `tool` | This tool with any arguments |
+| `mcp.call` with only `server` | Every tool of this server |
+
+- These rules can only `deny` or `review`. An `allow` must name the complete action.
+  Organization and personal policies can only `deny`, as with other rules.
+- They win over an allow for a single action. A denial wins over a review.
+- A patch matches as soon as one of its paths matches, including the target of a move.
+- Whole path components are compared. `migrations` does not match `migrations-old`.
+  There are no wildcards. A rule with `*`, `?`, `~` or a variable at the start is refused.
+- Letter case and a leading `/private` make no difference. On Linux a rule can
+  therefore also match a file whose name differs only in case. A path with empty,
+  dot or parent components from the host is already an input error.
+- Server and tool are the names in `mcp__SERVER__TOOL`, with exact case. The same
+  server registered under another name needs its own rule.
+
+**A path rule compares the text of the path.** It does not follow links, so a
+link to the folder from elsewhere is not covered. It does not apply to reading
+or to shell commands such as `rm` or `sed -i`. [Classes](reference.md#action-classes)
+can restrict those by what they do. The host must send the tool to Gjallarhorn at all. Register the
+[file and MCP handlers](action-contract.md#file-and-mcp-tools).
+
+Update the server first, then the devices, and only then publish such a rule.
+Version 0.5.0a4 and older refuse the whole policy. A device then keeps its previous
+policy until that expires, and blocks afterwards. Set
+[`minimum_client_version`](organization-rollout.md#require-a-minimum-client-version)
+so that the server tells older devices to upgrade.
+
+Try the [example](../examples/restrictions.toml) with its
+[cases](../examples/restrictions-cases.toml):
+
+```sh
+gjallarhorn compare --current examples/actions.toml \
+  --candidate examples/restrictions.toml --cases examples/restrictions-cases.toml
+```
 
 ## Draft a rule from a command
 
