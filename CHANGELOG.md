@@ -2,11 +2,12 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased
+## v0.5.0a4
 
-This version corrects class rules, the gateway and several failure paths. It needs
-no database migration. Update the server before the devices, because it now accepts
-the numbered steps that clients already send and the PowerShell tool of a bound agent.
+This release corrects class rules, the gateway and several failure paths. Coming
+from v0.5.0a3 it needs no database migration. Update the server before the devices,
+because it now accepts the numbered steps that clients already send and the
+PowerShell tool of a bound agent.
 
 ### Rules and classes
 
@@ -16,6 +17,7 @@ the numbered steps that clients already send and the PowerShell tool of a bound 
   file tools count when they write to a system path. `/usr/bin`, `/usr/sbin` and
   `/usr/lib` are system paths. **Existing class rules can match more commands.**
 - `exec`, `eval`, `builtin` and `xargs` no longer hide the command that follows.
+  A denial of `xargs`, `exec` or `eval` itself also applies behind `sudo` and similar.
 - A dry run only counts if no option before it can take it as a value.
   `git clean -fdx -e --dry-run` deletes files and is now recognized.
 - `network.execute` also covers a download that Python, Node.js, Perl, Ruby or PHP
@@ -38,7 +40,8 @@ the numbered steps that clients already send and the PowerShell tool of a bound 
 ### Audit and confirmation
 
 - With an audit chain and `receipt_mode`, a confirmed action no longer waits for the
-  next refresh. The hook delivers earlier records first.
+  next refresh. The hook delivers earlier records first and stops after five seconds
+  in total. Parallel confirmations no longer disturb each other.
 - A full disk no longer leaves an audit chain that cannot be repaired.
 - A queue that is busy for a moment is no longer reported as `broken`.
 - A lower `audit_queue_bytes` no longer blocks a longer queue for good.
