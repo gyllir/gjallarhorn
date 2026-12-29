@@ -1303,6 +1303,7 @@ def test_confirmation_limits_cannot_be_relaxed():
 
 
 def test_earlier_input_never_answers_a_later_request(monkeypatch):
+    pytest.importorskip("cryptography")
     pytest.importorskip("termios")
     import os
     import pty
