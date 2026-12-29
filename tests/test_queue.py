@@ -3,6 +3,7 @@
 """Managed queue recovery, consent and local concurrency."""
 
 import json
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -453,7 +454,7 @@ def test_deadline_includes_connection_time(monkeypatch):
         def close(self):
             pass
 
-    ticks = iter([1.0, 7.0])
+    ticks = iter([1.0, 1.0, 7.0])
     monkeypatch.setattr(client, "HTTPConnection", SlowConnection)
     from types import SimpleNamespace
 
@@ -714,3 +715,185 @@ def test_stopped_repair_can_run_again(chain, monkeypatch, capsys, point):
     assert verify(config)[0] == 2
     rows = [json.loads(line) for line in config.audit.read_text().splitlines()]
     assert [(r["request_id"], r["reason"]) for r in rows[1:]] == [(lost[0], "engine_failure")]
+
+
+@pytest.mark.parametrize("bounded", [True, False])
+@pytest.mark.parametrize("stage", ["line", "sync", "head"])
+def test_full_disk_keeps_the_chain_consistent(chain, monkeypatch, bounded, stage):
+    import gjallarhorn.local as module
+    from gjallarhorn.integrity import verify
+
+    path, _, _ = chain
+    if not bounded:
+        path.write_text(path.read_text().replace(f"audit_queue_bytes = {LIMIT}\n", ""))
+    config = Config.load(path)
+    assert run_hook(path, EVENT) == ""
+    before = config.audit.read_bytes()
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    write = os.write
+    with monkeypatch.context() as patch:
+        if stage == "line":
+            patch.setattr(module.os, "write", lambda fd, data: write(fd, data[:100]))
+        elif stage == "sync":
+            sync, failed = module._datasync, []
+
+            def once(fd):
+                if failed:
+                    return sync(fd)
+                failed.append(fd)
+                full()
+
+            patch.setattr(module, "_datasync", once)
+        else:
+            patch.setattr(module, "atomic_write", full)
+        assert "audit_unavailable" in run_hook(path, EVENT)
+    assert config.audit.read_bytes() == before
+    assert run_hook(path, EVENT) == ""
+    assert verify(config)[0] == 2
+
+
+def test_a_busy_queue_is_not_reported_as_broken(chain, monkeypatch):
+    import gjallarhorn.local as module
+    from gjallarhorn.integrity import heartbeat
+
+    path, config, _ = chain
+    assert run_hook(path, EVENT) == ""
+    sent = []
+
+    class Server:
+        def request(self, *args):
+            sent.append(args[-1]["state"])
+            return {"status": "ok"}
+
+    monkeypatch.setattr(module.wait_lock, "__defaults__", (0.05,))
+    with module.private_file(config.guard, os.O_CREAT | os.O_RDWR) as other:
+        module.try_lock(other)
+        with pytest.raises(BlockingIOError):
+            heartbeat(Server(), config, path)
+    assert sent == []
+    heartbeat(Server(), config, path)
+    assert sent == ["unchecked"]
+
+
+def test_a_lower_limit_does_not_block_a_longer_queue(queue, monkeypatch):
+    path, config, client = queue
+    path.write_text(path.read_text().replace(f"= {LIMIT}", f"= {LIMIT * 4}"))
+    while not config.audit.exists() or config.audit.stat().st_size <= LIMIT:
+        assert run_hook(path, EVENT) == ""
+    path.write_text(path.read_text().replace(f"= {LIMIT * 4}", f"= {LIMIT}"))
+    config = Config.load(path)
+    assert "audit_unavailable" in run_hook(path, EVENT)
+    monkeypatch.setattr("gjallarhorn.client._send", lambda *_, **__: None)
+    while upload(client, config, incremental=True, batch_size=10):
+        pass
+    assert run_hook(path, EVENT) == ""
+
+
+@pytest.fixture
+def release(chain, monkeypatch):
+    """Release a decision against a server that accepts records only in sequence."""
+    import threading
+    import time
+    from dataclasses import replace
+
+    import gjallarhorn.client as module
+    from gjallarhorn.integrity import digest
+    from gjallarhorn.local import Endpoint
+
+    path, config, _ = chain
+    seen, lock = [], threading.Lock()
+    server = {"delay": 0.0, "seen": seen}
+
+    def receipt(self, trust, route, body):
+        wait = self.remaining(server["delay"])
+        time.sleep(wait)
+        if wait < server["delay"]:
+            raise TimeoutError
+        events = body.get("events", [body])
+        with lock:
+            for event in events:
+                if digest(event) not in seen:
+                    if event["chain"]["number"] != len(seen) + 1:
+                        raise module.Rejected(409)
+                    seen.append(digest(event))
+        found = [event["request_id"] for event in events]
+        return {"request_ids": found} if "events" in body else {"request_id": found[0]}
+
+    monkeypatch.setattr(module.Client, "receipt", receipt)
+    monkeypatch.setattr("gjallarhorn.control._credential", lambda *_: "t")
+    endpoint = Endpoint("http://127.0.0.1:9", None, token_file=Path("/unused"))
+    config = replace(config, endpoint=endpoint)
+
+    def run(count):
+        for _ in range(count):
+            assert run_hook(path, EVENT) == ""
+        event = json.loads(config.audit.read_text().splitlines()[-1])
+        return lambda: module.acknowledge_decision(config, event)
+
+    return run, config, server
+
+
+def test_a_release_first_delivers_a_long_queue(release):
+    run, _, server = release
+    run(121)()
+    assert len(server["seen"]) == 121
+
+
+def test_a_release_ends_at_the_deadline(release, monkeypatch):
+    import time
+
+    import gjallarhorn.client as module
+
+    run, _, server = release
+    acknowledge = run(41)
+    monkeypatch.setattr(module, "RELEASE_SECONDS", 0.5)
+    server["delay"] = 0.2
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        acknowledge()
+    assert time.monotonic() - start < 1
+
+
+def test_parallel_releases_survive_compaction(release):
+    run, config, server = release
+    first = run(90)
+    both = [first, run(1)]
+    server["delay"] = 0.02
+    with ThreadPoolExecutor(2) as pool:
+        for job in [pool.submit(acknowledge) for acknowledge in both]:
+            job.result()
+    assert config.audit.stat().st_size == 0
+
+
+def test_a_release_does_not_need_the_queue_of_a_running_refresh(release, monkeypatch):
+    import gjallarhorn.client as module
+
+    run, config, server = release
+    acknowledge = run(1)
+    monkeypatch.setattr(module, "LOCK_SECONDS", 0.05)
+    with module.private_file(config.audit, os.O_RDONLY) as other:
+        module.wait_lock(other)
+        acknowledge()
+    assert len(server["seen"]) == 1
+
+
+def test_a_slow_name_lookup_ends_at_the_deadline(monkeypatch):
+    import socket
+    import time
+
+    def slow(*_args, **_kwargs):
+        time.sleep(3)
+        raise OSError
+
+    from gjallarhorn.client import _within
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        _within(start + 0.2, lambda: socket.create_connection(("demo.invalid", 443)))
+    assert time.monotonic() - start < 1
+    with pytest.raises(ZeroDivisionError):
+        _within(time.monotonic() + 1, lambda: 1 / 0)

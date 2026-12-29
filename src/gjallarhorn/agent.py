@@ -46,7 +46,8 @@ class Agent:
     def permits(self, source: str, kind: str) -> bool:
         host = (
             "claude_code"
-            if source in ("claude_read", "claude_write", "claude_edit", "claude_mcp")
+            if source
+            in ("claude_read", "claude_write", "claude_edit", "claude_mcp", "claude_powershell")
             else source
         )
         return host == self.host and kind in self.kinds

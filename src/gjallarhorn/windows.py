@@ -222,6 +222,11 @@ def system_program(name: str) -> str:
     return str(Path(buffer.value) / name)
 
 
+def discard_input() -> None:
+    while msvcrt.kbhit():
+        msvcrt.getwch()
+
+
 def read_line(deadline: float) -> str:
     """Read one echoed line from the console, or raise at the deadline."""
     line = ""

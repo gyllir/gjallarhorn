@@ -126,7 +126,7 @@ gjallarhorn rule --deny 'git push --force origin main'
 
 ```toml
 [[rules]]
-id = "npm-test"
+id = "npm-test-1f0c2a"
 effect = "allow"
 argv = ["npm", "test"]
 cwd = "/home/me/project"

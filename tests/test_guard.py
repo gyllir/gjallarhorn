@@ -1302,6 +1302,28 @@ def test_confirmation_limits_cannot_be_relaxed():
         Policy.parse((POLICY + '\n[confirmation]\ndeny="allow"').encode())
 
 
+def test_earlier_input_never_answers_a_later_request(monkeypatch):
+    pytest.importorskip("cryptography")
+    pytest.importorskip("termios")
+    import os
+    import pty
+    import sys
+    from threading import Timer
+
+    from gjallarhorn.confirmation import _terminal_prompt
+
+    master, slave = pty.openpty()
+    try:
+        with os.fdopen(os.dup(slave)) as terminal:
+            monkeypatch.setattr(sys, "stdin", terminal)
+            os.write(master, b"\n")
+            Timer(0.3, os.write, (master, b"code\n")).start()
+            assert _terminal_prompt(monotonic() + 5)("Input ") == "code"
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 @pytest.mark.parametrize("line", ["", "abc", "\n", "abcdef\n"])
 def test_terminal_input_line(monkeypatch, line, capsys):
     pytest.importorskip("cryptography")
@@ -1756,6 +1778,21 @@ def test_a_listing_that_another_command_can_use_keeps_its_class(command, listed)
     ],
 )
 def test_parser_reads_the_script_behind_other_shell_options(command):
+    pytest.importorskip("tree_sitter_bash")
+    from gjallarhorn.shell_check import commands
+
+    assert ["rm", "-rf", "x"] in commands(command.encode())
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "eval 'true; rm -rf x'",
+        "sudo eval 'true; rm -rf x'",
+        "eval \"bash -c 'true; rm -rf x'\"",
+    ],
+)
+def test_parser_reads_every_command_inside_eval(command):
     pytest.importorskip("tree_sitter_bash")
     from gjallarhorn.shell_check import commands
 

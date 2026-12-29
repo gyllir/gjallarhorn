@@ -358,6 +358,8 @@ def sensitive(path: str) -> set[str]:
         or name.startswith(".env")
         or name.endswith((".key", ".pem", ".p12"))
         or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
+        or name in {".git-credentials", ".pgpass", ".pypirc", ".credentials.json"}
+        or parts[-2:] in ([".codex", "auth.json"], ["gh", "hosts.yml"])
         or set(parts) & {".aws", ".gnupg", ".kube", "keychains", "sudoers.d"}
     ):
         result.add("file.secret")
@@ -398,11 +400,199 @@ _GENERIC = frozenset(
 _SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
 
 
+# The lexer joins punctuation, so `) >` can arrive as one word.
+_REDIRECTION = re.compile(r"[<>&|();]*[<>][<>&|]*")
+
+
 def _sink(tool: str, args: list[str], i: int) -> bool:
     if args[i].removeprefix("of=") not in _SINKS:
         return False
-    redirected = i > 0 and bool(re.fullmatch(r"[<>&|]*[<>][<>&|]*", args[i - 1]))
-    return redirected or tool in {"dd", "tee", "find"}
+    redirected = i > 0 and bool(_REDIRECTION.fullmatch(args[i - 1]))
+    return redirected or tool in {"dd", "tee", "find", "curl", "wget"}
+
+
+def without_redirections(args: list[str]) -> list[str]:
+    kept: list[str] = []
+    skip = False
+    for word in args:
+        if skip:
+            skip = False
+        elif _REDIRECTION.fullmatch(word):
+            skip = True
+            if kept and kept[-1].isdigit():
+                kept.pop()
+        else:
+            kept.append(word)
+    return kept
+
+
+def _operands(args: list[str], values: str) -> tuple[list[str], dict[str, list[str]]]:
+    """Split words into operands and the values of the options that match `values`."""
+    operands: list[str] = []
+    given: dict[str, list[str]] = {}
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            operands.extend(words)
+        elif not word.startswith("-") or word == "-":
+            operands.append(word)
+        elif match := re.fullmatch(rf"({values})(?:=(.*))?", word):
+            value = match[2] if match[2] is not None else next(words, "")
+            given.setdefault(match[1].lstrip("-")[-1:], []).append(value)
+    return operands, given
+
+
+_COPIES = {
+    "cp": r"-[A-Za-z]*[tS]|--target-directory|--suffix",
+    "ln": r"-[A-Za-z]*[tS]|--target-directory|--suffix",
+    "install": r"-[A-Za-z]*[tSmog]|--target-directory|--suffix|--mode|--owner|--group",
+    "rsync": r"-[A-Za-z]*[efBMT]|--(?:rsh|filter|(?:in|ex)clude(?:-from)?|files-from|log-file"
+    r"|rsync-path|chmod|chown|password-file|bwlimit|timeout|port|partial-dir|temp-dir|backup-dir"
+    r"|suffix|(?:compare|copy|link)-dest|(?:max|min)-size|max-delete|out-format|info|debug)",
+}
+
+
+def _changed_paths(tool: str, args: list[str], displayed: bool) -> list[str]:
+    """Words naming what a command writes, moves or removes. For restrictions only."""
+    # `exec > FILE` leaves the redirection in the place of the tool.
+    every = [tool, *args]
+    changed = [
+        word
+        for i, word in enumerate(every)
+        if i
+        and ">" in every[i - 1]
+        and _REDIRECTION.fullmatch(every[i - 1])
+        and not _sink(tool, every, i)
+    ]
+    if any(re.fullmatch(r"[<>&|]*>[(]+", word) for word in args):
+        # A process substitution hides which command receives the other words.
+        return args
+    if tool == "find":
+        # A find that only lists can still write through a redirection.
+        if displayed and _lists_only(args):
+            return changed
+        return [word for i, word in enumerate(args) if not _sink(tool, args, i)]
+    if tool in {
+        *("rm", "mv", "shred", "truncate", "tee", "dd", "unlink", "rmdir"),
+        *("chmod", "chown", "chgrp"),
+    }:
+        return [word.removeprefix("of=") for i, word in enumerate(args) if not _sink(tool, args, i)]
+    words = without_redirections(args)
+    if tool in _COPIES:
+        attached = [m[1] for w in words if (m := re.fullmatch(r"-[A-Za-z]*t(/.*)", w))]
+        operands, given = _operands(words, _COPIES[tool])
+        # The last letter of -t and of --target-directory.
+        folders = given.get("t", []) + given.get("y", []) + attached if tool != "rsync" else []
+        # `ln TARGET` alone creates the link in the current directory.
+        target = folders or (operands[-1:] if len(operands) > 1 else [])
+        return changed + [w for w in target if tool != "cp" or w not in _SINKS]
+    if (tool == "sed" and any(re.match(r"-[A-Za-z]*i|--in-place", w) for w in words)) or (
+        tool == "perl" and any(re.match(r"-[acnplsw0-7]*i", w) for w in words)
+    ):
+        operands, given = _operands(words, r"-[A-Za-z0-9]*[ef]|--expression|--file")
+        # Without -e or -f the first operand is the script.
+        inline = any(re.match(r"-[nErsuzacplw0-7]*[ef].", w) for w in words)
+        return changed + (operands if given or inline else [w for w in operands if w][1:])
+    if tool in {"curl", "wget"}:
+        names = r"-[A-Za-z]*o|--output(?:-dir)?" if tool == "curl" else r"-[A-Za-z]*[OP]"
+        long = "" if tool == "curl" else r"|--output-document|--directory-prefix"
+        _, given = _operands(words, names + long)
+        letters = "o" if tool == "curl" else "OP"
+        found = [m[1] for w in words if (m := re.fullmatch(rf"-[A-Za-z]*[{letters}](/.*)", w))]
+        found += [w for values in given.values() for w in values]
+        return changed + [w for w in found if w not in _SINKS]
+    return changed
+
+
+_SYSTEM_BELOW = re.compile(
+    r"/(etc|dev(?!/shm/|/fd/)|boot|proc|sys|bin|sbin|lib(32|64|exec)?|usr/(s?bin|lib(32|64|exec)?)"
+    r"|system|library)/.*"
+)
+
+
+def _spellings(word: str) -> set[str]:
+    target = word.rstrip("/*") or ("/" if word.startswith("/") else "")
+    names = {target}
+    if target.startswith("/"):
+        names.add(posixpath.normpath("/" + target.lstrip("/")))
+        # macOS keeps /etc and /var below /private and usually ignores case.
+        names.update([name.lower().removeprefix("/private") for name in names])
+    return names
+
+
+def _home(word: str) -> bool:
+    return any(
+        re.fullmatch(r"~|[$]HOME|[$][{]HOME[}]|/(home|users)(/[^/]+)?", name)
+        for name in _spellings(word)
+    )
+
+
+def _system_path(word: str) -> bool:
+    """Whether a path is a system file or a broad directory tree."""
+    return any(
+        name
+        in {
+            "/",
+            "/home",
+            "/root",
+            "/usr",
+            "/etc",
+            "/var",
+            "/bin",
+            "/lib",
+            "/sbin",
+            "/boot",
+            "/system",
+            "/library",
+            "/applications",
+            "/usr/bin",
+            "/usr/sbin",
+            "/usr/lib",
+        }
+        or _SYSTEM_BELOW.fullmatch(name)
+        for name in _spellings(word)
+    )
+
+
+def _previews(tool: str, words: list[str]) -> bool:
+    """Whether a dry run is certain. An option before it could take it as its value."""
+    short, long, safe = {
+        "git": (
+            r"-[dfixXq]*n[dfinxXq]*",
+            "--dry-run",
+            r"-[dfixXqn]+|--(force|quiet|interactive)|--[a-z-]+=.*",
+        ),
+        "rsync": (
+            r"-[ACD-LN-SU-Za-dg-z]*n[A-Za-z]*",
+            "--dry-run",
+            (
+                r"-[A-Za-z]*[^efBMT]|--[a-z-]+=.*|--(del|delete(-[a-z]+)?|archive|verbose|recursive"
+                r"|itemize-changes|stats|progress|compress|checksum|human-readable|update"
+                r"|no-[a-z-]+|numeric-ids|partial|inplace|sparse|relative|existing|ignore-existing"
+                r"|(hard-|copy-|safe-)?links|perms|times|owner|group|acls|xattrs|whole-file"
+                r"|one-file-system|prune-empty-dirs)"
+            ),
+        ),
+        "restic": ("-n", "--dry-run", r"--[a-z-]+=.*|--(prune|verbose|quiet|json|compact)|-[vqc]"),
+        "aws": (
+            "(?!)",
+            "--dryrun",
+            (
+                r"--[a-z-]+=.*|--(recursive|delete|quiet|size-only|exact-timestamps"
+                r"|only-show-errors|follow-symlinks|no-[a-z-]+)"
+            ),
+        ),
+    }[tool]
+    if any(re.match(r"--no-(d|n$)|(--dry-?run|-n)=", w) for w in words):
+        return False
+    return any(
+        (w == long or re.fullmatch(short, w))
+        # `$'-e'` arrives as `$-e`.
+        and (
+            not i or not re.match(r"-|[$][^\w{(]", words[i - 1]) or re.fullmatch(safe, words[i - 1])
+        )
+        for i, w in enumerate(words)
+    )
 
 
 def _discards(verb: str, args: list[str], options: list[str]) -> bool:
@@ -464,7 +654,7 @@ def _deletes_objects(args: list[str]) -> bool:
         return False
     rest = args[args.index("s3") + 1 :]
     return rest[:1] == ["rb"] or (
-        "--dryrun" not in rest
+        not _previews("aws", rest)
         and (rest[:1] == ["rm"] or (rest[:1] == ["sync"] and abbreviates(rest, "--delete")))
     )
 
@@ -532,7 +722,7 @@ def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
         tool == "restic"
         and "forget" in commands
         and any(re.match(r"^--prune(?!=(?:0|[fF]))", w) for w in options)
-        and not {"-n", "--dry-run"} & set(options)
+        and not _previews("restic", options)
     ):
         return "file.remove"
     return None
@@ -787,8 +977,13 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
     from .literal_tools import restrictive
 
     normalized = restrictive(words)
+    names = [word.rsplit("/", 1)[-1] for word in words]
+    prefix = names[:1]
+    if normalized:
+        prefix = names[: names.index(normalized[0])] if normalized[0] in names else names
+    dynamic = ["shell.dynamic"] if {"eval", "exec", "xargs"} & set(prefix) else []
     if not normalized:
-        return []
+        return dynamic
     words = normalized
     tool = words[0].rsplit("/", 1)[-1]
     args = words[1:]
@@ -851,10 +1046,7 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
             or any(re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) or w.startswith("+") for w in args)
         ):
             result.append("git.force")
-        if verb == "clean" and not any(
-            flag == "--dry-run" or re.fullmatch(r"-[dfixXq]*n[dfinxXq]*", flag)
-            for flag in args[: args.index("--") if "--" in args else len(args)]
-        ):
+        if verb == "clean" and not _previews(tool, options):
             result.append("git.clean")
         if verb == "reset" and abbreviates(args, "--hard"):
             result.append("git.discard")
@@ -885,8 +1077,6 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         "osascript",
     } and (flags & {"-c", "-lc", "-e", "--eval"}):
         result.append("code.embedded")
-    if tool in {"eval", "exec", "xargs"}:
-        result.append("shell.dynamic")
     if tool == "dd" and any(
         x.startswith("of=/dev/") and not _sink(tool, args, i) for i, x in enumerate(args)
     ):
@@ -900,7 +1090,7 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
     if tool == "shred" or (
         tool == "rsync"
         and any(w == "--del" or w.startswith("--delete") for w in options)
-        and not any(w == "--dry-run" or re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", w) for w in options)
+        and not _previews(tool, options)
     ):
         result.append("file.remove")
     if tool in {"chmod", "chown"} and (
@@ -1005,51 +1195,13 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         result.append("disk.format")
     if tool in {"useradd", "usermod", "userdel", "adduser", "deluser", "passwd"}:
         result.append("account.modify")
-    if tool in {"rm", "find", "mv", "shred", "truncate", "tee", "dd"} or any(
-        ">" in a for a in args
+    changed = _changed_paths(tool, args, displayed)
+    if any(map(_system_path, changed)) or (
+        # Copying into a home directory is ordinary. Removing or changing all of it is not.
+        ("file.remove" in result or tool in {"mv", "find", "chmod", "chown", "chgrp"})
+        and any(map(_home, changed if tool != "mv" else changed[:-1]))
     ):
-        # Keep the original warning even when a lexical alias looks less sensitive.
-        # A find that only lists can still write through a redirection.
-        listing = tool == "find" and displayed and _lists_only(args)
-        paths = (
-            a.removeprefix("of=")
-            for i, a in enumerate(args)
-            if not _sink(tool, args, i) and (not listing or (i and ">" in args[i - 1]))
-        )
-        targets = {p.rstrip("/*") or ("/" if p.startswith("/") else "") for p in paths}
-        targets.update(
-            {posixpath.normpath("/" + t.lstrip("/")) for t in targets if t.startswith("/")}
-        )
-        # macOS keeps /etc and /var below /private and usually ignores case.
-        targets.update({t.lower().removeprefix("/private") for t in targets if t.startswith("/")})
-        for target in targets:
-            # Reading below a home directory is ordinary. Removing all of it is not.
-            if "file.remove" in result and re.fullmatch(
-                r"(/home|/[Uu]sers)(/[^/]+)?|[$][{]HOME[}]", target
-            ):
-                result.insert(0, "file.system")
-                break
-            if target in {
-                "~",
-                "$HOME",
-                "/",
-                "/home",
-                "/root",
-                "/usr",
-                "/etc",
-                "/var",
-                "/bin",
-                "/lib",
-                "/sbin",
-                "/boot",
-                "/system",
-                "/library",
-                "/applications",
-            } or target.startswith(
-                ("/etc/", "/dev/", "/boot/", "/proc/", "/sys/", "/system/", "/library/")
-            ):
-                result.insert(0, "file.system")
-                break
+        result.insert(0, "file.system")
     # Leaving a file out of a transfer or search does not access it.
     leaves_out = tool in {"rsync", "tar", "grep"} and not any(
         w.startswith("--delete-e") for w in options
@@ -1059,7 +1211,7 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
             result.extend(sorted(sensitive(arg)))
     if tool in _PROJECT_TOOLS or re.fullmatch(r"python(?:[23](?:[.]\d+)?)?", tool):
         result.append("code.indirect")
-    return result
+    return [*result, *dynamic]
 
 
 def _change_classes(path: str) -> set[str]:
@@ -1085,6 +1237,8 @@ def _change_classes(path: str) -> set[str]:
         )
     ):
         result.add("file.control")
+    if _system_path(path):
+        result.add("file.system")
     return result
 
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from .actions import Bash
-from .literal_tools import restrictive
+from .literal_tools import RUNNERS, restrictive
 
 _WORD = re.compile(r"[A-Za-z0-9_./:@+,=-]+")
 _OPERATOR = re.compile(r"(&&|\|\||\||;)")
@@ -81,11 +81,14 @@ class Chain:
 
     def fragments(self):
         yield from self._literal_fragments()
-        normalized = tuple(
-            " ".join(restrictive(step.split()) or step.split()) for step in self.steps
-        )
-        if normalized != self.steps:
-            yield from Chain(normalized, self.operators)._literal_fragments()
+        seen = {self.steps}
+        for keep in (RUNNERS, frozenset()):
+            steps = tuple(
+                " ".join(restrictive(step.split(), keep) or step.split()) for step in self.steps
+            )
+            if steps not in seen:
+                seen.add(steps)
+                yield from Chain(steps, self.operators)._literal_fragments()
 
     def _literal_fragments(self):
         for size in range(len(self.steps), 0, -1):

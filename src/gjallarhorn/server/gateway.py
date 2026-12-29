@@ -479,8 +479,16 @@ def _job(action, lang):
     return {"action": action, "language": lang, "structured_output": True, "semantic_hints": True}
 
 
+def _commands(node):
+    """The number of commands in a checked tree."""
+    if node.get("type") != "binary":
+        return 1
+    return _commands(node["left"]) + _commands(node["right"])
+
+
 def _tree(node, depth=0):
-    if not isinstance(node, dict) or depth > 16:
+    # A client analyzes at most eight steps. Every list also bounds the prompt and its cost.
+    if not isinstance(node, dict) or depth > 7:
         return False
     if node == {"type": "unknown"}:
         return True
@@ -496,10 +504,29 @@ def _tree(node, depth=0):
         and not set(node) - {"type", "classes", "arguments", "hints"}
         and isinstance(node.get("classes"), list)
         and all(isinstance(c, str) and c in CATALOG for c in node["classes"])
+        and len(node["classes"]) <= 8
         and isinstance(node.get("arguments"), list)
+        and len(node["arguments"]) <= 64
         and all(a in ("redirect", "substitution", "option", "literal") for a in node["arguments"])
         and valid_hints(node.get("hints", {}))
     )
+
+
+def _steps(steps, language):
+    """Whether numbered steps repeat catalog texts and nothing else."""
+    if not isinstance(steps, list) or not 2 <= len(steps) <= 8:
+        return False
+    texts = [category_text(name, language) for name in CATALOG]
+    known = {(text["action"], text["risk"]) for text in texts}
+    return all(
+        isinstance(step, dict)
+        and set(step) == {"number", "action", "risk"}
+        and type(step["number"]) is int
+        and isinstance(step["action"], str)
+        and isinstance(step["risk"], str)
+        and (step["action"], step["risk"]) in known
+        for step in steps
+    ) and sorted(step["number"] for step in steps) == list(range(1, len(steps) + 1))
 
 
 def valid_action(action, language):
@@ -513,6 +540,7 @@ def valid_action(action, language):
         # Distinct catalog names also bound the prompt and what it can cost.
         or len(set(names)) != len(names)
         or not _tree(action.get("tree"))
+        or _commands(action["tree"]) > 8
         or action.get("policy", "deny") != "deny"
         or set(action)
         - {"kind", "categories", "supported", "tree", "policy", "command", "reference"}
@@ -520,10 +548,12 @@ def valid_action(action, language):
         return False
     if "reference" in action:
         ref = action["reference"]
-        return (
-            isinstance(ref, dict)
-            and ref.get("category") in names
-            and ref == category_text(ref["category"], language)
+        if not isinstance(ref, dict) or ref.get("category") not in names:
+            return False
+        ref = dict(ref)
+        steps = ref.pop("steps", None)
+        return ref == category_text(ref["category"], language) and (
+            steps is None or _steps(steps, language)
         )
     return True
 

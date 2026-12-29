@@ -30,6 +30,8 @@ from .verification import verification_key
 
 if sys.platform == "win32":
     from . import windows
+else:
+    import termios
 
 DOMAIN = b"gjallarhorn:confirmation:v1\0"
 
@@ -488,6 +490,11 @@ def respond(
 
 def _terminal_prompt(deadline: float):
     def ask(message: str):
+        # Input typed before the code is visible belongs to an earlier request.
+        if sys.platform == "win32":
+            windows.discard_input()
+        elif sys.stdin.isatty():
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
         print(message, end="", file=sys.stderr, flush=True)
         remaining = deadline - time.monotonic()
         if sys.platform == "win32":

@@ -9,13 +9,13 @@ import time
 from contextlib import contextmanager
 
 from .json_input import decode_json
-from .local import Config, atomic_write, private_file, try_lock
+from .local import Config, atomic_write, private_file, wait_lock
 
 
 @contextmanager
 def _state(config: Config):
     with private_file(config.budget_guard, os.O_CREAT | os.O_RDWR) as lock:
-        try_lock(lock)
+        wait_lock(lock)
         try:
             with private_file(config.advice_state, os.O_RDONLY) as fd:
                 data = decode_json(os.read(fd, 65537))

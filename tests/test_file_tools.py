@@ -163,6 +163,7 @@ def test_mcp_exact_arguments_and_names(tmp_path):
 @pytest.mark.parametrize(
     "fields",
     [
+        {"offset": 0},
         {"offset": 1},
         {"limit": 2},
         {"offset": 3, "limit": 4},

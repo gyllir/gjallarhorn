@@ -77,7 +77,7 @@ def decode_file(raw: bytes, *, write: bool) -> Action:
         ):
             raise ValueError("Invalid read option")
         for field in ("offset", "limit"):
-            if field in tool and (type(tool[field]) is not int or tool[field] <= 0):
+            if field in tool and (type(tool[field]) is not int or tool[field] < (field == "limit")):
                 raise ValueError("Invalid read range")
         return parse_action({"kind": "file.read", "path": tool["file_path"]})
     if set(tool) != {"file_path", "content"}:
