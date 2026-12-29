@@ -532,17 +532,17 @@ def append_event(config: Config, event: dict, *, repairing: bool = False) -> Non
                 os.ftruncate(fd, size)
                 _datasync(fd)
             raise OSError("Short audit write")
-        if limit is not None or config.chain:
-            _datasync(fd)
-        if config.chain:
-            try:
+        try:
+            if limit is not None or config.chain:
+                _datasync(fd)
+            if config.chain:
                 atomic_write(config.anchor, anchor)
-            except OSError:
-                # A full disk can take the line but not the new head. Keep both consistent.
-                if config.guarded and head(config) == (seq, prev):
-                    os.ftruncate(fd, size)
-                    _datasync(fd)
-                raise
+        except OSError:
+            # A full disk can take the line but not the new head. Keep both consistent.
+            if config.guarded and (not config.chain or head(config) == (seq, prev)):
+                os.ftruncate(fd, size)
+                _datasync(fd)
+            raise
 
 
 # macOS has no fdatasync.

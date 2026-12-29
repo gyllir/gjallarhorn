@@ -1783,6 +1783,21 @@ def test_parser_reads_the_script_behind_other_shell_options(command):
     assert ["rm", "-rf", "x"] in commands(command.encode())
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "eval 'true; rm -rf x'",
+        "sudo eval 'true; rm -rf x'",
+        "eval \"bash -c 'true; rm -rf x'\"",
+    ],
+)
+def test_parser_reads_every_command_inside_eval(command):
+    pytest.importorskip("tree_sitter_bash")
+    from gjallarhorn.shell_check import commands
+
+    assert ["rm", "-rf", "x"] in commands(command.encode())
+
+
 def test_parser_does_not_take_a_script_file_for_a_command():
     pytest.importorskip("tree_sitter_bash")
     from gjallarhorn.shell_check import commands

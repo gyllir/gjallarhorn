@@ -137,19 +137,27 @@ def _after_xargs(words: list[str], i: int) -> int | None:
     return i
 
 
-def restrictive(words: list[str]) -> list[str] | None:
-    """Return a possible effective command, never an authorization key."""
+# These name a command of their own, so a rule can also refer to them.
+RUNNERS = frozenset({"builtin", "exec", "eval", "xargs"})
+
+
+def restrictive(words: list[str], keep: frozenset[str] = frozenset()) -> list[str] | None:
+    """Return a possible effective command, never an authorization key. Stop at a tool in `keep`."""
     i = 0
     while i < len(words):
         if _ASSIGNMENT.fullmatch(words[i]):
             i += 1
             continue
         tool = words[i].rsplit("/", 1)[-1]
+        if tool in keep:
+            break
         if tool == "eval":
             # The arguments are joined and read again as a command.
             return restrictive(" ".join(words[i + 1 :]).split())
         if tool == "xargs":
             next_index = _after_xargs(words, i + 1)
+            if next_index is not None and next_index >= len(words):
+                return ["echo"]
         elif tool in _WRAPPERS:
             next_index = _skip(words, i + 1, _WRAPPERS[tool])
         else:

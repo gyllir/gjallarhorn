@@ -86,12 +86,12 @@ def commands(raw: bytes, depth: int = 0) -> list[list[str]]:
         if not words:
             continue
         found.append(words)
-        plain = restrictive(words) or words
+        plain = restrictive(words, frozenset({"eval"})) or words
         script = None
         if plain[0].rsplit("/", 1)[-1] in _SHELLS:
             script = _script(plain[1:])
-        elif words[0] == "eval":
-            script = " ".join(words[1:])
+        elif plain[0] == "eval":
+            script = " ".join(plain[1:])
         if script and depth < 4:
             found.extend(commands(script.encode(), depth + 1))
     return found

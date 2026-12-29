@@ -400,7 +400,8 @@ _GENERIC = frozenset(
 _SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
 
 
-_REDIRECTION = re.compile(r"[<>&|]*[<>][<>&|]*")
+# The lexer joins punctuation, so `) >` can arrive as one word.
+_REDIRECTION = re.compile(r"[<>&|();]*[<>][<>&|]*")
 
 
 def _sink(tool: str, args: list[str], i: int) -> bool:
@@ -446,19 +447,22 @@ _COPIES = {
     "ln": r"-[A-Za-z]*[tS]|--target-directory|--suffix",
     "install": r"-[A-Za-z]*[tSmog]|--target-directory|--suffix|--mode|--owner|--group",
     "rsync": r"-[A-Za-z]*[efBMT]|--(?:rsh|filter|(?:in|ex)clude(?:-from)?|files-from|log-file"
-    r"|rsync-path|chmod|chown|password-file|bwlimit|timeout|port|partial-dir|temp-dir)",
+    r"|rsync-path|chmod|chown|password-file|bwlimit|timeout|port|partial-dir|temp-dir|backup-dir"
+    r"|suffix|(?:compare|copy|link)-dest|(?:max|min)-size|max-delete|out-format|info|debug)",
 }
 
 
 def _changed_paths(tool: str, args: list[str], displayed: bool) -> list[str]:
     """Words naming what a command writes, moves or removes. For restrictions only."""
+    # `exec > FILE` leaves the redirection in the place of the tool.
+    every = [tool, *args]
     changed = [
         word
-        for i, word in enumerate(args)
+        for i, word in enumerate(every)
         if i
-        and ">" in args[i - 1]
-        and _REDIRECTION.fullmatch(args[i - 1])
-        and not _sink(tool, args, i)
+        and ">" in every[i - 1]
+        and _REDIRECTION.fullmatch(every[i - 1])
+        and not _sink(tool, every, i)
     ]
     if any(re.fullmatch(r"[<>&|]*>[(]+", word) for word in args):
         # A process substitution hides which command receives the other words.
@@ -487,12 +491,16 @@ def _changed_paths(tool: str, args: list[str], displayed: bool) -> list[str]:
     ):
         operands, given = _operands(words, r"-[A-Za-z0-9]*[ef]|--expression|--file")
         # Without -e or -f the first operand is the script.
-        return changed + (operands if given else [w for w in operands if w][1:])
+        inline = any(re.match(r"-[nErsuzacplw0-7]*[ef].", w) for w in words)
+        return changed + (operands if given or inline else [w for w in operands if w][1:])
     if tool in {"curl", "wget"}:
         names = r"-[A-Za-z]*o|--output(?:-dir)?" if tool == "curl" else r"-[A-Za-z]*[OP]"
         long = "" if tool == "curl" else r"|--output-document|--directory-prefix"
         _, given = _operands(words, names + long)
-        return changed + [w for values in given.values() for w in values if w not in _SINKS]
+        letters = "o" if tool == "curl" else "OP"
+        found = [m[1] for w in words if (m := re.fullmatch(rf"-[A-Za-z]*[{letters}](/.*)", w))]
+        found += [w for values in given.values() for w in values]
+        return changed + [w for w in found if w not in _SINKS]
     return changed
 
 
@@ -502,19 +510,28 @@ _SYSTEM_BELOW = re.compile(
 )
 
 
-def _system_path(word: str) -> bool:
-    """Whether a path is a system file or a broad directory tree."""
+def _spellings(word: str) -> set[str]:
     target = word.rstrip("/*") or ("/" if word.startswith("/") else "")
     names = {target}
     if target.startswith("/"):
         names.add(posixpath.normpath("/" + target.lstrip("/")))
         # macOS keeps /etc and /var below /private and usually ignores case.
         names.update([name.lower().removeprefix("/private") for name in names])
+    return names
+
+
+def _home(word: str) -> bool:
+    return any(
+        re.fullmatch(r"~|[$]HOME|[$][{]HOME[}]|/(home|users)(/[^/]+)?", name)
+        for name in _spellings(word)
+    )
+
+
+def _system_path(word: str) -> bool:
+    """Whether a path is a system file or a broad directory tree."""
     return any(
         name
         in {
-            "~",
-            "$HOME",
             "/",
             "/home",
             "/root",
@@ -533,7 +550,7 @@ def _system_path(word: str) -> bool:
             "/usr/lib",
         }
         or _SYSTEM_BELOW.fullmatch(name)
-        for name in names
+        for name in _spellings(word)
     )
 
 
@@ -543,28 +560,37 @@ def _previews(tool: str, words: list[str]) -> bool:
         "git": (
             r"-[dfixXq]*n[dfinxXq]*",
             "--dry-run",
-            r"-[dfixXqn]+|--(force|quiet|interactive)",
+            r"-[dfixXqn]+|--(force|quiet|interactive)|--[a-z-]+=.*",
         ),
         "rsync": (
             r"-[ACD-LN-SU-Za-dg-z]*n[A-Za-z]*",
             "--dry-run",
             (
                 r"-[A-Za-z]*[^efBMT]|--[a-z-]+=.*|--(del|delete(-[a-z]+)?|archive|verbose|recursive"
-                r"|itemize-changes|stats|progress|compress|checksum|human-readable|update)"
+                r"|itemize-changes|stats|progress|compress|checksum|human-readable|update"
+                r"|no-[a-z-]+|numeric-ids|partial|inplace|sparse|relative|existing|ignore-existing"
+                r"|(hard-|copy-|safe-)?links|perms|times|owner|group|acls|xattrs|whole-file"
+                r"|one-file-system|prune-empty-dirs)"
             ),
         ),
         "restic": ("-n", "--dry-run", r"--[a-z-]+=.*|--(prune|verbose|quiet|json|compact)|-[vqc]"),
         "aws": (
             "(?!)",
             "--dryrun",
-            r"--[a-z-]+=.*|--(recursive|delete|quiet|size-only|no-[a-z-]+)",
+            (
+                r"--[a-z-]+=.*|--(recursive|delete|quiet|size-only|exact-timestamps"
+                r"|only-show-errors|follow-symlinks|no-[a-z-]+)"
+            ),
         ),
     }[tool]
-    if any(re.match(r"--no-(d|n$)", w) for w in words):
+    if any(re.match(r"--no-(d|n$)|(--dry-?run|-n)=", w) for w in words):
         return False
     return any(
         (w == long or re.fullmatch(short, w))
-        and (not i or not words[i - 1].startswith("-") or re.fullmatch(safe, words[i - 1]))
+        # `$'-e'` arrives as `$-e`.
+        and (
+            not i or not re.match(r"-|[$][^\w{(]", words[i - 1]) or re.fullmatch(safe, words[i - 1])
+        )
         for i, w in enumerate(words)
     )
 
@@ -1171,12 +1197,9 @@ def detect(words: list[str], *, displayed: bool = True) -> list[str]:
         result.append("account.modify")
     changed = _changed_paths(tool, args, displayed)
     if any(map(_system_path, changed)) or (
-        # Reading below a home directory is ordinary. Removing all of it is not.
-        "file.remove" in result
-        and any(
-            re.fullmatch(r"(/home|/[Uu]sers)(/[^/]+)?|[$][{]HOME[}]", w.rstrip("/*"))
-            for w in changed
-        )
+        # Copying into a home directory is ordinary. Removing or changing all of it is not.
+        ("file.remove" in result or tool in {"mv", "find", "chmod", "chown", "chgrp"})
+        and any(map(_home, changed if tool != "mv" else changed[:-1]))
     ):
         result.insert(0, "file.system")
     # Leaving a file out of a transfer or search does not access it.
