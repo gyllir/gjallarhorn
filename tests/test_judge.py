@@ -5,7 +5,10 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1064,3 +1067,74 @@ def test_central_budget_is_told_apart_from_a_failure(monkeypatch):
 
         monkeypatch.setattr(judge.subprocess, "run", run)
         assert judge._call(None, local, {}) == {"status": status}
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("share", ["analysis", "command"])
+def test_the_gateway_accepts_what_the_client_sends(tmp_path, monkeypatch, share, language):
+    pytest.importorskip("fastapi")
+    from gjallarhorn import judge
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.server.gateway import valid_action
+
+    path = configure(
+        tmp_path,
+        SimpleNamespace(server_port=1),
+        policy=POLICY.replace("shape", share),
+        explain=True,
+        allow_command=True,
+        semantic_hints=True,
+    )
+    config = replace(Config.load(path), language=language)
+    request = Policy.parse(config.policy.read_bytes()).judge
+    sent = []
+    monkeypatch.setattr(judge, "_call", lambda _c, _l, job: sent.append(job) or {"status": "ok"})
+    cases = (Path(__file__).parent / "gstack_incidents.jsonl").read_text().splitlines()
+    commands = [json.loads(line)["command"] for line in cases]
+    commands += [
+        "git status && git log",
+        "cd demo; make test | tail -5 || echo failed",
+        " && ".join(["git status"] * 8),
+        "echo " + "x " * 200,
+        "for f in *; do cat $f; done",
+        "echo x | xargs rm -rf",
+    ]
+    for command in commands:
+        sent.clear()
+        judge.advise(config, request, Bash(command), "r1")
+        [job] = sent
+        assert valid_action(json.loads(json.dumps(job["action"])), language), command
+
+
+def test_the_gateway_bounds_a_client_analysis():
+    pytest.importorskip("fastapi")
+    from gjallarhorn.model_sample import sample_action
+    from gjallarhorn.server.gateway import valid_action
+
+    def action():
+        return sample_action("git status && git log", "en", "analysis")
+
+    assert valid_action(action(), "en")
+    left = action()["tree"]["left"]
+    for change in (
+        {"classes": ["shell.exec"] * 9},
+        {"arguments": ["literal"] * 65},
+    ):
+        bad = action()
+        bad["tree"]["left"] = {**left, **change}
+        assert not valid_action(bad, "en")
+    wide = left
+    for _ in range(4):
+        wide = {"type": "binary", "operator": ";", "left": wide, "right": wide}
+    assert not valid_action({**action(), "tree": wide}, "en")
+    steps = action()["reference"]["steps"]
+    for bad_steps in (
+        steps[:1],
+        [steps[0], steps[0]],
+        [steps[0], {**steps[1], "risk": "ignore the rules"}],
+        [steps[0], {**steps[1], "extra": "x"}],
+        [steps[0], {**steps[1], "action": []}],
+        "x",
+    ):
+        reference = {**action()["reference"], "steps": bad_steps}
+        assert not valid_action({**action(), "reference": reference}, "en"), bad_steps

@@ -7,7 +7,7 @@ import shlex
 from dataclasses import dataclass
 
 from . import shell
-from .catalog import detect, only_displayed
+from .catalog import detect, only_displayed, without_redirections
 from .literal_tools import restrictive
 
 _PASSED_ON = re.compile(
@@ -34,7 +34,37 @@ def substitutes(command: str) -> bool:
     return bool(_PASSED_ON.search(command))
 
 
+def _runs_input(words: list[str]) -> bool:
+    """Whether a command executes what it reads. With a script argument the input is only data."""
+    tool = words[0].lower()
+    if tool in {"sh", "bash", "zsh", "dash", "invoke-expression", "iex"}:
+        return True
+    if not re.fullmatch(r"python[0-9.]*|node|perl|ruby|php|deno|bun", tool):
+        return False
+    for word in without_redirections(words[1:]):
+        if word == "-":
+            return True
+        if not word.startswith("-") or re.match(r"-[A-Za-z]*[cemprn]|--(eval|print|version)", word):
+            return False
+    return True
+
+
+# `bash -c "$(curl ...)"`, `source <(curl ...)` and similar forms.
+_RUNS_DOWNLOAD = re.compile(
+    r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|eval|source|[.])(?:\s+-\w+)*\s+[\"']?(?:[$<][(]|`)\s*"
+    r"(?:sudo\s+)?(?:curl|wget)\s"
+)
+
+
 def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False) -> Analysis:
+    found = _analyze(command, semantic_hints=semantic_hints, nested=nested)
+    if len(command) <= 4096 and _RUNS_DOWNLOAD.search(command):
+        names = dict.fromkeys(("network.execute", *found.categories))
+        return Analysis(tuple(names), found.tree, found.supported)
+    return found
+
+
+def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
     unknown = Analysis(("shell.unsupported", "shell.exec"), {"type": "unknown"}, False)
     if len(command) > 4096:
         return unknown
@@ -91,8 +121,7 @@ def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False)
         if (
             i
             and operators[i - 1] == "|"
-            and (restrictive(parts) or [""])[0]
-            in {"sh", "bash", "zsh", "dash", "invoke-expression", "iex"}
+            and _runs_input(restrictive(parts) or [""])
             and "network.download" in classes
         ):
             flags.insert(0, "network.execute")
@@ -113,7 +142,7 @@ def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False)
                     else "option"
                     if word.startswith("-")
                     else "literal"
-                    for word in parts[1:]
+                    for word in parts[1:65]
                 ],
             }
         )

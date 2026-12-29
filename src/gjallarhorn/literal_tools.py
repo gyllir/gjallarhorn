@@ -23,6 +23,8 @@ _WRAPPERS = {
     "env": ({"-u", "--unset", "-C", "--chdir"}, {"-i", "--ignore-environment"}),
     "nice": ({"-n", "--adjustment"}, set()),
     "command": (set(), {"-p"}),
+    "builtin": (set(), set()),
+    "exec": ({"-a"}, {"-c", "-l", "-cl", "-lc"}),
     "time": ({"-o", "-f", "--format", "--output"}, {"-p", "-v"}),
 }
 _GLOBAL = {
@@ -84,6 +86,15 @@ _GLOBAL = {
         {"-D", "--debug", "--tls", "--tlsverify"},
     ),
 }
+_XARGS_VALUES = frozenset(
+    {"--arg-file", "--delimiter", "--max-args", "--max-chars", "--max-procs", "--process-slot-var"}
+)
+_XARGS_SWITCHES = frozenset(
+    {
+        *("--null", "--eof", "--exit", "--interactive", "--max-lines", "--no-run-if-empty"),
+        *("--open-tty", "--replace", "--show-limits", "--verbose"),
+    }
+)
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 
 
@@ -106,6 +117,26 @@ def _skip(words, i, spec):
     return i
 
 
+def _after_xargs(words: list[str], i: int) -> int | None:
+    """Skip the options of xargs. Its input only adds arguments to the command that follows."""
+    while i < len(words) and words[i].startswith("-"):
+        token = words[i]
+        i += 1
+        if token == "--":
+            return i
+        if token.startswith("--"):
+            name, given, _ = token.partition("=")
+            if name in _XARGS_VALUES and not given:
+                i += 1
+            elif name not in _XARGS_VALUES | _XARGS_SWITCHES:
+                return None
+        elif match := re.fullmatch(r"-[0oprtx]*(?:[EILPRSJadns](.*)|[eil].*)?", token):
+            i += match[1] == ""
+        else:
+            return None
+    return i
+
+
 def restrictive(words: list[str]) -> list[str] | None:
     """Return a possible effective command, never an authorization key."""
     i = 0
@@ -114,9 +145,15 @@ def restrictive(words: list[str]) -> list[str] | None:
             i += 1
             continue
         tool = words[i].rsplit("/", 1)[-1]
-        if tool not in _WRAPPERS:
+        if tool == "eval":
+            # The arguments are joined and read again as a command.
+            return restrictive(" ".join(words[i + 1 :]).split())
+        if tool == "xargs":
+            next_index = _after_xargs(words, i + 1)
+        elif tool in _WRAPPERS:
+            next_index = _skip(words, i + 1, _WRAPPERS[tool])
+        else:
             break
-        next_index = _skip(words, i + 1, _WRAPPERS[tool])
         if next_index is None:
             return None
         if tool == "timeout":
