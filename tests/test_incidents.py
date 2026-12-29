@@ -487,6 +487,6 @@ def test_ordinary_switches_do_not_hide_a_dry_run(command):
 )
 def test_a_veto_also_covers_a_runner_behind_a_wrapper(argv, command):
     policy = Policy.parse(
-        f'version=1\nrevision="r"\n[[rules]]\nid="stop"\nverdict="deny"\nargv={json.dumps(argv)}\n'.encode()
+        f'version=2\nrevision="r"\n[[rules]]\nid="stop"\neffect="deny"\nargv={json.dumps(argv)}\n'.encode()
     )
     assert policy.evaluate(Bash(command)).verdict == "deny"
