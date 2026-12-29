@@ -55,6 +55,7 @@
 !src/gjallarhorn/model_assess.py
 !src/gjallarhorn/model_sample.py
 !src/gjallarhorn/organization.html
+!src/gjallarhorn/patterns.py
 !src/gjallarhorn/planning.py
 !src/gjallarhorn/policy.py
 !src/gjallarhorn/powershell.py

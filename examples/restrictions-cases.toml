@@ -1,0 +1,24 @@
+[[cases]]
+id = "pipeline"
+expected = "deny"
+action = { kind = "file.write", path = "/workspace/.github/workflows/ci.yml", sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+
+[[cases]]
+id = "patch"
+expected = "deny"
+action = { kind = "file.patch", paths = ["/workspace/README.md", "/workspace/.github/workflows/ci.yml"], sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+
+[[cases]]
+id = "migration"
+expected = "review"
+action = { kind = "file.edit", path = "/workspace/migrations/1.sql", sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+
+[[cases]]
+id = "repository"
+expected = "deny"
+action = { kind = "mcp.call", server = "github", tool = "delete_repository", arguments = { name = "demo" } }
+
+[[cases]]
+id = "send"
+expected = "review"
+action = { kind = "mcp.call", server = "mail", tool = "send", arguments = { to = "team" } }

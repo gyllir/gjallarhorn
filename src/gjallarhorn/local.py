@@ -43,10 +43,15 @@ class AssignmentTime(ValueError):
 
 def validation_hint(error: Exception) -> str:
     """Static categories only. Exception text may include inputs or secrets."""
+    from .patterns import BroadRuleError, RulePathError
     from .policy import ShellRuleFormatError
 
     if isinstance(error, ShellRuleFormatError):
         return "shell_rule_format: use argv or steps with operators for v2/v3 shell rules"
+    if isinstance(error, RulePathError):
+        return "rule_path: name a file or folder without *, ?, ~, variables or dot segments"
+    if isinstance(error, BroadRuleError):
+        return "broad_allow: an allow must name the complete action"
     if isinstance(error, FileNotFoundError):
         return "missing_file: check the configured file and its parent directory"
     if isinstance(error, PermissionError):

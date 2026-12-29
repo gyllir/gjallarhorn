@@ -131,6 +131,11 @@ direction of slashes do not matter. Gjallarhorn refuses network paths such as
 `\\server\share`, short names such as `SECRET~1` for files, trailing dots or
 spaces, and alternate streams. Links are not resolved, as on Linux.
 
+A [restriction for a folder](policy.md#restrict-a-path-or-an-mcp-tool) such as
+`C:/work/app` also covers `/c/work/app`. It does not cover `/work/app` without a
+drive. A relative path such as `app/migrations` covers all of them. Write it with
+forward slashes.
+
 An agent started in a network folder cannot run any command. Use a drive letter.
 
 ## Who may change the files

@@ -76,7 +76,7 @@ See [how rules match](policy.md#matching).
 | --- | --- | --- |
 | 1 | `command`, the exact text | `allow` and `deny` |
 | 2 | `argv`, or `steps` with `operators` | `action` for files, HTTP and MCP, `cwd`, `[judge]` |
-| 3 | As in version 2 | `review`, `[classes]` and all settings below |
+| 3 | As in version 2 | `review`, `[classes]`, rules for [a path or an MCP tool](policy.md#restrict-a-path-or-an-mcp-tool) and all settings below |
 
 A rule has an `id` and an `effect`. In version 3 it can also carry
 [guidance](policy.md#explain-a-team-rule) in `description`, `rationale`, `impact`,

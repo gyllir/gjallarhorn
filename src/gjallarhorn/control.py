@@ -18,6 +18,7 @@ from .local import (
     read_limited,
     sync_directory,
 )
+from .patterns import BroadRuleError, RulePathError
 from .policy import Mode, ShellRuleFormatError, label
 from .server import DEFAULT_EVENTS_PER_MINUTE
 
@@ -1138,7 +1139,7 @@ def main(argv):
     except ImportError:
         print("Install the managed or server extra", file=sys.stderr)
         return 1
-    except ShellRuleFormatError as exc:
+    except (BroadRuleError, RulePathError, ShellRuleFormatError) as exc:
         from .local import validation_hint
 
         print(f"{args.cmd} failed [{validation_hint(exc)}]", file=sys.stderr)
