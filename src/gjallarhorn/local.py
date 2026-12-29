@@ -55,6 +55,8 @@ def validation_hint(error: Exception) -> str:
         )
     if isinstance(error, tomllib.TOMLDecodeError):
         return "invalid_toml: check TOML syntax"
+    if str(error) == "Duplicate rule identifier":
+        return "duplicate_rule_id: give every rule its own id"
     if isinstance(error, AssignmentTime):
         return f"assignment_time: {error}"
     return "validation_failed: check the schema and required fields"
@@ -91,12 +93,20 @@ def try_lock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def wait_lock(fd: int) -> None:
+# Holders only write small local files. Parallel hooks take turns within this time.
+LOCK_SECONDS = 2.0
+
+
+def wait_lock(fd: int, seconds: float | None = LOCK_SECONDS) -> None:
+    """Wait for the lock. Raise BlockingIOError after the limit, or never without one."""
+    deadline = None if seconds is None else time.monotonic() + seconds
     while True:
         try:
             return try_lock(fd)
         except BlockingIOError:
-            time.sleep(0.02)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
 
 
 def read_at(fd: int, length: int, offset: int) -> bytes:
@@ -293,15 +303,7 @@ class Config:
             yield
             return
         with private_file(self.guard, os.O_CREAT | os.O_RDWR) as lock:
-            deadline = time.monotonic() + 0.25
-            while True:
-                try:
-                    try_lock(lock)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise
-                    time.sleep(0.002)
+            wait_lock(lock)
             yield
 
     @classmethod
@@ -517,23 +519,30 @@ def append_event(config: Config, event: dict, *, repairing: bool = False) -> Non
         if len(line) > 4096:
             raise ValueError("Audit record too large")
         limit = config.audit_queue_bytes
-        size = os.fstat(fd).st_size if limit is not None else 0
+        size = os.fstat(fd).st_size if config.guarded else 0
         if limit is not None and size + len(line) > limit and not repairing:
             raise OSError("Audit queue full")
         if config.chain:
             anchor = encode_head(config, seq + 1, digest(event))
         written = os.write(fd, line)
         if written != len(line):
-            # Only a bounded queue holds the writer guard. Undo exactly our
-            # incomplete suffix while no other cooperating writer can append.
-            if limit is not None and written and os.fstat(fd).st_size == size + written:
+            # Only a guarded queue excludes other cooperating writers. Undo
+            # exactly our incomplete suffix there.
+            if config.guarded and written and os.fstat(fd).st_size == size + written:
                 os.ftruncate(fd, size)
                 _datasync(fd)
             raise OSError("Short audit write")
         if limit is not None or config.chain:
             _datasync(fd)
         if config.chain:
-            atomic_write(config.anchor, anchor)
+            try:
+                atomic_write(config.anchor, anchor)
+            except OSError:
+                # A full disk can take the line but not the new head. Keep both consistent.
+                if config.guarded and head(config) == (seq, prev):
+                    os.ftruncate(fd, size)
+                    _datasync(fd)
+                raise
 
 
 # macOS has no fdatasync.

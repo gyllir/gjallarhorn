@@ -12,7 +12,7 @@ from pathlib import Path
 from . import shell
 from .actions import Action, Bash
 from .json_input import decode_json
-from .local import Config, JudgeConfig, atomic_write, private_file, try_lock
+from .local import Config, JudgeConfig, atomic_write, private_file, wait_lock
 from .policy import JudgeRequest
 
 
@@ -31,7 +31,7 @@ def _reserve(device: Config, config: JudgeConfig) -> bool:
     # Lock the stable sidecar across read and atomic replacement. A crash
     # before rename leaves either the prior reservation or no ledger at all.
     with private_file(device.budget_guard, os.O_CREAT | os.O_RDWR) as guard:
-        try_lock(guard)
+        wait_lock(guard)
         today = datetime.now(UTC).date().toordinal()
         calls = cost = 0
         try:
@@ -212,11 +212,12 @@ def _prose(fields: dict, command: str | None) -> dict[str, str] | None:
         value = fields.get(field)
         if not isinstance(value, str) or not value.isprintable():
             return None
-        text = value.strip()
+        # Marked up names are readable without their marks.
+        text = value.replace("`", "").strip()
         if (
             not 8 <= len(text) <= 360
             or (command and len(command) >= 8 and command in text)
-            or any(marker in text.lower() for marker in ("http://", "https://", "`"))
+            or any(marker in text.lower() for marker in ("http://", "https://"))
         ):
             return None
         words[field] = text

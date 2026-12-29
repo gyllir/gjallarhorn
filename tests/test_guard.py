@@ -1302,6 +1302,27 @@ def test_confirmation_limits_cannot_be_relaxed():
         Policy.parse((POLICY + '\n[confirmation]\ndeny="allow"').encode())
 
 
+def test_earlier_input_never_answers_a_later_request(monkeypatch):
+    pytest.importorskip("termios")
+    import os
+    import pty
+    import sys
+    from threading import Timer
+
+    from gjallarhorn.confirmation import _terminal_prompt
+
+    master, slave = pty.openpty()
+    try:
+        with os.fdopen(os.dup(slave)) as terminal:
+            monkeypatch.setattr(sys, "stdin", terminal)
+            os.write(master, b"\n")
+            Timer(0.3, os.write, (master, b"code\n")).start()
+            assert _terminal_prompt(monotonic() + 5)("Input ") == "code"
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 @pytest.mark.parametrize("line", ["", "abc", "\n", "abcdef\n"])
 def test_terminal_input_line(monkeypatch, line, capsys):
     pytest.importorskip("cryptography")

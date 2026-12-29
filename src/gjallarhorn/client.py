@@ -23,7 +23,6 @@ from .local import (
     read_at,
     read_limited,
     trusted_directory,
-    try_lock,
     wait_lock,
 )
 
@@ -73,6 +72,25 @@ def endpoint_origin(url: str) -> str:
     host = parsed.hostname
     authority = f"[{host}]" if ":" in host else host
     return f"{parsed.scheme}://{authority}:{port}"
+
+
+def _within(deadline: float, connect) -> None:
+    """Bound a connection including its name lookup, which has no timeout of its own."""
+    failed: list[BaseException] = []
+
+    def run():
+        try:
+            connect()
+        except BaseException as exc:  # noqa: BLE001 - raised again by the caller
+            failed.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(max(0, deadline - time.monotonic()))
+    if worker.is_alive():
+        raise TimeoutError("Connection deadline elapsed")
+    if failed:
+        raise failed[0]
 
 
 class Client:
@@ -135,7 +153,7 @@ class Client:
                 headers["X-Gjallarhorn-Version"] = installed()
             if nonce:
                 headers["X-Gjallarhorn-Nonce"] = nonce
-            conn.connect()
+            _within(deadline, conn.connect)
             sock = conn.sock
             remaining = deadline - time.monotonic()
             if sock is None or remaining <= 0:
@@ -205,7 +223,7 @@ def activate(config: Config, envelope: dict):
         raise ValueError("Expected managed configuration")
     target = config.policy
     with private_file(target.with_name(target.name + ".lock"), os.O_CREAT | os.O_RDWR) as lock:
-        wait_lock(lock)
+        wait_lock(lock, None)
         new = trust.verify(envelope)
         for cached in (target, config.policy_floor):
             try:
@@ -262,6 +280,10 @@ def acknowledge_decision(config: Config, event: dict) -> None:
         raise ValueError("Missing online enrollment")
     client = Client(endpoint.url, _credential(endpoint.token_file), **endpoint.options({}))
     client.check_endpoint(config)
+    if config.chain:
+        # The server accepts a sequence only without gaps. Deliver earlier records first.
+        # This archives the event, and the single route below still decides on its release.
+        upload(client, config, incremental=True, batch_size=10)
     _send(client, config.trust, [event], release=True)
 
 
@@ -308,8 +330,9 @@ def _compact(config: Config, stream) -> None:
     with config.guard_queue():
         fd = stream.fileno()
         info = os.fstat(fd)
-        if not os.path.samestat(info, config.audit.lstat()) or not offset <= info.st_size <= limit:
-            raise ValueError("Queue changed or larger than configured limit")
+        # The queue can exceed a limit that was lowered later. Compaction then makes room.
+        if not os.path.samestat(info, config.audit.lstat()) or offset > info.st_size:
+            raise ValueError("Queue changed")
         if offset < limit // 2 and info.st_size < limit - 4096:
             return
         # Include writes made during upload. After atomic replacement the old
@@ -342,7 +365,7 @@ def upload(
     ):
         end = os.fstat(fd).st_size
         if incremental:
-            try_lock(fd)
+            wait_lock(fd)
             _resume(stream, cursor, client.origin)
         while stream.tell() < end:
             events: list[dict] = []

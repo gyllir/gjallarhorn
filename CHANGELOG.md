@@ -2,6 +2,52 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+This version corrects class rules, the gateway and several failure paths. It needs
+no database migration. Update the server before the devices, because it now accepts
+the numbered steps that clients already send and the PowerShell tool of a bound agent.
+
+### Rules and classes
+
+- `file.system` now looks at what a command changes. Reading a system file with a
+  redirection, such as `ls /etc 2>/dev/null`, no longer counts. `cp`, `install`,
+  `ln`, `rsync`, `sed -i`, `perl -i`, `chmod`, `chown`, `curl -o`, `wget -O` and the
+  file tools count when they write to a system path. `/usr/bin`, `/usr/sbin` and
+  `/usr/lib` are system paths. **Existing class rules can match more commands.**
+- `exec`, `eval`, `builtin` and `xargs` no longer hide the command that follows.
+- A dry run only counts if no option before it can take it as a value.
+  `git clean -fdx -e --dry-run` deletes files and is now recognized.
+- `network.execute` also covers a download that Python, Node.js, Perl, Ruby or PHP
+  runs, and forms such as `bash -c "$(curl ...)"`. Passing a download to a script as
+  data stays free.
+- `file.secret` recognizes `.git-credentials`, `.pgpass`, `.pypirc` and the sign-in
+  files of Claude Code, Codex and the GitHub CLI.
+- `gjallarhorn rule` gives every draft its own id. `validate` names a duplicate id
+  and accepts a relative path.
+
+### Model review
+
+- The gateway accepts commands with several steps when `semantic_hints` is on.
+  Before, it refused them and the device reported a model outage. It also limits the
+  size of an analysis.
+- Parallel actions wait for each other instead of reporting a model error.
+- Backticks no longer discard the explanation, and the answer format asks for the
+  length that the check requires.
+
+### Audit and confirmation
+
+- With an audit chain and `receipt_mode`, a confirmed action no longer waits for the
+  next refresh. The hook delivers earlier records first.
+- A full disk no longer leaves an audit chain that cannot be repaired.
+- A queue that is busy for a moment is no longer reported as `broken`.
+- A lower `audit_queue_bytes` no longer blocks a longer queue for good.
+- Input typed before a request is visible no longer answers it.
+- The connection limit of five seconds includes the name lookup.
+- `restore-settings`, `seal-installation`, `sign-installation` and `judge-stats` say
+  why they fail. `Read` accepts `offset = 0`. An agent bound to Claude Code can use
+  PowerShell.
+
 ## v0.5.0a3
 
 This release helps with writing rules. Coming from v0.5.0a2 it needs no database

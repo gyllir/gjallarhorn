@@ -428,3 +428,14 @@ def test_a_wrapped_command_reaches_the_organization_veto():
 def test_editing_system_files():
     assert "file.system" in categories(FileWrite("/etc/demo.conf", "0" * 64))
     assert "file.system" not in categories(FileWrite("/home/demo/etc/demo.conf", "0" * 64))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        *("~/.git-credentials", "~/.pgpass", "~/.pypirc", "~/.claude/.credentials.json"),
+        *("~/.codex/auth.json", "~/.config/gh/hosts.yml"),
+    ],
+)
+def test_sign_in_files_are_secrets(path):
+    assert "file.secret" in recognized(Bash(f"cat {path}"))

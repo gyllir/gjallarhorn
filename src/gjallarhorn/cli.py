@@ -174,7 +174,8 @@ def main() -> int:
 
         try:
             sign_installation(args.input, args.output, args.registration, args.key)
-        except (ImportError, ValueError, TypeError, OSError, RecursionError):
+        except (ImportError, ValueError, TypeError, OSError, RecursionError) as exc:
+            print(f"Installation not signed [{validation_hint(exc)}]", file=sys.stderr)
             return 1
         return 0
     if args.command == "restore-settings":
@@ -187,7 +188,8 @@ def main() -> int:
                 )
             )
             return 0
-        except (ImportError, OSError, ValueError, TypeError, RecursionError):
+        except (ImportError, OSError, ValueError, TypeError, RecursionError) as exc:
+            print(f"Settings not restored [{validation_hint(exc)}]", file=sys.stderr)
             return 1
     if args.command == "judge-stats":
         from .judge_state import stats
@@ -195,9 +197,11 @@ def main() -> int:
         try:
             config = Config.load(args.config)
             if not config.judge:
+                print("No judge is configured", file=sys.stderr)
                 return 1
             print(json.dumps(stats(config)))
-        except (OSError, ValueError, TypeError, RecursionError):
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            print(f"No judge statistics [{validation_hint(exc)}]", file=sys.stderr)
             return 1
         return 0
     if args.command == "seal-installation":
@@ -205,7 +209,8 @@ def main() -> int:
 
         try:
             seal(args.output, args.file)
-        except (ValueError, OSError):
+        except (ValueError, OSError) as exc:
+            print(f"Installation not sealed [{validation_hint(exc)}]", file=sys.stderr)
             return 1
         return 0
     if args.command == "register-factor":
@@ -279,7 +284,8 @@ def main() -> int:
     if args.command in ("validate", "claude-settings", "host-settings"):
         stage = "configuration"
         try:
-            config = Config.load(args.config)
+            path = args.config.absolute() if args.command == "validate" else args.config
+            config = Config.load(path)
             stage = "policy"
             policy = config.load_policy()
             if args.command != "validate":

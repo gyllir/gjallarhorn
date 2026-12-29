@@ -4,6 +4,7 @@
 
 import json
 import re
+from hashlib import sha256
 
 from . import shell
 from .actions import Action, Bash, analyzed
@@ -64,6 +65,8 @@ def draft(command: str, *, allow: bool, cwd: str | None = None, powershell: bool
     text = chain.render()
     effect = Verdict.ALLOW if allow else Verdict.DENY
     label = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48].strip("-") or "rule"
+    # The same words can need a rule for each folder and effect.
+    label += "-" + sha256(f"{effect}\0{view.cwd}\0{text}".encode()).hexdigest()[:6]
     fields = [("id", _toml(label)), ("effect", _toml(effect))]
     steps = [step.split() for step in chain.steps]
     if len(steps) == 1:

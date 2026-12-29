@@ -98,3 +98,23 @@ def test_powershell_reading():
 def test_powershell_needs_windows():
     with pytest.raises(ValueError, match="need Windows"):
         draft("New-Item a", allow=True, powershell=True)
+
+
+def test_every_draft_has_its_own_id(tmp_path):
+    rules = []
+    for allow, cwd in ((True, "/a"), (True, "/b"), (True, None), (False, None)):
+        text = draft("npm test", allow=allow, cwd=cwd)
+        rules += tomllib.loads(text)["rules"]
+        assert split(text)[1].id == rules[-1]["id"]
+    assert len({rule["id"] for rule in rules}) == 4
+    assert draft("npm test", allow=True, cwd="/a") == draft("npm test", allow=True, cwd="/a")
+
+
+def test_validate_names_a_duplicate_id(monkeypatch, capsys, tmp_path):
+    rule = '[[rules]]\nid="a"\neffect="deny"\nargv=["pwd"]\n'
+    (tmp_path / "rules.toml").write_text(f'version=3\nrevision="r"\n{rule}{rule}')
+    config = tmp_path / "local.toml"
+    config.write_text('mode="guard"\npolicy="rules.toml"\naudit="audit.jsonl"\n')
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(config)])
+    assert cli.main() == 1
+    assert "duplicate_rule_id" in capsys.readouterr().err

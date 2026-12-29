@@ -79,8 +79,8 @@ def verify(config: "Config") -> tuple[int, str]:
     from .local import private_file
 
     with ExitStack() as opened:
-        # Fix one consistent state, then read outside the lock. A hook waits at most
-        # 0.25 seconds for it. Appends only add bytes beyond `size`, and compaction
+        # Fix one consistent state, then read outside the lock. A hook waits only
+        # briefly for it. Appends only add bytes beyond `size`, and compaction
         # replaces the file while this descriptor keeps the original.
         with config.guard_queue():
             end = head(config)
@@ -383,6 +383,9 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
         state = "changed"
     try:
         number, tip = verify(config)
+    except BlockingIOError:
+        # A busy queue is no evidence of tampering. The next heartbeat checks it.
+        raise
     except (OSError, ValueError, TypeError, RecursionError):
         state = "broken"
     result = client.request(

@@ -1138,3 +1138,19 @@ def test_the_gateway_bounds_a_client_analysis():
     ):
         reference = {**action()["reference"], "steps": bad_steps}
         assert not valid_action({**action(), "reference": reference}, "en"), bad_steps
+
+
+@pytest.mark.parametrize("options", [{}, {"breaker_seconds": 60}])
+def test_parallel_actions_take_turns(tmp_path, stub, options):
+    path = configure(tmp_path, stub, max_calls_per_day=100, max_cost_per_day_micros=1000, **options)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: assess(path, RAW, source="action_json"), range(24)))
+    assert {result["advice"]["status"] for result in results} == {"ok"}
+
+
+def test_marked_up_names_keep_the_explanation():
+    from gjallarhorn.judge import _TEXT_FIELDS, _prose
+
+    fields = {name: f"The file `{name}` changes." for name in _TEXT_FIELDS}
+    words = _prose(fields, None)
+    assert words and words["effect"] == "The file effect changes."

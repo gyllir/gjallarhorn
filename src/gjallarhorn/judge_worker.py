@@ -86,7 +86,7 @@ def response_schema(job: dict) -> dict:
         properties["confidence"] = {"type": "integer", "minimum": 0, "maximum": 100}
     if "language" in job:
         for field in ("effect", "danger", "recovery", "reason", "alternative"):
-            properties[field] = {"type": "string", "minLength": 1, "maxLength": 360}
+            properties[field] = {"type": "string", "minLength": 8, "maxLength": 360}
     return {
         "type": "object",
         "properties": properties,

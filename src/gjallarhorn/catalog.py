@@ -358,6 +358,8 @@ def sensitive(path: str) -> set[str]:
         or name.startswith(".env")
         or name.endswith((".key", ".pem", ".p12"))
         or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
+        or name in {".git-credentials", ".pgpass", ".pypirc", ".credentials.json"}
+        or parts[-2:] in ([".codex", "auth.json"], ["gh", "hosts.yml"])
         or set(parts) & {".aws", ".gnupg", ".kube", "keychains", "sudoers.d"}
     ):
         result.add("file.secret")

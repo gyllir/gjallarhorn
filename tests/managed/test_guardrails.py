@@ -1163,9 +1163,13 @@ public_key="{pub}"
         assert len(admin.request("GET", "/v1/teams/A/events")) == 1
         assert evaluate(team, "git status")["response"] == "continue"
         assert len(admin.request("GET", "/v1/teams/A/events")) == 1
-        assert upload(device, config, incremental=True) == 2
+        assert upload(device, config, incremental=True) == 1
+        # A record that still waits for its upload must not hold up the next release.
+        assert evaluate(team, "git status")["response"] == "continue"
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 2
         select(1, "all")
         assert evaluate(team, "git status")["response"] == "continue"
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 4
         original = Client.request
 
         def tampered(self, *args, **kwargs):
@@ -1178,8 +1182,8 @@ public_key="{pub}"
             patch.setattr(Client, "request", tampered)
             response = evaluate(team, "git status")
             assert response["response"] == "block" and response["reason"] == "receipt_unavailable"
-        assert upload(device, config, incremental=True) == 2
-        assert len(admin.request("GET", "/v1/teams/A/events")) == 4
+        assert upload(device, config, incremental=True) == 1
+        assert len(admin.request("GET", "/v1/teams/A/events")) == 5
     assert evaluate(team, "whoami")["response"] == "block"
 
 
