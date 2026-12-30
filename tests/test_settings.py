@@ -160,14 +160,16 @@ def test_verdict_timeout(tmp_path):
     )
 
 
-def test_windows_selection(monkeypatch, capsys):
+def test_windows_selection(tmp_path, monkeypatch, capsys):
     import argparse
 
     from gjallarhorn import activation
     from gjallarhorn.local import Config
 
     monkeypatch.setitem(activation.PROFILES, "minimal", ("Bash", "PowerShell"))
-    path = EXAMPLES / "local.toml"
+    # Windows runners share the checkout. Load the configuration from a private directory.
+    path = tmp_path / "local.toml"
+    path.write_bytes((EXAMPLES / "local.toml").read_bytes())
     activation.fragment(Config.load(path), path, "claude", None)
     assert "Bash and PowerShell" in capsys.readouterr().err
     parser = argparse.ArgumentParser()
