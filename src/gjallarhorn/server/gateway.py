@@ -756,6 +756,9 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             if purpose == "evaluation" and charged and isinstance(exc, ReservationTimeout):
                 failure = "timeout"
                 break
+            if purpose == "evaluation" and charged and exc.status_code == 409:
+                # The catalog changed. Keep the last measured failure and its generation.
+                break
             if purpose == "evaluation" and charged and exc.status_code == 429:
                 failure = "budget"
                 break

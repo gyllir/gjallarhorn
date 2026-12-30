@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](upgrade.md) to schema 38. Start with
+1. Back up PostgreSQL and [migrate](upgrade.md) to schema 39. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    directory owned by root or the server user. Both the registry and its
@@ -86,6 +86,7 @@ was unavailable.
 | `schema_mismatch` | Follow the database upgrade procedure. |
 | `credentials_unavailable` | Check ownership, permissions and token format for the source aliases in `credential_errors`. |
 | `unavailable_admins`, `no_independent_pair` | Reconcile active administrator grants and distinct identities. |
+| `unverifiable_admins` | This database login cannot see every configured team. Check each team with its operations login and verify independence with an authorized organization-wide check. The result remains incomplete and exits 1. |
 | `no_catalog` | Publish an initial configuration. Expected on an empty installation. |
 | `approval_required` | Schedule a pause and have two administrators approve the catalog against the new registry. |
 | `invalid_routing` | Reconcile models, capabilities, team grants and active canary devices. |
@@ -437,7 +438,9 @@ cannot switch the team. To count timeouts there as well, set the primary's
 `timeout_ms` below 42 percent of the client limit. Provider errors always
 count.
 A reservation that expires before commit is rolled back. Committed attempts
-remain charged even if the caller disconnects.
+remain charged even if the caller disconnects. If a catalog change prevents
+an evaluation retry, Evaluation Lab keeps the original generation, failure,
+latency and charge. A stale initial request still returns HTTP 409.
 
 A failed live exchange immediately switches to the approved fallback, if
 configured. The next request tries the primary again. After two consecutive
@@ -573,6 +576,10 @@ can cover other teams mapped to groups that the caller belongs to.
 Either caller can specify an earlier UTC deadline as `expires_at`, for example
 `"2026-12-20T13:00:00Z"` within December 2026. A deadline must be in the
 future within the current UTC month. Expiry releases only unused capacity.
+Each new grant adds its amount above the greater of the team's current
+ceiling and its spending so far. For example, a team allocated 20 that has
+spent 50 under an expired grant can spend up to 60 after a new grant of 10.
+The organization limit always applies.
 Retries must match the delegate and deadline. An expired ticket cannot be
 extended or reused.
 

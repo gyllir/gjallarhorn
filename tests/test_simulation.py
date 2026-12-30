@@ -223,8 +223,11 @@ def test_interventions_separate_labels_from_responses(tmp_path, mode, blocked):
     }
 
 
-@pytest.mark.parametrize("outage, verdict", [("", "review"), ('judge_outage="elevated"', "deny")])
-def test_only_a_configured_outage_mode_changes_an_expected_review(outage, verdict):
+@pytest.mark.parametrize(
+    "outage, verdict",
+    [("", "deny"), ('judge_outage="elevated"', "deny"), ('judge_outage="review"', "review")],
+)
+def test_preview_uses_effective_outage_mode(outage, verdict):
     from gjallarhorn.actions import Bash
     from gjallarhorn.policy import Mode, Policy
     from gjallarhorn.simulation import Case, simulate
@@ -248,3 +251,58 @@ def test_comparison_names_the_required_parser():
     settings = simulate(before, after, [], Mode.GUARD)["review_settings"]
     assert settings["before"]["shell_check"] == "tree-sitter-bash"
     assert settings["after"]["shell_check"] == "external"
+
+
+def test_advise_preview_distinguishes_implicit_escalation():
+    from dataclasses import replace
+
+    from gjallarhorn.policy import Bash, JudgeRequest, Mode, Policy, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    judge = JudgeRequest("p", "analysis")
+    current = Policy("one", (), version=3, judge=judge)
+    candidate = replace(current, revision="two", judge=replace(judge, escalate=True))
+    cases = [Case("release", Bash("make release"), Verdict.DENY)]
+    preview = simulate(current, candidate, cases, Mode.ADVISE)
+    assert preview["judge"]["before"].get("escalate") is None
+    assert preview["judge"]["after"]["escalate"] is True
+    assert preview["summary"]["response_changes"] == 1
+
+
+def test_unlabeled_coverage_uses_same_outage_as_cases():
+    from dataclasses import replace
+
+    from gjallarhorn.policy import Bash, JudgeRequest, Mode, Policy, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    action = Bash("make release")
+    judge = JudgeRequest("p", "analysis")
+    current = Policy(
+        "one", (Rule("stop", action, Verdict.DENY),), version=3, judge=judge, judge_outage="block"
+    )
+    candidate = replace(current, revision="two", rules=())
+    cases = [Case("release", action, Verdict.DENY)]
+    assert simulate(current, candidate, cases, Mode.GUARD)["summary"]["verdict_changes"] == 0
+    assert not simulate(current, candidate, [], Mode.GUARD)["coverage"]["uncovered_changes"]
+    weaker = replace(candidate, judge_outage="review")
+    assert (
+        simulate(current, weaker, [], Mode.GUARD)["coverage"]["uncovered_changes"][0]["after"]
+        == "review"
+    )
+
+
+def test_spacing_expansion_requires_the_canonical_allow_case():
+    from gjallarhorn.policy import Bash, Mode, Policy, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    old = Policy("one", (Rule("old", Bash("git  status"), Verdict.ALLOW),))
+    check = Rule("check", Bash("git status"), Verdict.ALLOW)
+    push = Rule("push", Bash("git push"), Verdict.ALLOW)
+    candidate = Policy("two", (check, push), version=3)
+    cases = [Case("status", check.action, Verdict.ALLOW)]
+    preview = simulate(old, candidate, cases, Mode.GUARD)
+    assert preview["coverage"]["uncovered_new_allows"] == ["push"]
+    cases = [Case("status", Bash("git  status"), Verdict.ALLOW)]
+    assert (
+        "check" in simulate(old, candidate, cases, Mode.GUARD)["coverage"]["uncovered_new_allows"]
+    )

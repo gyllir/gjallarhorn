@@ -6,6 +6,8 @@ from dataclasses import replace
 
 from fastapi import HTTPException
 
+from .. import shell
+from ..actions import Bash
 from ..event import Event
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
@@ -31,8 +33,40 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         )
     if rule.action.kind != event.kind:
         return False
-    actual = replace(team, baseline=baseline).evaluate(rule.action)
-    return actual == Decision(Verdict(event.verdict), event.reason, event.rule_id)
+    policy = replace(team, baseline=baseline)
+    expected = Decision(Verdict(event.verdict), event.reason, event.rule_id)
+    mode = Mode(event.mode)
+
+    def wins(action):
+        # The device checks the original length. Try the shortest literal spelling
+        # of a structured chain, retaining word boundaries and every operator.
+        if (
+            isinstance(action, Bash)
+            and source.version >= 2
+            and policy.command_limit is not None
+            and len(action.command) > policy.command_limit
+            and (chain := shell.parse(action.command))
+        ):
+            command = chain.steps[0] + "".join(
+                op + step for op, step in zip(chain.operators, chain.steps[1:], strict=True)
+            )
+            action = Bash(command, action.cwd)
+        return policy.evaluate(action, mode) == expected
+
+    if wins(rule.action):
+        return True
+    # Another layer's allow can supply the missing cwd or the whole chain
+    # containing a reviewed step. Require a witness that wins across all layers.
+    if not team.layers or not isinstance(rule.action, Bash):
+        return False
+    command = rule.action.command
+    return any(
+        other.effect is Verdict.ALLOW
+        and isinstance(other.action, Bash)
+        and command in other.action.command
+        and wins(other.action)
+        for other in team.rules
+    )
 
 
 def authorize(
@@ -61,7 +95,7 @@ def authorize(
         event.reason == "judge_review"
         and event.advice
         and event.advice.status not in ("ok", "cached")
-        and effective.outage_configured
+        and (not earlier or effective.outage_configured)
         and effective.outage_mode != "review"
     ):
         raise ValueError("Outage review requirements changed")

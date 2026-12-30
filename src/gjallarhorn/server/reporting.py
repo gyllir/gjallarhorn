@@ -282,9 +282,11 @@ def search(db, scope, filters, cursor):
     return {"rows": rows[:50], "after": after}
 
 
-def attach_guidance(db, scope, records):
+def attach_guidance(db, scope, records, allowed):
     """Resolve approved text using historical policy scope, never client-supplied prose."""
+    from ..layers import intersect
     from ..policy import Policy
+    from .memberships import names
 
     for org in (True, False):
         grouped: dict = {}
@@ -307,5 +309,34 @@ def attach_guidance(db, scope, records):
         for item in rows:
             policy = Policy.parse(item["policy"].encode(), deny_only=org)
             for record in grouped[item["revision"]]:
-                if info := policy.guidance_for(record["event"]["rule_id"]):
+                event = record["event"]
+                rule_id = event["rule_id"]
+                if info := policy.guidance_for(rule_id):
                     record["guidance"] = info
+                if (
+                    not allowed
+                    or org
+                    or not event.get("peer_generations")
+                    or not rule_id.startswith("peer-")
+                ):
+                    continue
+                peers = names(db, scope, record["device"])
+                for name, generation in zip(peers, event["peer_generations"], strict=True):
+                    if name not in allowed:
+                        continue
+                    row = db.execute(
+                        """SELECT policy,author FROM revisions
+                        WHERE organization=%s AND team=%s AND generation=%s""",
+                        (scope[0], name, generation),
+                    ).fetchone()
+                    if not row:
+                        continue
+                    peer = Policy.parse(row["policy"].encode())
+                    layer = intersect(policy, [(name, generation, peer)]).layers[1]
+                    if any(rule.id == rule_id for rule in layer.rules):
+                        record.update(
+                            rule_team=name, rule_generation=generation, rule_author=row["author"]
+                        )
+                        if info := layer.guidance_for(rule_id):
+                            record["guidance"] = info
+                        break

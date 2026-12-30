@@ -145,7 +145,7 @@ pg_dump -Fc -f gjallarhorn.dump source
    rosters and signatures, and SHA-256 digests of the exact policy bytes.
    Schema 18 also records row counts and ordered SHA-256 digests of agent
    registrations, model catalogs, model proposals and decisions,
-   usage reservations, comparison counters
+   aggregate and per-device usage reservations, comparison counters
    and finding updates. Compare these with the same PostgreSQL major version.
    Separately back up the operator registry, provider credentials and
    webhook cursors. Reconcile today's spending after a restore before

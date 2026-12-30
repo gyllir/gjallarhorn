@@ -154,7 +154,7 @@ The operator chooses the directory. Retained votes contain no working
 directory and do not establish that the same action is safe in that
 location. The JSON draft proposes one exact allow. Its example labels
 expect review for missing directory information, a nested directory and
-a compound action. The command rejects the filesystem root, relative
+a compound action. The command rejects Unix and Windows drive roots, relative
 directories, unknown literals and candidates without unanimous support.
 It never changes a policy.
 

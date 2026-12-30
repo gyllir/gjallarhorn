@@ -46,8 +46,9 @@ WITH raw AS (
 
 
 def _period(org, end, hours, minimum):
-    from datetime import timedelta
+    from datetime import UTC, timedelta
 
+    end = end.astimezone(UTC)
     return org, end - timedelta(hours=hours), end, minimum
 
 
@@ -193,9 +194,9 @@ def scoped_example(dsn: str, org: str, action_class: str, cwd: str) -> dict:
 
     label(action_class)
     command = next((key for key, value in LITERALS.items() if value == action_class), None)
-    if not command or cwd == "/":
+    directory = Bash(command, cwd).cwd if command else None
+    if not command or not directory or directory.endswith("/"):
         raise ValueError("Choose a known literal and a specific work directory")
-    Bash(command, cwd)
     data = proposals(dsn, org)
     match = next(
         (

@@ -64,6 +64,7 @@ def last(team):
         ('[confirmation]\nreview="fido2"', "git status", ""),
         ('[exceptions]\nunclassified="block"', 'echo "x"', ""),
         ("personal_review=true", "git status", ""),
+        ("default", "git status -s", JUDGE),
         ('judge_outage="block"', "git status -s", JUDGE),
     ],
 )
@@ -77,11 +78,14 @@ def test_tightened_policy_keeps_the_queue_moving(
         team.path.read_text()
         + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
     )
-    organization(database, org, 0, approver)
+    organization(database, org, 0, approver, 'judge_outage="review"' if change == "default" else "")
     team.sync()
     assert evaluate(team, command)["response"] == "continue"
     event = last(team)
-    if change == "revoked":
+    if change == "default":
+        assert event["reason"] == "judge_review" and event["confirmation"]["count"] == 1
+        organization(database, org, 1, approver)
+    elif change == "revoked":
         organization(database, org, 1, approver, keys=False)
     else:
         organization(database, org, 1, approver, change)

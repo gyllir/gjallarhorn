@@ -50,12 +50,30 @@ def check(dsn: str, registry: Registry):
             if (row["team"], row["id"]) in grants
         ]
         result["active_admins"] = len(admins)
-        if len(admins) != len(grants):
+        missing = grants - {(row["team"], row["id"]) for row in admins}
+        hidden = set()
+        if missing and gateway._team_scoped(db):
+            visible = {
+                r["team"]
+                for r in db.execute(
+                    "SELECT DISTINCT team FROM principals WHERE organization=%s", (org,)
+                )
+            }
+            hidden = {grant for grant in missing if grant[0] not in visible}
+            if hidden:
+                issues.append("unverifiable_admins")
+        if missing - hidden:
             issues.append("unavailable_admins")
-        if registry.independent_review and not any(
-            a["id"] != b["id"]
-            and (a["external_subject"] is None or a["external_subject"] != b["external_subject"])
-            for a, b in combinations(admins, 2)
+        if (
+            registry.independent_review
+            and not hidden
+            and not any(
+                a["id"] != b["id"]
+                and (
+                    a["external_subject"] is None or a["external_subject"] != b["external_subject"]
+                )
+                for a, b in combinations(admins, 2)
+            )
         ):
             issues.append("no_independent_pair")
         record = gateway._head(db, org)

@@ -153,3 +153,69 @@ def test_explanation_status_only_for_fixed_denials(changes):
     assert event(denial_explanation="no_text").denial_explanation == "no_text"
     with pytest.raises(ValueError):
         event(**({"denial_explanation": "available"} | changes))
+
+
+def test_historical_allow_uses_a_possible_common_directory():
+    from gjallarhorn.layers import intersect
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+
+    status = Bash("git status")
+    home = Policy("both", (Rule("status", status, Verdict.ALLOW),), version=3)
+
+    def peer(command, cwd, effect=Verdict.ALLOW):
+        return Policy("peer", (Rule("r", Bash(command, cwd), effect),), version=3)
+
+    scoped = peer(status.command, "/repo")
+    team = intersect(home, [("B", 1, scoped)])
+    claim = event(rule_id="status", verdict="allow", response="continue")
+    assert team.evaluate(Bash("git status", "/repo"), Mode.ENFORCE).rule_id == "status"
+    assert matches(claim, team, None)
+    for conflict in (
+        peer("git status", "/other"),
+        peer("git status", None, Verdict.DENY),
+        peer("git push", "/repo"),
+    ):
+        assert not matches(claim, intersect(home, [("B", 1, scoped), ("C", 1, conflict)]), None)
+
+
+def test_historical_peer_review_of_one_step():
+    from gjallarhorn.layers import intersect
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+
+    action = Bash("pwd && git status")
+    home = Policy("both", (Rule("check", action, Verdict.ALLOW),), version=3)
+    peer = Policy("peer", (Rule("ask", Bash("pwd"), Verdict.REVIEW),), version=3)
+    team = intersect(home, [("B", 1, peer)])
+    decision = team.evaluate(action, Mode.ENFORCE)
+    assert decision.reason == "review_rule"
+    assert matches(
+        event(rule_id=decision.rule_id, verdict="review", reason="review_rule"), team, None
+    )
+    assert not matches(event(rule_id="check", verdict="allow", response="continue"), team, None)
+
+
+def test_historical_length_limit_applies_before_rendering():
+    from dataclasses import replace
+
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+
+    rule = Rule("check", Bash("pwd && git status"), Verdict.ALLOW)
+    team = Policy("both", (rule,), version=3, max_command_chars=15)
+    claim = event(rule_id="check", verdict="allow", response="continue")
+    assert team.evaluate(Bash("pwd&&git status"), Mode.ENFORCE).rule_id == "check"
+    assert matches(claim, team, None)
+    assert not matches(claim, replace(team, max_command_chars=14), None)
+    denied = Rule("freeze", Bash("git status"), Verdict.DENY)
+    assert not matches(claim, replace(team, rules=(rule, denied)), None)
+
+
+@pytest.mark.parametrize("mode", ["observe", "advise"])
+def test_historical_review_uses_recorded_mode(mode):
+    from gjallarhorn.policy import Bash, JudgeRequest, Mode, Rule, Verdict
+
+    rule = Rule("ask", Bash("sudo -i"), Verdict.REVIEW)
+    team = Policy("both", (rule,), version=3, judge=JudgeRequest("p", "analysis"))
+    claim = {"rule_id": "ask", "verdict": "review", "reason": "review_rule"}
+    assert team.evaluate(rule.action, Mode(mode)).rule_id == "ask"
+    assert matches(event(**claim, mode=mode, response="continue"), team, None)
+    assert not matches(event(**claim), team, None)

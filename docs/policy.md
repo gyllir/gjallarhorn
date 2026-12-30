@@ -274,7 +274,11 @@ owner = "Payments"
 The signed assignment includes the text. A reviewer sees the guidance
 alongside the action. The decision trace and team snapshot look up the
 historical revision. Changing the wording requires a new revision and
-does not change past explanations. Class rules retain the built-in text.
+does not change past explanations. For an additional team's rule, the trace
+uses the recorded generation and shows its guidance, `rule_team`,
+`rule_generation` and `rule_author` only with matching trace access to both
+teams. A device assignment alone grants no reporting access.
+Class rules retain the built-in text.
 
 ## Tighten individual team rules
 
@@ -499,7 +503,10 @@ The `interventions` section compares how many expected allows would be
 blocked before human confirmation. It lists unmatched routine case IDs
 and expected denials that would get a weaker verdict. Observation can
 show zero blocks even when the verdicts disagree with the labels. The
-preview uses fallback routing without a model call.
+preview applies the same outage routing to labeled and uncovered inputs
+without a model call. An escalating judge defaults to `elevated` (deny).
+The judge summary omits `escalate` for the default guard and enforce
+behavior. Explicit `true` also escalates in advise mode.
 
 The summary counts labeled cases. The separate `coverage` section lists
 effective verdict changes for rule inputs outside the corpus, including
@@ -533,7 +540,10 @@ canonical case for each new allow, including v1 to v2 shell migrations.
 Add negative cases for extra arguments, different directories and chains.
 Coverage cannot enumerate all possible inputs. A receipt can establish
 that the reported rule could win for a representative input. It cannot
-reconstruct the actual action.
+reconstruct the actual action. For structured shell rules, the collector
+checks the recorded mode and can use a compact spelling of the operators
+or an assigned team's matching directory or chain as a representative
+input. The cited rule must still win across the combined policy.
 
 See [action tests](../tests/test_actions.py), [loopback fixtures](../tests/test_judge.py)
 and [managed checks](../tests/managed/test_actions.py). The provider tests

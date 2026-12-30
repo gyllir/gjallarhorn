@@ -1092,3 +1092,39 @@ def test_release_deadline_includes_queue_guard(release, monkeypatch):
         with pytest.raises(TimeoutError):
             send()
         assert time.monotonic() - start < 0.5
+
+
+def test_heartbeat_cannot_be_overtaken_by_release(release, chain, monkeypatch):
+    from threading import Event
+
+    from gjallarhorn.integrity import heartbeat
+
+    run, _, server = release
+    path, config, client = chain
+    run(1)()
+    started = Event()
+
+    def post(method, route, body):
+        assert body["number"] == 1
+        future = pool.submit(deliver, run(1))
+        assert started.wait(1)
+        with pytest.raises(TimeoutError):
+            future.result(timeout=0.15)
+        assert len(server["seen"]) == 1
+        return {"status": "unchecked"}
+
+    def deliver(acknowledge):
+        started.set()
+        acknowledge()
+
+    monkeypatch.setattr(client, "request", post)
+    with ThreadPoolExecutor(1) as pool:
+        heartbeat(client, config, path)
+    assert len(server["seen"]) == 2
+
+
+def test_delivery_lock_cannot_alias_the_policy(chain):
+    path, _, _ = chain
+    path.write_text(path.read_text().replace("snapshot.json", "events.jsonl.delivery.lock"))
+    with pytest.raises(ValueError, match="distinct"):
+        Config.load(path)

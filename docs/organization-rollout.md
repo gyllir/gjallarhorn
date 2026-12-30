@@ -427,7 +427,8 @@ confirmation that was valid then but fails the newest organization policy
 is stored and acknowledged. Its `superseded_by` field holds the newest
 generation at first receipt. Causes include a withdrawn reviewer key, a
 stricter confirmation level, blocked exceptions, personal review and a
-stricter outage mode. Responders see the field in the incident view. Exports
+stricter outage mode, including a return from `review` to the default
+`elevated`. Responders see the field in the incident view. Exports
 and SIEM records carry it as well. Retries never change it.
 
 The field documents authority on arrival. It cannot establish whether the
@@ -497,7 +498,9 @@ generations in sorted team order. Peer rule references use an opaque digest
 of team, revision and rule ID. Historical checks use the original generation
 even after a new policy is published. From schema 36, a current installation
 and canary confirmation also require the ordered generations of all additional
-teams. Reapply both grant files and any team scopes before starting services.
+teams. A delayed installation report that lowers or omits a previously
+acknowledged generation returns HTTP 409. Reapply both grant files and
+any team scopes before starting services.
 Older reports with multiple memberships remain behind until a new client
 syncs. A scoped database reader unable to verify another team sees unverified. To change membership revoke
 the previous credential and provision a fresh device ID and snapshot location.

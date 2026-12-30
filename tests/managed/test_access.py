@@ -459,3 +459,40 @@ def test_keycloak_membership_refresh(issuer, monkeypatch):
     entry.groups.append("group1")
     with pytest.raises(ValueError):
         run()
+
+
+def test_peer_guidance_requires_both_trace_grants(database, tmp_path, issuer):
+    from dataclasses import replace
+
+    from gjallarhorn.server.store import bind, revoke
+
+    config, issue, _ = issuer
+    org = "trace-peer"
+    config = replace(config, organization=org)
+    with running_server(database, federation=config) as server:
+        a = Team(database, server, tmp_path, org, "A")
+        b = Team(database, server, tmp_path, org, "B")
+        allow = (
+            'version=3\nrevision="one"\nrules=[{id="check",effect="allow",argv=["git","status"]}]'
+        )
+        deny = allow.replace('effect="allow"', 'effect="deny",rationale="freeze",owner="ops"')
+        publish(a.admin, "A", allow)
+        publish(b.admin, "B", deny)
+        token = enroll(database, org, "A", "joint", "device", policy_teams=("B",))
+        a.device = Client(server[0], token)
+        a.path.write_text(a.path.read_text().replace('device="client"', 'device="joint"'))
+        a.sync()
+        event = a.invoke("one", "deny", False)
+        publish(b.admin, "B", deny.replace("one", "two").replace("freeze", "new"), 1)
+        assert upload(a.device, a.config) == 1
+        path = "/v1/teams/A/incident/" + event["request_id"]
+        binding = config.binding("subject-01")
+        responder = Client(server[0], issue(scope="gjallarhorn:responder"))
+        bind(database, org, "A", "first", binding, "responder")
+        assert "guidance" not in responder.request("GET", path)
+        bind(database, org, "B", "second", binding, "responder")
+        trace = responder.request("GET", path)
+        assert trace["guidance"] == {"rationale": "freeze", "owner": "ops"}
+        assert trace["rule_team"] == "B" and trace["rule_generation"] == 1
+        revoke(database, org, "B", "second")
+        assert "guidance" not in responder.request("GET", path)

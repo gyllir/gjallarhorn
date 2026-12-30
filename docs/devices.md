@@ -143,7 +143,7 @@ guarantee that the database retains the record indefinitely.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 38 and
+Upgrade operators, database, API replicas and readers to schema 39 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -176,12 +176,13 @@ Schedule refresh independently of the hook, more often than every ten
 minutes. Review the Devices table. Each receipt links to the previous
 digest. The service checks sequence and digest in the transaction that
 commits the event. A heartbeat can commit a pending tip before it arrives.
-Retries of identical receipts are idempotent. Heartbeat submission and
-uploads take turns using a private `.delivery.lock` file beside the log.
-If the head advances during three consecutive checks, refresh reports a busy
-queue and leaves the next heartbeat to the next run. Before the first assignment,
-a device without a manifest reports `unchecked`.
-Inspect the following states.
+Retries of identical receipts are idempotent. Chained uploads, immediate
+receipts and heartbeats take turns using a private `.delivery.lock` file
+beside the log. Hooks can still append events. Update all processes sharing
+the queue together. A busy lock can delay delivery. If the head advances
+during three consecutive checks, refresh reports a busy queue and leaves the
+next heartbeat to the next run. Before the first assignment, a device without
+a manifest reports `unchecked`. Inspect the following states.
 
 | State | Operator action |
 |---|---|
