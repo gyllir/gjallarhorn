@@ -1189,6 +1189,15 @@ def test_patch_collects_all_paths(separator):
     [
         "  *** Delete File: b",
         "\t*** Delete File: b",
+        " *** Add File: b",
+        "  ***  update file: b",
+        " *** Move to: b",
+        " *** End of File",
+        " *** End Patch",
+        " *** Begin Patch",
+        " ***Delete File: b",
+        "\t***\tMOVE  TO : b",
+        " *** Environment ID: b",
         "*** Move to: b",
         "*** Delete File: b\u2028*** Delete File: c",
         "*** Delete File: b\r*** Delete File: c",
@@ -2070,3 +2079,49 @@ def test_recovered_script_pipeline(tmp_path, monkeypatch):
         parsed(monkeypatch, recovered)
         decision = attempt(path, f"bash -c '{script}'")
         assert decision["reason"] == ("organization_class" if op == "|" else "unclassified")
+
+
+def test_recovery_of_large_pinned_settings(tmp_path):
+    from gjallarhorn.integrity import restore, seal
+
+    cfg = config(tmp_path)
+    settings, backup, manifest = (tmp_path / name for name in ("settings", "backup", "manifest"))
+    raw = b"x" * (3 * 1024 * 1024 // 2)
+    for path in (settings, backup):
+        path.write_bytes(raw)
+        path.chmod(0o600)
+    seal(manifest, [cfg, settings])
+    settings.write_bytes(raw + b"changed")
+    assert restore(manifest, settings, backup)
+    assert settings.read_bytes() == raw
+    assert next(tmp_path.glob("settings.quarantine-*")).read_bytes() == raw + b"changed"
+    settings.unlink()
+    assert restore(manifest, settings, backup)
+    with settings.open("wb") as stream:
+        stream.truncate(16 * 1024 * 1024 + 1)
+    with pytest.raises(ValueError, match="Oversized"):
+        restore(manifest, settings, backup)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        " ***",
+        " *****/",
+        "  ***bold***",
+        "  *** note",
+        " ***Update***",
+        " ***Move*** the files",
+        " *** Add files here",
+        " *** End of section ***",
+    ],
+)
+def test_patch_context_may_start_with_asterisks(line):
+    from gjallarhorn.hosts import decode
+
+    patch = f"*** Begin Patch\n*** Update File: a\n@@\n{line}\n-old\n+new\n*** End Patch"
+    action = decode("codex", host_event("apply_patch", {"command": patch}))
+    assert action.paths == ("/work/a",)
+    with pytest.raises(ValueError):
+        added = patch.replace("Update", "Add").replace("@@\n", "").replace("-old\n", "")
+        decode("codex", host_event("apply_patch", {"command": added}))

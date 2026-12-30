@@ -590,15 +590,22 @@ user manager startup. With lingering or concurrent sessions this may
 differ from every login. The unit requires the installation path shown
 above. Keep the existing refresh timer for subsequent synchronization.
 
-Login activation checks the candidate against the device mode and client
-version before replacing the cache or reporting installation. A successful
+Login activation checks the candidate against the device mode, the client
+version and a required [installation signer](devices.md#require-a-managed-installation)
+before replacing the cache or reporting installation. The local manifest must
+carry a valid signature from that signer. A successful
 command generates missing registrations. Identical files are left in place.
 Configure each host to load its dedicated file and complete any required
 interactive trust prompt.
 A missing credential, failed sync, incomplete signed set or conflicting
 file fails the command. Correct the cause and retry. A failed login sync
-does not remove previous registrations or invalidate an unexpired offline
-cache. Use the organization's endpoint controls for removal and urgent
+does not remove previous registrations. An unexpired offline cache stays usable
+if the download or one of the checks above fails. Later failures leave the new
+assignment in place, and the server may already list it as installed. They include
+an invalid personal policy, a changed or unpinned file and a conflicting registration.
+The scheduled `control refresh` skips the checks above. It installs an assignment that
+the device cannot meet, and the hook then blocks. Deliver manifest and signer to
+every device before you publish the requirement. Use the organization's endpoint controls for removal and urgent
 offboarding. This step neither collects OS credentials nor creates accounts.
 
 

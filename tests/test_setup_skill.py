@@ -105,3 +105,35 @@ def test_standalone_diagnosis_is_local_and_redacted(tmp_path):
     assert not (tmp_path / "events.jsonl").exists()
     for extra in (["--probe"], ["--url", "https://example.invalid"]):
         assert subprocess.run([*command, *extra], capture_output=True, check=False).returncode == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+def test_probe_does_not_depend_on_the_umask(tmp_path):
+    (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
+    command = [sys.executable, "-I", str(SCRIPT), "--profile", "standalone", "--probe"]
+    out = subprocess.check_output([*command, "--app", str(tmp_path)], umask=0o002)
+    assert json.loads(out)["isolated_probe"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+def test_diagnosis_reports_a_missing_shell_parser(tmp_path):
+    (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
+    (tmp_path / "device.toml").write_text(
+        'mode="enforce"\npolicy="rules.toml"\naudit="events.jsonl"\n'
+        f'shell_parser_socket="{tmp_path / "absent"}"\n'
+    )
+    (tmp_path / "rules.toml").write_text(
+        'version=3\nrevision="private"\nshell_check="external"\n'
+        'rules=[{id="first",argv=["pwd"],effect="allow"}]\n'
+    )
+    command = [sys.executable, "-I", str(SCRIPT), "--profile", "standalone", "--diagnose"]
+    result = subprocess.run(
+        [*command, "--app", str(tmp_path), "--state", str(tmp_path)],
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 1 and not result.stderr
+    assert json.loads(result.stdout) == {
+        "configuration": "warning",
+        "reason": "shell_parser_unavailable",
+    }

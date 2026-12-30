@@ -68,10 +68,14 @@ rules = [{ id = "status", effect = "allow", argv = ["git", "status"] }]
 "network.execute" = "deny"
 '@)
 & $gj validate --config "$state\device.toml"
-& $gj claude-settings --profile standard --config "$state\device.toml" |
-  Out-File -Encoding ascii "$state\session.json"
+$json = & $gj claude-settings --profile standard --config "$state\device.toml"
+[IO.File]::WriteAllText("$state\session.json", ($json -join "`n") + "`n")
 claude --settings "$state\session.json"
 ```
+
+This writes the same bytes as `control activate-hooks`. `Out-File` would add
+Windows line endings, and a [signed registration](devices.md#sign-expected-hook-registrations)
+would not match.
 
 Start with `observe` and read the audit log. Change `mode` to `enforce` or
 `guard` and generate the settings again once the decisions fit. For Codex use
@@ -222,13 +226,40 @@ To upgrade, close all agent sessions, stop the task with
 with `validate` and enable the task again with `Enable-ScheduledTask`. Generate
 the host settings again.
 
-To remove Gjallarhorn, start your agent without the settings or delete the hook
-entries. On a managed device deliver the remaining events with `control refresh`
-first. Then remove the task and the folder, which contains policy, keys and the
-audit log.
+To remove Gjallarhorn, close all agent sessions and start your agent without the
+settings or delete the hook entries.
+
+If you still need the audit log, copy it now. On a managed device stop the task
+first. A refresh can remove delivered events from the file.
+
+```powershell
+$app = "$env:LOCALAPPDATA\gjallarhorn"
+$state = "$app\state"
+Disable-ScheduledTask GjallarhornRefresh  # only on a managed device
+Copy-Item "$state\audit.jsonl" "$HOME\gjallarhorn-audit.jsonl"
+```
+
+**On a managed device deliver all events before you delete anything.** One refresh
+sends at most 100. Repeat these commands until the refresh succeeds and the status
+shows `"pending_bytes": 0`.
+
+```powershell
+$gj = "$app\venv\Scripts\gjallarhorn.exe"
+& $gj control refresh --token-file "$state\device.token" --config "$state\device.toml"
+& $gj control status --config "$state\device.toml"
+```
+
+If the refresh keeps failing, keep the folder and ask your operator. Undelivered
+events exist only there. Afterwards remove the task and have the operator
+[revoke the device](organization-rollout.md#retire-a-device).
 
 ```powershell
 Unregister-ScheduledTask GjallarhornRefresh -Confirm:$false
+```
+
+The folder contains policy, keys and the audit log. Delete it.
+
+```powershell
 Remove-Item -Recurse "$env:LOCALAPPDATA\gjallarhorn"
 ```
 

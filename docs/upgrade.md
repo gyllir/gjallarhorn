@@ -58,8 +58,7 @@ the approved policy process. Check legacy commands for hidden controls.
 Existing model catalogs remain readable. Remove invisible control characters
 from prompts before submitting updates and resubmit affected pending changes.
 
-Replace Windows short names such as `İSECRE~1` with long names before
-upgrading either server or devices. Send queued records first. The server
+Send queued records before upgrading. The server
 rechecks exact matches against the cited policies. It accepts a different
 decision only if removing the classes expanded in a5 from all policies restores
 the reported match. The expanded classes include `git.clean`, `cloud.delete`,

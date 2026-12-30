@@ -181,6 +181,8 @@ def main() -> None:
         help="Install all three profiles offline from the uv cache",
     )
     args = parser.parse_args()
+    # The checks refuse configuration in folders that a group may write to.
+    os.umask(0o022)
     commit = git("rev-parse", "HEAD").decode().strip()
     env = {
         **os.environ,

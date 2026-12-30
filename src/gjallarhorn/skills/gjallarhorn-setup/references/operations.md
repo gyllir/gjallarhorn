@@ -38,6 +38,10 @@ For `missing_file`, check the configured paths. For `file_permissions`,
 check file and directory ownership, links and write permissions.
 For `invalid_toml`, check syntax. For `shell_rule_format`, use an argv
 array in v2/v3 shell rules. Older clients may only say `validation_failed`.
+The configuration `warning` with `shell_parser_unavailable` means that the policy
+is valid but shell commands cannot be checked. Guard, enforce and advise block
+each one. `observe` lets them run and records an error. Install the `shell-check`
+extra or check the configured parser socket.
 
 ## Interpret the result
 
@@ -45,7 +49,7 @@ array in v2/v3 shell rules. Older clients may only say `validation_failed`.
 | --- | --- |
 | Missing CLI, config or validation failure | Verify the selected environment, absolute paths, ownership and permissions. Preserve existing settings. Check the installed extras against the profile. |
 | Missing or expired snapshot | Check the device clock, enrollment and scheduled refresh. After an authorized sync verify the expected signer and revision locally. |
-| Invalid snapshot or changed registration | Preserve the files. Compare pins and signed inventory with an independent trusted copy. Escalate unexplained changes to endpoint security. Never re-sign the observed state as a fix. |
+| Invalid snapshot or changed registration | Preserve the files. If `control status` names `personal`, check that file first. Compare pins and signed inventory with an independent trusted copy. Escalate unexplained changes to endpoint security. Never re-sign the observed state as a fix. |
 | Queue changed | Retry once after writers settle. If still changing, report an inconclusive check. |
 | Low space or pending data | Check the queue limit and filesystem capacity separately. Check scheduled delivery and the last receipt. A replay cursor can resend earlier records. |
 | Missing, unavailable or invalid queue | Check ownership, rotation and the cursor. Preserve the log, cursor and chain head together for recovery. Never truncate the queue, remove the cursor or reset the chain to clear an alert. |

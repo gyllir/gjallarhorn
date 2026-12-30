@@ -141,14 +141,18 @@ def read_limited(path: Path, limit: int = 1024 * 1024, *, trusted: bool = False)
         flags |= _NOFOLLOW
         if not trusted_directory(path.parent):
             raise PermissionError("Untrusted configuration directory")
-    fd = _open(path, flags)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(fd)
-        if trusted and not _trusted_file(path, fd):
-            raise PermissionError("Untrusted configuration file")
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError("Expected a regular file")
-        raw = stream.read(limit + 1)
+    while True:
+        fd = _open(path, flags)
+        with os.fdopen(fd, "rb") as stream:
+            if trusted and not _trusted_file(path, fd):
+                if not os.path.samestat(os.fstat(fd), path.lstat()):
+                    # Replaced since it was opened, for example by a sync. Check the new file.
+                    continue
+                raise PermissionError("Untrusted configuration file")
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Expected a regular file")
+            raw = stream.read(limit + 1)
+        break
     if len(raw) > limit:
         raise ValueError("File too large")
     return raw
@@ -495,31 +499,34 @@ class Config:
                 raise UpgradeRequired("Update the managed client")
         policy.check_mode(self.mode)
 
+    def load_personal(self) -> Policy | None:
+        if not self.personal:
+            return None
+        layer = Policy.parse(read_limited(self.personal, trusted=True), deny_only=True)
+        if (
+            layer.minimum is not None
+            or layer.minimum_client_version is not None
+            or layer.personal_review
+            or layer.reviewer_keys is not None
+            or layer.installation is not None
+            or layer.receipt_mode is not None
+            or layer.judge_outage is not None
+            or layer.shell_check is not None
+            or layer.exceptions
+            or layer.confirmation
+            or layer.factors
+            or layer.command_judge is not None
+        ):
+            raise ValueError("Unexpected organization setting in personal rules")
+        return layer
+
     def load_policy(self) -> Policy:
         if self.trust:
             policy = self.snapshot().policy
         else:
             policy = Policy.parse(read_limited(self.policy, trusted=True))
         self.check_policy(policy)
-        if self.personal:
-            layer = Policy.parse(read_limited(self.personal, trusted=True), deny_only=True)
-            if (
-                layer.minimum is not None
-                or layer.minimum_client_version is not None
-                or layer.personal_review
-                or layer.reviewer_keys is not None
-                or layer.installation is not None
-                or layer.receipt_mode is not None
-                or layer.judge_outage is not None
-                or layer.shell_check is not None
-                or layer.exceptions
-                or layer.confirmation
-                or layer.factors
-                or layer.command_judge is not None
-            ):
-                raise ValueError("Unexpected organization setting in personal rules")
-            policy = replace(policy, personal=layer)
-        return policy
+        return replace(policy, personal=self.load_personal())
 
 
 def append_event(config: Config, event: dict, *, repairing: bool = False) -> None:

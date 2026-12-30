@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: MPL-2.0
 """Local test issuer. Keys live only in the temporary test directory or memory."""
 
+import os
 import sys
 import time
 
 import pytest
+
+# Configuration that the group can write is refused. Fixtures need the usual file modes.
+os.umask(0o022)
 
 # These tests set file modes or use Unix sockets, symbolic links or shell scripts.
 # test_windows.py and test_powershell.py cover the Windows counterparts.
@@ -31,8 +35,10 @@ POSIX_ONLY = {
     "test_missing_factor_hint_is_local_and_blocks",
     "test_opt_in_settings_recovery",
     "test_outage_elevated_interactive",
+    "test_package_checks_ignore_the_umask",
     "test_plan_explains_legacy_command_field",
     "test_policy_inputs_require_controlled_files",
+    "test_recovery_of_large_pinned_settings",
     "test_registration_conflicts_name_the_difference",
     "test_reject_fifo_instead_of_waiting_for_a_writer",
     "test_reviewer_is_told_about_incomplete_analysis",
