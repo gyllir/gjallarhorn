@@ -1091,16 +1091,11 @@ _PROJECT_TOOLS = frozenset(
 )
 
 
-def only_displayed(followers: list[list[str]], later: list[list[str]]) -> bool:
-    """Whether a pipeline only displays output or saves an unused copy."""
+def only_displayed(followers: list[list[str]]) -> bool:
+    """Whether a pipeline only displays its output. `substitutes` finds files read later."""
     return all(
         step[0] in {"cat", "grep", "head", "tail", "wc", "less", "jq", "cut", "tr"}
-        or (
-            step[0] == "tee"
-            and len(step) == 2
-            and literal(tuple(step))
-            and not any(step[1] in command for command in followers[i + 1 :] + later)
-        )
+        or (step[0] == "tee" and len(step) == 2 and literal(tuple(step)))
         or (step[0] == "uniq" and all(w.startswith("-") for w in step[1:]))
         or (
             step[0] == "sed"
@@ -1108,7 +1103,7 @@ def only_displayed(followers: list[list[str]], later: list[list[str]]) -> bool:
             and re.fullmatch(r"(?:[0-9,$]*[pdq]|s/[^/\\\n]*/[^/\\\n]*/[gp0-9]*)", step[-1])
         )
         or (step[0] == "sort" and not any(re.match(r"^-[A-Za-z]*o|^--o", w) for w in step))
-        for i, step in enumerate(followers)
+        for step in followers
     )
 
 
@@ -1135,6 +1130,9 @@ def _python_code(args: list[str], exempt: bool) -> bool:
     return False
 
 
+_REREADS = frozenset({"ssh", "watch", "parallel", "cmd", "powershell", "pwsh"})
+
+
 def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
     """Commands that receive extra arguments or are read again by a shell."""
     tool = tool.lower().removesuffix(".exe")
@@ -1150,7 +1148,7 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
         return commands
     if tool == "ssh":
         # As for eval, recover a simple remote command from one or several words.
-        remote = " ".join(args[1:])
+        remote = re.sub(r"(>+)", r" \1 ", " ".join(args[1:]))
         return [] if re.search(r"[;&|\n]", remote) else [remote.split()]
     if tool in {"cmd", "powershell", "pwsh"}:
         switch = r"//?[ckr]" if tool == "cmd" else r"-c(?:ommand)?"
@@ -1213,7 +1211,7 @@ def detect(
             i = args.index("<<")
             del args[i : i + 2]
         args.extend(extra)
-    if not exempt:
+    if not exempt or tool in _REREADS:
         # A quoted redirect can become syntax when the command is read again.
         args = [w[1:-1] if _QUOTED_REDIRECT.fullmatch(w) else w for w in args]
         if (depth or "eval" in prefix) and any(">" in w for w in args):
@@ -1224,8 +1222,14 @@ def detect(
         and not depth
         and tool in {"git", "rsync", "aws", "restic", "docker", "docker-compose", "kubectl"}
         and all(
-            literal((tool, w)) or re.fullmatch(r"(?:[a-zA-Z]|[.~]/)[\w./:@+,=${}-]*", w)
-            for w in literals
+            literal((tool, w))
+            or re.fullmatch(
+                r"(?:[a-zA-Z/]|[.~]/)[\w ./:@+,=${}-]*"
+                r"|(?:--(?:exclude|include)=)?[*][.]\w+",
+                w,
+            )
+            or (before == "-C" and re.fullmatch(r"[$]\w+|[$][{]\w+[}]", w))
+            for before, w in pairwise(["", *literals])
         )
     )
     preview = previewable and tool == "rsync" and _previews(tool, args)
@@ -1324,11 +1328,12 @@ def detect(
             result.append("git.inspect")
     if tool in {"iptables", "ip6tables"} and not (
         listed
-        and flags & {"-L", "-S", "--list", "--list-rules"}
+        and any(re.fullmatch(r"-[nvx]*[LS][nvx]*|--list(?:-rules)?", w) for w in args)
         and all(
-            w in {"-L", "-S", "--list", "--list-rules", "-n", "-v", "--numeric", "--verbose"}
-            or re.fullmatch(r"[a-zA-Z0-9_]+", w)
-            for w in args
+            re.fullmatch(
+                r"-[nvxLS]+|-t|--(?:list(?:-rules)?|numeric|verbose|line-numbers)|[a-zA-Z0-9_]+", w
+            )
+            for w in without_redirections(args)
         )
     ):
         result.append(

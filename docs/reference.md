@@ -213,7 +213,7 @@ A dry-run switch must be literal and unambiguous. A path such as `~/docs/`
 or `s3://$BUCKET` has a fixed prefix. A bare variable can supply an option,
 even when the check has lost the original quotes.
 Readers include `head`, `sort`, `uniq`, `cut`, `tr` and simple `sed` filters.
-`tee FILE` counts as a reader unless a later step uses the file.
+`tee FILE` counts as a reader if only `echo` or `ls` follow.
 `awk` and `sed` scripts that write files or run commands keep the restriction.
 
 `Copy-Item` still triggers `file.system` when copying from the Windows

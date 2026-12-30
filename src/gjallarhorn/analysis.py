@@ -16,6 +16,8 @@ _PASSED_ON = re.compile(
     r"[$<>]\(|`"
     # A file that a later command can read.
     r"|>\|?(?:&(?!\d+\b))?\s*(?!/dev/(?:null|stdout|stderr|tty)\b)[^\s;&|<>()][^;&|\n]*+[;&|\n]\s*\S"
+    # The same for a copy by `tee`, unless only messages follow.
+    r"|\btee\s(?:>&\d|[^;&|\n])*+(?:[;&|\n]+\s*(?:echo|ls)\b[^;&|\n]*+)*+[;&|\n]+\s*\S"
 )
 
 
@@ -68,11 +70,13 @@ def _heredocs(command: str, steps: list[list[str]]) -> dict[int, str]:
         stop = lines.index(marker)
         bodies[i] = bodies.get(i, "") + "\n".join(lines[:stop]) + "\n"
         # A later step on the header line can read the saved body.
-        saved = {path for op, path in pairwise(steps[i]) if op == ">"}
-        if saved:
-            for j in range(i + 1, len(steps)):
-                if saved.intersection(steps[j]):
-                    bodies.setdefault(j, bodies[i])
+        saved = [path for op, path in pairwise(steps[i]) if op in {">", ">>", ">|"}]
+        if "tee" in steps[i]:
+            saved += [w for w in steps[i][1:] if w not in {"<<", marker}]
+        files = {name for path in saved if (name := path.rsplit("/", 1)[-1])}
+        for j in range(i + 1, len(steps)):
+            if any(word.endswith(name) for word in steps[j] for name in files):
+                bodies.setdefault(j, bodies[i])
         remaining = "\n".join(lines[stop + 1 :])
         count -= 1
     return bodies
@@ -190,9 +194,7 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
         end = i
         while end < len(operators) and operators[end] == "|":
             end += 1
-        displayed = not (nested or truncated) and only_displayed(
-            steps[i + 1 : end + 1], steps[end + 1 :]
-        )
+        displayed = not (nested or truncated) and only_displayed(steps[i + 1 : end + 1])
         # Carry input only through the rest of this pipeline.
         piped = i > 0 and operators[i - 1] == "|"
         if not piped:
