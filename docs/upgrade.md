@@ -25,7 +25,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a [recovery point](recovery.md#prepare-a-recovery-point). Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 39. Older
+replicas and operator writers before migrating to schema 40. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -38,8 +38,11 @@ the current organization policy no longer accepts. It also protects the
 history of baseline reviewers from changes by service logins.
 Schema 39 records monthly spending above the allocation when a new reserve
 grant is issued. Earlier tickets keep their original limits because past
-spending at issue is unknown. A server built for schema 38 refuses schema 39
-and the updated server refuses schema 38. Reapply the
+spending at issue is unknown. Schema 40 records how much of each reserve grant is used,
+so an expired grant no longer reduces the others. Grants from before the migration keep
+their earlier limits. The API login now needs to update this one column. Without the
+reapplied runtime grants, model calls that use a grant fail. A server built for schema 39
+refuses schema 40 and the updated server refuses schema 39. Reapply the
 [review](../examples/baseline-review-grants.sql) and
 [operator read](../examples/operator-read-grants.sql) grants as well. Test both direct SQL visibility and the
 team endpoints after the switch. Restore the complete backup and matching
@@ -106,8 +109,9 @@ migration rows to force a downgrade is unsupported.
 
 ## Return to v0.5.0a5
 
-The schema is the same, so the service can go back without a restore. Expect these limits
-until you update again:
+This applies to v0.5.0a6, which uses the same schema 39. A database on schema 40 needs the
+backup from before its migration. From v0.5.0a6 the service can go back without a restore.
+Expect these limits until you update again:
 
 - v0.5.0a5 accepts requests with model settings up to 256 KiB. A larger catalog stays active
   and readable, but a request above that size gets HTTP 413. A smaller replacement works.
@@ -122,7 +126,7 @@ until you update again:
 These releases use schema 37.
 
 1. Upload pending events and back up the database.
-2. Stop the old service, [migrate to schema 39](#upgrade-an-existing-pilot)
+2. Stop the old service, [migrate to schema 40](#upgrade-an-existing-pilot)
    and reapply the runtime, baseline review and operator read grants.
 3. Start the central services and update export and receipt readers.
 4. Update reviewers together with their clients. The new service accepts events
@@ -141,7 +145,7 @@ These releases use schema 20, 31 or 34.
    with HTTP 409. Adjust capacity before restarting writers.
    Retain the old binaries and a verified backup.
 2. Finish or abort active trials. Stop all API replicas and writers. Follow the [procedure above](#upgrade-an-existing-pilot)
-   as the migration owner to reach schema 39. Reapply the runtime grants
+   as the migration owner to reach schema 40. Reapply the runtime grants
    for each team pair and retire the shared operations login.
    Check a denied cross-team read. Never grant the
    API ownership to fix missing permissions.

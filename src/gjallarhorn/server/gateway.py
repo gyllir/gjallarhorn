@@ -451,7 +451,7 @@ def _reserve(
         (team, name, team, org, day),
     ).fetchone()
     p = catalog.profiles[name]
-    budget.check(db, org, team, catalog, day, p.cost_micros, generation)
+    shares = budget.check(db, org, team, catalog, day, p.cost_micros, generation)
     allocation = catalog.teams[team].shadow_daily_micros if team in catalog.teams else 0
     if purpose == "shadow":
         if spent["shadow_team"] + p.cost_micros > allocation:
@@ -493,6 +493,7 @@ def _reserve(
             DO UPDATE SET day=excluded.day,units=excluded.units""",
             (*key_parts, day, total),
         )
+    budget.charge(db, org, shares)
     key = (org, team, generation, name, day, purpose)
     db.execute(
         """INSERT INTO judge_usage(organization,team,generation,profile,day,purpose,calls,units)

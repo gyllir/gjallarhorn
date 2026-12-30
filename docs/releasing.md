@@ -15,7 +15,7 @@ and reviewed commit before attaching the ZIP to the draft. Verify the manifest a
 assets independently after publication. If any gate is unavailable, keep the
 candidate private and document the outstanding step.
 
-This alpha requires schema 39. Rehearse the upgrade with
+This alpha requires schema 40. Rehearse the upgrade with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.
@@ -26,7 +26,7 @@ observation. [Check affected devices first](policy.md#connect-a-shell-parser).
 
 | Boundary | Reproducible check | Outstanding evidence |
 | --- | --- | --- |
-| Upgrade | [Tagged source to schema 39](upgrade.md#rehearse-the-public-alpha-upgrade), repeat migration and restore | Site backup custody and recovery objectives |
+| Upgrade | [Tagged source to schema 40](upgrade.md#rehearse-the-public-alpha-upgrade), repeat migration and restore | Site backup custody and recovery objectives |
 | Enrollment | [Browser and overlapping teams](performance.md), membership revocation | Target directory, endpoint distribution and device retirement |
 | Human exception | [Signed fixtures](../tests/test_stepup.py) and [outage through intake](../tests/managed/test_guardrails.py) | Physical authenticator or fresh claims from the intended issuer |
 | Incident handling | [Two custodians](../tests/managed/test_incident.py), [separate database grants](../tests/managed/test_database.py) | Operator separation, case policy and retention approval |

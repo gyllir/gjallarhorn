@@ -24,16 +24,31 @@ def totals(db, org, day):
 
 
 def check(db, org, team, catalog, day, cost, generation):
+    """Return the use of each grant that this cost needs, or refuse it."""
     if catalog.monthly_micros is None or cost == 0:
-        return
+        return {}
     used = totals(db, org, day)
     assignment = catalog.teams.get(team)
     if not assignment or assignment.monthly_micros is None:
         raise HTTPException(429, "Missing monthly allocation")
-    if sum(used.values()) + cost > catalog.monthly_micros or used.get(
-        team, 0
-    ) + cost > assignment.monthly_micros + extra(db, org, generation, day).get(team, 0):
+    need = cost - max(0, assignment.monthly_micros - used.get(team, 0))
+    shares = {}
+    for ticket, _, unused in _live(db, org, generation, day, team) if need > 0 else ():
+        shares[ticket] = min(need, unused)
+        need -= shares[ticket]
+        if not need:
+            break
+    if sum(used.values()) + cost > catalog.monthly_micros or need > 0:
         raise HTTPException(429, "Monthly budget exhausted")
+    return shares
+
+
+def charge(db, org, shares):
+    for ticket, amount in shares.items():
+        db.execute(
+            "UPDATE budget_grants SET spent=spent+%s WHERE organization=%s AND ticket=%s",
+            (amount, org, ticket),
+        )
 
 
 def status(db, org, record):
@@ -64,7 +79,11 @@ def status(db, org, record):
         "rows": [
             row(None, limit, sum(used.values())),
             *[
-                row(name, a["monthly_micros"] + grants.get(name, 0), used.get(name, 0))
+                row(
+                    name,
+                    max(a["monthly_micros"], used.get(name, 0)) + grants.get(name, 0),
+                    used.get(name, 0),
+                )
                 for name, a in sorted(teams.items())
             ],
         ],
@@ -88,28 +107,38 @@ class Grant(Strict):
         return value
 
 
-def extra(db, org, generation, day):
-    return {
-        r["team"]: int(r["amount"])
+def _live(db, org, generation, day, team=None):
+    """Unused parts of live grants in the order of their use, the next to expire first.
+
+    Grants from before schema 40 come first and in reverse. That keeps their earlier ceiling.
+    """
+    return [
+        (r["ticket"], r["team"], int(r["unused"]))
         for r in db.execute(
-            # Each grant extends the greater of the existing ceiling and spending
-            # at issue. Take the largest such floor plus all subsequent live grants.
-            """SELECT team,max(ceiling) AS amount FROM (
-                SELECT team,spent_at_issue + sum(amount) OVER (
-                    PARTITION BY team ORDER BY spent_at_issue DESC
-                ) AS ceiling FROM budget_grants
-                WHERE organization=%s AND generation=%s AND month=%s
-                  AND (expires_at IS NULL OR expires_at > statement_timestamp())
-            ) active GROUP BY team""",
-            (org, generation, day.strftime("%Y-%m")),
+            """SELECT ticket,team,amount-spent AS unused FROM budget_grants
+            WHERE organization=%s AND generation=%s AND month=%s AND spent<amount
+              AND (%s::text IS NULL OR team=%s)
+              AND (expires_at IS NULL OR expires_at > statement_timestamp())
+            ORDER BY spent_at_issue IS NULL,
+              CASE WHEN spent_at_issue IS NOT NULL THEN expires_at END DESC NULLS FIRST,
+              expires_at NULLS LAST,ticket""",
+            (org, generation, day.strftime("%Y-%m"), team, team),
         )
-    }
+    ]
+
+
+def extra(db, org, generation, day):
+    """What each team can still spend beyond its allocation and its spending so far."""
+    unused: dict[str, int] = {}
+    for _, team, amount in _live(db, org, generation, day):
+        unused[team] = unused.get(team, 0) + amount
+    return unused
 
 
 def available(limit, teams, grants, used):
     committed = dict(used)
     for name, allocation in teams.items():
-        committed[name] = max(used.get(name, 0), allocation["monthly_micros"] + grants.get(name, 0))
+        committed[name] = max(used.get(name, 0), allocation["monthly_micros"]) + grants.get(name, 0)
     return max(0, limit - sum(committed.values()))
 
 
@@ -148,17 +177,16 @@ def issue(db, org, team, record, body, delegate):
         }:
             raise HTTPException(409, "Ticket already used")
     else:
-        used = totals(db, org, day)
         if body.amount_micros > available(
             config["monthly_micros"],
             config["teams"],
             extra(db, org, body.generation, day),
-            used,
+            totals(db, org, day),
         ):
             raise HTTPException(409, "Insufficient reserve")
         db.execute(
-            """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,expires_at,spent_at_issue)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,expires_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
             (
                 org,
                 body.ticket,
@@ -168,7 +196,6 @@ def issue(db, org, team, record, body, delegate):
                 body.amount_micros,
                 delegate,
                 expires,
-                max(0, used.get(team, 0) - config["teams"][team]["monthly_micros"]),
             ),
         )
     return body.model_dump(exclude_none=True)

@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](upgrade.md) to schema 39. Start with
+1. Back up PostgreSQL and [migrate](upgrade.md) to schema 40. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    directory owned by root or the server user. Both the registry and its
@@ -595,7 +595,10 @@ can cover other teams mapped to groups that the caller belongs to.
 
 Either caller can specify an earlier UTC deadline as `expires_at`, for example
 `"2026-12-20T13:00:00Z"` within December 2026. A deadline must be in the
-future within the current UTC month. Expiry releases only unused capacity.
+future within the current UTC month. Spending above the allocation uses the grant
+that expires next first. Expiry releases only the unused part of that grant and leaves
+the others unchanged. For example, a team allocated 20 has a grant of 30 until noon and
+one of 10 without a deadline. If it has spent 50 by noon, it can still spend the 10.
 Each new grant adds its amount above the greater of the team's current
 ceiling and its spending so far. For example, a team allocated 20 that has
 spent 50 under an expired grant can spend up to 60 after a new grant of 10.
