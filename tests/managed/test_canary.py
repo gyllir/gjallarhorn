@@ -28,6 +28,7 @@ CASES = (EXAMPLES / "acceptance.toml").read_bytes()
 NEXT = (EXAMPLES / "team-b-next.toml").read_bytes()
 ROLLBACK = B.replace("B1", "B3")
 FREEZE = (EXAMPLES / "organization.toml").read_bytes()
+STABLE = 'version=3\nrevision="r{}"\nrules=[{{id="status",effect="allow",argv=["git","status"]}}]'
 
 
 def setup(database, server, tmp_path, org):
@@ -410,3 +411,67 @@ def test_only_the_monitoring_feed_sees_when_a_device_was_active(database, server
         assert seen[3]["members"][0]["confirmed"] and seen[3]["members"][0]["last_report"]
     feed = Client(server[0], enroll(database, org, "A", "feed", "integrity"))
     assert active in feed.request("GET", "/v1/teams/A/integrity")[0]["last_heartbeat"]
+
+
+def test_concurrent_promotions_of_dependent_teams(database, server, tmp_path):
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server.publication import finish
+
+    org = "peer-promotions"
+    keys = {}
+    clients = {}
+    for name in ("A", "B"):
+        clients[name] = Client(server[0], enroll(database, org, name, "lead", "admin"))
+        base = f"/v1/teams/{name}"
+        clients[name].request(
+            "PUT", base + "/policy", {"expected_generation": 0, "policy": STABLE.format(1)}
+        )
+    devices = {}
+    for name, peer in (("A", "B"), ("B", "A")):
+        token = enroll(database, org, name, "test", "device", policy_teams=(peer,))
+        enroll(database, org, name, "stable", "device")
+        path = tmp_path / name / "config.toml"
+        path.parent.mkdir()
+        path.write_text(f'''mode="enforce"
+policy="snapshot.json"
+audit="audit.jsonl"
+[managed]
+organization="{org}"
+team="{name}"
+device="test"
+public_key="{server[1]}"
+''')
+        devices[name] = Client(server[0], token), Config.load(path)
+    for name, admin in clients.items():
+        state = admin.request("GET", f"/v1/teams/{name}/policy/context")
+        change = {
+            "policy": STABLE.format(2),
+            "expected_generation": 1,
+            "expected_state": state_digest(state),
+            "canary": {"devices": ["test"], "rollback": STABLE.format(3)},
+        }
+        keys[name] = admin.request("PUT", f"/v1/teams/{name}/policy", change)["rollout_id"]
+    for client, config in devices.values():
+        client.sync(config)
+
+    def promote(db, name):
+        return finish(db, (org, name), UUID(keys[name]), "lead", "promoted", server[1])
+
+    with (
+        psycopg.connect(database, row_factory=dict_row) as one,
+        psycopg.connect(database, row_factory=dict_row) as two,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        assert promote(one, "A")["decision"] == "promoted"
+        waiting = pool.submit(promote, two, "B")
+        with pytest.raises(TimeoutError):
+            waiting.result(0.3)
+        one.commit()
+        with pytest.raises(Exception, match="Rollout blocked"):
+            waiting.result(5)
+    # B can follow once its device confirms the new generation of A.
+    client, config = devices["B"]
+    client.sync(config)
+    path = f"/v1/teams/B/rollout/{keys['B']}"
+    assert clients["B"].request("POST", path, {"decision": "promoted"})["decision"] == "promoted"

@@ -120,8 +120,11 @@ gjallarhorn control migrate
 gjallarhorn control keygen --key "$state/signer.key" > "$state/public"
 gjallarhorn control enroll --org pilot --team A --kind admin --name lead --output "$state/lead.token"
 gjallarhorn control enroll --org pilot --team A --kind device --name laptop --output "$state/laptop.token"
-gjallarhorn control serve --service combined --key "$state/signer.key"
+gjallarhorn control serve --service combined --synthetic-audit --key "$state/signer.key"
 ```
+
+`--synthetic-audit` lets the team admin list single events below. Use it only with
+synthetic data. Without it only a responder can look up a decision.
 
 In a second shell in the checkout, set `state` to the directory printed
 above. The API binds to 127.0.0.1 on port 8765. The client also supports
@@ -202,7 +205,8 @@ setting does not configure a firewall, rate limiting or public ingress.
   device an expired policy blocks every action in every mode, including
   observation.
 - The pilot uploads events from a private JSONL file and the server
-  accepts identical retries. The separate events endpoint lists up to 100 recent events. Use
+  accepts identical retries. With `--synthetic-audit` the separate events endpoint
+  lists up to 100 recent events. Use
   [trace](audit-data.md#trace-one-decision) to find an older retained event.
   Event claims come from the client. For rule matches the server recovers
   the action from the reported rule ID and re-evaluates the reported team

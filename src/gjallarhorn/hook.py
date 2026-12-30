@@ -293,7 +293,10 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             and config.trust
         ):
             exceptional_review = decision.reason == "split_required" or (
-                policy.command_limit is not None and len(action.command) <= policy.command_limit
+                policy.command_limit is not None
+                and len(action.command) <= policy.command_limit
+                # The normalized reading of PowerShell has the fixed limit of the analysis.
+                and len(view.command) <= 4096
             )
         if (
             decision.reason != "agent_scope"

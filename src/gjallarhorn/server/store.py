@@ -379,8 +379,6 @@ def _recovery_digests(conn, org):
     """Stream fixed-size row fingerprints in primary key order, without exporting payloads."""
     from psycopg import sql
 
-    conn.execute("SET LOCAL TIME ZONE 'UTC'")
-    conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
     tables = {
         "device_layers": ("team", "device", "peer"),
         "directory_state": ("binding",),
@@ -418,11 +416,19 @@ def _recovery_digests(conn, org):
             "exported_by",
         ),
     }
+    # Text sorts by the locale of the database. A restored one can use another.
+    typed = ("binding", "day", "exported_at", "generation", "id", "request_id", "serial")
     result = {}
     for table, order in tables.items():
         query = sql.SQL(
             "SELECT sha256(convert_to(to_jsonb(t)::text,'UTF8')) AS fingerprint FROM {} t WHERE organization=%s ORDER BY {}"
-        ).format(sql.Identifier(table), sql.SQL(",").join(map(sql.Identifier, order)))
+        ).format(
+            sql.Identifier(table),
+            sql.SQL(",").join(
+                sql.SQL("{}" if name in typed else '{} COLLATE "C"').format(sql.Identifier(name))
+                for name in order
+            ),
+        )
         digest = hashlib.sha256()
         count = 0
         with conn.cursor(name="inventory_rows") as cursor:
@@ -441,6 +447,8 @@ def inventory(dsn: str, org: str) -> dict:
     label(org)
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        conn.execute("SET LOCAL TIME ZONE 'UTC'")
+        conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
         settings_lifecycle = conn.execute(
             """SELECT retention_days,device_token_days,team_archive_limit
                 FROM organizations WHERE id=%s""",
@@ -451,13 +459,13 @@ def inventory(dsn: str, org: str) -> dict:
         principals = conn.execute(
             """SELECT team,id,kind,active,encode(external_subject,'hex') AS binding,
                       CASE WHEN external_subject IS NULL THEN credential_generation END AS credential_generation
-               FROM principals WHERE organization=%s ORDER BY team,id""",
+               FROM principals WHERE organization=%s ORDER BY team COLLATE "C",id COLLATE "C" """,
             (org,),
         ).fetchall()
         revisions = conn.execute(
             """SELECT team,generation,revision,author,
                       encode(sha256(convert_to(policy,'UTF8')),'hex') AS sha256
-               FROM revisions WHERE organization=%s ORDER BY team,generation""",
+               FROM revisions WHERE organization=%s ORDER BY team COLLATE "C",generation""",
             (org,),
         ).fetchall()
         baselines = conn.execute(
@@ -472,7 +480,8 @@ def inventory(dsn: str, org: str) -> dict:
             (org,),
         ).fetchall()
         settings = conn.execute(
-            "SELECT team,generation,required FROM review_settings WHERE organization=%s ORDER BY team,generation",
+            """SELECT team,generation,required FROM review_settings
+               WHERE organization=%s ORDER BY team COLLATE "C",generation""",
             (org,),
         ).fetchall()
         proposals = conn.execute(
@@ -481,7 +490,7 @@ def inventory(dsn: str, org: str) -> dict:
                       encode(sha256(convert_to(p.policy,'UTF8')),'hex') AS sha256,
                       r.reviewer,r.decision,r.generation
                FROM policy_proposals p LEFT JOIN policy_reviews r USING (organization,team,id)
-               WHERE p.organization=%s ORDER BY p.team,p.id""",
+               WHERE p.organization=%s ORDER BY p.team COLLATE "C",p.id""",
             (org,),
         ).fetchall()
         trials = conn.execute(
@@ -489,7 +498,7 @@ def inventory(dsn: str, org: str) -> dict:
               encode(sha256(convert_to(c.rollback_policy,'UTF8')),'hex') AS rollback_sha256,
               c.baseline_generation,c.review_generation,d.decision,d.actor
               FROM canary_rollouts c LEFT JOIN canary_decisions d USING(organization,team,generation)
-              WHERE c.organization=%s ORDER BY c.team,c.generation""",
+              WHERE c.organization=%s ORDER BY c.team COLLATE "C",c.generation""",
             (org,),
         ).fetchall()
         return {

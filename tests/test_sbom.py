@@ -3,6 +3,7 @@
 """Offline build contract checks using small, synthetic uv exports."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -318,3 +319,34 @@ def test_release_verifier_pins_checked_bytes_before_install(bundle, monkeypatch,
     monkeypatch.setattr(sys, "argv", sys.argv + ["--manifest-sha256", HASH])
     with pytest.raises(SystemExit):
         verify_package.main()
+
+
+def test_package_checks_ignore_the_umask(monkeypatch):
+    import io
+    import tarfile
+
+    from gjallarhorn.local import trusted_directory
+
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        folder = tarfile.TarInfo("examples")
+        folder.type, folder.mode = tarfile.DIRTYPE, 0o775
+        tar.addfile(folder)
+
+    class Extracted(Exception):
+        pass
+
+    def assemble(source, *_):
+        assert trusted_directory(source / "examples")
+        raise Extracted
+
+    answers = {"rev-parse": b"a" * 40, "show": b"1", "archive": archive.getvalue()}
+    monkeypatch.setattr(package, "git", lambda *args: answers[args[0]])
+    monkeypatch.setattr(package, "assemble", assemble)
+    monkeypatch.setattr(package.sys, "argv", ["package.py"])
+    previous = os.umask(0o002)
+    try:
+        with pytest.raises(Extracted):
+            package.main()
+    finally:
+        os.umask(previous)

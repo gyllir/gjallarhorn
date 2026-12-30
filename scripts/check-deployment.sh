@@ -23,9 +23,12 @@ for variant in default federated replicated; do
         options+=(--set databaseCredentialsSecret=rotating-login --set mutualTLS=true --set restrictEgress=true --set-json 'egress=[{"cidr":"192.0.2.1/32","protocol":"TCP","port":5432}]' --set decisionVault=true --set specialistsOnly=true --set replicaCount=2 --set modelRegistrySecret=judge-credentials --set 'securityReaders[0].organization=pilot,securityReaders[0].team=Security,securityReaders[0].id=lead')
     fi
     rendered=$("$helm_bin" template pilot "$chart" "${options[@]}")
+    grep -qx '              gjallarhorn-client: "pilot"' <<< "$rendered"
+    grep -qx '              gjallarhorn-client/pilot: "true"' <<< "$rendered"
     if [[ "$variant" != default ]]; then
         grep -q 'mountPath: /federation-in' <<< "$rendered"
         grep -q '/keys/federation/federation.toml' <<< "$rendered"
+        grep -q 'if not name.startswith("..")' <<< "$rendered"
     fi
     if [[ "$variant" == replicated ]]; then
         grep -q -- '--require-database-tls' <<< "$rendered"
@@ -80,7 +83,7 @@ for count in 0 1.5 3; do
 done
 for invalid in \
     'mutualTLS="false"' 'egress=[{"cidr":"192.0.2.1/32","protocol":"TCP","port":5432}]' \
-    'eventsPerMinute=null' 'eventsPerMinute=-1' 'eventsPerMinute=1000001' 'eventsPerMinute="600"' \
+    'serviceMode=null' 'eventsPerMinute=null' 'eventsPerMinute=-1' 'eventsPerMinute=1000001' 'eventsPerMinute="600"' \
     'specialistOnly=true' 'resources.limts={"cpu":"1"}' 'imagePullSecrets=[{"name":"registry","extra":true}]' \
     'securityReaders=[{"organization":"pilot","team":"Security"}]' \
     'securityReaders=[{"organization":"pilot","team":"*","id":"lead"}]' \

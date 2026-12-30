@@ -150,6 +150,14 @@ def advise(
                     "share": request.share,
                 },
             )
+            if (pinned := config.endpoint) and pinned.client_cert and pinned.client_key:
+                from .client import endpoint_origin
+
+                # The certificate is only meant for the pinned collector.
+                if endpoint_origin(f"https://{local.host}:{local.port}") == pinned.url:
+                    job.update(
+                        client_cert=str(pinned.client_cert), client_key=str(pinned.client_key)
+                    )
         key = None
         if (local.cache_seconds and not local.explain) or local.breaker_seconds:
             from .judge_state import identity, lookup, update
@@ -157,6 +165,9 @@ def advise(
             key = identity(job, revision, action, local.profile)
             if hit := lookup(config, key):
                 return hit
+        else:
+            # Nothing uses the state now. A later cache must not start with older assessments.
+            config.advice_state.unlink(missing_ok=True)
         result = _call(config, local, job)
         if key:
             update(config, key, result)
@@ -173,6 +184,9 @@ def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
             from .control import _credential
 
             job["token"] = _credential(Path(str(local.gateway_token_file)))
+            if "client_key" in job:
+                with private_file(Path(job["client_key"]), os.O_RDONLY):
+                    pass  # The worker loads the pair. Refuse a key that others can read.
         # A socket timeout alone cannot bound a response arriving in tiny chunks.
         result = subprocess.run(
             [

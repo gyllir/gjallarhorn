@@ -17,6 +17,7 @@ if [[ ! -f scripts/node_modules/playwright/package.json ]]; then
     exit 1
 fi
 python="${UV_PROJECT_ENVIRONMENT:-.venv}/bin/python"
+PYTHON="$python" node scripts/test-console-recovery.cjs
 "$python" -m scripts.console_demo --browser-test
 "$python" -m scripts.model_demo --browser-test
 "$python" -m scripts.accountability_demo --browser-test

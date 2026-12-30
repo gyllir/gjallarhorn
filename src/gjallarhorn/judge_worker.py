@@ -142,11 +142,11 @@ def ask(job: dict) -> str:
     if job["provider"] == "gateway":
         import ssl
 
+        context = ssl.create_default_context(cafile=job["ca_file"])
+        if "client_cert" in job:
+            context.load_cert_chain(job["client_cert"], job["client_key"], password=b"")
         gateway = http.client.HTTPSConnection(
-            job["host"],
-            job["port"],
-            timeout=job["timeout"],
-            context=ssl.create_default_context(cafile=job["ca_file"]),
+            job["host"], job["port"], timeout=job["timeout"], context=context
         )
         try:
             gateway.request(

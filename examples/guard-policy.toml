@@ -9,7 +9,7 @@ rules = [
 
 [classes]
 "disk.write" = "deny"
-"code.embedded" = "deny"
+"code.embedded" = "review"
 "file.system" = "deny"
 "shell.dynamic" = "review"
 "file.secret" = "deny"

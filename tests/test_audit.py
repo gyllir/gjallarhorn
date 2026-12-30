@@ -7,10 +7,11 @@ from uuid import uuid4
 import pytest
 
 pytest.importorskip("fastapi")
-from gjallarhorn.actions import Bash
+from gjallarhorn.actions import Bash, PowerShell
 from gjallarhorn.event import Event
 from gjallarhorn.layers import intersect
-from gjallarhorn.policy import Policy, Rule, Verdict
+from gjallarhorn.patterns import FileChange
+from gjallarhorn.policy import Decision, JudgeRequest, Mode, Policy, Rule, Verdict
 from gjallarhorn.server.audit import matches
 
 TEAM = b'''revision = "both"
@@ -73,6 +74,21 @@ effect="deny"''',
 def test_failure_stage_matches_available_revision(reason, revision):
     with pytest.raises(ValueError):
         event(reason=reason, revision=revision, rule_id=None, verdict="error")
+
+
+@pytest.mark.parametrize("reason", ["invalid_policy", "invalid_event"])
+def test_observation_can_report_a_stopped_action(reason):
+    failure = {"verdict": "error", "reason": reason, "revision": None, "rule_id": None}
+    for response in ("block", "continue"):
+        assert event(**failure, mode="observe", response=response).response == response
+    with pytest.raises(ValueError):
+        event(**failure, mode="observe", response="approve")
+    with pytest.raises(ValueError):
+        event(**failure, mode="enforce", response="continue")
+    with pytest.raises(ValueError):
+        event(**failure | {"reason": "engine_failure", "revision": "both"}, mode="observe")
+    with pytest.raises(ValueError):
+        event(mode="observe", response="block")
 
 
 @pytest.mark.parametrize(
@@ -348,3 +364,149 @@ def test_historical_class_scope(command, names, accepted):
     org = Policy("org", (), version=3, class_rules=tuple((name, Verdict.DENY) for name in names))
     claim = event(rule_id="ok", verdict="allow", response="continue", baseline_revision="org")
     assert matches(claim, team, org) is accepted
+
+
+def reviews(name, *commands, judged=True, **options):
+    judge = JudgeRequest("p", "analysis", escalate=True) if judged else None
+    rules = tuple(
+        Rule(f"{name}{i}", Bash(command), Verdict.REVIEW) for i, command in enumerate(commands)
+    )
+    return Policy(name, rules, version=3, judge=judge, **options)
+
+
+@pytest.mark.parametrize(
+    "home,peers,command",
+    [
+        ("git status", [["pwd"]], "git status && pwd"),
+        ("pwd", [["pwd && git status"]], "pwd && git status"),
+        ("pwd", [["sudo pwd"]], "sudo pwd"),
+        ("whoami", [["ls", "pwd"], ["git status"]], "pwd ; git status ; whoami"),
+        ("pwd ; whoami", [["ls"], ["whoami"]], "ls ; pwd ; whoami"),
+    ],
+)
+def test_reviews_of_several_teams(home, peers, command):
+    team = intersect(
+        reviews("a", home), [(f"T{i}", 1, reviews(f"b{i}", *peer)) for i, peer in enumerate(peers)]
+    )
+    decision = team.evaluate(Bash(command), Mode.GUARD)
+    assert decision == Decision(Verdict.REVIEW, "review_rule", "a0")
+    claim = event(**vars(decision), mode="guard")
+    assert matches(claim, team, None)
+    # Without the other team's rule its judge decides, so nothing can produce this record.
+    alone = intersect(reviews("a", home), [("T0", 1, reviews("b", judged=True))])
+    assert not matches(claim, alone, None)
+    denied = replace(team.layers[1], rules=(Rule("no", Bash(home), Verdict.DENY),))
+    assert not matches(claim, intersect(reviews("a", home), [("T0", 1, denied)]), None)
+    org = Policy("org", (Rule("no", Bash(home), Verdict.DENY),), version=3)
+    assert not matches(claim.model_copy(update={"baseline_revision": "org"}), team, org)
+    assert not matches(claim.model_copy(update={"verdict": "allow"}), team, None)
+    assert not matches(claim, team, Policy("org", (), version=3, max_command_chars=2))
+
+
+def test_reviews_that_another_team_denies_are_no_witness():
+    home, ls = reviews("a", "pwd"), Rule("no", Bash("ls"), Verdict.DENY)
+    third = reviews("c", "whoami")
+    folder = Rule("folder", FileChange("/work"), Verdict.REVIEW)
+    third = replace(third, rules=(folder, *third.rules, ls))
+    claim = event(verdict="review", reason="review_rule", rule_id="a0", mode="guard")
+
+    def team(*steps):
+        return intersect(home, [("T0", 1, reviews("b", *steps)), ("T1", 1, third)])
+
+    joint = team("ls", "git status")
+    actual = joint.evaluate(Bash("pwd ; git status ; whoami"), Mode.GUARD)
+    assert (actual.reason, actual.rule_id) == (claim.reason, claim.rule_id)
+    assert matches(claim, joint, None)
+    assert not matches(claim, team("ls", "ls ; git status"), None)
+    # The first team would report its review of a single step instead.
+    longer = reviews("a", "pwd ; date", "git status")
+    hidden = intersect(longer, [("T0", 1, reviews("b", "git status"))])
+    actual = hidden.evaluate(Bash("git status ; pwd ; date"), Mode.GUARD)
+    assert actual.rule_id == "a1"
+    assert not matches(claim, hidden, None)
+    # The position in the policy does not matter.
+    third = replace(
+        third,
+        rules=(*third.rules, *(Rule(f"n{i}", Bash(f"a{i}"), Verdict.DENY) for i in range(99))),
+    )
+    names = [f"a{i}" for i in range(99)]
+    assert matches(claim, team(*names, "git status"), None)
+    assert not matches(claim, team(*names), None)
+
+
+def test_reviews_beyond_the_checked_steps_are_accepted_and_logged(caplog):
+    many = [f"a{i}" for i in range(300)]
+    third = reviews("c", "whoami")
+    third = replace(
+        third,
+        rules=(*third.rules, *(Rule(f"n{i}", Bash(a), Verdict.DENY) for i, a in enumerate(many))),
+    )
+    peers = [("T0", 1, reviews("b", *many, "git status")), ("T1", 1, third)]
+    team = intersect(reviews("a", "pwd"), peers)
+    decision = team.evaluate(Bash("pwd ; git status ; whoami"), Mode.GUARD)
+    assert decision == Decision(Verdict.REVIEW, "review_rule", "a0")
+    claim = event(**vars(decision), mode="guard")
+    assert matches(claim, team, None)
+    assert "unchecked_review" in caplog.text
+    # The rule itself is always checked.
+    org = Policy("org", (Rule("no", Bash("pwd"), Verdict.DENY),), version=3)
+    assert not matches(claim.model_copy(update={"baseline_revision": "org"}), team, org)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_powershell_aliases_in_every_step(count):
+    names = ("get-content a", "get-process b", "get-location")
+    submitted = ("gc a", "ps b", "gl")
+    reading = " ; ".join(names[:count])
+    original = ";".join(submitted[:count])
+    rule = Rule("ok", Bash(reading), Verdict.ALLOW)
+    policy = Policy("a", (rule,), version=3, max_command_chars=len(original))
+    decision = policy.evaluate(PowerShell(original, None, reading), Mode.ENFORCE)
+    assert decision == Decision(Verdict.ALLOW, "matched", "ok")
+    claim = event(**vars(decision), response="continue", source="claude_powershell")
+    assert matches(claim, policy, None)
+    assert not matches(claim.model_copy(update={"source": "claude_code"}), policy, None)
+    # An alias has at least one character. The arguments still have to fit.
+    shortest = len(";".join(("? a", "? b", "?")[:count]))
+    assert matches(claim, replace(policy, max_command_chars=shortest), None)
+    assert not matches(claim, replace(policy, max_command_chars=shortest - 1), None)
+    denied = Rule("no", Bash(names[0]), Verdict.DENY)
+    assert not matches(claim, replace(policy, rules=(rule, denied)), None)
+
+
+@pytest.mark.parametrize("organization", [False, True])
+def test_denial_behind_a_wrapper(organization):
+    inner = Rule("push", Bash("git push origin main"), Verdict.DENY)
+    outer = Rule("sudo-push", Bash("sudo git push origin main"), Verdict.DENY)
+    policy = Policy("a", (inner, outer), version=3)
+    team, org = (Policy("t", (), version=3), policy) if organization else (policy, None)
+    # v0.5.0a5 devices answered `sudo git push origin main 2>&1 | tee push.log` like this.
+    claim = event(
+        verdict="deny",
+        reason="organization_deny" if org else "matched",
+        rule_id="sudo-push",
+        **({"baseline_revision": "org"} if org else {}),
+    )
+    assert matches(claim, team, org)
+    for forged in (
+        {"verdict": "allow", "response": "continue"},
+        {"reason": "matched" if org else "organization_deny"},
+        {"rule_id": "other"},
+    ):
+        assert not matches(claim.model_copy(update=forged), team, org)
+    # A different command or class takes precedence over this rule in every spelling.
+    other = replace(policy, class_rules=(("shell.exec", Verdict.DENY),))
+    assert not matches(claim, *((team, other) if org else (other, None)))
+    unrelated = replace(policy, rules=(inner, replace(outer, effect=Verdict.REVIEW)))
+    assert not matches(claim, *((team, unrelated) if org else (unrelated, None)))
+
+
+def test_review_of_a_repeated_step():
+    policy = reviews("a", "git push", "sudo git push", judged=False)
+    # v0.5.0a5 devices answered `git push; sudo git push 2>&1` like this.
+    decision = Decision(Verdict.REVIEW, "review_rule", "a1")
+    assert matches(event(**vars(decision)), policy, None)
+    denied = Rule("no", Bash("git push"), Verdict.DENY)
+    assert not matches(
+        event(**vars(decision)), replace(policy, rules=(*policy.rules, denied)), None
+    )

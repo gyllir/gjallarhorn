@@ -84,7 +84,8 @@ model name, port, timeout or spending limit on the device.
   job can return `cached`. Treat the hashes as sensitive. Three consecutive
   provider errors or timeouts activate `circuit_open`. A valid uncertain answer
   resets the failure count and stays out of the cache. Inspect counters
-  with `gjallarhorn judge-stats --config /absolute/config.toml`. No
+  with `gjallarhorn judge-stats --config /absolute/config.toml`. If both settings
+  are off, the next model request removes this file with its counters. No
   cached result can replace policy evaluation, audit or a fresh confirmation.
 - The private `.budget` file beside the audit log reserves a call and a
   fixed estimated cost in millionths of a US dollar before sending.

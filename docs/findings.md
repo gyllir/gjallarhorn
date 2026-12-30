@@ -1,10 +1,17 @@
 # Triage findings
 
-Team administrators can open **Audit → Trace → Manage finding** on a
-review, denial or error. Kiro replays are excluded. In **Findings**, choose
-an active team administrator as owner, set priority and record a short
-rationale. Each update adds a version with the authenticated actor and UTC
-time. A stale edit returns 409. Inspect the new version before retrying.
+A new finding starts from one review, denial or error. A
+[responder](accountability.md#split-policy-maintenance-from-incident-response)
+opens **Findings**, enters the request ID from the case, chooses **Look up request**
+and then **Manage finding**. Team administrators can update existing findings in
+**Findings**. They can only reach single decisions through **Audit → Trace** in a
+synthetic demo that runs with `--synthetic-audit`. Kiro replays are excluded. A
+responder becomes the owner. An administrator can choose any active administrator
+or responder. Set priority and record a short rationale.
+Each update adds a version with the authenticated actor and UTC
+time. A stale edit returns 409. The console then keeps your entries and shows
+them next to the newer version. Compare both and confirm this before you save
+again. Nothing is retried automatically.
 A revoked owner is marked in the queue. Assign the case to another admin.
 
 Open, investigate, escalate or resolve a finding. Reopen a resolved one

@@ -157,7 +157,96 @@ def test_replay_after_restoring_an_older_database(database, server, tmp_path):
     reject(409, lambda: upload(team.device, team.config, incremental=True))
     assert upload(team.device, team.config) == 4
     evaluate(team, "git status")
+    assert upload(team.device, team.config, incremental=True) == 1
+
+
+def rewind(database, org, record):
+    """Restore the server to a backup that ends with this record."""
+    with psycopg.connect(database) as db:
+        db.execute(
+            "DELETE FROM audit_events WHERE organization=%s AND (event->'chain'->>'number')::int>%s",
+            (org, record["chain"]["number"]),
+        )
+        db.execute(
+            """UPDATE audit_heads SET position=%s,digest=%s,reported_position=NULL,
+            reported_digest=NULL WHERE organization=%s""",
+            (record["chain"]["number"], digest(record), org),
+        )
+
+
+@pytest.mark.parametrize("size", [1, 3, 10])
+def test_replay_continues_after_retired_records(database, server, tmp_path, size):
+    org = f"retired{size}"
+    team = chained_team(database, server, tmp_path, org)
+    for command in ("git status", "whoami", "git status", "whoami", "git status", "whoami"):
+        evaluate(team, command)
+    assert upload(team.device, team.config, incremental=True) == 6
+    records = [json.loads(line) for line in team.config.audit.read_text().splitlines()]
+    rewind(database, org, records[3])
+    with psycopg.connect(database) as db:
+        # A hold can keep a record between retired ones.
+        db.execute(
+            "UPDATE audit_events SET event=NULL,superseded_by=NULL WHERE request_id=ANY(%s::uuid[])",
+            ([records[i]["request_id"] for i in (0, 2)],),
+        )
+    # Without a cursor a refresh starts at the retired record.
+    cursor = team.config.audit.with_name(team.config.audit.name + ".cursor")
+    cursor.unlink()
+    reject(409, lambda: upload(team.device, team.config, incremental=True))
+    assert upload(team.device, team.config, batch_size=size) == 4
+    evaluate(team, "git status")
+    assert upload(team.device, team.config, incremental=True) == 1
+    assert heartbeat(team.device, team.config, team.path)["status"] == "unchecked"
+    # The server refuses every record after a gap. The replay reports that.
+    complete = team.config.audit.read_bytes()
+    rewind(database, org, records[4])
+    with psycopg.connect(database) as db:
+        db.execute(
+            """UPDATE audit_heads SET position=1,digest=%s,reported_position=NULL,
+            reported_digest=NULL WHERE organization=%s""",
+            ("0" * 64, org),
+        )
+    position = cursor.read_bytes()
+    reject(409, lambda: upload(team.device, team.config, batch_size=size))
+    assert team.config.audit.read_bytes() == complete
+    assert cursor.read_bytes() == position
+
+
+def test_replay_of_an_emptied_queue_reports_missing_records(
+    database, server, tmp_path, capsys, monkeypatch
+):
+    from gjallarhorn.control import main
+
+    org = "emptied"
+    team = chained_team(database, server, tmp_path, org)
+    team.path.write_text("audit_queue_bytes=65536\n" + team.path.read_text())
+    for command in ("git status", "whoami"):
+        evaluate(team, command)
     assert upload(team.device, team.config, incremental=True) == 2
+    first = json.loads(team.config.audit.read_text().splitlines()[0])
+    # Compaction removes every acknowledged record.
+    team.config.audit.write_bytes(b"")
+    token = tmp_path / "device.token"
+    token.write_text(team.device.token)
+    token.chmod(0o600)
+    command = ["upload", "--url", server[0], "--config", str(team.path), "--token-file", str(token)]
+    assert main(command) == 0
+    assert json.loads(capsys.readouterr().out) == {"acknowledged": 0}
+
+    def busy(client, config, path):
+        # A hook adds a record after the upload found nothing to send.
+        monkeypatch.undo()
+        evaluate(team, "git status")
+        return heartbeat(client, config, path)
+
+    monkeypatch.setattr("gjallarhorn.integrity.heartbeat", busy)
+    assert main(command) == 0
+    assert json.loads(capsys.readouterr().out) == {"acknowledged": 1}
+    team.config.audit.write_bytes(b"")
+    rewind(database, org, first)
+    assert main(command) == 1
+    captured = capsys.readouterr()
+    assert not captured.out and "no longer in the local queue" in captured.err
 
 
 def test_mode_floor_and_org_rule(database, server, tmp_path):

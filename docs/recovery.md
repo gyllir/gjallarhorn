@@ -147,6 +147,8 @@ pg_dump -Fc -f gjallarhorn.dump source
    registrations, model catalogs, model proposals and decisions,
    aggregate and per-device usage reservations, comparison counters
    and finding updates. Compare these with the same PostgreSQL major version.
+   Lists and digests do not depend on the locale or date format of the database.
+   Save them again after updating from v0.5.0a5 or earlier, which used its locale.
    Separately back up the operator registry, provider credentials and
    webhook cursors. Reconcile today's spending after a restore before
    re-enabling model access. Reconcile downstream ticket IDs before
@@ -248,19 +250,34 @@ that copy as evidence and check with the host whether the action ran.
 ## Devices ahead of a restored database
 
 After restoring an older backup, a device with an audit chain can be ahead of
-the server. Its refresh then fails with HTTP 409. If the local queue still
-holds every record after the restored position, replay the whole queue once.
+the server. Before you reconnect devices, stop their scheduled refresh and copy
+queue, cursor and head. A refresh resumes at its cursor and can remove records
+that it delivered before the restore. An idle device even reports success although
+records are missing. It then shows `"acknowledged": 0` and `"integrity": {"status":
+"pending"}`. With new records its refresh fails with HTTP 409. Replay the
+whole queue once on every device with an audit chain. Then start the refresh again.
 
 ```sh
 gjallarhorn control upload --url "$api" --config "$config" --token-file "$device_token"
 ```
 
 Records the server already has are accepted as retries, the missing ones
-follow in order, and normal refreshes continue. If the queue was compacted
-after the backup, the server lacks the records in between and keeps returning
-409. There is no command to skip that gap. Record the missing range, preserve
+follow in order, and normal refreshes continue. Devices after v0.5.0a5 step over
+records that the server [retired](audit-data.md#retire-older-server-event-payloads).
+They also report an error if the queue is empty and the server lacks records.
+Older devices stop with HTTP 409 at a retired record and report success for an
+empty queue. Update them first or compare their head with a heartbeat from
+`control refresh`. If the last record itself is retired, the replay ends with 409 as
+well. Then run an allowed command through the hook and replay again. The server accepts
+the new record only if it knows all earlier ones, so a successful replay shows that
+nothing is missing. A failed request without a `pending` status proves nothing.
+
+A compacted queue also works if its first record follows the restored position or lies
+before it. Otherwise the server lacks the records in between and keeps returning 409. There is no command to skip that gap. Record the missing range, preserve
 queue, cursor and head, revoke the old device identity and enroll the
-workstation under a new name with a fresh audit path. A larger
+workstation under a new name. Use a fresh private directory for configuration,
+signed cache, audit log and cursor, because the old cache belongs to the old
+identity. A larger
 `audit_queue_bytes` keeps acknowledged records longer and shortens this gap.
 
 ## Interpreting a local recovery measurement

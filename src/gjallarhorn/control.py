@@ -174,6 +174,8 @@ def parser():
         "model-check", help="Check model deployment without running inference"
     )
     model_check.add_argument("--model-registry", type=Path, required=True)
+    model_check.add_argument("--database-credentials", type=Path)
+    model_check.add_argument("--require-database-tls", action="store_true")
     inventory = sub.add_parser(
         "inventory", help="List principals and policy digests for disaster recovery"
     )
@@ -915,6 +917,19 @@ def remote(args):
         assert device
         config = device
 
+        def beat():
+            from .integrity import heartbeat
+
+            return heartbeat(client, config, args.config)
+
+        def beat_after_failure():
+            # Report it separately and preserve the original failure.
+            if config.chain:
+                try:
+                    beat()
+                except Exception as exc:  # noqa: BLE001 - never echo event contents
+                    print(f"Integrity heartbeat failed ({type(exc).__name__})", file=sys.stderr)
+
         def deliver():
             if not config.audit.exists():
                 cursor = config.audit.with_name(config.audit.name + ".cursor")
@@ -935,13 +950,7 @@ def remote(args):
                     print(f"Audit upload failed ({type(exc).__name__})", file=sys.stderr)
                 else:
                     print(f"Audit events acknowledged: {count}", file=sys.stderr)
-                if config.chain:
-                    from .integrity import heartbeat
-
-                    try:
-                        heartbeat(client, config, args.config)
-                    except Exception as exc:  # noqa: BLE001 - preserve the original sync failure
-                        print(f"Integrity heartbeat failed ({type(exc).__name__})", file=sys.stderr)
+                beat_after_failure()
             raise
         result = {
             "revision": snapshot.policy.revision,
@@ -953,15 +962,26 @@ def remote(args):
         if args.cmd == "refresh":
             try:
                 result["acknowledged"] = deliver()
-            finally:
-                if config.chain:
-                    from .integrity import heartbeat
-
-                    result["integrity"] = heartbeat(client, config, args.config)
+            except Exception:
+                beat_after_failure()
+                raise
+            if config.chain:
+                result["integrity"] = beat()
         return result
     if args.cmd == "upload":
         assert device
-        return {"acknowledged": upload(client, device, batch_size=args.batch_size)}
+        count = upload(client, device, batch_size=args.batch_size)
+        if device.chain and not count:
+            # An empty queue proves nothing. Compare the head with the server.
+            from .client import AuditGap
+            from .integrity import heartbeat
+
+            if heartbeat(client, device, args.config)["status"] == "pending":
+                # A hook can have added a record in the meantime.
+                count = upload(client, device, batch_size=args.batch_size)
+                if not count:
+                    raise AuditGap
+        return {"acknowledged": count}
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"
@@ -1077,12 +1097,15 @@ def main(argv):
             print(json.dumps(result, indent=2))
             return 0 if result["ok"] else 1
         if args.cmd == "model-check":
+            from .server.database import configure, connect_string
             from .server.model_check import check
             from .server.providers import Registry
 
-            report = check(
-                os.environ["GJALLARHORN_DATABASE_URL"], Registry.load(args.model_registry)
+            credentials = args.database_credentials
+            dsn = configure(
+                os.environ["GJALLARHORN_DATABASE_URL"], credentials, args.require_database_tls
             )
+            report = check(connect_string(dsn, credentials), Registry.load(args.model_registry))
             print(json.dumps(report, indent=2))
             return 0 if report["ok"] else 1
         if args.cmd == "git-check":

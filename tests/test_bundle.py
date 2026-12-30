@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -438,16 +439,39 @@ def test_device_status_checks_local_requirements(signed, minimum):
     assert not report["ok"] and report["policy"]["status"] != "valid"
 
 
-def test_login_sync_checks_mode_before_install(signed, monkeypatch):
+@pytest.mark.parametrize(
+    "requirement,error",
+    [
+        ("mode", "."),
+        ("installation", "Missing installation trust"),
+        ("manifest", "Untrusted installation"),
+    ],
+)
+def test_login_sync_checks_device_before_install(signed, monkeypatch, requirement, error):
     from gjallarhorn.activation import login_sync
-    from gjallarhorn.policy import MinimumError
+    from gjallarhorn.integrity import _signed_bytes, _validate
 
     key, config, data = signed
     activate(config, bundle.issue(key, data))
     root = config.policy.parent
     plan = root / "login.toml"
     plan.write_text('[registrations]\nclaude="hooks.json"')
-    (root / "device.toml").write_text(f'''mode="observe"
+    trusted, other = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    signer = trusted.public_key().public_bytes_raw().hex()
+    pinned = f'audit_chain=true\nintegrity_manifest="signed"\nintegrity_signer="{signer}"\n'
+    if requirement == "manifest":
+        # Everything is valid except for the key that signed it.
+        names = [str(root / name) for name in ("device.toml", "hooks.json")]
+        payload = {
+            "format": "gjallarhorn-installation-v1",
+            "files": dict.fromkeys(names, "00" * 32),
+            "registrations": names[1:],
+        }
+        assert _validate(payload)
+        signature = other.sign(_signed_bytes(payload)).hex()
+        (root / "signed").write_text(json.dumps({"payload": payload, "signature": signature}))
+    (root / "device.toml").write_text(f'''{pinned if requirement == "manifest" else ""}
+mode="observe"
 policy="policy.json"
 audit="audit.jsonl"
 [managed]
@@ -465,7 +489,12 @@ ca_file="ca.pem"
     data["baseline"] = {
         "generation": 1,
         "revision": "org",
-        "policy": 'version=3\nrevision="org"\nrules=[]\nminimum_mode="guard"',
+        "policy": 'version=3\nrevision="org"\nrules=[]\n'
+        + (
+            'minimum_mode="guard"'
+            if requirement == "mode"
+            else f'[installation]\nsigner="{signer}"'
+        ),
     }
     calls = []
     monkeypatch.setattr(
@@ -473,7 +502,7 @@ ca_file="ca.pem"
         "request",
         lambda self, method, *args: calls.append(method) or bundle.issue(key, data),
     )
-    with pytest.raises(MinimumError):
+    with pytest.raises(ValueError, match=error):
         login_sync(plan)
     assert calls == ["GET"]
     assert config.snapshot().policy.baseline is None

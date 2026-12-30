@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -405,3 +406,60 @@ def test_default_denies_raw_access_even_in_combined_mode(database, tmp_path):
             report = principal.request("GET", "/v1/teams/A/report")
             for row in [*report["integrity"], *principal.request("GET", "/v1/teams/A/integrity")]:
                 assert "position" not in row and "reported_position" not in row
+
+
+def test_oversized_assignment_never_replaces_a_readable_one(database, server, tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.bundle import MAX_BUNDLE, Trust, encoded, issue
+    from gjallarhorn.client import activate
+    from gjallarhorn.server.store import enroll
+
+    org = "oversized"
+    team = Team(database, server, tmp_path, org, "A")
+    peers = tuple(f"P{index}" for index in range(8))
+    rules = 'version=3\nrevision="r{}"\nrules=[{{id="x",effect="allow",argv=["pwd"]}}]\n'
+    admins = {"A": team.admin}
+    for name in peers:
+        admins[name] = Client(server[0], enroll(database, org, name, "lead", "admin"))
+    for name, admin in admins.items():
+        publish(admin, name, rules.format(1))
+    token = enroll(database, org, "A", "joint", "device", policy_teams=peers)
+    team.device = Client(server[0], token)
+    team.path.write_text(team.path.read_text().replace('"client"', '"joint"'))
+    team.sync()
+    before = team.config.policy.read_bytes()
+    # The text fits as UTF-8. Escaped as in the stored file it takes twice the space.
+    text = rules.format(2) + ("# " + "规则" * 168 + "\n") * 1000
+    assert 9 * len(text.encode()) < MAX_BUNDLE < 9 * len(json.dumps(text))
+    for name, admin in admins.items():
+        publish(admin, name, text, 1)
+    reject(409, team.sync)
+    assert team.config.policy.read_bytes() == before
+    assert team.config.snapshot().policy.revision == "r1"
+    # A device also refuses such an assignment from an older server. It reads one that just
+    # fits, also after an update, and accepts a smaller one in its place.
+    key = Ed25519PrivateKey.generate()
+    trust = Trust(org, "A", "joint", key.public_key().public_bytes_raw().hex())
+    row = {"organization": org, "team": "A", "device": "joint", "generation": 1, "revision": "r2"}
+    device = replace(team.config, trust=trust, policy=tmp_path / "large" / "policy.json")
+    device.policy.parent.mkdir(0o700)
+    layers = {name: {"generation": 1, "revision": "r2", "policy": text} for name in peers}
+    row.update(policy=rules.format(2) + "# ", peers=layers)
+
+    def fill(size, **fields):
+        row["policy"] += "x" * (size - len(encoded(issue(key, row))))
+        return issue(key, dict(row, **fields))
+
+    activate(device, fill(MAX_BUNDLE))
+    assert device.policy.stat().st_size == MAX_BUNDLE
+    with pytest.raises(ValueError, match="too large"):
+        activate(device, fill(MAX_BUNDLE + 1, generation=2))
+    assert device.snapshot().generation == 1
+    layers = {name: dict(old, generation=2, policy=rules.format(2)) for name, old in layers.items()}
+    activate(device, issue(key, dict(row, generation=2, peers=layers)))
+    assert device.snapshot().generation == 2
+    # Smaller policies arrive again.
+    publish(admins["P0"], "P0", rules.format(3), 2)
+    publish(admins["P1"], "P1", rules.format(3), 2)
+    assert dict(team.sync().policy.memberships)["P0"] == 3

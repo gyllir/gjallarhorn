@@ -75,6 +75,16 @@ database in `GJALLARHORN_DATABASE_URL` and a trusted candidate registry.
 gjallarhorn control model-check --model-registry /keys/models/models.toml
 ```
 
+If the service reads its database login from a [separate file](deployment.md#rotate-database-logins-while-serving-requests),
+pass the same file. In a pod from the Helm chart with `databaseCredentialsSecret` that is
+
+```sh
+gjallarhorn control model-check --model-registry /keys/models/models.toml \
+  --database-credentials /database-credentials/credentials.json
+```
+
+Add `--require-database-tls` if the service uses it.
+
 The check reads a consistent PostgreSQL snapshot and checks local key files.
 It sends no inference requests and writes no configuration. Exit 0 means the
 checks passed. Exit 1 means a finding or an execution error. Read `issues` in
@@ -120,7 +130,8 @@ A replica with direct publishing enabled can still publish.
 Enabling review pauses a previously direct catalog until two administrators
 submit and approve it. Any change to the parsed registry, including changes
 to the administrator list, also pauses live, shadow and evaluation calls on
-replicas using the changed file. **Review changes** remains available even
+replicas using the changed file. Only `budget_delegates` is exempt, because it
+changes no destination or disclosure. **Review changes** remains available even
 without catalog edits. Verify destinations before resubmitting. Plan for
 the interruption and check the approval status on all replicas. Running
 requests may finish. An older replica can still use its previous settings.
@@ -132,7 +143,9 @@ requests may finish. An older replica can still use its previous settings.
    in the complete configuration and approves or rejects. The author can
    withdraw. Approval publishes immediately.
 3. After a registry or revision change or author revocation, reject or
-   withdraw the stale proposal and resubmit. Approval checks devices again.
+   withdraw the stale proposal and resubmit. If a change of administrators leaves
+   you unable to do either, your next submission replaces it. Approval checks
+   devices again.
    The registry fingerprint covers settings and credential paths. It does
    not cover the contents of credential files or remote model versions.
 
@@ -155,9 +168,13 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    retain the full configuration and author. The built-in prompt follows the
    installed software version.
 2. Review the effective destinations, fallback, disclosure and budget changes
-   for each listed team. Review the full configuration for changes such as
-   prompt guidance and canary membership. Publish. In **Evaluation Lab**, compare saved profiles using up
-   to ten synthetic lines such as `allow git status --short`. Labels are
+   for each listed team. These include the reservation per attempt and the
+   daily limits per profile and device. **Changed settings** lists every
+   difference, including profiles that no team uses, prompt guidance and canary
+   membership. The full configuration follows. Publish. In **Evaluation Lab**, compare saved profiles using up
+   to ten synthetic lines such as `allow git status --short`. Exactly one
+   space separates the verdict from the command. Further spaces belong to the
+   command and to the case-set digest. Labels are
    independent expectations. Use **Check inputs locally** to see how many
    distinct inputs each profile would receive. If conflicting labels share
    one input, review the [limits of redaction](evaluation.md#when-redaction-hides-the-distinction).
@@ -209,7 +226,9 @@ share = "analysis"
 
 Add the matching table to the trusted managed device configuration.
 Use the collector DNS name and the device's own private token file.
-For a private CA, also set `gateway_ca_file` to its absolute path.
+For a private CA, also set `gateway_ca_file` to its absolute path. With mutual TLS
+the judge uses the client certificate of `[managed.endpoint]` for the same host
+and port.
 
 ```toml
 [judge]
@@ -445,7 +464,8 @@ latency and charge. A stale initial request still returns HTTP 409.
 A failed live exchange immediately switches to the approved fallback, if
 configured. The next request tries the primary again. After two consecutive
 primary failures the next `fallback_requests` live requests use the fallback
-directly (default 5, range 0–1000). A successful primary exchange resets the
+directly (default 5, range 0–1000). Requests that the fallback budget refuses
+count as well. A successful primary exchange resets the
 failure count. Valid uncertain assessments remain subject to human review.
 Retries apply to evaluations only. With no fallback or both providers down,
 the hook uses its configured failure behavior. Each attempt still requires

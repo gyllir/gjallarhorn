@@ -58,8 +58,7 @@ the approved policy process. Check legacy commands for hidden controls.
 Existing model catalogs remain readable. Remove invisible control characters
 from prompts before submitting updates and resubmit affected pending changes.
 
-Replace Windows short names such as `İSECRE~1` with long names before
-upgrading either server or devices. Send queued records first. The server
+Send queued records before upgrading. The server
 rechecks exact matches against the cited policies. It accepts a different
 decision only if removing the classes expanded in a5 from all policies restores
 the reported match. The expanded classes include `git.clean`, `cloud.delete`,
@@ -104,6 +103,19 @@ information show `unverified` until the next successful sync.
 Use a separate restored database with the matching previous build if an
 upgrade must be abandoned. Reconcile all post-backup changes. Editing
 migration rows to force a downgrade is unsupported.
+
+## Return to v0.5.0a5
+
+The schema is the same, so the service can go back without a restore. Expect these limits
+until you update again:
+
+- v0.5.0a5 accepts requests with model settings up to 256 KiB. A larger catalog stays active
+  and readable, but a request above that size gets HTTP 413. A smaller replacement works.
+- A stale model proposal that a newer one replaced is open again after the newer one is
+  decided. A model administrator who is a different person from its author has to reject it.
+  If there is none, add one to the registry.
+- Records that only the newer service accepts stop the upload of the device again. The
+  queue continues after the next update.
 
 ## Upgrade from v0.4.0a5, a6 or a7
 

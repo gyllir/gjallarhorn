@@ -567,6 +567,14 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
             db.execute("ALTER ROLE runtime_a NOLOGIN")
         assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
 
+        # A local host name needs no TLS, as in the running service. Other names do.
+        for host in ("localhost", "db.example.test"):
+            named = make_conninfo(**params | {"host": host})
+            candidate.write_text(json.dumps({"user": "runtime_b", "password": "wrong"}))
+            error = psycopg.OperationalError if host == "localhost" else ValueError
+            with pytest.raises(error):
+                switch_login(named, path, candidate, False)
+
         # Change the password of the login in use.
         changed = secrets.token_urlsafe(32)
         candidate.write_text(json.dumps({"user": "runtime_b", "password": changed}))
@@ -1082,3 +1090,38 @@ def _check_integrity_exports(rows, root, tls_files):
             {"sourcetype": "gjallarhorn:integrity", "event": event},
         )
     ]
+
+
+def test_inventory_is_independent_of_database_defaults(postgres):
+    from gjallarhorn.server.store import inventory, publish_baseline
+
+    url, container = postgres
+    base = url.rsplit("/", 1)[0]
+
+    def create(name, *locale):
+        command = ("createdb", "-U", "postgres", "-T", "template0", "--locale", "C")
+        docker("exec", container, *command, *locale, name)
+        return f"{base}/{name}"
+
+    source = create("sorted_c")
+    target = create("sorted_en", "--locale-provider", "icu", "--icu-locale", "en-US")
+    migrate(source)
+    for team in ("Beta", "alpha"):
+        for name in ("Beta", "alpha"):
+            enroll(source, "order", team, name, "device", subject=name.encode().ljust(32))
+    publish_baseline(source, "order", (EXAMPLES / "organization.toml").read_bytes(), 0)
+    dump = ("exec", container, "pg_dump", "-U", "postgres", "-Fc", "-f", "/tmp/order.dump")
+    docker(*dump, "sorted_c")
+    restore = ("pg_restore", "-U", "postgres", "--no-owner", "--exit-on-error")
+    docker("exec", container, *restore, "-d", "sorted_en", "/tmp/order.dump")
+    with psycopg.connect(target, autocommit=True) as db:
+        names = db.execute("SELECT id FROM principals WHERE team='alpha' ORDER BY id").fetchall()
+        assert names == [("alpha",), ("Beta",)]
+        db.execute("ALTER DATABASE sorted_en SET DateStyle TO 'German'")
+        db.execute("ALTER DATABASE sorted_en SET TimeZone TO 'Asia/Tokyo'")
+    expected = inventory(source, "order")
+    assert expected["recovery_digests"]["report_subjects"]["rows"] == 4
+    assert inventory(target, "order") == expected
+    with psycopg.connect(target) as db:
+        db.execute("UPDATE organizations SET retention_days=30 WHERE id='order'")
+    assert inventory(target, "order") != expected

@@ -275,7 +275,13 @@ class Event(BaseModel):
                 expected = Response.CONTINUE
             elif c.count:
                 raise ValueError("Invalid count")
-        if self.response != expected:
+        # A managed device also stops in observe mode without a usable assignment or event.
+        stopped = (
+            self.mode == "observe"
+            and self.reason in ("invalid_policy", "invalid_event")
+            and self.response == "block"
+        )
+        if self.response != expected and not stopped:
             raise ValueError("Invalid response")
         if self.baseline_revision and not self.revision:
             raise ValueError("Missing team revision")

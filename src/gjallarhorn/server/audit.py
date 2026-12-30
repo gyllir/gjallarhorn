@@ -3,6 +3,7 @@
 """Validate historical rule claims without receiving the original action."""
 
 import logging
+import re
 from dataclasses import replace
 
 from fastapi import HTTPException
@@ -13,6 +14,7 @@ from ..catalog import forwarded_classes
 from ..event import Event
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
+from ..simulation import compact
 
 # Classes whose detectors gained matches since the 0.5.0a4 release.
 # Replay cannot tell which spelling an older device already recognized.
@@ -41,6 +43,9 @@ _WIDENED = frozenset(
         "scheduler.modify",
     }
 )
+
+# A policy can hold thousands of steps, and each one is compared with every team.
+_PEER_STEPS = 250
 
 
 def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
@@ -72,20 +77,13 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         if actual.reason != "split_required" or not isinstance(action, Bash) or source.version < 2:
             return actual
         # The event omits the spelling. Try the same literal chain without optional spaces.
-        chain = shell.parse(action.command)
-        if not chain:
-            return actual
-        compact = chain.steps[0] + "".join(
-            op + step for op, step in zip(chain.operators, chain.steps[1:], strict=True)
-        )
-        actual = policy.evaluate(Bash(compact, action.cwd), mode)
+        short = compact(action)
+        actual = policy.evaluate(short, mode)
         if actual.reason == "split_required" and event.source in ("claude_powershell", "codex"):
-            # The device expands PowerShell aliases before matching rules.
-            aliases = {"get-content": "gc", "get-childitem": "ls", "remove-item": "ri"}
-            for name, alias in aliases.items():
-                if compact.startswith(name + " "):
-                    original = alias + compact[len(name) :]
-                    return policy.evaluate(PowerShell(original, action.cwd, compact), mode)
+            # The device expands PowerShell aliases before matching rules but counts the
+            # submitted text. The receipt omits the alias, which has at least one character.
+            original = re.sub(r"(^|[;|])[^ ;|]+", r"\1?", short.command)
+            return policy.evaluate(PowerShell(original, action.cwd, short.command), mode)
         return actual
 
     def decide(action):
@@ -96,22 +94,8 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         ):
             return actual
 
-        widened = _WIDENED
-        if isinstance(action, Bash):
-            widened |= forwarded_classes(action)
-        if actual.rule_id not in widened:
-            return actual
-
-        # A single action can now match several classes across multiple policies.
-        def without_widened(layer: Policy) -> Policy:
-            return replace(
-                layer,
-                class_rules=tuple(pair for pair in layer.class_rules if pair[0] not in widened),
-                layers=tuple(without_widened(peer) for peer in layer.layers),
-                baseline=without_widened(layer.baseline) if layer.baseline else None,
-            )
-
-        if evaluate(action, without_widened(policy)) != expected:
+        widened = _widened(action)
+        if actual.rule_id not in widened or evaluate(action, _without(policy, widened)) != expected:
             return actual
         logging.getLogger("gjallarhorn.audit").warning(
             "class_difference request_id=%s reported=%s current=%s class=%s",
@@ -125,31 +109,97 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     actual = decide(rule.action)
     if actual == expected:
         return True
+    chain = shell.parse(rule.action.command) if isinstance(rule.action, Bash) else None
     if (
-        rule.effect is Verdict.DENY
-        and event.verdict == "deny"
-        and actual.verdict is Verdict.DENY
+        rule.effect in (Verdict.DENY, Verdict.REVIEW)
+        and event.verdict == rule.effect
+        and actual.verdict is rule.effect
         and actual.reason == event.reason
     ):
-        # Older devices selected the last identical denial in the same policy.
+        # Behind a wrapper such as sudo, an incomplete analysis tries the submitted spelling
+        # first and a complete one follows the policy. Older devices always did the former
+        # and selected the last identical denial in the same policy. For a review they
+        # counted a part only once, so an earlier copy left the whole step last.
+        spellings = {rule.action, *(chain.fragments() if chain and source.version >= 2 else ())}
         for layer in source.layers or (source,):
             if rule in layer.rules:
                 same = [
-                    r for r in layer.rules if r.action == rule.action and r.effect is Verdict.DENY
+                    r for r in layer.rules if r.action == rule.action and r.effect is rule.effect
                 ]
-                if len(same) > 1 and actual.rule_id == same[0].id and rule == same[-1]:
+                if rule in (same[0], same[-1]) and any(
+                    r.id == actual.rule_id and r.action in spellings for r in layer.rules
+                ):
                     return True
+    if not chain or actual.reason == "split_required":
+        return False
     # Another layer's allow can supply the missing cwd or the whole chain
     # containing a reviewed step. Require a witness that wins across all layers.
-    if not team.layers or not isinstance(rule.action, Bash):
-        return False
-    command = rule.action.command
-    return any(
-        other.effect is Verdict.ALLOW
-        and isinstance(other.action, Bash)
-        and command in other.action.command
-        and decide(other.action) == expected
+    if team.layers and any(
+        decide(other.action) == expected
         for other in team.rules
+        if other.effect is Verdict.ALLOW
+        and isinstance(other.action, Bash)
+        and (whole := shell.parse(other.action.command))
+        and rule.action in whole.fragments()
+    ):
+        return True
+    if expected.reason != "review_rule":
+        return False
+
+    if not team.layers or rule not in team.layers[0].rules:
+        return False
+    # Every team can review its own step of one command. The claim cannot show the other
+    # steps or how they were joined. Such a command needs a first team that reports this rule
+    # on its own and a step for every other team, and no team may deny any of these steps.
+    first, *others = (replace(layer, baseline=baseline) for layer in team.layers)
+    own = {r.id: r.action.command for r in first.rules if isinstance(r.action, Bash)}
+
+    def possible(action) -> bool:
+        for layer in (first, *others):
+            found = evaluate(action, layer)
+            if found.verdict is Verdict.DENY and found.reason in (
+                "organization_class",
+                "class_rule",
+            ):
+                found = evaluate(action, _without(layer, _widened(action)))
+            if found.verdict is Verdict.DENY:
+                return False
+            # In its own team, a review of fewer steps would take the place of this rule.
+            if layer is first and found.reason == "review_rule" and found.rule_id != rule.id:
+                other = shell.parse(own[found.rule_id])
+                if other and len(other.steps) < len(chain.steps):
+                    return False
+        return True
+
+    if not matches(event, first, baseline) or not possible(rule.action):
+        return False
+    for peer in others:
+        steps = [
+            r.action
+            for r in peer.rules
+            if r.effect is Verdict.REVIEW and isinstance(r.action, Bash)
+        ]
+        if any(map(possible, steps[:_PEER_STEPS])):
+            continue
+        if len(steps) <= _PEER_STEPS:
+            return False
+        # A refusal would stop the queue of a device that may be right.
+        logging.getLogger("gjallarhorn.audit").warning(
+            "unchecked_review request_id=%s rule=%s", event.request_id, event.rule_id
+        )
+    return True
+
+
+def _widened(action) -> frozenset[str]:
+    return _WIDENED | forwarded_classes(action) if isinstance(action, Bash) else _WIDENED
+
+
+def _without(policy: Policy, classes: frozenset[str]) -> Policy:
+    return replace(
+        policy,
+        class_rules=tuple(pair for pair in policy.class_rules if pair[0] not in classes),
+        layers=tuple(_without(peer, classes) for peer in policy.layers),
+        baseline=policy.baseline and _without(policy.baseline, classes),
     )
 
 
@@ -159,6 +209,7 @@ def authorize(
     """Raise ValueError unless this organization policy accepts the signed answer.
 
     Clients up to v0.4.0a7 did not ask for the review factor on an escalated denial.
+    Clients up to v0.5.0a5 did not ask for it on a personal denial.
     """
     assert event.confirmation and event.confirmation.outcome != "unavailable"
     reviewer = event.confirmation.reviewer
@@ -186,7 +237,7 @@ def authorize(
     pin = effective.verification(
         event.verdict,
         reviewer,
-        "" if earlier and event.reason == "judge_escalation" else event.reason,
+        "" if earlier and event.reason in ("judge_escalation", "personal_deny") else event.reason,
         event.denial_explanation,
         rule_id=event.rule_id,
     )

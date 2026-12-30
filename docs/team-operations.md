@@ -112,8 +112,9 @@ two `--approval` files to `baseline-plan --apply`.
 
 Use `--policy examples/release.toml` without `--apply` to see which team
 rules would take effect after removing the freeze. Review every new allow.
-This report describes policy decisions. Actual hook responses also depend
-on the device mode.
+This report describes policy decisions before a model assessment. It does not
+apply `judge_outage`, unlike the team comparison. Actual hook responses also
+depend on the device mode.
 
 Team admins can read this layer with `control show`. They can only publish
 their own team layer. The server signs both layers together. The device
@@ -276,12 +277,21 @@ server schema with `control migrate` before using the updated software.
 2. Distribute the printed lowercase public key via the same trusted channel
    as the original pin. Add it as `next_public_key` under `[managed]` on
    each client. Keep `public_key` in place. Validate the existing cache.
-3. Restart the API with `control serve --service combined --key "$state/next.key"`. A client
+   If a [signed installation manifest](devices.md#require-a-managed-installation)
+   covers `device.toml`, each change of this file needs a new one. Sign one for this
+   configuration and one for step 4 and replace configuration and manifest together.
+   `validate` does not check the manifest. Run an allowed command through the
+   hook and check the next heartbeat.
+3. Restart the API with `--key "$state/next.key"` and its previous `--service`
+   value. With split services, restart reports with the new public key as
+   `--verification-key` at the same time. In Helm, replace `signer.key` in the
+   operations Secret, set `verificationKey` on the reports release and restart both.
+   Until then reports lists updated devices as `old_key`. A client
    without the new pin keeps its old cache until it expires. Run `sync` on
    updated clients and check `devices` for the expected signer.
 4. After a successful refresh, move the new value to `public_key` and remove
-   `next_public_key` from that device. Retire the previous private key after
-   checking the rollout.
+   `next_public_key` from that device, with the second manifest if one is required.
+   Retire the previous private key after checking the rollout.
 
 During the overlap sync rejects a switch back from the new key to the old
 one even at a higher policy generation. This check depends on the intact

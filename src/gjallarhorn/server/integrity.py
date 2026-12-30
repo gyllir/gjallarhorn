@@ -104,14 +104,24 @@ def fleet(db, scope, *, exact=False):
     ).fetchall()
 
 
+def lock_device(db, identity):
+    """Order overlapping receipts of one device before the first of them takes a row lock."""
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,3307182))", ("/".join(identity),))
+
+
 def reserve_event(db, identity, limit: int):
     # Count committed new receipts across replicas. Retries and rolled back batches are free.
+    # A statement that waited can carry the previous minute. It counts in the current one.
     row = db.execute(
         """INSERT INTO audit_rates AS r(organization,team,device,minute,accepted)
         VALUES (%s,%s,%s,date_trunc('minute',statement_timestamp()),1)
         ON CONFLICT (organization,team,device) DO UPDATE SET
-          minute=excluded.minute,accepted=CASE WHEN r.minute=excluded.minute THEN r.accepted+1 ELSE 1 END
-        WHERE r.minute<>excluded.minute OR r.accepted<%s RETURNING accepted""",
+          minute=CASE WHEN r.minute-excluded.minute BETWEEN interval '0' AND interval '1 minute'
+            THEN r.minute ELSE excluded.minute END,
+          accepted=CASE WHEN r.minute-excluded.minute BETWEEN interval '0' AND interval '1 minute'
+            THEN r.accepted+1 ELSE 1 END
+        WHERE r.minute-excluded.minute NOT BETWEEN interval '0' AND interval '1 minute'
+          OR r.accepted<%s RETURNING accepted""",
         (*identity, limit),
     ).fetchone()
     if not row:

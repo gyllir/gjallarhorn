@@ -51,6 +51,16 @@ class Rejected(Exception):
         )
 
 
+class AuditGap(Rejected):
+    def __init__(self):
+        super().__init__(409)
+        text = (
+            "The server lacks audit records that are no longer in the local queue. "
+            "Preserve queue, cursor and head and reconcile them with the central receipts."
+        )
+        self.args = (text,)
+
+
 def endpoint_origin(url: str) -> str:
     if not url.isascii() or not url.isprintable() or " " in url or "\\" in url:
         raise ValueError("Invalid origin")
@@ -239,6 +249,14 @@ def activate(config: Config, envelope: dict, *, check_policy: bool = False):
         new = trust.verify(envelope)
         if check_policy:
             config.check_policy(new.policy)
+            baseline = new.policy.baseline
+            if baseline and baseline.installation:
+                from .integrity import _pins
+
+                signer = baseline.installation["signer"]
+                if not config.manifest or config.integrity_signer != signer:
+                    raise ValueError("Missing installation trust")
+                _pins(config.manifest, signer)
         for cached in (target, config.policy_floor):
             try:
                 previous = read_limited(cached, MAX_BUNDLE, trusted=True)
@@ -252,6 +270,9 @@ def activate(config: Config, envelope: dict, *, check_policy: bool = False):
         # A crash between replacements leaves mismatching files. Hooks refuse
         # them and the next sync must meet both independently verified floors.
         payload = encoded(envelope)
+        if len(payload) > MAX_BUNDLE:
+            # The device could not read this file again.
+            raise ValueError("Assignment too large")
         atomic_write(config.policy_floor, payload)
         atomic_write(target, payload)
         return new
@@ -284,6 +305,24 @@ def _send(client: Client, trust, events: list[dict], *, release: bool = False):
         confirmed = receipt.get("request_ids") == [item["request_id"] for item in events]
     if not confirmed:
         raise ValueError("Invalid receipt")
+
+
+def _replay(client: Client, trust, events: list[dict]) -> tuple[int, Rejected | None]:
+    """Step over retired records, whose content the server can no longer compare.
+
+    A later record is only accepted if the server knows the whole chain before it.
+    So only the refusal of the last record counts.
+    """
+    try:
+        _send(client, trust, events)
+        return len(events), None
+    except Rejected as exc:
+        if exc.status != 409:
+            raise
+        if len(events) == 1:
+            return 0, exc
+    results = [_replay(client, trust, [event]) for event in events]
+    return sum(count for count, _ in results), results[-1][1]
 
 
 def acknowledge_decision(config: Config, event: dict) -> None:
@@ -426,6 +465,7 @@ def upload(
             return 0
     cursor = config.audit.with_name(config.audit.name + ".cursor")
     count = 0
+    refused = None
     with (
         _open_queue(client, config, incremental) as fd,
         os.fdopen(fd, "rb", closefd=False) as stream,
@@ -446,8 +486,12 @@ def upload(
                 if through and event["chain"]["number"] == through:
                     break
             with delivery(config, client.remaining(LOCK_SECONDS)):
-                _send(client, config.trust, events)
-            count += len(events)
+                if config.chain and not incremental:
+                    accepted, refused = _replay(client, config.trust, events)
+                else:
+                    _send(client, config.trust, events)
+                    accepted = len(events)
+            count += accepted
             if incremental:
                 atomic_write(cursor, encoded(_cursor(stream, client.origin)))
                 if count == UPLOAD_LIMIT:
@@ -456,6 +500,11 @@ def upload(
                 break
         if incremental:
             _compact(config, stream, client.deadline)
+        elif refused:
+            raise refused
+        elif config.chain:
+            # The next refresh must not start at a retired record again.
+            atomic_write(cursor, encoded(_cursor(stream, client.origin)))
     return count
 
 
@@ -500,6 +549,12 @@ def _queue_status(config: Config, origin: str) -> dict:
         return dict(info, status="invalid")
 
 
+def _problem(error: Exception) -> str:
+    if isinstance(error, FileNotFoundError):
+        return "missing"
+    return "unavailable" if isinstance(error, OSError) else "invalid"
+
+
 def status(config: Config, url: str | None) -> dict:
     """Inspect only local files. The URL selects the expected receipt cursor."""
     trust = config.trust
@@ -526,12 +581,17 @@ def status(config: Config, url: str | None) -> dict:
             "remaining_seconds": remaining,
             "pin": "current" if snapshot.signer == trust.public_key else "next",
         }
-    except FileNotFoundError:
-        policy = {"status": "missing"}
-    except OSError:
-        policy = {"status": "unavailable"}
-    except (ValueError, TypeError, RecursionError, KeyError, OverflowError):
-        policy = {"status": "invalid"}
+    except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError) as exc:
+        policy = {"status": _problem(exc)}
+    if config.personal:
+        try:
+            config.load_personal()
+            policy["personal"] = "valid"
+        except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError) as exc:
+            policy["personal"] = _problem(exc)
+            # The hook refuses the whole policy without the personal restrictions.
+            if policy["status"] == "valid":
+                policy["status"] = "invalid"
     queue = _queue_status(config, origin)
     return {
         "organization": trust.organization,

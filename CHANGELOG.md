@@ -2,6 +2,117 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## v0.5.0a6
+
+**Update the servers before the devices.** An older server can refuse records of a newer
+device for an exact allow of a preview that no longer has a class, and for an exact
+file, HTTP or MCP review rule next to a class review.
+
+- **Existing class rules can match more commands.** `code.embedded` now covers programs
+  that an interpreter reads from a here-document, such as `python3 - <<EOF`, and switches
+  such as `perl -ne` and `node -p`. If you deny this class, check how often your agents
+  use that form.
+  `examples/guard-policy.toml` now reviews this class.
+- `network.execute` covers a downloaded file that a later step runs, downloads
+  substituted into Python, Ruby, Perl, PHP or Node and `deno run -`.
+- SQL checks read text piped from `echo` or `printf`. An unpaired quote in a
+  here-document no longer hides its statements.
+- Checks follow commands behind `docker exec`, `kubectl exec` and `ssh` options.
+  They find database resets behind `npx`, `uv run` and `poetry run`, `aws s3` deletions
+  after global options and Kubernetes kinds in capital letters.
+- A command step with more than 64 words keeps its classes.
+- Fewer false alarms for `find -exec grep`, `mv` into the home directory, `jq` filters,
+  options of a script, the SQL function `TRUNCATE()`, `icacls` listings, `Copy-Item -Force`
+  and previews with `git push --dry-run`, `apt-get -s`, `Remove-Item -WhatIf`, `kubectl`,
+  `rsync` and Terraform.
+- A personal denial now needs at least the confirmation of the review it replaces.
+  With `judge_outage = "block"` or a required model it permits no exception for an
+  action without a team rule. The audit record then names a prohibited exception instead of
+  an unavailable reviewer. The server still accepts earlier records.
+- The longest matching denial and then the first declared one also win in commands
+  that cannot be fully parsed.
+- An exact review rule for a file, an HTTP request or an MCP call keeps its name and
+  guidance next to a class review. A personal class denial no longer shows the text of a
+  rule with the same name.
+- With a required shell parser, every team and the personal policy check downloads
+  piped inside `bash -c`. A quoted `>` is no longer read as a redirection.
+
+### Server
+
+- **The server accepts more genuine receipts that stopped the upload of a device.**
+  They cover reviews from several teams for one command, repeated steps, denials
+  behind `sudo`, PowerShell aliases in every step and personal denials without the
+  review factor. Existing queues continue after the server update. See
+  [what changes if you go back](docs/upgrade.md#return-to-v050a5).
+- Overlapping uploads of one device no longer cause a false gap or an exceeded minute limit.
+- The server accepts observation records of an action that stopped without a valid
+  policy or event. Devices do not send them yet.
+- An assignment over 16 MiB is refused before it replaces a readable one.
+- Promotions of dependent teams wait for each other. A person cannot review their own
+  policy proposal under a new grant.
+- Model settings: Stored catalogs can always be submitted again. New administrators can
+  replace a proposal that nobody can close. Earlier proposals can be approved after an
+  update. An exhausted fallback budget no longer delays the return to the primary.
+  Invalid test commands get HTTP 422. Repeated budget grants work during the clock change.
+- Policy and organization previews include chains without optional spaces, edits and
+  patches, and a current policy that refuses the selected mode. A stricter result for one
+  spelling never hides that another one is newly allowed.
+- Suggestions respect a declined exceptional review. In reports by day or week
+  and in suggestions, records without a class no longer change groups. The organization
+  intelligence still counts them.
+- `control upload` continues after records that the server retired and reports an error if
+  an emptied audit queue leaves records missing on the server.
+- The gateway judge works with mutual TLS. A changed `cache_seconds` applies at
+  once and never brings back an older assessment.
+- Decision reports tell federated MFA from a FIDO2 assertion. Releasing an incident
+  protects the enrollment file and saves a new access log durably.
+- Helm requires `serviceMode`, copies files with a leading dot and accepts a client label
+  per release, so one proxy can reach operations and reports.
+- `switch-database-login` accepts `localhost`. Keycloak accounts can have 256 mapped groups.
+  Recovery inventories no longer depend on the database locale. **Save a new inventory
+  after the update.**
+
+### Console
+
+- If another analyst saved a finding first, your entries stay and appear next to
+  the newer version. Saving again needs a confirmation. Failed requests no longer close a dialog with your entries.
+- If your teams cannot be loaded after sign-in, retry without a new code.
+- Looking up a decision reads and records it once. Traces name the team, generation
+  and author of a rule from another team.
+- A submitted or published change stays confirmed when the next page fails to load.
+  Submitted policies show their proposal ID.
+- The policy simulation shows review settings that a candidate removes.
+- Model profiles can be moved or removed after their source left the registry.
+- The model review lists every changed setting, including profiles no team uses. Its
+  comparison per team covers daily limits per device and profile and the reservation
+  per attempt.
+- Evaluation Lab keeps every space of a command. Exactly one space follows the
+  verdict. Results and ratings stay while you edit the draft.
+
+### Devices and guides
+
+- Two audit repairs at the same time no longer record an interruption twice and stop
+  the upload.
+- `login-sync` and `activate-hooks` check a required installation signer and the local
+  manifest before they replace a working assignment.
+- `activate-hooks` can run again after an interruption on macOS and on file systems
+  without an exclusive rename. It removes only the temporary file that it created
+  and names a leftover file of an older version.
+- `control status` reports a personal policy that the hook cannot load.
+- A policy refresh during a hook no longer blocks the action by chance.
+- With `on_registration_change = "report"`, a registration that became a link or cannot
+  be read is reported and no longer blocks.
+- `restore-settings` accepts files up to 16 MiB, like the manifest.
+- `control refresh` names the failed upload even if the heartbeat fails as well.
+- Codex patches may contain unchanged lines that start with asterisks.
+- A PowerShell command with an expanded form over 4096 characters stays blocked even
+  if the policy permits exceptions.
+- `model-check` accepts `--database-credentials` and `--require-database-tls`.
+- The setup skill no longer depends on the umask and reports a missing shell parser.
+  The package check no longer depends on the umask either.
+- The guide for removing Gjallarhorn on Windows delivers all events first. The guides
+  for the manual pilot, federation, findings and signed Windows settings work as written.
+
 ## v0.5.0a5
 
 This release adds rules for file changes and MCP tools, recognizes more commands by
