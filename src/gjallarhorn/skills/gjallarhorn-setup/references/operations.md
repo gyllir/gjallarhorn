@@ -39,8 +39,9 @@ check file and directory ownership, links and write permissions.
 For `invalid_toml`, check syntax. For `shell_rule_format`, use an argv
 array in v2/v3 shell rules. Older clients may only say `validation_failed`.
 The configuration `warning` with `shell_parser_unavailable` means that the policy
-is valid but every shell command is blocked. Install the `shell-check` extra or
-check the configured parser socket.
+is valid but shell commands cannot be checked. Guard, enforce and advise block
+each one. `observe` lets them run and records an error. Install the `shell-check`
+extra or check the configured parser socket.
 
 ## Interpret the result
 

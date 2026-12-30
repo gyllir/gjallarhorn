@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: MPL-2.0
 """Local test issuer. Keys live only in the temporary test directory or memory."""
 
+import os
 import sys
 import time
 
 import pytest
+
+# Configuration that the group can write is refused. Fixtures need the usual file modes.
+os.umask(0o022)
 
 # These tests set file modes or use Unix sockets, symbolic links or shell scripts.
 # test_windows.py and test_powershell.py cover the Windows counterparts.

@@ -5,9 +5,10 @@ A new finding starts from one review, denial or error. A
 opens **Findings**, enters the request ID from the case, chooses **Look up request**
 and then **Manage finding**. Team administrators can update existing findings in
 **Findings**. They can only reach single decisions through **Audit → Trace** in a
-synthetic demo that runs with `--synthetic-audit`. Kiro replays are excluded. Choose
-an active team administrator as owner, set priority and record a short
-rationale. Each update adds a version with the authenticated actor and UTC
+synthetic demo that runs with `--synthetic-audit`. Kiro replays are excluded. A
+responder becomes the owner. An administrator can choose any active administrator
+or responder. Set priority and record a short rationale.
+Each update adds a version with the authenticated actor and UTC
 time. A stale edit returns 409. Inspect the new version before retrying.
 A revoked owner is marked in the queue. Assign the case to another admin.
 

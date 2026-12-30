@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -180,7 +181,7 @@ def test_windows_selection(tmp_path, monkeypatch, capsys):
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux publication")
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
 def test_retry_after_publication(tmp_path, platform):
-    from gjallarhorn.activation import _publish
+    from gjallarhorn.activation import RegistrationConflict, _publish
 
     target = tmp_path / "hooks"
     subprocess.run(
@@ -205,20 +206,56 @@ activation._publish(Path(sys.argv[1]), b'expected')
         ],
         check=True,
     )
-    assert target.stat().st_nlink == (1 if platform == "linux" else 2)
-    unrelated = tmp_path / "tmp-unrelated"
-    unrelated.write_bytes(b"expected")
+    # Linux links as well where the file system cannot rename without replacing.
+    assert platform == "linux" or target.stat().st_nlink == 2
+    names = set(tmp_path.iterdir())
+    with pytest.raises(RegistrationConflict):
+        _publish(target, b"other")
+    assert set(tmp_path.iterdir()) == names
     assert not _publish(target, b"expected")
-    assert target.stat().st_nlink == 1
+    assert list(tmp_path.iterdir()) == [target]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
-def test_other_links_to_a_registration_stay_refused(tmp_path):
+@pytest.mark.parametrize("step", ["listed", "compared"])
+def test_parallel_retry_after_publication(tmp_path, monkeypatch, step):
+    from gjallarhorn import activation
+
+    target = tmp_path / "hooks"
+    target.write_bytes(b"expected")
+    target.chmod(0o600)
+    leftover = tmp_path / ".gjallarhorn-ab12_xyz"
+    leftover.hardlink_to(target)
+    # The other retry removes the name first.
+    glob, same = Path.glob, os.path.samestat
+
+    def listed(self, pattern):
+        names = list(glob(self, pattern))
+        leftover.unlink()
+        return names
+
+    def compared(one, two):
+        leftover.unlink(missing_ok=True)
+        return same(one, two)
+
+    if step == "listed":
+        monkeypatch.setattr(Path, "glob", listed)
+    else:
+        monkeypatch.setattr("os.path.samestat", compared)
+    assert not activation._publish(target, b"expected")
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+@pytest.mark.parametrize(
+    "name", ["alias", "tmp-backup", "tmpab12_xyz", ".gjallarhorn-backup", ".gjallarhorn-OLD_COPY"]
+)
+def test_other_links_to_a_registration_stay_refused(tmp_path, name):
     from gjallarhorn.activation import _publish
 
     target = tmp_path / "hooks"
     assert _publish(target, b"expected")
-    alias = tmp_path / "alias"
+    alias = tmp_path / name
     alias.hardlink_to(target)
     with pytest.raises(PermissionError):
         _publish(target, b"expected")

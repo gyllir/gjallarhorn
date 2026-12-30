@@ -1195,6 +1195,9 @@ def test_patch_collects_all_paths(separator):
         " *** End of File",
         " *** End Patch",
         " *** Begin Patch",
+        " ***Delete File: b",
+        "\t***\tMOVE  TO : b",
+        " *** Environment ID: b",
         "*** Move to: b",
         "*** Delete File: b\u2028*** Delete File: c",
         "*** Delete File: b\r*** Delete File: c",
@@ -2100,7 +2103,19 @@ def test_recovery_of_large_pinned_settings(tmp_path):
         restore(manifest, settings, backup)
 
 
-@pytest.mark.parametrize("line", [" ***", " *****/", "  ***bold***", "  *** note"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        " ***",
+        " *****/",
+        "  ***bold***",
+        "  *** note",
+        " ***Update***",
+        " ***Move*** the files",
+        " *** Add files here",
+        " *** End of section ***",
+    ],
+)
 def test_patch_context_may_start_with_asterisks(line):
     from gjallarhorn.hosts import decode
 

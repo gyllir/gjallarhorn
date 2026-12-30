@@ -229,15 +229,22 @@ the host settings again.
 To remove Gjallarhorn, close all agent sessions and start your agent without the
 settings or delete the hook entries.
 
-**On a managed device deliver all events first.** One refresh sends at most 100.
-Stop the task, then repeat the last two commands until the refresh succeeds and the
-status shows `"pending_bytes": 0`.
+If you still need the audit log, copy it now. On a managed device stop the task
+first. A refresh can remove delivered events from the file.
 
 ```powershell
 $app = "$env:LOCALAPPDATA\gjallarhorn"
 $state = "$app\state"
+Disable-ScheduledTask GjallarhornRefresh  # only on a managed device
+Copy-Item "$state\audit.jsonl" "$HOME\gjallarhorn-audit.jsonl"
+```
+
+**On a managed device deliver all events before you delete anything.** One refresh
+sends at most 100. Repeat these commands until the refresh succeeds and the status
+shows `"pending_bytes": 0`.
+
+```powershell
 $gj = "$app\venv\Scripts\gjallarhorn.exe"
-Disable-ScheduledTask GjallarhornRefresh
 & $gj control refresh --token-file "$state\device.token" --config "$state\device.toml"
 & $gj control status --config "$state\device.toml"
 ```
@@ -250,8 +257,7 @@ events exist only there. Afterwards remove the task and have the operator
 Unregister-ScheduledTask GjallarhornRefresh -Confirm:$false
 ```
 
-The folder contains policy, keys and the audit log. Copy `state\audit.jsonl` to a
-private place if you still need it. Then delete the folder.
+The folder contains policy, keys and the audit log. Delete it.
 
 ```powershell
 Remove-Item -Recurse "$env:LOCALAPPDATA\gjallarhorn"

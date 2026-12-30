@@ -338,16 +338,24 @@ def test_long_reading_has_no_exceptional_review(tmp_path, monkeypatch, size):
     pytest.importorskip("cryptography")
     from dataclasses import replace
 
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.confirmation import Reviewer
     from gjallarhorn.local import Config, JudgeConfig
     from gjallarhorn.policy import JudgeEndpoint, JudgeRequest, Policy
 
     endpoint = ("local", "openai_chat", 8080, "test")
+    reviewer = Reviewer(
+        str(tmp_path / "socket"), Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    )
     org = Policy(
         "org",
         (),
         version=3,
         command_judge=JudgeEndpoint(*endpoint),
         exceptions=(("unclassified", "explained"),),
+        reviewer_keys=(reviewer.public_key,),
+        confirmation=(("deny", "standard"),),
     )
     judged = JudgeRequest("local", "command")
     policy = Policy("team", (), version=3, baseline=org, judge=judged)
@@ -355,13 +363,27 @@ def test_long_reading_has_no_exceptional_review(tmp_path, monkeypatch, size):
     load = Config.load
     # The event scope is all that the hook needs from the enrollment here.
     scope = type("Scope", (), {"organization": "o", "team": "t", "device": "d"})()
-    monkeypatch.setattr(Config, "load", lambda path: replace(load(path), trust=scope, judge=judge))
+    monkeypatch.setattr(
+        Config,
+        "load",
+        lambda path: replace(load(path), trust=scope, judge=judge, reviewer=reviewer),
+    )
     monkeypatch.setattr("gjallarhorn.hook._load_policy", lambda *_: policy)
     asked = []
-    monkeypatch.setattr(
-        "gjallarhorn.judge.advise", lambda *_, **__: asked.append(1) or {"status": "timeout"}
-    )
+
+    def advise(*_, **__):
+        asked.append("model")
+        words = {"summary": "s", "effect": "e", "concern": "c"}
+        return {"status": "ok", "verdict": "deny", "risk": "high", "explanation": words}
+
+    def ask(*_):
+        asked.append("person")
+        return {"outcome": "confirmed", "count": 2}
+
+    monkeypatch.setattr("gjallarhorn.judge.advise", advise)
+    monkeypatch.setattr(Reviewer, "ask", ask)
     parser_output(monkeypatch, (0, 0, "ForEach-Object", "%", "{ x }".ljust(size)))
     result = _assess(tmp_path, "gci | % { x }", 'argv=["pwd"]', "deny")
     assert (result["verdict"], result["reason"]) == ("deny", "unclassified")
-    assert bool(asked) == (size == 100)
+    assert asked == (["model", "person"] if size == 100 else [])
+    assert result["response"] == ("continue" if size == 100 else "block")

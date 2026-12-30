@@ -7,9 +7,11 @@ import errno
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from . import claude, hosts
@@ -23,6 +25,7 @@ PROFILES = {
     "standard": (*_SHELLS, "Write", "Edit"),
     "extended": (*_SHELLS, "Write", "Edit", "Read", "MCP"),
 }
+_TEMPORARY = ".gjallarhorn-"
 
 
 class RegistrationConflict(ValueError):
@@ -118,20 +121,26 @@ def _check_destination(target):
         raise ValueError("Untrusted target directory")
 
 
-def _existing(target: Path) -> bytes:
+def _existing(target: Path, content: bytes) -> bytes:
     """Read a registration and finish a publication that stopped between link and cleanup."""
     info = target.lstat()
     if stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and trusted_directory(target.parent):
-        for name in target.parent.glob(tempfile.gettempprefix() + "*"):
-            if name != target and os.path.samestat(info, name.lstat()):
-                name.unlink()
-                break
+        if (existing := read_limited(target)) != content:
+            return existing
+        for name in target.parent.glob(_TEMPORARY + "*"):
+            # Only names that _publish generates. Another retry can remove the name first.
+            if re.fullmatch(r"[a-z0-9_]{8}", name.name.removeprefix(_TEMPORARY)):
+                with suppress(FileNotFoundError):
+                    if os.path.samestat(info, name.lstat()):
+                        name.unlink()
     return read_limited(target, trusted=True)
 
 
 def _publish(target, content):
     _check_destination(target)
-    with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as tmp:
+    with tempfile.NamedTemporaryFile(
+        dir=target.parent, prefix=_TEMPORARY, delete_on_close=False
+    ) as tmp:
         tmp.write(content)
         tmp.flush()
         os.fsync(tmp.fileno())
@@ -153,7 +162,7 @@ def _publish(target, content):
             else:
                 os.link(tmp.name, target)
         except FileExistsError:
-            if (existing := _existing(target)) != content:
+            if (existing := _existing(target, content)) != content:
                 raise _conflict(existing, content) from None
             return False
     sync_directory(target.parent)
@@ -204,7 +213,7 @@ def activate(args):
             args.profile if host == "claude" else None,
         )
         content = (json.dumps(data, indent=2) + "\n").encode()
-        if os.path.lexists(target) and (existing := _existing(target)) != content:
+        if os.path.lexists(target) and (existing := _existing(target, content)) != content:
             raise _conflict(existing, content)
         planned[str(target)] = content
     pending = 0
