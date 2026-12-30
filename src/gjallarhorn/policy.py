@@ -351,7 +351,7 @@ class Policy:
             and replace(self, personal=None).evaluate(action).unmatched
         ):
             # No model assessed the action before the personal rule stopped it.
-            raise ValueError("Judge assessment required")
+            raise ExceptionProhibited("Judge assessment required")
         # A denial never needs less than the review it replaced, whether a model rating,
         # a personal rule or another team turned that review into a denial.
         if reason in ("judge_outage", "judge_escalation", "personal_deny") or (
@@ -735,6 +735,18 @@ class Policy:
         else:
             result = self._evaluate(action, escalates=escalates)
         if (
+            result.reason == "class_rule"
+            and result.verdict is Verdict.REVIEW
+            and not isinstance(action, Bash)
+        ):
+            # An exact rule explains more than the class. Name it only after the teams are
+            # combined, so that a team's class still decides which review comes first.
+            for layer in self.layers or (self,):
+                exact = layer._index.get(action)
+                if exact and exact.effect is Verdict.REVIEW:
+                    result = Decision(Verdict.REVIEW, "review_rule", exact.id)
+                    break
+        if (
             self.personal
             and result.reason not in ("organization_deny", "organization_class", "split_required")
             and (result.reason != "unclassified" or result.unmatched)
@@ -844,9 +856,6 @@ class Policy:
                     if broad.effect is Verdict.DENY:
                         return Decision(Verdict.DENY, reason, broad.id)
                     review = Decision(Verdict.REVIEW, "review_rule", broad.id)
-                if veto and veto.effect is Verdict.REVIEW:
-                    # The exact rule explains more than a class or a broad rule.
-                    review = Decision(Verdict.REVIEW, "review_rule", veto.id)
 
         # A broader class match must not replace escalation (including an
         # outage block) for actions without an explicit rule. Matched actions

@@ -2093,6 +2093,8 @@ def test_personal_denial_keeps_review_requirement():
 
 
 def test_personal_denial_keeps_outage_block():
+    from gjallarhorn.policy import ExceptionProhibited
+
     raw = 'judge_outage="block"\n' + ESCALATE
     personal = Policy.parse(
         b'version=3\nrevision="mine"\n'
@@ -2101,6 +2103,8 @@ def test_personal_denial_keeps_outage_block():
     )
     policy = replace(Policy.parse(raw.encode()), personal=personal)
     with pytest.raises(ValueError, match="assessment"):
+        policy.verification("deny", "key", "personal_deny", action=Bash("git push"))
+    with pytest.raises(ExceptionProhibited):
         policy.verification("deny", "key", "personal_deny", action=Bash("git push"))
     # The team allows this one, so no model was due.
     assert policy.verification("deny", "key", "personal_deny", action=Bash("pwd")) == ""
@@ -2237,8 +2241,10 @@ action={kind="file.read",path="/workspace/README.md"}
 """
     )
     exact = parse_action({"kind": "file.read", "path": "/workspace/README.md"})
-    for mode in ("guard", "advise"):
-        decision = policy.evaluate(exact, mode)
+    plain = replace(policy, rules=(replace(policy.rules[0], confirmation=None),))
+    plain.check_mode("advise")
+    for team, mode in ((policy, "guard"), (plain, "guard"), (plain, "advise")):
+        decision = team.evaluate(exact, mode)
         assert (decision.reason, decision.rule_id) == ("review_rule", "readme")
     with pytest.raises(ValueError):
         policy.verification("review", "key", "class_rule", rule_id="file.read", action=exact)
@@ -2246,3 +2252,39 @@ action={kind="file.read",path="/workspace/README.md"}
     assert policy.evaluate(other).reason == "class_rule"
     strict = replace(policy, class_rules=(("file.read", policy.class_rules[1][1]),))
     assert strict.evaluate(exact).verdict == "deny"
+
+
+HOME_REVIEW = """version=3
+revision="home"
+[[rules]]
+id="own"
+effect="EFFECT"
+action={kind="file.read",path="/work/a"}
+[classes]
+"file.read"="review"
+"""
+
+
+@pytest.mark.parametrize("escalate", [False, True])
+@pytest.mark.parametrize("effect", ["review", "allow"])
+def test_peer_review_keeps_its_name_next_to_class(effect, escalate):
+    pytest.importorskip("fastapi")
+    from gjallarhorn.layers import intersect
+    from gjallarhorn.server.audit import matches
+    from tests.test_audit import event
+
+    judge = '\n[judge]\nprofile="p"\nshare="analysis"\n' if escalate else ""
+    home = Policy.parse((HOME_REVIEW.replace("EFFECT", effect) + judge).encode())
+    peer = Policy.parse(
+        b'version=3\nrevision="peer"\n[[rules]]\nid="theirs"\neffect="review"\n'
+        b'action={kind="file.read",path="/work/a"}\n' + judge.encode()
+    )
+    policy = intersect(home, [("ops", 1, peer)])
+    decision = policy.evaluate(home.rules[0].action, "guard")
+    # Without a model, earlier devices name the team that has no class review.
+    expected = "own" if escalate and effect == "review" else policy.rules[-1].id
+    assert (decision.reason, decision.rule_id) == ("review_rule", expected)
+    record = event(
+        source="claude_read", kind="file.read", **vars(decision), response="block", mode="guard"
+    )
+    assert matches(record, policy, None)

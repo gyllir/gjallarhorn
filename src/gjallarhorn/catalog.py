@@ -632,7 +632,7 @@ def _previews(tool: str, words: list[str]) -> bool:
     words = without_redirections(words)
     short, long, safe = {
         "git": (
-            r"-[dfixXq]*n[dfinxXq]*",
+            r"-[dfixXquv]*n[dfinxXquv]*",
             "--dry-run",
             (
                 r"-[dfixXqnuv]+|--(force(-with-lease|-if-includes)?|quiet|interactive|verbose|all|tags"
@@ -1228,6 +1228,8 @@ def script_operand(tool: str, args: list[str]) -> str | None:
     own = words[: words.index(script)] if script in words else words
     if any(re.match(code, w) or w in {"--version", "--help"} for w in own):
         return None
+    if tool == "node" and {"-c", "--check"} & set(own):
+        return None  # Only checks the syntax.
     # `bash -s NAME` still reads the program from its input.
     return "-" if tool.endswith("sh") and any(re.match(r"-[a-z]*s", w) for w in own) else script
 
@@ -1241,6 +1243,12 @@ def _passes_code(tool: str, args: list[str], fixed: bool) -> bool:
         # The word after an unknown option can be its value.
         shell = tool.endswith("sh")
         switch = r"[-+][abefhkmnptuvxilrsBCEHPT]+" if shell else r"-[ciw]"
+        if tool == "node":
+            # These long options never take the next word.
+            switch += (
+                r"|--enable-source-maps|--(?:no|trace)-warnings|--inspect(?:-brk)?"
+                r"|--max-old-space-size=\d+"
+            )
         for i, word in enumerate(args):
             before = args[i - 1] if i else ""
             if not word.startswith(("-", "+")) and (
@@ -1392,7 +1400,9 @@ def detect(
             i = args.index("<<")
             del args[i : i + 2]
         args.extend(extra)
-    if not exempt or tool in _REREADS:
+    # Only a shell reads the arguments again. A container receives them unchanged.
+    unchanged = not reread and (depth or tool in _CONTAINERS)
+    if "eval" in prefix or tool in _REREADS or not (exempt or unchanged):
         # A quoted redirect can become syntax when the command is read again.
         args = [w[1:-1] if _QUOTED_REDIRECT.fullmatch(w) else w for w in args]
         if (reread or "eval" in prefix) and any(">" in w for w in args):
@@ -1420,13 +1430,21 @@ def detect(
     verb = next((x for x in args if not x.startswith("-")), "")
     result = []
     if depth < 8:
+        # `docker exec` and `kubectl exec` need an option to pass their input on. Compose
+        # does it without one, and a variable can hold the option.
+        closed = tool in {"docker", "kubectl"} and not any(
+            w == "compose" or re.search(r"^-[A-Za-z]*i|^--(?:interactive|stdin)|[$`{*?\[]", w)
+            for w in args
+        )
         for inner in _forwarded(tool, args):
+            if closed:
+                inner = without_redirections(inner)
             if inner:
                 result.extend(
                     detect(
                         inner,
                         displayed=displayed,
-                        heredoc=heredoc,
+                        heredoc="" if closed else heredoc,
                         # `docker exec` and `kubectl exec` pass each argument on unchanged.
                         reread=tool not in _CONTAINERS,
                         query=controlled

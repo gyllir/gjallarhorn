@@ -246,6 +246,8 @@ running `apply` later in the same command triggers `infra.destroy`. Both `destro
 `code.embedded` covers shell options such as `bash -ec` and `bash -xc`,
 combined switches such as `perl -ne` and a program that an interpreter reads from a
 here-document, as in `python3 - <<EOF`. `node -c` only checks the syntax.
+`docker exec` and `kubectl exec` pass a here-document on only with an option such as `-i`.
+`docker compose exec` always does.
 In a literal command, options after a shell, Node, Perl or Ruby script belong to the script.
 Python passes options after a module or script to that program. For example,
 `python3 -m pytest -c pytest.ini` retains `code.indirect` and uses `-c` for
@@ -254,7 +256,8 @@ the pytest configuration.
 A `curl` or `wget` upload can also return a download. Both transfer classes apply.
 `network.execute` covers downloads piped to an interpreter, including through
 a group, substitution or saved file. Running the saved file counts too,
-as in `curl -o i.sh url && sh i.sh`. In `curl url | bash parse.sh` the script
+as in `curl -o i.sh url && sh i.sh`. Only two absolute paths tell files with the same
+name apart. In `curl url | bash parse.sh` the script
 reads the response as data. With options, earlier commands or an intermediate
 step such as `tee`, the download could supply the script itself.
 With a required shell parser this check also covers pipelines in recovered
