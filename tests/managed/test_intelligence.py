@@ -238,3 +238,97 @@ def test_exceptional_decline_prevents_a_suggestion(database, reason, answer, una
     backdate(database, org)
     found = [(p["action_class"], p["decisions"]) for p in proposals(database, org)["proposals"]]
     assert found == ([("git.status.plain", 5)] if unanimous else [])
+
+
+@pytest.mark.parametrize("reason", ["minimum_mode", "upgrade_required", "judge_required"])
+def test_reports_count_actions_stopped_in_observe_mode(
+    database, server, tmp_path, monkeypatch, reason
+):
+    from psycopg.rows import dict_row
+
+    from gjallarhorn import client_version
+    from gjallarhorn.client import upload
+    from gjallarhorn.server.learning import closed_signals, overview, report
+    from gjallarhorn.server.store import publish_baseline
+
+    from .support import Team as Workspace
+    from .support import publish
+    from .test_guardrails import POLICY, evaluate
+
+    org = "stopped-" + reason.replace("_", "-")
+    teams = [
+        Workspace(database, server, tmp_path, org, f"T{i}", subject=bytes([i + 1]) * 32)
+        for i in range(5)
+    ]
+
+    def configure(team, mode):
+        text = team.path.read_text()
+        team.path.write_text(text.replace("observe", mode).replace("enforce", mode))
+
+    def attempt(expected):
+        for team in teams:
+            result = evaluate(team, "git diff")
+            assert (result["reason"], result["response"]) == expected
+            assert json.loads(team.config.audit.read_text().splitlines()[-1])["mode"] == "observe"
+            assert upload(team.device, team.config, incremental=True) == 1
+
+    def counts():
+        backdate(database, org)
+        groups = report(database, org)["groups"]
+        backdate(database, org, 168)
+        summary = overview(database, org)
+        backdate(database, org, 720)
+        signals = organization_intelligence(database, org)
+        with psycopg.connect(database, row_factory=dict_row) as db:
+            closed = closed_signals(db, org)["actions"]
+        return (
+            [(g["verdict"], g["response"], g["attempts"]) for g in groups],
+            [(response, total) for _, response, total in summary["days"]],
+            [(a["detail"], a["basis"], a["attempts"]) for a in signals["actions"]],
+            [(a["detail"], a["basis"]) for a in closed],
+        )
+
+    for team in teams:
+        publish(team.admin, team.name, POLICY)
+        configure(team, "observe")
+        team.sync()
+    attempt(("no_match", "continue"))
+    assert counts() == ([], [], [], [])
+
+    if reason == "judge_required":
+        judge = '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\nrequired=true\n'
+        for team in teams:
+            publish(team.admin, team.name, POLICY.replace("guard1", "guard2") + judge, 1)
+            team.sync()
+    else:
+        floor = {"minimum_mode": "guard", "upgrade_required": "0.2.0a2"}[reason]
+        name = "minimum_mode" if reason == "minimum_mode" else "minimum_client_version"
+        baseline = f'version=3\nrevision="floor"\nrules=[]\n{name}="{floor}"'
+        publish_baseline(database, org, baseline.encode(), 0)
+        for team in teams:
+            configure(team, "enforce")
+            team.sync()
+            configure(team, "observe")
+        if reason == "upgrade_required":
+            monkeypatch.setattr(client_version, "installed", lambda: "0.2.0a1")
+    attempt((reason, "block"))
+    assert counts() == (
+        [("error", "block", 5)],
+        [("block", 5)],
+        [("error", reason, 5)],
+        [("error", reason)],
+    )
+
+
+def test_a_stop_in_observe_mode_prevents_a_draft(database):
+    org = "stopped-draft"
+    _people(database, org, A=[f"p{i}" for i in range(5)])
+    _receipts(database, org, [("A", f"p{i}", {}) for i in range(5)])
+    passed = {"mode": "observe", "verdict": "deny", "reason": "matched", "confirmation": None}
+    _receipts(database, org, [("A", "p0", passed)])
+    backdate(database, org, 720)
+    assert [d["attempts"] for d in organization_intelligence(database, org)["drafts"]] == [5]
+    stopped = passed | {"verdict": "error", "reason": "minimum_mode", "response": "block"}
+    _receipts(database, org, [("A", "p0", stopped)])
+    backdate(database, org, 720)
+    assert not organization_intelligence(database, org)["drafts"]

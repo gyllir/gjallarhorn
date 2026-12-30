@@ -186,7 +186,7 @@ CREATE OR REPLACE VIEW public.gj_org_signals WITH (security_barrier=true) AS
  CROSS JOIN (SELECT date_bin(interval '720 hours',transaction_timestamp(),
     timestamptz '2026-01-01 00:00:00+00') AS stamp) w
  WHERE s.login=quote_ident(current_user)::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
-   AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+   AND (event->>'mode'<>'observe' OR event->>'response'='block') AND event->>'source'<>'kiro_replay'
    AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
  GROUP BY 1,2,3,4,5,t.minimum HAVING count(DISTINCT subject)>=coalesce(t.minimum,5);
 CREATE OR REPLACE VIEW public.gj_org_lengths WITH (security_barrier=true) AS

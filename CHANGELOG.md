@@ -2,6 +2,13 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- Reports and suggestions count an action that stopped in observe mode, for example with
+  `minimum_mode`, `upgrade_required` or `judge_required`. Actions that continued in observe
+  mode still do not count. Reapply the [runtime grants](examples/runtime-grants.sql) so
+  that the organization report of the split services counts them as well.
+
 ## v0.5.0a6
 
 **Update the servers before the devices.** An older server can refuse records of a newer
