@@ -2,7 +2,7 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased
+## v0.5.0a6
 
 **Update the servers before the devices.** An older server can refuse records of a newer
 device for an exact allow of a preview that no longer has a class, and for an exact
