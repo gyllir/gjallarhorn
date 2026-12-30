@@ -162,3 +162,12 @@ def test_host_report_independent_of_review(tmp_path):
     tampered["observation"]["exit_code"] = 1
     with pytest.raises(InvalidSignature):
         inspect(tampered, public, decision, "continue")
+
+
+def test_report_names_the_factor_that_was_verified():
+    from gjallarhorn.case_report import _factor
+
+    assert _factor("a" * 66 + "00") == ("FIDO2 assertion", "Verified")
+    assert _factor(None) == ("FIDO2 assertion", "None")
+    name, value = _factor("ff" + "a" * 64 + "00")
+    assert name == "Federated MFA" and "No FIDO2" in value

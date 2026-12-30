@@ -108,3 +108,23 @@ def test_outage_and_parser_constraints(database, server, tmp_path):
     assert plan["constraints"]["after"]["shell_check"] == "tree-sitter-bash"
     plain = b'version=3\nrevision="two"\nrules=[]'
     assert impact(database, "constraints", plain)["constraints"]["after"]["judge_outage"] is None
+
+
+@pytest.mark.parametrize("before, after, count", [(26, 28, 1), (14, 26, 0), (28, 29, 1)])
+def test_length_limit_enables_the_compact_spelling(
+    database, server, tmp_path, before, after, count
+):
+    org = f"length-{before}-{after}"
+    team = Team(database, server, tmp_path, org, "A")
+    rule = '{id="look",effect="allow",steps=[["git","status"],["git","diff","--stat"]],operators=["&&"]}'
+    publish(team.admin, "A", f'version=3\nrevision="a1"\nrules=[{rule}]')
+
+    def baseline(limit):
+        return f'version=3\nrevision="b{limit}"\nrules=[]\nmax_command_chars={limit}'.encode()
+
+    publish_baseline(database, org, baseline(before), 0)
+    report = impact(database, org, baseline(after))
+    # Report the rule once, even if both of its spellings change.
+    assert report["new_allows"] == count
+    row = report["teams"][0]
+    assert row["review_to_allow"] + row["deny_to_allow"] == ["look"] * count

@@ -7,10 +7,21 @@ from collections.abc import Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .actions import Action, parse_action
+from . import shell
+from .actions import Action, FileEdit, FilePatch, FileWrite, parse_action
 from .local import read_limited
 from .patterns import Pattern
-from .policy import SHELL_WARNING, Bash, Decision, JudgeRequest, Mode, Policy, Verdict, label
+from .policy import (
+    SHELL_WARNING,
+    Bash,
+    Decision,
+    JudgeRequest,
+    MinimumError,
+    Mode,
+    Policy,
+    Verdict,
+    label,
+)
 
 
 @dataclass(frozen=True)
@@ -58,16 +69,40 @@ def parse_cases(raw: bytes, *, typed: bool) -> list[Case]:
     return cases
 
 
-def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, None]:
-    """One input per rule. A broad rule gives an example unless a given case stands for it."""
-    return dict.fromkeys(
-        rule.action.example() if isinstance(rule.action, Pattern) else rule.action
+def compact(action: Bash) -> Bash:
+    """The same literal chain without optional spaces. It can fit a length limit."""
+    chain = shell.parse(action.command)
+    if not chain:
+        return action
+    steps = zip(chain.operators, chain.steps[1:], strict=True)
+    return Bash(chain.steps[0] + "".join(op + step for op, step in steps), action.cwd)
+
+
+def _variants(action: Action | Pattern) -> tuple[Action, ...]:
+    """Inputs of one rule that limits and classes can decide differently."""
+    if isinstance(action, Pattern):
+        example = action.example()
+        if isinstance(example, FileWrite):
+            path, digest = example.path, example.sha256
+            return example, FileEdit(path, digest), FilePatch((path,), digest)
+        return (example,)
+    return (action, compact(action)) if isinstance(action, Bash) else (action,)
+
+
+def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, tuple[Action, ...]]:
+    """One input per rule with its variants. Report a change of the rule only once.
+
+    A broad rule gives examples unless a given case stands for it.
+    """
+    return {
+        variants[0]: variants
         for policy in policies
         for layer in (policy, policy.baseline)
         if layer
         for rule in layer.rules
         if not (isinstance(rule.action, Pattern) and any(map(rule.action.covers, cases)))
-    )
+        for variants in (_variants(rule.action),)
+    }
 
 
 def effective(policy: Policy) -> dict[Action, Decision]:
@@ -122,7 +157,16 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     if candidate.revision == current.revision and current != candidate:
         raise ValueError("Revision reused for different rules")
 
+    try:
+        current.check_mode(mode)
+        refused = None
+    except MinimumError:
+        # A device with this policy blocks in this mode before it looks at the action.
+        refused = Decision(Verdict.ERROR, "minimum_mode")
+
     def preview(policy: Policy, action: Action) -> Decision:
+        if refused and policy is current:
+            return refused
         # Without a model response, apply the effective outage setting.
         return policy.route(policy.evaluate(action, mode), mode)
 
@@ -135,28 +179,35 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
         for action in labeled
         if preview(current, action).verdict != preview(candidate, action).verdict
     }
-    for action in subjects(current, candidate, cases=changed):
-        if action in labeled:
+    for variants in subjects(current, candidate, cases=changed).values():
+        # A case for one spelling stands for the rule unless the length limit hides the rule.
+        if any(
+            action in changed
+            or (action in labeled and preview(candidate, action).reason != "split_required")
+            for action in variants
+        ):
             continue
-        before = preview(current, action)
-        after = preview(candidate, action)
-        # A v2 allow can also accept spacing variants that v1 did not.
-        expanded = (
-            current.version == 1
-            and candidate.version >= 2
-            and isinstance(action, Bash)
-            and action in candidate_inputs
-            and after.verdict is Verdict.ALLOW
-        )
-        if before.verdict != after.verdict or expanded:
-            uncovered.append(
-                {
-                    "before": before.verdict,
-                    "after": after.verdict,
-                    "before_rule": before.rule_id,
-                    "after_rule": after.rule_id,
-                }
+        for action in variants:
+            before = preview(current, action)
+            after = preview(candidate, action)
+            # A v2 allow can also accept spacing variants that v1 did not.
+            expanded = (
+                current.version == 1
+                and candidate.version >= 2
+                and isinstance(action, Bash)
+                and action in candidate_inputs
+                and after.verdict is Verdict.ALLOW
             )
+            if before.verdict != after.verdict or expanded:
+                uncovered.append(
+                    {
+                        "before": before.verdict,
+                        "after": after.verdict,
+                        "before_rule": before.rule_id,
+                        "after_rule": after.rule_id,
+                    }
+                )
+                break
 
     results = []
     for case in cases:

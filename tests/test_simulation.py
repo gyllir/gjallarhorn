@@ -306,3 +306,75 @@ def test_spacing_expansion_requires_the_canonical_allow_case():
     assert (
         "check" in simulate(old, candidate, cases, Mode.GUARD)["coverage"]["uncovered_new_allows"]
     )
+
+
+def _policy(revision, *rules, **options):
+    from gjallarhorn.policy import Policy
+
+    return Policy(revision, rules, version=3, **options)
+
+
+def test_coverage_includes_the_compact_spelling_near_the_length_limit():
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    who = Rule("who", Bash("whoami"), Verdict.ALLOW)
+    chain = Rule("chain", Bash("pwd && git status"), Verdict.ALLOW)
+    cases = [Case("who", who.action, Verdict.ALLOW)]
+
+    def changes(before, after, limit):
+        plans = [_policy("a", *before), _policy("b", *after)]
+        plans = [replace(p, max_command_chars=limit) for p in plans]
+        return simulate(*plans, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+
+    from dataclasses import replace
+
+    for limit in (15, 100):
+        (row,) = changes((who, chain), (who,), limit)
+        assert (row["before"], row["after"], row["before_rule"]) == ("allow", "review", "chain")
+        (row,) = changes((who,), (who, chain), limit)
+        assert (row["before"], row["after"], row["after_rule"]) == ("review", "allow", "chain")
+    # A case for the written form is enough if the limit does not hide the rule.
+    cases.append(Case("chain", chain.action, Verdict.REVIEW))
+    assert not changes((who,), (who, chain), 100)
+    assert len(changes((who,), (who, chain), 15)) == 1
+    cases.append(Case("short", Bash("pwd&&git status"), Verdict.ALLOW))
+    assert not changes((who,), (who, chain), 15)
+    del cases[1:]
+    # No spelling of the chain fits here.
+    assert not changes((who, chain), (who,), 14)
+
+
+def test_coverage_includes_every_kind_of_file_change():
+    from gjallarhorn.patterns import FileChange
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    who = Rule("who", Bash("whoami"), Verdict.ALLOW)
+    folder = Rule("folder", FileChange("/work/migrations"), Verdict.DENY)
+    cases = [Case("who", who.action, Verdict.ALLOW)]
+    classes = {"class_rules": (("file.write", Verdict.DENY),)}
+    before, after = _policy("a", who, **classes), _policy("b", who, folder, **classes)
+    (row,) = simulate(before, after, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+    assert (row["before"], row["after"], row["after_rule"]) == ("review", "deny", "folder")
+    # The rule is reported once, also where it changes every kind.
+    plain = _policy("a", who), _policy("b", who, folder)
+    assert len(simulate(*plain, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]) == 1
+
+
+def test_current_policy_that_refuses_the_mode_blocks_in_the_preview():
+    from gjallarhorn.policy import Bash, MinimumError, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    pwd = Rule("pwd", Bash("pwd"), Verdict.ALLOW)
+    push = Rule("push", Bash("git push"), Verdict.REVIEW, confirmation="fido2")
+    strict, plain = _policy("a", pwd, push), _policy("b", pwd)
+    cases = [Case("pwd", pwd.action, Verdict.ALLOW)]
+    preview = simulate(strict, plain, cases, Mode.OBSERVE)
+    (row,) = preview["results"]
+    assert (row["before"], row["before_response"]) == ("error", "block")
+    assert (row["after"], row["after_response"]) == ("allow", "continue")
+    assert preview["summary"]["response_changes"] == 1
+    assert simulate(strict, plain, cases, Mode.ENFORCE)["summary"]["response_changes"] == 0
+    with pytest.raises(MinimumError):
+        simulate(plain, strict, cases, Mode.OBSERVE)

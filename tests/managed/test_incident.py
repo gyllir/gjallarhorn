@@ -356,3 +356,51 @@ def test_every_decision_lookup_names_the_credential(database, server, tmp_path, 
             f"{unknown} outcome=not_found",
         )
     ]
+
+
+def test_release_protects_the_enrollment_and_the_new_log(database, server, tmp_path, monkeypatch):
+    import os
+
+    org = "release_log"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", B)
+    first, second, source = (tmp_path / name for name in ("first", "second", "mapping"))
+    one, two = [control(None, "incident-keygen", "--key", path) for path in (first, second)]
+    team.path.write_text(team.path.read_text() + f'\n[incident]\nfirst="{one}"\nsecond="{two}"\n')
+    team.sync()
+    attempt(team, "git status")
+    assert upload(team.device, team.config) == 1
+    uid = json.loads(team.config.audit.read_text())["request_id"]
+    interval = {"from": "2026-01-01T00:00:00Z", "until": "2100-01-01T00:00:00Z"}
+    entry = {"organization": org, "team": "A", "device": "client", "uid": os.getuid()}
+    source.write_text(json.dumps({**entry, **interval, "account": "example"}))
+    source.chmod(0o600)
+    sealed = tmp_path / "entry.sealed"
+    keys = ("--first", one, "--second", two)
+    control(None, "incident-bind", "--input", source, "--output", sealed, *keys)
+    before = sealed.read_bytes()
+    linked = tmp_path / "linked"
+    linked.symlink_to(sealed)
+    logs = tmp_path / "logs"
+    logs.mkdir(mode=0o700)
+    target = tmp_path / "handoff"
+    scope = ("--org", org, "--team", "A", "--device", "client", "--request-id", uid)
+
+    def release(log, **options):
+        command = ("incident-release", *scope, "--key", first, "--case", "c1", "--output", target)
+        control(database, *command, "--binding", sealed, "--access-log", log, **options)
+
+    for log in (sealed, linked):
+        release(log, fail=True)
+        assert sealed.read_bytes() == before and not target.exists()
+    release(logs / "access")
+    assert json.loads(target.read_text())["binding"]
+
+    from gjallarhorn import incident
+
+    synced = []
+    monkeypatch.setattr(incident, "sync_directory", synced.append)
+    event = {"request_id": uid}
+    key = X25519PrivateKey.generate()
+    incident._record(logs / "other", "c1", event, key, "release_attempt")
+    assert synced == [logs]

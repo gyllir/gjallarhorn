@@ -191,6 +191,16 @@ def resolve(db, scope, key: UUID, reviewer, body: Resolution):
         raise HTTPException(409, "Proposal changed")
     if (row["author"] == reviewer) != (body.decision == "withdrawn"):
         raise HTTPException(403, "Independent review required")
+    if (
+        body.decision != "withdrawn"
+        and db.execute(
+            """SELECT 1 FROM principals a JOIN principals b USING (organization,team,external_subject)
+            WHERE organization=%s AND team=%s AND a.id=%s AND b.id=%s""",
+            (*scope, row["author"], reviewer),
+        ).fetchone()
+    ):
+        # The same person under a replaced grant.
+        raise HTTPException(403, "Independent review required")
     generation = None
     rollout = None
     if body.decision == "approved":
@@ -225,6 +235,7 @@ def finish(db, scope, key: UUID, actor, decision, signer):
     if state.get("rollout_id") != str(key):
         raise HTTPException(409, "No matching active rollout")
     if decision == "promoted":
+        canary.lock_promotion(db, scope[0])
         canary.lock_reports(db, scope, shared=False)
     trial = canary.status(db, scope, signer)
     if trial["generation"] != state["generation"]:

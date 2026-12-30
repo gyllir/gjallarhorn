@@ -130,7 +130,8 @@ A replica with direct publishing enabled can still publish.
 Enabling review pauses a previously direct catalog until two administrators
 submit and approve it. Any change to the parsed registry, including changes
 to the administrator list, also pauses live, shadow and evaluation calls on
-replicas using the changed file. **Review changes** remains available even
+replicas using the changed file. Only `budget_delegates` is exempt, because it
+changes no destination or disclosure. **Review changes** remains available even
 without catalog edits. Verify destinations before resubmitting. Plan for
 the interruption and check the approval status on all replicas. Running
 requests may finish. An older replica can still use its previous settings.
@@ -142,7 +143,9 @@ requests may finish. An older replica can still use its previous settings.
    in the complete configuration and approves or rejects. The author can
    withdraw. Approval publishes immediately.
 3. After a registry or revision change or author revocation, reject or
-   withdraw the stale proposal and resubmit. Approval checks devices again.
+   withdraw the stale proposal and resubmit. If a change of administrators leaves
+   you unable to do either, your next submission replaces it. Approval checks
+   devices again.
    The registry fingerprint covers settings and credential paths. It does
    not cover the contents of credential files or remote model versions.
 
@@ -223,7 +226,9 @@ share = "analysis"
 
 Add the matching table to the trusted managed device configuration.
 Use the collector DNS name and the device's own private token file.
-For a private CA, also set `gateway_ca_file` to its absolute path.
+For a private CA, also set `gateway_ca_file` to its absolute path. With mutual TLS
+the judge uses the client certificate of `[managed.endpoint]` for the same host
+and port.
 
 ```toml
 [judge]
@@ -459,7 +464,8 @@ latency and charge. A stale initial request still returns HTTP 409.
 A failed live exchange immediately switches to the approved fallback, if
 configured. The next request tries the primary again. After two consecutive
 primary failures the next `fallback_requests` live requests use the fallback
-directly (default 5, range 0–1000). A successful primary exchange resets the
+directly (default 5, range 0–1000). Requests that the fallback budget refuses
+count as well. A successful primary exchange resets the
 failure count. Valid uncertain assessments remain subject to human review.
 Retries apply to evaluations only. With no fallback or both providers down,
 the hook uses its configured failure behavior. Each attempt still requires

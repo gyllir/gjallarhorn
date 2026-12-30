@@ -33,6 +33,10 @@ spec:
         - podSelector:
             matchLabels:
               gjallarhorn-client: {{ .Release.Name | quote }}
+        # A key per release lets one proxy reach both releases of a split service.
+        - podSelector:
+            matchLabels:
+              gjallarhorn-client/{{ .Release.Name }}: "true"
       ports:
         - protocol: TCP
           port: 8765

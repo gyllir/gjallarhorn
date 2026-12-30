@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..actions import label
 from ..agent import Agent
-from ..bundle import LIFETIME, issue
+from ..bundle import LIFETIME, MAX_BUNDLE, encoded, issue
 from ..event import Event, Identifier
 from . import DEFAULT_EVENTS_PER_MINUTE, canary, findings, gateway, integrity, learning, reporting
 from .audit import validate_event
@@ -397,7 +397,7 @@ def create_app(
     def catalog(team: str, generation: int | None = None, principal=authenticated, db=connection):
         return gateway.view(db, model_access(team, principal), principal, generation)
 
-    model_body = Depends(json_body(gateway.Update, 262144, "admin", "models"))
+    model_body = Depends(json_body(gateway.Update, gateway.MAX_CATALOG, "admin", "models"))
 
     @app.put("/v1/teams/{team}/models", status_code=201)
     def save_models(
@@ -680,10 +680,14 @@ def create_app(
             row = dict(row, agent=agent)
         if not signing_key:
             raise HTTPException(503, "Missing signer")
-        return issue(
+        envelope = issue(
             signing_key,
             {**row, "organization": scope[0], "team": scope[1], "device": principal["id"]},
         )
+        # Devices store the escaped form, which can be larger than this response.
+        if len(encoded(envelope)) > MAX_BUNDLE:
+            raise HTTPException(409, "Assignment too large")
+        return envelope
 
     pulse_body = Depends(json_body(integrity.Heartbeat, 512, "device"))
 
@@ -721,6 +725,7 @@ def create_app(
                 if not field.is_required() and getattr(event, name) is None
             }
         )
+        integrity.lock_device(db, key[:3])
         result = db.execute(
             """INSERT INTO audit_events (organization,team,device,request_id,event,superseded_by,received_at)
                VALUES (%s,%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",

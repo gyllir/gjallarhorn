@@ -3,7 +3,9 @@
 """Validate historical rule claims without receiving the original action."""
 
 import logging
+import re
 from dataclasses import replace
+from itertools import chain as joined
 
 from fastapi import HTTPException
 
@@ -13,6 +15,7 @@ from ..catalog import forwarded_classes
 from ..event import Event
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
+from ..simulation import compact
 
 # Classes whose detectors gained matches since the 0.5.0a4 release.
 # Replay cannot tell which spelling an older device already recognized.
@@ -41,6 +44,9 @@ _WIDENED = frozenset(
         "scheduler.modify",
     }
 )
+
+# Extending a chain step by step stays cheap even for a made-up claim.
+_PEER_RULES = 32
 
 
 def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
@@ -72,23 +78,16 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         if actual.reason != "split_required" or not isinstance(action, Bash) or source.version < 2:
             return actual
         # The event omits the spelling. Try the same literal chain without optional spaces.
-        chain = shell.parse(action.command)
-        if not chain:
-            return actual
-        compact = chain.steps[0] + "".join(
-            op + step for op, step in zip(chain.operators, chain.steps[1:], strict=True)
-        )
-        actual = policy.evaluate(Bash(compact, action.cwd), mode)
+        short = compact(action)
+        actual = policy.evaluate(short, mode)
         if actual.reason == "split_required" and event.source in ("claude_powershell", "codex"):
-            # The device expands PowerShell aliases before matching rules.
-            aliases = {"get-content": "gc", "get-childitem": "ls", "remove-item": "ri"}
-            for name, alias in aliases.items():
-                if compact.startswith(name + " "):
-                    original = alias + compact[len(name) :]
-                    return policy.evaluate(PowerShell(original, action.cwd, compact), mode)
+            # The device expands PowerShell aliases before matching rules but counts the
+            # submitted text. The receipt omits the alias, which has at least one character.
+            original = re.sub(r"(^|[;|])[^ ;|]+", r"\1?", short.command)
+            return policy.evaluate(PowerShell(original, action.cwd, short.command), mode)
         return actual
 
-    def decide(action):
+    def decide(action, policy=policy):
         actual = evaluate(action, policy)
         if rule.effect != expected.verdict or actual.reason not in (
             "organization_class",
@@ -125,31 +124,82 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     actual = decide(rule.action)
     if actual == expected:
         return True
+    chain = shell.parse(rule.action.command) if isinstance(rule.action, Bash) else None
     if (
-        rule.effect is Verdict.DENY
-        and event.verdict == "deny"
-        and actual.verdict is Verdict.DENY
+        rule.effect in (Verdict.DENY, Verdict.REVIEW)
+        and event.verdict == rule.effect
+        and actual.verdict is rule.effect
         and actual.reason == event.reason
     ):
-        # Older devices selected the last identical denial in the same policy.
+        # Behind a wrapper such as sudo, an incomplete analysis tries the submitted spelling
+        # first and a complete one follows the policy. Older devices always did the former
+        # and selected the last identical denial in the same policy. For a review they
+        # counted a part only once, so an earlier copy left the whole step last.
+        spellings = {rule.action, *(chain.fragments() if chain and source.version >= 2 else ())}
         for layer in source.layers or (source,):
             if rule in layer.rules:
                 same = [
-                    r for r in layer.rules if r.action == rule.action and r.effect is Verdict.DENY
+                    r for r in layer.rules if r.action == rule.action and r.effect is rule.effect
                 ]
-                if len(same) > 1 and actual.rule_id == same[0].id and rule == same[-1]:
+                if rule in (same[0], same[-1]) and any(
+                    r.id == actual.rule_id and r.action in spellings for r in layer.rules
+                ):
                     return True
+    if not chain or actual.reason == "split_required":
+        return False
     # Another layer's allow can supply the missing cwd or the whole chain
     # containing a reviewed step. Require a witness that wins across all layers.
-    if not team.layers or not isinstance(rule.action, Bash):
-        return False
-    command = rule.action.command
-    return any(
-        other.effect is Verdict.ALLOW
-        and isinstance(other.action, Bash)
-        and command in other.action.command
-        and decide(other.action) == expected
+    if team.layers and any(
+        decide(other.action) == expected
         for other in team.rules
+        if other.effect is Verdict.ALLOW
+        and isinstance(other.action, Bash)
+        and (whole := shell.parse(other.action.command))
+        and rule.action in whole.fragments()
+    ):
+        return True
+    if expected.reason != "review_rule":
+        return False
+
+    # The claim cannot show how the device joined the steps below, so only each single
+    # step has to fit the length limit.
+    open_ended = _unlimited(policy)
+    if not team.layers or rule not in team.layers[0].rules or not isinstance(rule.action, Bash):
+        return False
+    # Every team can review its own step of one chain. Add those steps one team at a time.
+    command = rule.action
+    for i, peer in enumerate(open_ended.layers[1:], 2):
+        view = replace(open_ended, layers=open_ended.layers[:i])
+        steps = sorted(
+            (
+                r.action.command
+                for r in peer.rules
+                if r.effect is Verdict.REVIEW and isinstance(r.action, Bash)
+            ),
+            key=len,
+        )
+        options = (
+            Bash(text)
+            for step in steps[:_PEER_RULES]
+            if evaluate(Bash(step), policy).reason != "split_required"
+            for text in (
+                step,
+                *(f"{step} {operator} {command.command}" for operator in (";", "&&", "|")),
+            )
+        )
+        found = next((a for a in joined((command,), options) if decide(a, view) == expected), None)
+        if not found:
+            return False
+        command = found
+    return True
+
+
+def _unlimited(policy: Policy) -> Policy:
+    return replace(
+        policy,
+        max_command_chars=None,
+        layers=tuple(replace(layer, max_command_chars=None) for layer in policy.layers),
+        baseline=policy.baseline and replace(policy.baseline, max_command_chars=None),
     )
 
 

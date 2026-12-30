@@ -23,7 +23,7 @@ class Entry(Strict):
     organization: Identifier
     subject: str = Field(min_length=1, max_length=512)
     generation: int = Field(ge=1, lt=2**63)
-    groups: list[Identifier] = Field(max_length=128)
+    groups: list[Identifier] = Field(max_length=256)
     devices: list[Identifier] = Field(max_length=32)
 
 

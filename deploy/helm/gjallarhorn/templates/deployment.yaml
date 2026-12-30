@@ -79,7 +79,8 @@ spec:
                       target = "/keys/" + group
                       os.makedirs(target, exist_ok=True)
                       for name in os.listdir(source):
-                          if not name.startswith("."):
+                          # Kubernetes keeps its own entries under names with two dots.
+                          if not name.startswith(".."):
                               shutil.copyfile(source + "/" + name, target + "/" + name)
               files = [{{ if not $reports }}"signer.key", {{ end }}"tls.key", "tls.crt"]
               if os.path.isfile("/input/client-ca.pem"):

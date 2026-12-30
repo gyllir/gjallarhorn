@@ -36,6 +36,36 @@ file, HTTP or MCP review rule next to a class review.
 - With a required shell parser, every team and the personal policy check downloads
   piped inside `bash -c`. A quoted `>` is no longer read as a redirection.
 
+### Server
+
+- **The server accepts more genuine receipts that stopped the upload of a device.**
+  They cover reviews from several teams for one command, repeated steps, denials
+  behind `sudo`, PowerShell aliases in every step and personal denials without the
+  review factor. Existing queues continue after the server update.
+- Overlapping uploads of one device no longer cause a false gap or an exceeded minute limit.
+- The server accepts observation records of an action that stopped without a valid
+  policy or event. Devices do not send them yet.
+- An assignment over 16 MiB is refused before it replaces a readable one.
+- Promotions of dependent teams wait for each other. A person cannot review their own
+  policy proposal under a new grant.
+- Model settings: Stored catalogs can always be submitted again. New administrators can
+  replace a proposal that nobody can close. Earlier proposals can be approved after an
+  update. An exhausted fallback budget no longer delays the return to the primary.
+  Invalid test commands get HTTP 422. Repeated budget grants work during the clock change.
+- Policy and organization previews include chains without optional spaces, edits and
+  patches, and a current policy that refuses the selected mode.
+- Suggestions respect a declined exceptional review. Records without a class no longer
+  change report groups.
+- The gateway judge works with mutual TLS. A shorter `cache_seconds` applies to
+  existing assessments at once.
+- Decision reports tell federated MFA from a FIDO2 assertion. Releasing an incident
+  protects the enrollment file and saves a new access log durably.
+- Helm requires `serviceMode`, copies files with a leading dot and accepts a client label
+  per release, so one proxy can reach operations and reports.
+- `switch-database-login` accepts `localhost`. Keycloak accounts can have 256 mapped groups.
+  Recovery inventories no longer depend on the database locale. **Save a new inventory
+  after the update.**
+
 ### Console
 
 - If another analyst saved a finding first, your entries stay and appear next to

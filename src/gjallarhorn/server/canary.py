@@ -34,6 +34,11 @@ def lock_reports(db, scope, *, shared: bool):
     db.execute(f"SELECT {lock}(hashtextextended(%s || ':' || %s, 2))", scope)
 
 
+def lock_promotion(db, org):
+    # A promotion changes what devices of other teams have to confirm. Check one at a time.
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 3))", (org,))
+
+
 def validate(db, scope, state, candidate, spec: Canary):
     if not state["generation"]:
         raise HTTPException(409, "Publish a stable policy first")

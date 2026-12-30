@@ -155,7 +155,11 @@ class Trust:
             required | {"baseline"},
         ):
             raise ValueError("Invalid payload")
-        signer = self._signer(bytes.fromhex(envelope["signature"]), CONTEXT + encoded(p))
+        payload = encoded(p)
+        # The stored file adds the signature. A device could not read a larger one again.
+        if len(payload) > MAX_BUNDLE - 256:
+            raise ValueError("Assignment too large")
+        signer = self._signer(bytes.fromhex(envelope["signature"]), CONTEXT + payload)
         if (p["organization"], p["team"], p["device"]) != (
             self.organization,
             self.team,

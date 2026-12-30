@@ -3,7 +3,7 @@
 """UTC monthly reservations across catalog generations."""
 
 import calendar
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from pydantic import Field, field_validator
@@ -135,6 +135,9 @@ def issue(db, org, team, record, body, delegate):
         (org, body.ticket),
     ).fetchone()
     if row:
+        if row["expires_at"]:
+            # Equal instants in different time zones can compare as different.
+            row["expires_at"] = row["expires_at"].astimezone(UTC)
         if row != {
             "team": team,
             "generation": body.generation,

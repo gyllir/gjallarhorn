@@ -16,6 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import Field, field_validator
 
+from ..actions import Bash
 from ..catalog import CATALOG, category_text
 from ..event import Identifier
 from ..hints import valid_hints
@@ -26,6 +27,8 @@ from . import budget, providers
 from .providers import Profile, Registry, Strict
 from .publication import current
 from .store import lock_team, registration
+
+MAX_CATALOG = 1024 * 1024
 
 
 class Assignment(Strict):
@@ -125,6 +128,15 @@ class Update(RegistryBound):
 
     @field_validator("config")
     @classmethod
+    def restorable(cls, config: Catalog) -> Catalog:
+        # The stored form names every default. It has to fit into a later request again.
+        stored = json.dumps(config.model_dump(), separators=(",", ":"))
+        if len(stored) > MAX_CATALOG - 1024:
+            raise ValueError("Catalog too large")
+        return config
+
+    @field_validator("config")
+    @classmethod
     def visible_prompts(cls, config: Catalog) -> Catalog:
         for profile in config.profiles.values():
             if any(not c.isprintable() and c not in "\n\t" for c in profile.prompt):
@@ -156,6 +168,11 @@ class TestCase(RegistryBound):
     profile: Identifier
     command: str = Field(min_length=1, max_length=4096)
     language: Literal["en", "de"] = "en"
+
+    @field_validator("command")
+    @classmethod
+    def usable(cls, value: str) -> str:
+        return Bash(value).command
 
 
 def _head(db, org):
@@ -207,21 +224,24 @@ def _team_scoped(db):
 
 
 def _pending(db, registry, principal, generation):
+    # A later proposal replaces a stale one that nobody could close. See save.
+    newest = """AND NOT EXISTS (SELECT 1 FROM model_proposals newer
+        WHERE newer.organization=p.organization AND newer.created_at>p.created_at)"""
     if _team_scoped(db):
-        query = """SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
+        query = f"""SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
             p.registry_digest,r.active,r.same_subject FROM model_proposals p
             JOIN public.gj_model_review r USING (organization,id)
-            WHERE r.reviewer_team=%s AND r.reviewer=%s AND p.organization=%s
+            WHERE r.reviewer_team=%s AND r.reviewer=%s AND p.organization=%s {newest}
             ORDER BY p.created_at DESC LIMIT 1"""
     else:
-        query = """SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
+        query = f"""SELECT p.id,p.base_generation,p.team,p.author,p.config,p.created_at,
             p.registry_digest,a.active AND a.kind='admin' AS active,
             a.external_subject IS NOT NULL AND a.external_subject=b.external_subject AS same_subject
             FROM model_proposals p
             JOIN principals a ON (a.organization,a.team,a.id)=(p.organization,p.team,p.author)
             JOIN principals b ON (b.organization,b.team,b.id)=(p.organization,%s,%s)
             LEFT JOIN model_decisions d ON (d.organization,d.id)=(p.organization,p.id)
-            WHERE p.organization=%s AND b.active AND b.kind='admin' AND d.id IS NULL
+            WHERE p.organization=%s AND b.active AND b.kind='admin' AND d.id IS NULL {newest}
             ORDER BY p.created_at DESC LIMIT 1"""
     row = db.execute(query, (principal["team"], principal["id"], registry.organization)).fetchone()
     if not row:
@@ -238,6 +258,17 @@ def _pending(db, registry, principal, generation):
         or digest != _digest(registry)
     )
     return row
+
+
+def _blocking(pending):
+    """Whether this administrator has to wait for or close the open proposal.
+
+    After a change of administrators a stale proposal can be left that no one may reject.
+    It can never be approved, so a new proposal may replace it.
+    """
+    return bool(pending) and not (
+        pending["stale"] and not pending["own"] and not pending["independent"]
+    )
 
 
 def view(db, registry, principal, generation=None):
@@ -258,12 +289,13 @@ def view(db, registry, principal, generation=None):
         WHERE organization=%s ORDER BY generation DESC LIMIT 50""",
         (org,),
     ).fetchall()
+    pending = _pending(db, registry, principal, record["generation"] if record else 0)
     return {
         "managed": True,
         "independent_review": registry.independent_review,
         "registry_sha256": _digest(registry),
         "paused": _paused(db, registry, record),
-        "pending": _pending(db, registry, principal, record["generation"] if record else 0),
+        "pending": pending if _blocking(pending) else None,
         "decisions": db.execute(
             """SELECT p.id,p.team,p.author,p.base_generation,d.reviewer_team,d.reviewer,d.decision,d.generation,d.decided_at
         FROM model_proposals p JOIN model_decisions d USING(organization,id)
@@ -326,8 +358,8 @@ def save(db, registry, principal, update, *, propose=False):
     org = registry.organization
     gen = _validate(db, registry, update)
     if not propose:
-        return _publish(db, org, principal, update, gen)
-    if _pending(db, registry, principal, gen):
+        return _publish(db, org, principal, update.config.model_dump(), gen)
+    if _blocking(_pending(db, registry, principal, gen)):
         raise HTTPException(409, "Resolve the open proposal first")
     proposal = uuid4()
     db.execute(
@@ -378,7 +410,8 @@ def decide(db, registry, principal, proposal, decision):
         ):
             raise HTTPException(409, "Model administrator revoked or proposal changed")
         _validate(db, registry, update)
-        generation = _publish(db, org, principal, update, gen)["generation"]
+        # Publish the reviewed bytes, even if this version knows more optional settings.
+        generation = _publish(db, org, principal, row["config"], gen)["generation"]
     db.execute(
         """INSERT INTO model_decisions(organization,id,reviewer_team,reviewer,decision,generation)
         VALUES (%s,%s,%s,%s,%s,%s)""",
@@ -387,10 +420,10 @@ def decide(db, registry, principal, proposal, decision):
     return {"status": decision, "generation": generation}
 
 
-def _publish(db, org, principal, update, gen):
+def _publish(db, org, principal, config, gen):
     db.execute(
         "INSERT INTO judge_catalogs(organization,generation,team,actor,config) VALUES(%s,%s,%s,%s,%s)",
-        (org, gen + 1, principal["team"], principal["id"], Jsonb(update.config.model_dump())),
+        (org, gen + 1, principal["team"], principal["id"], Jsonb(config)),
     )
     return {"generation": gen + 1}
 
@@ -618,8 +651,8 @@ def _sample(command, lang, disclosure):
 
 
 def _consume_fallback(db, route):
-    # The decrement commits with the budget reservation. A rejected
-    # reservation rolls back both changes.
+    # The decrement commits with the budget reservation or its refusal. An
+    # exhausted fallback must not keep a recovered primary waiting.
     return (
         db.execute(
             """UPDATE judge_failover SET remaining=remaining-1
@@ -762,6 +795,8 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             if purpose == "evaluation" and charged and exc.status_code == 429:
                 failure = "budget"
                 break
+            if fallback and attempts == [fallback] and exc.status_code == 429:
+                db.commit()
             raise
         if fallback:
             reason = "primary" if target == name else ("window" if len(attempts) == 1 else "retry")
