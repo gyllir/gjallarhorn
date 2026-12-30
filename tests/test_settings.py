@@ -247,16 +247,33 @@ def test_parallel_retry_after_publication(tmp_path, monkeypatch, step):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+@pytest.mark.parametrize("registration", ["hooks", ".gjallarhorn-settings", "tmpsettings"])
 @pytest.mark.parametrize(
-    "name", ["alias", "tmp-backup", "tmpab12_xyz", ".gjallarhorn-backup", ".gjallarhorn-OLD_COPY"]
+    "name", ["alias", "tmp-backup", ".gjallarhorn-backup", ".gjallarhorn-OLD_COPY"]
 )
-def test_other_links_to_a_registration_stay_refused(tmp_path, name):
+def test_other_links_to_a_registration_stay_refused(tmp_path, registration, name):
     from gjallarhorn.activation import _publish
 
-    target = tmp_path / "hooks"
+    target = tmp_path / registration
     assert _publish(target, b"expected")
     alias = tmp_path / name
     alias.hardlink_to(target)
     with pytest.raises(PermissionError):
         _publish(target, b"expected")
-    assert alias.exists()
+    assert target.exists() and alias.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+def test_leftover_of_an_older_version_is_named(tmp_path):
+    from gjallarhorn.activation import RegistrationConflict, _publish
+
+    target = tmp_path / "hooks"
+    assert _publish(target, b"expected")
+    leftover = tmp_path / "tmpab12_xyz"
+    leftover.hardlink_to(target)
+    with pytest.raises(RegistrationConflict, match='"tmpab12_xyz".*Delete') as error:
+        _publish(target, b"expected")
+    assert str(tmp_path) not in str(error.value)
+    assert target.exists() and leftover.exists()
+    leftover.unlink()
+    assert not _publish(target, b"expected")

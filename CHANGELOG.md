@@ -95,7 +95,8 @@ file, HTTP or MCP review rule next to a class review.
 - `login-sync` and `activate-hooks` check a required installation signer and the local
   manifest before they replace a working assignment.
 - `activate-hooks` can run again after an interruption on macOS and on file systems
-  without an exclusive rename. It removes only the temporary file that it created.
+  without an exclusive rename. It removes only the temporary file that it created
+  and names a leftover file of an older version.
 - `control status` reports a personal policy that the hook cannot load.
 - A policy refresh during a hook no longer blocks the action by chance.
 - With `on_registration_change = "report"`, a registration that became a link or cannot

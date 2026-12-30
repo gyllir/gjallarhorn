@@ -29,7 +29,10 @@ _TEMPORARY = ".gjallarhorn-"
 
 
 class RegistrationConflict(ValueError):
-    """Fixed diagnostic. Never include a path or the contents of a settings file."""
+    """Fixed diagnostic. Never include a path or the contents of a settings file.
+
+    A generated temporary name is allowed.
+    """
 
 
 def _values(node, names: tuple[str, ...]) -> list[str]:
@@ -127,12 +130,23 @@ def _existing(target: Path, content: bytes) -> bytes:
     if stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and trusted_directory(target.parent):
         if (existing := read_limited(target)) != content:
             return existing
-        for name in target.parent.glob(_TEMPORARY + "*"):
-            # Only names that _publish generates. Another retry can remove the name first.
-            if re.fullmatch(r"[a-z0-9_]{8}", name.name.removeprefix(_TEMPORARY)):
-                with suppress(FileNotFoundError):
-                    if os.path.samestat(info, name.lstat()):
-                        name.unlink()
+        for name in target.parent.glob("*"):
+            # Only generated names. The registration itself can look like one, and file
+            # systems can ignore case.
+            generated = re.fullmatch(rf"({re.escape(_TEMPORARY)}|tmp)[a-z0-9_]{{8}}", name.name)
+            if not generated or name.name == target.name.casefold():
+                continue
+            # Another retry can remove the name first.
+            with suppress(FileNotFoundError):
+                if os.path.samestat(info, name.lstat()):
+                    if generated[1] == "tmp":
+                        # Older versions used the general prefix. The file may be someone else's.
+                        raise RegistrationConflict(
+                            f'The file "{name.name}" next to the registration is a second link '
+                            "to it, probably from an interrupted earlier run. Delete that file "
+                            "and run the command again."
+                        )
+                    name.unlink()
     return read_limited(target, trusted=True)
 
 
