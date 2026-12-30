@@ -2,6 +2,24 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+### Console
+
+- If another analyst saved a finding first, your entries stay and appear next to
+  the newer version. Failed requests no longer close a dialog with your entries.
+- If your teams cannot be loaded after sign-in, retry without a new code.
+- Looking up a decision reads and records it once. Traces name the team, generation
+  and author of a rule from another team.
+- A submitted or published change stays confirmed when the next page fails to load.
+  Submitted policies show their proposal ID.
+- The policy simulation shows review settings that a candidate removes.
+- Model profiles can be moved or removed after their source left the registry.
+- The model review compares the daily limits per device and profile and the
+  reservation per attempt.
+- Evaluation Lab keeps every space of a command. Exactly one space follows the
+  verdict. Results and ratings stay while you edit the draft.
+
 ## v0.5.0a5
 
 This release adds rules for file changes and MCP tools, recognizes more commands by

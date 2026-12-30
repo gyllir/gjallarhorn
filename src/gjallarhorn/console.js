@@ -8,6 +8,7 @@ const app = $("#app"),
   gate = $("#gate");
 let expiry;
 let session = "",
+  claimed = false,
   member,
   teams = [],
   page = "Overview",
@@ -106,6 +107,7 @@ function details(fields) {
 function modal(name, ...children) {
   $("#modal-heading").textContent = name;
   $("#detail").replaceChildren(...children);
+  $("#dialog-error").hidden = true;
   dialog.showModal();
 }
 $("#close").onclick = () => dialog.close();
@@ -118,11 +120,13 @@ function notice(message = "", error = false) {
 function lock(message) {
   clearTimeout(expiry);
   session = "";
+  claimed = false;
   dirty = false;
   dialog.close();
   $("#detail").replaceChildren();
   root.replaceChildren();
   $("#code").value = "";
+  $("#code").disabled = false;
   app.hidden = true;
   gate.hidden = false;
   $("#login-error").textContent = message;
@@ -148,14 +152,15 @@ async function rpc(op, params = {}) {
     };
     if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
     if (op === "updateFinding") {
-      messages[409] = "Another analyst updated this finding. Reopen it to review their changes.";
+      messages[409] = "Another analyst updated this finding. Compare the newer version with your entries, then save again.";
       messages[422] = "Check the owner, status, one-line rationale and acceptance duration.";
     }
     const forbidden = response.status === 403 && response.headers.get("X-Console-Upstream") === "1";
     if (forbidden) messages[403] = "Your team permissions do not allow this operation.";
     if (response.status === 401 || (response.status === 403 && !forbidden)) lock(messages[response.status]);
-    throw new Error(
-      messages[response.status] || "Request failed. Verify the current team state before retrying.",
+    throw Object.assign(
+      new Error(messages[response.status] || "Request failed. Verify the current team state before retrying."),
+      { status: response.status },
     );
   }
   if (op === "teams") {
@@ -175,12 +180,17 @@ async function task(fn) {
   busy = true;
   app.inert = true;
   notice();
+  $("#dialog-error").hidden = true;
   try {
     await fn();
   } catch (error) {
-    dialog.close();
     if (app.hidden) $("#login-error").textContent = error.message;
-    else {
+    else if (dialog.open) {
+      // Keep everything entered in the dialog.
+      $("#dialog-error").textContent = error.message;
+      $("#dialog-error").hidden = false;
+      $("#dialog-error").scrollIntoView({ block: "nearest" });
+    } else {
       notice(error.message, true);
       $("#notice").scrollIntoView({ block: "nearest" });
     }
@@ -242,6 +252,17 @@ async function go(name, force = false) {
   await views[page]();
   $("#sync").textContent = "Updated " + time(new Date()) + " UTC";
 }
+/** Report a completed change. A page that fails to load afterwards cannot hide it. */
+async function done(message, name) {
+  notice(message);
+  try {
+    await go(name, true);
+  } catch (error) {
+    if (app.hidden) throw Error(message + " " + error.message);
+    $("#sync").textContent = "Not updated";
+    root.append(txt("This page could not be loaded. " + error.message));
+  }
+}
 async function switchTeam(next) {
   member = next;
   $("#org").textContent = next.organization;
@@ -272,10 +293,20 @@ $("#logout").onclick = () =>
 $("#login").onsubmit = (e) => {
   e.preventDefault();
   task(async () => {
-    session = $("#code").value.trim();
-    $("#code").value = "";
-    session = (await rpc("login")).session;
-    teams = await rpc("teams");
+    if (!claimed) {
+      session = $("#code").value.trim();
+      $("#code").value = "";
+      session = (await rpc("login")).session;
+      // The code works once. Later attempts use the session.
+      claimed = true;
+      $("#code").disabled = true;
+    }
+    try {
+      teams = await rpc("teams");
+    } catch (error) {
+      if (claimed) error.message += " Your code was accepted. Select Open console to retry without a code.";
+      throw error;
+    }
     if (!teams.length) {
       lock("No team access. Ask your administrator to check your memberships and start a new session.");
       return;
@@ -395,7 +426,10 @@ function agentDetails(agent) {
   };
 }
 async function trace(e) {
-  const r = await rpc("trace", { id: e.request_id, device: e.device });
+  showTrace(await rpc("trace", { id: e.request_id, device: e.device }));
+}
+function showTrace(r) {
+  const e = { ...r.event, device: r.device };
   modal(
     "Decision trace",
     details({
@@ -411,6 +445,11 @@ async function trace(e) {
       Response: badge(e.response),
       Reason: e.reason,
       Rule: e.rule_id,
+      ...(r.rule_team ? {
+        "Rule team": r.rule_team,
+        "Rule generation": r.rule_generation,
+        "Rule author": r.rule_author,
+      } : {}),
       ...(r.guidance ? {
         Description: r.guidance.description,
         Rationale: r.guidance.rationale,
@@ -475,8 +514,7 @@ function canaryPanel(trial) {
         div("inline", btn("Cancel", () => dialog.close()), btn(label, async () => {
           dialog.close();
           const result = await rpc(op, { id: trial.id });
-          await go(home(), true);
-          notice("Team policy · " + result.revision + " on next sync.");
+          await done("Team policy · " + result.revision + " on next sync.", home());
         }, "primary"))),
       op === "promote" ? "primary" : "",
     );
@@ -757,11 +795,7 @@ function editor(state, row = null) {
       ),
     );
   }
-  async function finish(message) {
-    dirty = false;
-    await go(home(), true);
-    notice(message);
-  }
+  const finish = (message) => done(message, home());
   async function preview() {
     results.replaceChildren();
     const data = params(),
@@ -773,6 +807,10 @@ function editor(state, row = null) {
       propose: "Submit for review",
     }[result.action];
     const missing = result.coverage.uncovered_new_allows;
+    const settings = result.review_settings;
+    // An absent field has no effect. A null value inherits its default.
+    const setting = (side, field) =>
+      field in settings[side] ? JSON.stringify(settings[side][field] ?? "inherit") : "Not in effect";
     const judge = (x) => (x ? x.profile + " / " + x.share + (x.share === "shape" ? "" : " / escalate = " + (x.escalate ?? "guard, enforce")) + (x.required ? " / required on unmatched actions" : "") + (x.shadow ? " / permit analysis comparison" : "") : "Off");
     results.append(
       title("Simulation · " + result.candidate),
@@ -797,12 +835,10 @@ function editor(state, row = null) {
       ] : []),
       ...(result.classes ? [txt("Class rules · " + JSON.stringify(result.classes.before) + " → " + JSON.stringify(result.classes.after))] : []),
       ...(result.confirmation ? [txt("Confirmation requirements · " + JSON.stringify(result.confirmation.before) + " → " + JSON.stringify(result.confirmation.after))] : []),
-      ...(result.review_settings ? [
+      ...(settings ? [
         title("Review settings changed"),
-        table(["Setting", "Before", "Candidate"], Object.keys(result.review_settings.after).map((field) => [
-          field,
-          JSON.stringify(result.review_settings.before[field] ?? "inherit"),
-          JSON.stringify(result.review_settings.after[field] ?? "inherit"),
+        table(["Setting", "Before", "Candidate"], Object.keys({ ...settings.before, ...settings.after }).map((field) => [
+          field, setting("before", field), setting("after", field),
         ])),
       ] : []),
       txt("Judge disclosure · " + judge(result.judge.before) + " → " + judge(result.judge.after)),
@@ -859,7 +895,7 @@ function editor(state, row = null) {
               if (!saved.applied) throw Error("Plan invalidated. Review again.");
               await finish(
                 saved.proposal
-                  ? "Submitted " + result.candidate + " for independent review."
+                  ? "Submitted " + result.candidate + " for independent review. Proposal " + saved.proposal.id + "."
                   : result.canary ? "Canary started · " + result.candidate
                   : "Published " + result.candidate + ". Devices receive it on their next sync.",
               );
@@ -1087,7 +1123,15 @@ async function models() {
     const p = name ? draft.profiles[name] : {};
     const id = input(name || "");
     id.readOnly = !!name;
-    const source = select(Object.keys(sources), p.source),
+    // Keep a profile editable after its source left the registry.
+    const missing = p.source && !sources[p.source];
+    const provider = () => sources[source.value] || {
+      models: [p.model],
+      effort_models: p.effort ? [p.model] : [],
+      allow_command: p.disclosure === "command",
+      minimum_micros: p.cost_micros,
+    };
+    const source = select([...(missing ? [p.source] : []), ...Object.keys(sources)], p.source),
       model = el("select"),
       effort = el("select"),
       temperature = input(p.temperature ?? "", "number"),
@@ -1103,10 +1147,11 @@ async function models() {
       language = select(["device", "de", "en"], p.language || "device"),
       mode = select(["analysis", "command"], p.disclosure || "analysis"),
       stage = select(["evaluation", "active"], p.stage || "evaluation"),
-      cost = amount(p.cost_micros ?? sources[source.value].minimum_micros),
+      cost = amount(p.cost_micros ?? provider().minimum_micros),
       cap = amount(p.daily_micros ?? 0),
       template = select(["standard", "compact-v1"], p.template || "standard"),
       prompt = el("textarea");
+    if (missing) source.options[0].textContent = p.source + " · unavailable";
     prompt.value = p.prompt || "";
     prompt.maxLength = 2000;
     prompt.placeholder = "Optional organization guidance. Never enter credentials.";
@@ -1115,7 +1160,7 @@ async function models() {
     temperature.max = 1;
     temperature.placeholder = "Provider default";
     function capabilities() {
-      const can = sources[source.value].effort_models.includes(model.value);
+      const can = provider().effort_models.includes(model.value);
       effort.replaceChildren(
         new Option("Provider default", ""),
         ...["low", "medium", "high"].map((x) => new Option(x, x)),
@@ -1125,13 +1170,13 @@ async function models() {
       if (can && model.value === p.model) effort.value = p.effort || "";
     }
     function options() {
-      const provider = sources[source.value];
-      model.replaceChildren(...provider.models.map((v) => new Option(v, v)));
+      const { models, allow_command, minimum_micros } = provider();
+      model.replaceChildren(...models.map((v) => new Option(v, v)));
       if (source.value === p.source) model.value = p.model;
-      mode.options[1].disabled = !provider.allow_command;
-      if (!provider.allow_command) mode.value = "analysis";
-      cost.min = provider.minimum_micros / 1000000;
-      if (micros(cost) < provider.minimum_micros) cost.value = cost.min;
+      mode.options[1].disabled = !allow_command;
+      if (!allow_command) mode.value = "analysis";
+      cost.min = minimum_micros / 1000000;
+      if (micros(cost) < minimum_micros) cost.value = cost.min;
       capabilities();
     }
     source.onchange = options;
@@ -1150,6 +1195,7 @@ async function models() {
           (stage.value !== "evaluation" || mode.value !== "analysis")
         )
           throw Error("Compact-v1 requires evaluation stage and analysis disclosure.");
+        if (!sources[source.value]) throw Error("Choose a registered source or remove this profile.");
         if (!model.value || !cost.checkValidity() || !cap.checkValidity())
           throw Error("Check the provider, model and costs.");
         draft.profiles[key] = {
@@ -1307,10 +1353,11 @@ async function models() {
       out = div("stack");
     cases.value = "allow git status --short\nreview bash ./build.sh\ndeny git reset --hard HEAD~2";
     function inputs() {
+      // One space ends the verdict. The rest is the exact command.
       const lines = cases.value
-        .trim()
-        .split(/\n/)
-        .map((x) => x.match(/^(allow|review|deny)\s+(.+)$/));
+        .replace(/^\n+|\n+$/g, "")
+        .split("\n")
+        .map((x) => x.match(/^(allow|review|deny) (.+)$/));
       if (lines.length > 10 || lines.some((x) => !x))
         throw Error("Use up to ten lines. Start each with allow, review or deny and a space.");
       if (
@@ -1644,6 +1691,8 @@ async function models() {
           full ? "Command eligible" : "Analysis only",
           p.effort || "Default effort",
           p.template || "standard",
+          money(p.cost_micros) + " per attempt",
+          money(p.daily_micros) + " per day",
         ].join(" · ");
       }
       function active(n) {
@@ -1661,6 +1710,10 @@ async function models() {
           " shadow",
       );
       parts.push("Monthly · " + monthlyLimit(team.monthly_micros));
+      parts.push(
+        "Per device daily · " +
+          (team.device_daily_micros == null ? "No device cap" : money(team.device_daily_micros)),
+      );
       return parts.join("\n");
     }
     const rows = [...new Set([...Object.keys(before?.teams || {}), ...Object.keys(after.teams)])]
@@ -1698,7 +1751,7 @@ async function models() {
         ),
       ),
       txt(
-        "Also inspect the complete configuration for changes to guidance, timeouts, trial devices, retries and source restrictions.",
+        "Also inspect the complete configuration for changes to guidance, language, temperature, output tokens, timeouts, trial devices, retries, fallback requests and source restrictions.",
       ),
     );
   }
@@ -1711,10 +1764,7 @@ async function models() {
         async () => {
           if (!canLeave()) return;
           await rpc("decideModels", { proposal: r.id, decision });
-          dialog.close();
-          dirty = false;
-          await go("AI & Models", true);
-          notice("Proposal " + decision + ".");
+          await done("Proposal " + decision + ".", "AI & Models");
         },
         decision === "approved" ? "primary" : "",
       );
@@ -1809,13 +1859,11 @@ async function models() {
                   config: draft,
                 },
               });
-              dialog.close();
-              dirty = false;
-              await go("AI & Models", true);
-              notice(
+              await done(
                 state.independent_review
                   ? "Submitted for independent review."
                   : "Model configuration published.",
+                "AI & Models",
               );
             },
             "primary",
@@ -1928,7 +1976,7 @@ async function models() {
           state.monthly.rows.map((r) => [r.team ?? "Organization", band(r.warning), band(r.projected_warning)])),
         small("Projection includes the partial UTC day. Daily limits still apply."),
       )] : []),
-      lab(),
+      evaluation,
       panel(
         "Revision history",
         "",
@@ -1957,6 +2005,8 @@ async function models() {
       ),
     );
   }
+  // One instance keeps cases, results and ratings while the draft changes.
+  const evaluation = lab();
   draw();
 }
 
@@ -2210,8 +2260,7 @@ async function findings(before = null, view = "all") {
       panel("Investigate one decision", null,
         div("inline", lookup, btn("Look up request", async () => {
           const id = lookup.value.trim();
-          const record = await rpc("incident", { id });
-          await trace({ ...record.event, device: record.device, request_id: id });
+          showTrace(await rpc("incident", { id }));
         }, "primary")),
         small("Enter an exact request ID from this team. Ordinary allows and ambiguous matches are unavailable."),
       ),
@@ -2252,17 +2301,13 @@ async function findings(before = null, view = "all") {
 }
 async function finding(device, id) {
   const history = await rpc("finding", { device, id });
-  const latest = history.rows[0];
+  let latest = history.rows[0];
   const admins = member.kind === "responder" ? [member.id] : (await rpc("members"))
     .filter((r) => r.active && ["admin", "responder"].includes(r.kind))
     .map((r) => r.id);
   const owner = select(admins, admins.includes(latest?.owner) ? latest.owner : member.id);
   const priority = select(["low", "medium", "high", "critical"], latest?.priority || "medium");
-  const states =
-    !latest || latest.state === "resolved"
-      ? ["open"]
-      : ["open", "investigating", "escalated", "accepted", "resolved"];
-  const status = select(states, states.includes(latest?.state) ? latest.state : "open");
+  const status = el("select");
   const hours = el("input");
   hours.type = "number";
   hours.min = "1";
@@ -2272,9 +2317,51 @@ async function finding(device, id) {
   status.onchange = () => {
     duration.hidden = status.value !== "accepted";
   };
-  status.onchange();
+  /** Offer the states allowed after the latest version. */
+  function offer(wanted) {
+    const states =
+      !latest || latest.state === "resolved"
+        ? ["open"]
+        : ["open", "investigating", "escalated", "accepted", "resolved"];
+    status.replaceChildren(...states.map((s) => new Option(s, s)));
+    status.value = states.includes(wanted) ? wanted : "open";
+    status.onchange();
+  }
+  offer(latest?.state);
   const note = el("input");
   note.maxLength = 500;
+  const conflict = div("stack");
+  conflict.id = "conflict";
+  /** Load the version saved in the meantime and keep every entry. */
+  async function reconcile() {
+    const newer = await rpc("finding", { device, id }),
+      wanted = status.value;
+    latest = newer.rows[0];
+    render(newer);
+    offer(wanted);
+    const unavailable = status.value !== wanted;
+    save.textContent = "Save update";
+    function compare() {
+      conflict.replaceChildren(
+        title("Newer version"),
+        ...(unavailable ? [
+          txt("Your status " + wanted + " is unavailable for this version. Reopen the finding first."),
+        ] : []),
+        table(
+          ["Field", "Version " + latest.version + " by " + latest.actor, "Your update"],
+          [
+            ["Owner", latest.owner, owner.value],
+            ["Priority", latest.priority, priority.value],
+            ["Finding status", latest.state, status.value],
+            ["Acceptance", ts(latest.expires_at), status.value === "accepted" ? hours.value + " hours from saving" : "—"],
+            ["Rationale", latest.note, note.value],
+          ],
+        ),
+      );
+    }
+    for (const field of [owner, priority, status, hours, note]) field.oninput = compare;
+    compare();
+  }
   const log = div("stack");
   function render(entries) {
     log.replaceChildren(
@@ -2301,50 +2388,29 @@ async function finding(device, id) {
       );
   }
   render(history);
-  dialog.close();
-  modal(
-    "Finding · " + device,
-    small(id),
-    ...(member.synthetic_audit || member.kind === "responder"
-      ? [btn("View decision trace", async () => {
-          const record = await rpc("trace", { device, id });
-          dialog.close();
-          await trace({ ...record.event, device, request_id: id });
-        })]
-      : [small("Give this request ID to an incident responder to investigate the decision.")]),
-    div(
-      "ai-grid",
-      el("label", "", "Owner", owner),
-      el("label", "", "Priority", priority),
-      el("label", "", "Finding status", status),
-      duration,
-    ),
-    el("label", "", "Rationale", note),
-    small(
-      "Use one line. Keep commands and personal data out of permanent notes. Acceptance never grants permission. Saving accepted status starts a new period.",
-    ),
-    btn(
-      latest ? "Save update" : "Open finding",
-      async () => {
-        if (!note.value.trim()) {
-          note.focus();
+  const save = btn(
+    latest ? "Save update" : "Open finding",
+    async () => {
+      if (!note.value.trim()) {
+        note.focus();
+        return;
+      }
+      if (status.value === "accepted") {
+        if (!hours.value || !hours.checkValidity()) {
+          hours.focus();
+          hours.reportValidity();
           return;
         }
-        if (status.value === "accepted") {
-          if (!hours.value || !hours.checkValidity()) {
-            hours.focus();
-            hours.reportValidity();
-            return;
-          }
-          if (
-            !confirm(
-              "Start a new " +
-                hours.value +
-                " hour risk acceptance period now? This does not change policy.",
-            )
+        if (
+          !confirm(
+            "Start a new " +
+              hours.value +
+              " hour risk acceptance period now? This does not change policy.",
           )
-            return;
-        }
+        )
+          return;
+      }
+      try {
         await rpc("updateFinding", {
           device,
           id,
@@ -2357,11 +2423,38 @@ async function finding(device, id) {
             hours: status.value === "accepted" ? Number(hours.value) : null,
           },
         });
-        await go("Findings", true);
-        notice("Finding saved.");
-      },
-      "primary",
+      } catch (error) {
+        if (error.status === 409) await reconcile();
+        throw error;
+      }
+      await done("Finding saved.", "Findings");
+    },
+    "primary",
+  );
+  dialog.close();
+  modal(
+    "Finding · " + device,
+    small(id),
+    ...(member.synthetic_audit || member.kind === "responder"
+      ? [btn("View decision trace", async () => {
+          const record = await rpc("trace", { device, id });
+          dialog.close();
+          showTrace(record);
+        })]
+      : [small("Give this request ID to an incident responder to investigate the decision.")]),
+    div(
+      "ai-grid",
+      el("label", "", "Owner", owner),
+      el("label", "", "Priority", priority),
+      el("label", "", "Finding status", status),
+      duration,
     ),
+    el("label", "", "Rationale", note),
+    conflict,
+    small(
+      "Use one line. Keep commands and personal data out of permanent notes. Acceptance never grants permission. Saving accepted status starts a new period.",
+    ),
+    save,
     log,
   );
 }

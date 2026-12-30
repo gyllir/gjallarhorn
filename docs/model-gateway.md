@@ -155,9 +155,12 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    retain the full configuration and author. The built-in prompt follows the
    installed software version.
 2. Review the effective destinations, fallback, disclosure and budget changes
-   for each listed team. Review the full configuration for changes such as
+   for each listed team. These include the reservation per attempt and the
+   daily limits per profile and device. Review the full configuration for changes such as
    prompt guidance and canary membership. Publish. In **Evaluation Lab**, compare saved profiles using up
-   to ten synthetic lines such as `allow git status --short`. Labels are
+   to ten synthetic lines such as `allow git status --short`. Exactly one
+   space separates the verdict from the command. Further spaces belong to the
+   command and to the case-set digest. Labels are
    independent expectations. Use **Check inputs locally** to see how many
    distinct inputs each profile would receive. If conflicting labels share
    one input, review the [limits of redaction](evaluation.md#when-redaction-hides-the-distinction).

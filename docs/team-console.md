@@ -65,6 +65,8 @@ npm --prefix scripts ci --ignore-scripts --no-audit --no-fund
 scripts/check-browser.sh
 ```
 
+`scripts/test-console-recovery.cjs` runs first. It answers every request from
+the test itself and checks failed requests, repeated steps and comparisons.
 The model session checks independent review, local input comparison and
 the ability to score an exported report offline. The team session uses three
 separate browser contexts, tests a failing case before submission and
@@ -130,6 +132,9 @@ issuer access token also requires a fresh process.
   code or the active secret and access to the listener can exercise your
   permissions. Keep the terminal and browser private. Avoid sharing logs,
   developer tools, clipboard history or a session with other users.
+- If the console accepts the code but cannot load your teams, select
+  **Open console** again without a code. A failed request leaves an open
+  dialog and its entries in place.
 - The listener binds to IPv4 loopback on a random port by default. Keep
   it local. It checks Host, Origin and the session header on data requests.
   It accepts a fixed set of operations. It has no public login or session
@@ -170,7 +175,9 @@ The API login has no grant to alter settings.
 - In independent mode the API refuses direct publication. The author
   runs [control plan](team-operations.md#review-a-team-update) as usual.
   The preview reports `action = propose`. Applying the digest creates
-  a proposal with an ID and leaves device assignments unchanged.
+  a proposal with an ID and leaves device assignments unchanged. The console
+  shows this ID even if the next page fails to load. Check the ID before
+  submitting the same revision again.
 - The second admin should first inspect the exact candidate. The
   following example assumes a separate credential, the proposal ID
   and a file of independently labeled actions.
