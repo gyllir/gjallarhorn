@@ -231,8 +231,10 @@ Here `model` names the route. An administrator can switch the underlying
 model without changing the device. Keep the gateway cache disabled.
 Regenerate host settings for the hook timeout. Use the device language
 or match it explicitly. Only managed shell actions with analysis or
-command disclosure are supported. Transport failures and exhausted budgets
-use the configured `judge_outage` handling for escalated unmatched actions.
+command disclosure are supported. Unmatched file and MCP actions use
+the configured outage handling even with `required = true`. The client sends
+no such action to the gateway. Transport failures and exhausted budgets use
+the configured `judge_outage` handling for escalated unmatched actions.
 Existing deterministic denials remain binding.
 
 For full commands, follow the [three approval steps](judge.md#approve-full-commands-for-a-managed-judge)

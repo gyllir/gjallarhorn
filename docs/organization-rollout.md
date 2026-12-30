@@ -407,8 +407,11 @@ device, endpoint and a fresh nonce. A missing credential, network error,
 wrong signature or intervening policy change prevents release. The hook
 never releases an action later when queued delivery succeeds. Retry with
 a new request after restoring connectivity. With chained delivery an
-earlier unsent record can prevent immediate acknowledgement. Refresh to
-drain the queue first.
+earlier unsent record can prevent immediate acknowledgement. The hook
+checks the last acknowledged link and the pending suffix against the head
+within its five-second receipt budget. It uploads through the waiting decision.
+Later events wait for normal delivery. Scheduled refresh still verifies the
+entire local chain.
 
 An event marked `receipt_required` records the intended policy response
 before delivery. Its `continue` value indicates a confirmed decision
@@ -446,7 +449,8 @@ It also supports distinct-person counting for aggregate reports.
 On departure disable sign-in at the IdP, stop pending provisioning, and run
 the operator command with the original reference. Include both optional
 federation arguments to terminate the associated federated grants as well.
-The IdP file holds the exact subject string for the configured issuer.
+The private IdP file holds the exact UTF-8 subject string for the configured
+issuer. Embedded spaces are preserved. A final line ending is optional.
 Check the mapping in the source directory before submitting it.
 
 ```sh
@@ -583,9 +587,11 @@ user manager startup. With lingering or concurrent sessions this may
 differ from every login. The unit requires the installation path shown
 above. Keep the existing refresh timer for subsequent synchronization.
 
-A successful command verifies the current assignment and generates missing
-registrations. Identical files are left in place. Configure each host to
-load its dedicated file and complete any required interactive trust prompt.
+Login activation checks the candidate against the device mode and client
+version before replacing the cache or reporting installation. A successful
+command generates missing registrations. Identical files are left in place.
+Configure each host to load its dedicated file and complete any required
+interactive trust prompt.
 A missing credential, failed sync, incomplete signed set or conflicting
 file fails the command. Correct the cause and retry. A failed login sync
 does not remove previous registrations or invalidate an unexpired offline

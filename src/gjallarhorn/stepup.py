@@ -29,7 +29,8 @@ def verify(pin: str, proof: str, reviewer: str, message: bytes):
     )
 
 
-def approve(path: Path, reviewer: str, message: bytes, pin: str, expires: int) -> str:
+def approve(path: Path, reviewer: str, message: bytes, pin: str, expires: float) -> str:
+    from .client import _within
     from .login import _authorize, _endpoint, _json
 
     cfg = tomllib.loads(read_limited(path, 16384, trusted=True).decode())
@@ -54,11 +55,21 @@ def approve(path: Path, reviewer: str, message: bytes, pin: str, expires: int) -
         cfg["port"],
         approval=(nonce, expires, cfg["acr"]),
     )
-    if time.time() >= expires:
-        raise TimeoutError
-    response = _json(
+
+    def exchange(url, form):
+        remaining = min(8, expires - time.time())
+        if remaining <= 0:
+            raise TimeoutError
+        result = {}
+        # Bound name resolution and incremental reads as well as socket waits.
+        _within(
+            time.monotonic() + remaining,
+            lambda: result.update(_json(url, context, form, timeout=remaining)),
+        )
+        return result
+
+    response = exchange(
         token,
-        context,
         {
             "client_id": cfg["client_id"],
             "code": code,
@@ -67,10 +78,8 @@ def approve(path: Path, reviewer: str, message: bytes, pin: str, expires: int) -
             "grant_type": "authorization_code",
         },
     )
-    if time.time() >= expires:
-        raise TimeoutError
-    proof = _json(
-        broker, context, {"reviewer": reviewer, "nonce": nonce, "id_token": response["id_token"]}
+    proof = exchange(
+        broker, {"reviewer": reviewer, "nonce": nonce, "id_token": response["id_token"]}
     )["proof"]
     verify(pin, proof, reviewer, message)
     if time.time() >= expires:

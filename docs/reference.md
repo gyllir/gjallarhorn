@@ -225,7 +225,7 @@ to different [responses](guardrails.md#try-a-decision-offline) depending on the 
 | `judge_escalation` | deny | The model rates high risk. Two confirmations. |
 | `judge_outage` | deny | No usable assessment. Two confirmations, or none possible with `block`. |
 | `judge_required` | error | The required model integration is missing or disabled |
-| `minimum_mode` | error | The device mode is too weak for the policy |
+| `minimum_mode` | error | The device mode is too weak or installation verification failed. Check the local diagnostic. |
 | `upgrade_required` | error | The client is older than `minimum_client_version` |
 | `invalid_policy` | error | The policy or signed assignment is missing, invalid or expired |
 | `invalid_event` | error | The host sent an unsupported tool, option or field |

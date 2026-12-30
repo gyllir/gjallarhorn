@@ -11,10 +11,14 @@ from enum import StrEnum
 from functools import cached_property
 
 from . import shell
-from .actions import Action, Bash, label, parse_action
+from .actions import Action, Bash, analyzed, label, parse_action
 from .agent import Agent
 from .catalog import CATALOG, categories, detect, recognized
 from .patterns import BroadRuleError, Pattern, parse_pattern
+
+
+class ExceptionProhibited(ValueError):
+    """The policy forbids asking for an exception."""
 
 
 class MissingReviewFactor(ValueError):
@@ -71,6 +75,12 @@ class Decision:
         )
 
     def response(self, mode: Mode) -> Response:
+        if self.verdict is Verdict.ERROR and self.reason in (
+            "minimum_mode",
+            "upgrade_required",
+            "judge_required",
+        ):
+            return Response.BLOCK
         if mode in (Mode.OBSERVE, Mode.EXPLAIN) or (
             mode is Mode.ADVISE and self.verdict is Verdict.REVIEW and self.reason != "judge_review"
         ):
@@ -363,7 +373,7 @@ class Policy:
             if not self.baseline or "deny" not in dict(self.baseline.confirmation):
                 levels.append("fido2")
         if "block" in levels:
-            raise ValueError("No exception permitted")
+            raise ExceptionProhibited("No exception permitted")
         if "fido2" not in levels and "mfa" not in levels:
             return ""
         key = dict(self.baseline.factors).get(reviewer) if self.baseline else None
@@ -726,6 +736,9 @@ class Policy:
     def _evaluate(
         self, action: Action, *, inherit_structure: bool = False, escalates: bool = False
     ) -> Decision:
+        # PowerShell policy limits apply before aliases and separators are expanded.
+        length = len(action.command) if isinstance(action, Bash) else 0
+        action = analyzed(action)
         key: Action = action
         chain = None
         structured = inherit_structure or self._structured_shell
@@ -744,8 +757,7 @@ class Policy:
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (
-            self.exception_mode("unclassified") != "review"
-            or (isinstance(action, Bash) and len(action.command) > (self.command_limit or 4096))
+            self.exception_mode("unclassified") != "review" or length > (self.command_limit or 4096)
         )
         classes: set[str] = set()
         if self.class_rules or (self.baseline and self.baseline.class_rules):
@@ -762,7 +774,7 @@ class Policy:
                 layer is self
                 and isinstance(action, Bash)
                 and (limit := self.command_limit) is not None
-                and len(action.command) > limit
+                and length > limit
             ):
                 return Decision(Verdict.DENY, "split_required")
             for name, effect in layer.class_rules:

@@ -370,11 +370,14 @@ created without replacement. Rerun after interruption. Separate invocations
 can leave missing signed registrations pending. Check `pending_registrations`
 for zero before enabling the hosts. Runtime checks still cover every file.
 All other pinned files must be present. Keep the executable path stable.
+Regenerate the fragment and update any pins when the judge timeout changes,
+including for verdict-only profiles. Formatting changes still count as conflicts.
 
 Choose `claude`, `codex`, `copilot` or `kiro`. Only Claude supports
 `--profile` and repeated `--tool` flags. Use the same selection when
-staging and activating a signed registration. Omitting both keeps Bash only. This writes a standalone
-fragment. Configure the host or software distribution to load it and check
+staging and activating a signed registration. Omitting both selects Bash
+and, on Windows, PowerShell. The result is a standalone fragment. Configure
+the host or software distribution to load it and check
 a real invocation. An identical file returns `created: false`. A conflicting
 file fails without replacement. Failed refreshes leave previous files in
 place. Manage changes and removal through the endpoint platform.

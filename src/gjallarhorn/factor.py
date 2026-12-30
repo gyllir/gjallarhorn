@@ -82,6 +82,9 @@ def verify(proof: str, message: bytes, pin: str):
 
 
 class _Interaction(UserInteraction):
+    def __init__(self, expires: float | None = None):
+        self.expires = expires
+
     def prompt_up(self):
         print("Touch your security key.", file=sys.stderr, flush=True)
 
@@ -90,11 +93,35 @@ class _Interaction(UserInteraction):
 
         if not sys.stdin.isatty() or rp_id != RP:
             raise ValueError("Private terminal required")
-        return getpass("Security key PIN: ")
+        prompt = "Security key PIN: "
+        if self.expires is None:
+            return getpass(prompt)
+        deadline = time.monotonic() + self.expires - time.time()
+        if sys.platform == "win32":
+            from . import windows
+
+            windows.discard_input()
+            print(prompt, end="", file=sys.stderr, flush=True)
+            return windows.read_line(deadline, echo=False)
+        import termios
+
+        from .confirmation import _terminal_prompt
+
+        saved = termios.tcgetattr(sys.stdin)
+        hidden = saved.copy()
+        hidden[3] = (saved[3] | termios.ICANON) & ~termios.ECHO
+        try:
+            termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, hidden)
+            return _terminal_prompt(deadline)(prompt)
+        finally:
+            termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, saved)
+            print(file=sys.stderr, flush=True)
 
 
-def _client(device):
-    return Fido2Client(device, DefaultClientDataCollector(ORIGIN), user_interaction=_Interaction())
+def _client(device, expires=None):
+    return Fido2Client(
+        device, DefaultClientDataCollector(ORIGIN), user_interaction=_Interaction(expires)
+    )
 
 
 def _device():
@@ -133,7 +160,7 @@ def register(path: Path) -> str:
     return pin
 
 
-def sign(path: Path, message: bytes, pin: str, expires: int) -> str:
+def sign(path: Path, message: bytes, pin: str, expires: float) -> str:
     with private_file(path, os.O_RDONLY) as fd:
         data = AttestedCredentialData(os.read(fd, 4096))
     if _credential(data) != pin or expires <= time.time():
@@ -146,7 +173,11 @@ def sign(path: Path, message: bytes, pin: str, expires: int) -> str:
     timer.start()
     try:
         with _device() as device:
-            result = _client(device).get_assertion(options.public_key, event=cancel).get_response(0)
+            result = (
+                _client(device, expires)
+                .get_assertion(options.public_key, event=cancel)
+                .get_response(0)
+            )
     finally:
         timer.cancel()
     proof = pin + result.response.authenticator_data.hex() + result.response.signature.hex()

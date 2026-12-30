@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -74,7 +75,9 @@ def head(config: "Config") -> tuple[int, str]:
     return data[0], data[1]
 
 
-def verify(config: "Config") -> tuple[int, str]:
+def verify(
+    config: "Config", *, origin: str | None = None, deadline: float | None = None
+) -> tuple[int, str]:
     from .json_input import decode_json
     from .local import private_file
 
@@ -82,7 +85,7 @@ def verify(config: "Config") -> tuple[int, str]:
         # Fix one consistent state, then read outside the lock. A hook waits only
         # briefly for it. Appends only add bytes beyond `size`, and compaction
         # replaces the file while this descriptor keeps the original.
-        with config.guard_queue():
+        with config.guard_queue(deadline):
             end = head(config)
             try:
                 fd = opened.enter_context(private_file(config.audit, os.O_RDONLY))
@@ -92,8 +95,26 @@ def verify(config: "Config") -> tuple[int, str]:
                 return end
             size = os.fstat(fd).st_size
         latest = None
+        start = 0
         stream = opened.enter_context(os.fdopen(fd, "rb", closefd=False))
+        if origin:
+            from .client import _resume
+            from .local import read_at
+
+            # Recheck the last acknowledged link and all pending links against the head.
+            cursor = config.audit.with_name(config.audit.name + ".cursor")
+            _resume(stream, cursor, origin)
+            offset = stream.tell()
+            if 0 < offset <= size:
+                window = read_at(fd, min(offset, 4097), max(0, offset - 4097))
+                if not window.endswith(b"\n"):
+                    raise ValueError("Invalid cursor boundary")
+                start = offset - len(window) + window.rfind(b"\n", 0, -1) + 1
+            stream.seek(start)
+            size -= start
         while size:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Verification deadline elapsed")
             line = stream.readline(4097)
             size -= len(line)
             if not line.endswith(b"\n") or len(line) > 4096 or size < 0:
@@ -107,7 +128,12 @@ def verify(config: "Config") -> tuple[int, str]:
             parent = (link["number"] - 1, link.get("previous"))
             if latest is not None and latest != parent:
                 raise ValueError("Broken sequence")
-            if latest is None and not config.audit_queue_bytes and parent != (0, GENESIS):
+            if (
+                latest is None
+                and not start
+                and not config.audit_queue_bytes
+                and parent != (0, GENESIS)
+            ):
                 raise ValueError("Missing prefix")
             latest = (link["number"], digest(record))
     if latest is None and config.audit_queue_bytes and end[0]:
@@ -154,7 +180,7 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
     """
     import secrets
 
-    from .client import _event
+    from .client import _cursor, _event, _resume
     from .event import Event
     from .json_input import decode_json
     from .local import append_event, atomic_write, private_file
@@ -175,6 +201,7 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
             raise AuditMismatch
         for line in reversed(original.splitlines(keepends=True)):
             try:
+                _event(config, line)
                 record = decode_json(line)
                 link = record["chain"]
                 if position and digest(record) == expected and link["number"] == position:
@@ -183,7 +210,6 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
                     continue
                 if link != {"number": position + 1, "previous": expected}:
                     raise AuditMismatch
-                _event(config, line)
                 loose.append((line, record))
             except (ValueError, TypeError, KeyError, RecursionError):
                 raise AuditMismatch from None
@@ -213,10 +239,35 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
         for note in notes:
             append_event(config, note, repairing=True)
         with config.guard_queue():
-            _, linked, remaining = scan()
+            original, linked, remaining = scan()
             if not {r["request_id"] for _, r in remaining} <= {r["request_id"] for _, r in linked}:
                 raise OSError("Another write was interrupted. Run the repair again.")
-            atomic_write(config.audit, b"".join(line for line, _ in linked))
+            repaired = b"".join(line for line, _ in linked)
+            cursor = config.audit.with_name(config.audit.name + ".cursor")
+            offset = 0
+            try:
+                with private_file(cursor, os.O_RDONLY) as fd:
+                    origin = decode_json(os.read(fd, 1024))["origin"]
+                with (
+                    private_file(config.audit, os.O_RDONLY) as fd,
+                    os.fdopen(fd, "rb", closefd=False) as stream,
+                ):
+                    if isinstance(origin, str) and _resume(stream, cursor, origin) == "matched":
+                        offset = stream.tell()
+            except (FileNotFoundError, ValueError, TypeError, KeyError, RecursionError):
+                pass
+            atomic_write(config.audit, repaired)
+            if (
+                offset
+                and original[:offset] == repaired[:offset]
+                and repaired[offset - 1 : offset] == b"\n"
+            ):
+                with (
+                    private_file(config.audit, os.O_RDONLY) as fd,
+                    os.fdopen(fd, "rb", closefd=False) as stream,
+                ):
+                    stream.seek(offset)
+                    atomic_write(cursor, json.dumps(_cursor(stream, origin)).encode())
     return {
         "interrupted": list(lost),
         "applied": evidence is not None,
@@ -366,7 +417,10 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
     state = "unchecked"
     number, tip = 0, GENESIS
     try:
-        baseline = config.snapshot(allow_expired=True).policy.baseline
+        try:
+            baseline = config.snapshot(allow_expired=True).policy.baseline
+        except FileNotFoundError:
+            baseline = None
         if baseline and baseline.installation:
             state = (
                 "intact"
@@ -381,16 +435,26 @@ def heartbeat(client, config: "Config", config_path: Path) -> dict:
             )
     except (OSError, ValueError, TypeError, RecursionError):
         state = "changed"
-    try:
-        number, tip = verify(config)
-    except BlockingIOError:
-        # A busy queue is no evidence of tampering. The next heartbeat checks it.
-        raise
-    except (OSError, ValueError, TypeError, RecursionError):
-        state = "broken"
-    result = client.request(
-        "POST", "/v1/heartbeat", {"number": number, "digest": tip, "state": state}
-    )
+    from .client import delivery
+
+    # Recheck under the delivery lock. A busy writer may have advanced the head
+    # while we scanned, but uploads cannot overtake the POST once we hold it.
+    for _ in range(3):
+        try:
+            number, tip = verify(config)
+        except BlockingIOError:
+            raise
+        except (OSError, ValueError, TypeError, RecursionError):
+            state = "broken"
+        with delivery(config):
+            if state != "broken" and head(config) != (number, tip):
+                continue
+            result = client.request(
+                "POST", "/v1/heartbeat", {"number": number, "digest": tip, "state": state}
+            )
+            break
+    else:
+        raise BlockingIOError("Audit head kept advancing")
     if result["status"] in UNTRUSTED:
         raise ValueError("Integrity check failed")
     return result

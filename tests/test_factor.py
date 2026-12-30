@@ -44,3 +44,21 @@ def test_presence_user_verification_and_relying_party_required(flags, rp):
     pin, proof = fixture_proof(b"one", flags, rp)
     with pytest.raises(ValueError):
         factor.verify(proof, b"one", pin)
+
+
+def test_pin_deadline_restores_terminal(monkeypatch):
+    import os
+    import sys
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    termios = pytest.importorskip("termios")
+    master, slave = os.openpty()
+    before = termios.tcgetattr(slave)
+    monkeypatch.setattr("getpass.getpass", lambda *_: pytest.fail("Unbounded prompt"))
+    with os.fdopen(slave, "r") as terminal, os.fdopen(master, "wb"), ThreadPoolExecutor(1) as pool:
+        monkeypatch.setattr(sys, "stdin", terminal)
+        interaction = factor._Interaction(time.time() + 0.1)
+        future = pool.submit(interaction.request_pin, None, factor.RP)
+        assert isinstance(future.exception(timeout=1), TimeoutError)
+        assert termios.tcgetattr(slave) == before

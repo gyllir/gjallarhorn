@@ -238,8 +238,11 @@ After reviewing the list, stop the agents on that device and add `--apply`.
 The command saves the complete previous queue beside the audit file as
 `*.interrupted-*`, sets the listed records aside and appends one record per
 interruption with the same request ID, the verdict `error` and the reason
-`engine_failure`. The next refresh delivers them, so the central history shows
-each interruption. The verdict in the saved copy is unverified. Keep
+`engine_failure`. A matching delivery cursor carries over when the acknowledged
+prefix is unchanged. The log and cursor are replaced separately. If repair
+itself is interrupted, check the cursor with `control status` before resuming
+delivery. The next refresh delivers pending records, so the central history
+shows each interruption. The verdict in the saved copy is unverified. Keep
 that copy as evidence and check with the host whether the action ran.
 
 ## Devices ahead of a restored database

@@ -108,7 +108,7 @@ def test_empty_dashboard():
         window[field] = dict.fromkeys(window[field], 0)
     window.update(events=0, observed_denials=0)
     html = render("Platform", report)
-    assert html.count("No records yet") == 3
+    assert html.count("No records yet") == 2
     assert "width:0%" in html
 
 
@@ -184,3 +184,29 @@ def test_denial_explanation_availability():
     stats["available"] = 4
     with pytest.raises(ValueError):
         render("Platform", report)
+
+
+def test_metrics_cutoff():
+    assert "Decision metrics cutoff" in render("Platform", sample())
+
+
+def test_aggregate_decisions():
+    html = render("Platform", sample() | {"events": []})
+    assert "separate audit view" in html and "No records yet" not in html
+
+
+def test_closed_trend():
+    from gjallarhorn.dashboard import organization_report
+
+    html = organization_report(
+        "demo",
+        {
+            "as_of": sample()["metrics"]["as_of"],
+            "minimum": 5,
+            "escalations": 0,
+            "days": [],
+            "decisions": [],
+            "answers": [],
+        },
+    )
+    assert "last completed seven-day period" in html

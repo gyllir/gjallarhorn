@@ -274,7 +274,6 @@ def deposit(client, config, request_id, challenge, *, expected=None):
 def flush(client, config, limit=10):
     """Retry a bounded batch independently from ordinary audit uploads."""
     import fcntl
-    import heapq
     from uuid import UUID
 
     from .confirmation import private_directory
@@ -290,13 +289,18 @@ def flush(client, config, limit=10):
         sent = failed = 0
         # Older attempts first. A failed transfer moves to the back so
         # delayed or missing audit receipts cannot starve the next batch.
-        paths = heapq.nsmallest(
-            limit, root.glob("*.pending"), key=lambda p: (p.lstat().st_mtime_ns, p.name)
-        )
+        paths = sorted(root.glob("*.pending"), key=lambda p: (p.lstat().st_mtime_ns, p.name))
+        attempts = 0
         for marker in paths:
+            if attempts >= limit:
+                break
             try:
-                context(marker.stem)
                 with private_file(marker, os.O_RDONLY) as fd:
+                    # Rotate before the attempt. An inaccessible marker stays for
+                    # investigation without consuming a transfer slot on every run.
+                    os.utime(fd, None)
+                    attempts += 1
+                    context(marker.stem)
                     data = decode_json(os.read(fd, 1025))
                     if (
                         os.fstat(fd).st_size > 1024
@@ -315,11 +319,6 @@ def flush(client, config, limit=10):
                 sent += 1
             except Exception:  # noqa: BLE001 - isolate unavailable receipts, redact errors
                 failed += 1
-                try:
-                    with private_file(marker, os.O_RDONLY) as fd:
-                        os.utime(fd, None)
-                except OSError:
-                    pass
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(directory)

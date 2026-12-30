@@ -206,12 +206,12 @@ class Client:
         ):
             raise ValueError("Untrusted device endpoint")
 
-    def sync(self, config: Config):
+    def sync(self, config: Config, *, check_policy: bool = False):
         self.check_endpoint(config)
         if not config.trust:
             raise ValueError("Expected managed configuration")
         envelope = self.request("GET", "/v1/assignment")
-        snapshot = activate(config, envelope)
+        snapshot = activate(config, envelope, check_policy=check_policy)
         # Report only after the new file is durable and visible to local readers.
         # A failed report never rolls the local client back.
         report: dict = {
@@ -229,7 +229,7 @@ class Client:
         return snapshot
 
 
-def activate(config: Config, envelope: dict):
+def activate(config: Config, envelope: dict, *, check_policy: bool = False):
     trust = config.trust
     if not trust:
         raise ValueError("Expected managed configuration")
@@ -237,6 +237,8 @@ def activate(config: Config, envelope: dict):
     with private_file(target.with_name(target.name + ".lock"), os.O_CREAT | os.O_RDWR) as lock:
         wait_lock(lock, None)
         new = trust.verify(envelope)
+        if check_policy:
+            config.check_policy(new.policy)
         for cached in (target, config.policy_floor):
             try:
                 previous = read_limited(cached, MAX_BUNDLE, trusted=True)
@@ -297,12 +299,30 @@ def acknowledge_decision(config: Config, event: dict) -> None:
         # The server accepts a sequence only without gaps. Deliver earlier records first.
         # This archives the event, and the single route below still decides on its release.
         try:
-            while upload(client, config, incremental=True, batch_size=10) == UPLOAD_LIMIT:
+            number = event["chain"]["number"]
+            while (
+                upload(client, config, incremental=True, batch_size=10, through=number)
+                == UPLOAD_LIMIT
+            ):
                 pass
         except BlockingIOError:
             # Another process is delivering the same queue.
             pass
-    _send(client, config.trust, [event], release=True)
+    if not client.remaining(RELEASE_SECONDS):
+        raise TimeoutError("Release deadline elapsed")
+    with delivery(config, client.remaining(LOCK_SECONDS)):
+        _send(client, config.trust, [event], release=True)
+
+
+@contextmanager
+def delivery(config: Config, timeout: float = LOCK_SECONDS):
+    """Order server updates independently of short local appends."""
+    if not config.chain:
+        yield
+        return
+    with private_file(config.delivery_guard, os.O_CREAT | os.O_RDWR) as lock:
+        wait_lock(lock, timeout)
+        yield
 
 
 def _cursor(stream, origin: str) -> dict:
@@ -339,13 +359,13 @@ def _resume(stream, path: Path, origin: str) -> str:
     return "replay"
 
 
-def _compact(config: Config, stream) -> None:
+def _compact(config: Config, stream, deadline: float | None = None) -> None:
     """Drop only the acknowledged prefix of an explicitly bounded queue."""
     limit = config.audit_queue_bytes
     offset = stream.tell()
     if not limit or not offset:
         return
-    with config.guard_queue():
+    with config.guard_queue(deadline):
         fd = stream.fileno()
         info = os.fstat(fd)
         # The queue can exceed a limit that was lowered later. Compaction then makes room.
@@ -380,7 +400,12 @@ def _open_queue(client: Client, config: Config, locked: bool):
 
 
 def upload(
-    client: Client, config: Config, *, incremental: bool = False, batch_size: int = 1
+    client: Client,
+    config: Config,
+    *,
+    incremental: bool = False,
+    batch_size: int = 1,
+    through: int | None = None,
 ) -> int:
     """Full replay or one bounded refresh. The API accepts identical retries."""
     if not config.trust:
@@ -392,7 +417,7 @@ def upload(
     if config.chain:
         from .integrity import verify
 
-        verify(config)
+        verify(config, origin=client.origin if through else None, deadline=client.deadline)
     cursor = config.audit.with_name(config.audit.name + ".cursor")
     count = 0
     with (
@@ -400,7 +425,7 @@ def upload(
         os.fdopen(fd, "rb", closefd=False) as stream,
     ):
         # A writer can still take back a line it could not complete.
-        with config.guard_queue():
+        with config.guard_queue(client.deadline):
             end = os.fstat(fd).st_size
         if incremental:
             _resume(stream, cursor, client.origin)
@@ -408,15 +433,21 @@ def upload(
             events: list[dict] = []
             size = min(UPLOAD_LIMIT - count, batch_size) if incremental else batch_size
             while stream.tell() < end and len(events) < size:
-                events.append(_event(config, stream.readline(4097)).model_dump(exclude_unset=True))
-            _send(client, config.trust, events)
+                event = _event(config, stream.readline(4097)).model_dump(exclude_unset=True)
+                if through and event["chain"]["number"] > through:
+                    return count
+                events.append(event)
+                if through and event["chain"]["number"] == through:
+                    break
+            with delivery(config, client.remaining(LOCK_SECONDS)):
+                _send(client, config.trust, events)
             count += len(events)
             if incremental:
                 atomic_write(cursor, encoded(_cursor(stream, client.origin)))
-                if count == UPLOAD_LIMIT:
+                if count == UPLOAD_LIMIT or (through and events[-1]["chain"]["number"] == through):
                     break
         if incremental:
-            _compact(config, stream)
+            _compact(config, stream, client.deadline)
     return count
 
 
@@ -446,7 +477,11 @@ def _queue_status(config: Config, origin: str) -> dict:
                 return dict(info, status="low_space")
             return dict(info, status="ok")
     except FileNotFoundError:
-        if "bytes" in info or os.path.lexists(cursor):
+        if (
+            "bytes" in info
+            or os.path.lexists(cursor)
+            or (config.chain and os.path.lexists(config.anchor))
+        ):
             return dict(info, status="missing")
         return dict(
             info, status="empty", bytes=0, pending_bytes=0, more_pending=False, cursor="absent"
@@ -469,6 +504,7 @@ def status(config: Config, url: str | None) -> dict:
     origin = endpoint_origin(url)
     try:
         snapshot = config.snapshot(allow_expired=True)
+        config.check_policy(snapshot.policy)
         remaining = max(0, snapshot.expires - int(time.time()))
         policy = {
             "status": "valid" if remaining else "expired",

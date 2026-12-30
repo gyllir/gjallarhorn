@@ -7,6 +7,12 @@ Standalone workstations need no database. Follow the
 
 ## Upgrade an existing pilot
 
+Update the service before devices. Older intake rejects `observe` records
+with a mandatory `block` for `minimum_mode`, `upgrade_required` or
+`judge_required`. The updated service accepts records from older devices.
+Restart the local reviewer with the updated version before upgrading the hook.
+Older reviewers reject fractional challenge expiration times.
+
 Before deploying clients with [action classes or incident capture](audit-learning.md),
 replace all API replicas and update export and reconciliation tools.
 Older strict readers reject the optional fields and older team views can

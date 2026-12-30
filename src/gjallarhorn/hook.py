@@ -19,6 +19,7 @@ from .json_input import MAX_EVENT, decode_json
 from .local import Config, append_event
 from .policy import (
     Decision,
+    ExceptionProhibited,
     JudgeEndpoint,
     MinimumError,
     MissingReviewFactor,
@@ -42,6 +43,10 @@ type HookSource = Literal[
 ]
 
 
+class InstallationError(MinimumError):
+    """Installation pins or registrations could not be verified."""
+
+
 def _load_policy(config: Config, path: Path):
     policy = config.load_policy()
     requirements = policy.baseline.installation if policy.baseline else None
@@ -60,7 +65,7 @@ def _load_policy(config: Config, path: Path):
             elif config.manifest and not intact(config.manifest, path, config.integrity_signer):
                 raise MinimumError("Changed installation")
         except (ValueError, OSError, TypeError, RecursionError):
-            raise MinimumError("Cannot verify installation") from None
+            raise InstallationError("Cannot verify installation") from None
     return policy
 
 
@@ -98,19 +103,57 @@ def setup_warnings(config: Config, policy: Policy) -> list[str]:
     """Settings that are valid but silently leave out advice or a required parser."""
     found = []
     request, local = policy.judge, config.judge
+    de = config.language == "de"
     if request and not _judge_enabled(config, policy):
         if not local:
-            why = "The device configuration has no [judge] table."
+            why = (
+                "In der Gerätekonfiguration fehlt [judge]."
+                if de
+                else "The device configuration has no [judge] table."
+            )
         elif local.profile != request.profile:
-            why = "The judge profile names differ between policy and device."
+            why = (
+                "Die Judge-Profile von Richtlinie und Gerät unterscheiden sich."
+                if de
+                else "The judge profile names differ between policy and device."
+            )
+        elif local.provider == "gateway" and not config.trust:
+            why = (
+                "Das Gateway benötigt ein verwaltetes Gerät."
+                if de
+                else "The gateway requires a managed device."
+            )
+        elif local.provider == "gateway" and request.share == "shape":
+            why = (
+                'Das Gateway benötigt share = "analysis" oder "command".'
+                if de
+                else 'The gateway requires share = "analysis" or "command".'
+            )
         elif request.share == "command" and not local.allow_command:
-            why = "Set allow_command on the device to share full commands."
+            why = (
+                "Für vollständige Befehle allow_command am Gerät aktivieren."
+                if de
+                else "Set allow_command on the device to share full commands."
+            )
         else:
-            why = "The organization has not approved this model endpoint."
-        found.append(f"The policy asks for AI advice, but this device never requests it. {why}")
+            why = (
+                "Die Organisation hat diesen Modellendpunkt nicht freigegeben."
+                if de
+                else "The organization has not approved this model endpoint."
+            )
+        if de:
+            found.append(f"Dieses Gerät fragt die KI nie an. {why}")
+        else:
+            found.append(f"The policy asks for AI advice, but this device never requests it. {why}")
     elif local and not request:
         found.append(
             "The device has a judge, but the policy has no [judge] table. It is never asked."
+        )
+    elif request and request.share == "shape":
+        found.append(
+            'Mit shape gibt es nur eine Bewertung. Für Erklärungen share = "analysis" oder "command" und explain = true setzen.'
+            if de
+            else 'The shape setting supports verdicts only. For explanations use share = "analysis" or "command" and explain = true.'
         )
     elif local and not local.explain:
         found.append(
@@ -161,6 +204,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
     model_text = None
     revision = None
     baseline_revision = None
+    installation_error = False
     failure = "invalid_event"
     try:
         if (
@@ -208,7 +252,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         decision = (
             Decision(Verdict.DENY, "agent_scope")
             if policy.agent and not policy.agent.permits(source, kind)
-            else policy.evaluate(view, config.mode)
+            else policy.evaluate(action, config.mode)
         )
         if (
             isinstance(action, Bash)
@@ -306,7 +350,6 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             and source != "kiro_replay"
             and (not advice or advice.get("status") == "disabled")
         ):
-            config = replace(config, mode=Mode.ENFORCE)
             decision = Decision(Verdict.ERROR, "judge_required")
             advice = None
         if source != "kiro_replay":
@@ -320,10 +363,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 advice = advice or {"status": "disabled"}
                 decision = routed
     except UpgradeRequired:
-        config = replace(config, mode=Mode.ENFORCE)
         decision = Decision(Verdict.ERROR, "upgrade_required")
-    except MinimumError:
-        config = replace(config, mode=Mode.ENFORCE)
+    except MinimumError as exc:
+        installation_error = isinstance(exc, InstallationError)
         decision = Decision(Verdict.ERROR, "minimum_mode")
     except Exception:  # noqa: BLE001 - contain engine failures at the hook boundary
         # Even exception text may contain the full command or other secrets.
@@ -360,7 +402,10 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         )
         if layer and (info := layer.guidance_for(decision.rule_id)):
             description["guidance"] = info
-            description["revision"] = layer.revision
+            description["revision"] = next(
+                (p.revision for p in layer.layers if p.guidance_for(decision.rule_id)),
+                layer.revision,
+            )
     if description and model_text:
         description["model"] = model_text
     elif description and (
@@ -474,6 +519,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                     raise ValueError("Policy changed")
                 response = Response.CONTINUE
             event["confirmation"] = result
+        except ExceptionProhibited:
+            description = {**description, "exception_prohibited": True}
         except MissingReviewFactor:
             description = {**description, "missing_review_factor": True}
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
@@ -502,8 +549,17 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 raise ValueError("Policy changed")
         except Exception:  # noqa: BLE001 - never release on an ambiguous delivery
             return failure_result("receipt_unavailable")
+    if installation_error:
+        # Keep the existing audit vocabulary for older intake and give local repair guidance.
+        event["diagnostic"] = (
+            "Installation oder Hook-Registrierung prüfen."
+            if config.language == "de"
+            else "Check installation files and hook registrations."
+        )
     if description and (
-        config.mode in (Mode.EXPLAIN, Mode.ADVISE, Mode.GUARD)
+        source == "action_json"
+        and decision.verdict is Verdict.ALLOW
+        or config.mode in (Mode.EXPLAIN, Mode.ADVISE, Mode.GUARD)
         or (config.mode is not Mode.OBSERVE and decision.verdict in (Verdict.REVIEW, Verdict.DENY))
     ):
         event["explanation"] = description
@@ -518,6 +574,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             "response",
             "advice",
             "explanation",
+            "diagnostic",
             "confirmation",
         )
         if key in event
@@ -557,7 +614,15 @@ def format_reason(result: dict) -> str:
         return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
-    if result.get("explanation", {}).get("missing_review_factor"):
+    if result.get("diagnostic"):
+        return result["diagnostic"]
+    if result.get("explanation", {}).get("exception_prohibited"):
+        reason += " · " + (
+            "Die Richtlinie erlaubt keine Ausnahme."
+            if result["explanation"].get("language") == "de"
+            else "Policy permits no exception for this action."
+        )
+    elif result.get("explanation", {}).get("missing_review_factor"):
         reason += " · " + (
             "Gesperrt. Für diese Freigabe fehlt ein passender Faktor. Zuordnung prüfen und Richtlinie synchronisieren."
             if result["explanation"].get("language") == "de"

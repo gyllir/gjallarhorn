@@ -310,11 +310,12 @@ def main() -> int:
             print(warning, file=sys.stderr)
         for warning in setup_warnings(config, policy):
             print(warning, file=sys.stderr)
-        print(f"{config.mode}: {policy.revision} ({len(policy.rules)} rules)")
-        if policy.baseline:
-            print(
-                f"organization: {policy.baseline.revision} ({len(policy.baseline.rules)} denials)"
-            )
+        print(
+            f"{config.mode}: {policy.revision} ({len(policy.rules) + len(policy.class_rules)} rules)"
+        )
+        if baseline := policy.baseline:
+            denials = len(baseline.rules) + len(baseline.class_rules)
+            print(f"organization: {baseline.revision} ({denials} denials)")
         return 0
     try:
         raw = sys.stdin.buffer.read(MAX_EVENT + 1)

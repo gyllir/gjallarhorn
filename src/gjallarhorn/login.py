@@ -19,13 +19,19 @@ from .server.federation import Federation
 
 def _endpoint(issuer: str, url: str) -> str:
     parsed = urlsplit(url)
+    origin = urlsplit(issuer)
     if (
         not url.isascii()
         or not url.isprintable()
         or " " in url
         or "\\" in url
         or parsed.scheme != "https"
-        or parsed.netloc != urlsplit(issuer).netloc
+        or origin.scheme != "https"
+        or parsed.hostname != origin.hostname
+        or parsed.port == 0
+        or origin.port == 0
+        or (parsed.port or 443) != (origin.port or 443)
+        or origin.username is not None
         or parsed.username is not None
         or not parsed.hostname
         or not parsed.path.startswith("/")
@@ -37,9 +43,11 @@ def _endpoint(issuer: str, url: str) -> str:
     return url
 
 
-def _json(url: str, context: ssl.SSLContext, form: dict | None = None) -> dict:
+def _json(
+    url: str, context: ssl.SSLContext, form: dict | None = None, *, timeout: float = 8
+) -> dict:
     endpoint = urlsplit(url)
-    conn = HTTPSConnection(endpoint.hostname or "", endpoint.port, context=context, timeout=8)
+    conn = HTTPSConnection(endpoint.hostname or "", endpoint.port, context=context, timeout=timeout)
     try:
         if form is None:
             conn.request("GET", endpoint.path)
@@ -91,7 +99,7 @@ def _authorize(
     challenge: str,
     port: int,
     *,
-    approval: tuple[str, int, str] | None = None,
+    approval: tuple[str, float, str] | None = None,
 ) -> tuple[str, str]:
     state = secrets.token_urlsafe(32)
     code = None

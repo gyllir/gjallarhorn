@@ -118,7 +118,7 @@ broker_key="{pin[2:]}"
     monkeypatch.setattr(
         login,
         "_json",
-        lambda url, context, form: (
+        lambda url, context, form, **kwargs: (
             {"id_token": token()} if url.endswith("/token") else request(form)
         ),
     )
@@ -147,3 +147,31 @@ deny="mfa"
     assert team.verification("deny", reviewer) == pin
     with pytest.raises(ValueError):
         replace(team, confirmation=(("deny", "fido2"),)).verification("deny", reviewer)
+
+
+@pytest.mark.parametrize("slow", ["token", "broker"])
+def test_stepup_deadline(tmp_path, monkeypatch, slow):
+    path = tmp_path / "review.toml"
+    pin = "ff" + "ab" * 32
+    path.write_text(f'''issuer="https://issuer.test"
+authorize="https://issuer.test/auth"
+token="https://issuer.test/token"
+client_id="approval"
+port=12345
+acr="verified"
+broker="https://broker.test/broker"
+broker_key="{pin[2:]}"
+''')
+    monkeypatch.setattr(login, "_authorize", lambda *a, **kw: ("redirect", "code"))
+    monkeypatch.setattr(stepup, "verify", lambda *args: None)
+
+    def exchange(url, *args, **kwargs):
+        if url.endswith(slow):
+            time.sleep(0.65)
+        return {"id_token": "token", "proof": "proof"}
+
+    monkeypatch.setattr(login, "_json", exchange)
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        stepup.approve(path, "ab" * 32, b"action", pin, time.time() + 0.2)
+    assert time.monotonic() - start < 0.5

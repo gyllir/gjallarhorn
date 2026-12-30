@@ -420,3 +420,83 @@ def test_review_key_rejects_invalid_points(bad):
     policy = f'version=3\nrevision="keys"\nrules=[]\nreviewer_keys=["{bad.hex()}"]'
     with pytest.raises(ValueError, match="Invalid Ed25519"):
         Policy.parse(policy.encode(), deny_only=True)
+
+
+@pytest.mark.parametrize("minimum", ['minimum_mode="guard"', 'minimum_client_version="99.0.0"'])
+def test_device_status_checks_local_requirements(signed, minimum):
+    from gjallarhorn.client import status
+
+    key, config, data = signed
+    config = replace(config, mode=Mode.OBSERVE)
+    data["baseline"] = {
+        "generation": 1,
+        "revision": "org",
+        "policy": f'version=3\nrevision="org"\nrules=[]\n{minimum}',
+    }
+    activate(config, bundle.issue(key, data))
+    report = status(config, "https://example.org")
+    assert not report["ok"] and report["policy"]["status"] != "valid"
+
+
+def test_login_sync_checks_mode_before_install(signed, monkeypatch):
+    from gjallarhorn.activation import login_sync
+    from gjallarhorn.policy import MinimumError
+
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    root = config.policy.parent
+    plan = root / "login.toml"
+    plan.write_text('[registrations]\nclaude="hooks.json"')
+    (root / "device.toml").write_text(f'''mode="observe"
+policy="policy.json"
+audit="audit.jsonl"
+[managed]
+organization="pilot"
+team="A"
+device="test"
+public_key="{config.trust.public_key}"
+[managed.endpoint]
+url="https://example.org"
+token_file="device.token"
+ca_file="ca.pem"
+''')
+    monkeypatch.setattr("gjallarhorn.control._credential", lambda *_: "unused")
+    monkeypatch.setattr("ssl.create_default_context", lambda **kwargs: None)
+    data["baseline"] = {
+        "generation": 1,
+        "revision": "org",
+        "policy": 'version=3\nrevision="org"\nrules=[]\nminimum_mode="guard"',
+    }
+    calls = []
+    monkeypatch.setattr(
+        Client,
+        "request",
+        lambda self, method, *args: calls.append(method) or bundle.issue(key, data),
+    )
+    with pytest.raises(MinimumError):
+        login_sync(plan)
+    assert calls == ["GET"]
+    assert config.snapshot().policy.baseline is None
+
+
+def test_validate_counts_classes(signed, monkeypatch, capsys):
+    from gjallarhorn import cli
+    from gjallarhorn.policy import Policy
+
+    _, config, _ = signed
+    raw = b'version=3\nrevision="org"\nrules=[]\n[classes]\n"file.ssh"="deny"\n"cluster.namespace"="deny"'
+    policy = replace(Policy.parse(raw), baseline=Policy.parse(raw, deny_only=True))
+    monkeypatch.setattr(Config, "load", lambda path: config)
+    monkeypatch.setattr(Config, "load_policy", lambda self: policy)
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(config.policy)])
+    assert cli.main() == 0
+    out = capsys.readouterr().out
+    assert "2 rules" in out and "2 denials" in out
+
+
+def test_compatibility_hints():
+    from gjallarhorn.client_version import UpgradeRequired
+    from gjallarhorn.policy import MinimumError
+
+    assert "minimum_mode" in validation_hint(MinimumError())
+    assert "upgrade_required" in validation_hint(UpgradeRequired())

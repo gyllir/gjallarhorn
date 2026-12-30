@@ -196,3 +196,42 @@ def test_budget_login_needs_a_mapped_team_before_browser(issuer, monkeypatch):
     for scope, team in (("budget", None), ("budget", "missing"), ("read", "A")):
         with pytest.raises(ValueError, match="mapped team"):
             login.login(cfg, scope, budget_team=team)
+
+
+def test_equivalent_origin():
+    url = ISSUER.upper() + ":443/token"
+    assert login._endpoint(ISSUER, url) == url
+    for port in (0, 444):
+        with pytest.raises(ValueError):
+            login._endpoint(ISSUER, ISSUER + f":{port}/token")
+
+
+def test_offboard_printable_subject(issuer, tmp_path, monkeypatch):
+    pytest.importorskip("psycopg")
+    cfg, _, path = issuer
+    subject = tmp_path / "subject"
+    name = tmp_path / "idp"
+    control._write(subject, "ab" * 32)
+    control._write(name, "Renée Dupont\n")
+    calls = []
+    monkeypatch.setenv("GJALLARHORN_DATABASE_URL", "unused")
+    monkeypatch.setattr("gjallarhorn.server.store.offboard", lambda *args: calls.append(args))
+    assert (
+        control.main(
+            [
+                "offboard",
+                "--org",
+                cfg.organization,
+                "--subject-file",
+                str(subject),
+                "--federation",
+                str(path),
+                "--idp-subject-file",
+                str(name),
+            ]
+        )
+        == 0
+    )
+    assert calls[0][-1] == cfg.binding("Renée Dupont")
+    with pytest.raises(ValueError):
+        control._credential(name)

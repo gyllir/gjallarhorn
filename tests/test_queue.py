@@ -865,7 +865,10 @@ def test_parallel_releases_survive_compaction(release):
     with ThreadPoolExecutor(2) as pool:
         for job in [pool.submit(acknowledge) for acknowledge in both]:
             job.result()
-    assert config.audit.stat().st_size == 0
+    from gjallarhorn.client import status
+
+    assert len(server["seen"]) == 91
+    assert status(config, None)["queue"]["pending_bytes"] == 0
 
 
 def test_a_release_does_not_need_the_queue_of_a_running_refresh(release, monkeypatch):
@@ -897,3 +900,195 @@ def test_a_slow_name_lookup_ends_at_the_deadline(monkeypatch):
     assert time.monotonic() - start < 1
     with pytest.raises(ZeroDivisionError):
         _within(time.monotonic() + 1, lambda: 1 / 0)
+
+
+def test_release_stops_at_waiting_record(release):
+    run, _, server = release
+    first = run(1)
+    second = run(1)
+    first()
+    assert len(server["seen"]) == 1
+    second()
+    assert len(server["seen"]) == 2
+
+
+def test_release_verifies_only_pending_suffix(release, monkeypatch):
+    from gjallarhorn import integrity
+
+    run, config, _ = release
+    run(15)()
+    next_release = run(1)
+    hashed = []
+    digest = integrity.digest
+    monkeypatch.setattr(integrity, "digest", lambda row: hashed.append(row) or digest(row))
+    next_release()
+    assert len(hashed) <= 2
+    forged = run(1)
+    rows = config.audit.read_bytes().splitlines(keepends=True)
+    rows[-1] = rows[-1].replace(b"A1", b"A2")
+    config.audit.write_bytes(b"".join(rows))
+    with pytest.raises(ValueError, match="Missing tail"):
+        forged()
+
+
+def test_expired_release_stops_local_scan(release, monkeypatch):
+    from gjallarhorn import integrity
+
+    run, _, _ = release
+    send = run(5)
+    monkeypatch.setattr("gjallarhorn.client.RELEASE_SECONDS", 0)
+    monkeypatch.setattr(integrity, "digest", lambda row: pytest.fail("Scanned past deadline"))
+    with pytest.raises(TimeoutError):
+        send()
+
+
+def test_status_missing_chain_before_upload(chain):
+    from gjallarhorn.client import status
+
+    path, config, client = chain
+    run_hook(path, EVENT)
+    config.audit.unlink()
+    report = status(config, client.origin)
+    assert not report["ok"] and report["queue"]["status"] == "missing"
+
+
+@pytest.mark.parametrize("change", [{"device": "another"}, {"response": "block"}])
+def test_repair_validates_linked_events(chain, change):
+    from gjallarhorn.integrity import AuditMismatch, digest, encode_head, repair
+
+    path, config, _ = chain
+    run_hook(path, EVENT)
+    row = json.loads(config.audit.read_bytes()) | change
+    config.audit.write_text(json.dumps(row) + "\n")
+    config.anchor.write_bytes(encode_head(config, 1, digest(row)))
+    with pytest.raises(AuditMismatch):
+        repair(config)
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_repair_retains_receipted_prefix(chain, monkeypatch, valid):
+    from gjallarhorn.integrity import repair
+
+    path, _, client = chain
+    path.write_text(path.read_text().replace(f"audit_queue_bytes = {LIMIT}\n", ""))
+    config = Config.load(path)
+    monkeypatch.setattr(client, "receipt", lambda method, url, body: body)
+    run_hook(path, EVENT)
+    assert upload(client, config, incremental=True) == 1
+    run_hook(path, EVENT)
+    stop_after_write(path, monkeypatch)
+    if not valid:
+        cursor = config.audit.with_name(config.audit.name + ".cursor")
+        cursor.write_text(json.dumps(dict(json.loads(cursor.read_bytes()), anchor="0" * 64)))
+    repair(config, apply=True)
+    assert upload(client, config, incremental=True) == (2 if valid else 3)
+
+
+def test_first_heartbeat_without_assignment(chain, monkeypatch):
+    from gjallarhorn.integrity import heartbeat
+
+    path, config, client = chain
+    config.policy.unlink()
+    monkeypatch.setattr(client, "request", lambda method, url, body: {"status": body["state"]})
+    assert heartbeat(client, config, path)["status"] == "unchecked"
+
+
+def test_heartbeat_cannot_be_overtaken(release, monkeypatch):
+    from gjallarhorn import integrity
+
+    run, config, server = release
+    run(1)()
+    verify = integrity.verify
+
+    def overlap(cfg, **kwargs):
+        result = verify(cfg, **kwargs)
+        if not kwargs and result[0] == 1:
+            run(1)()
+        return result
+
+    def receive(self, method, url, body):
+        return {"status": "rollback" if body["number"] < len(server["seen"]) else "intact"}
+
+    monkeypatch.setattr(Client, "request", receive)
+    monkeypatch.setattr(integrity, "verify", overlap)
+    client = Client(config.endpoint.url, "unused")
+    assert integrity.heartbeat(client, config, config.policy)["status"] == "intact"
+    config.audit.write_bytes(b"")
+    config.anchor.unlink()
+    with pytest.raises(ValueError, match="Integrity"):
+        integrity.heartbeat(client, config, config.policy)
+
+
+def test_endpoint_zero_prefixed_filename(tmp_path):
+    from gjallarhorn.local import Endpoint
+
+    fields = {"url": "https://example.org", "ca_file": r"C:\certs\01-root.pem"}
+    assert Endpoint.parse(tmp_path, fields).ca_file == tmp_path / fields["ca_file"]
+    with pytest.raises(ValueError):
+        Endpoint.parse(tmp_path, dict(fields, ca_file="bad\0path"))
+
+
+def test_refresh_distinguishes_heartbeat(chain, monkeypatch, capsys):
+    from gjallarhorn.client import Rejected
+
+    path, _config, client = chain
+    run_hook(path, EVENT)
+    monkeypatch.setattr("gjallarhorn.control._credential", lambda *_: "unused")
+    monkeypatch.setattr(Client, "receipt", lambda self, method, url, body: body)
+
+    def request(self, method, url, *args):
+        if method == "GET":
+            raise Rejected(426)
+        return {"status": "changed"}
+
+    monkeypatch.setattr(Client, "request", request)
+    code, _, error = control(
+        capsys, "refresh", "--config", str(path), "--token-file", "unused", "--url", client.origin
+    )
+    assert code == 1 and "426" in error
+    assert (
+        "acknowledged: 1" in error and "heartbeat failed" in error and "upload failed" not in error
+    )
+
+
+def test_installation_failure_names_settings(chain):
+    from gjallarhorn.integrity import seal
+
+    path, _config, _ = chain
+    path.write_text('integrity_manifest="pins"\n' + path.read_text())
+    settings = path.parent / "hooks.json"
+    settings.write_text("{}")
+    seal(path.parent / "pins", [path, settings])
+    settings.write_text("changed")
+    assert "installation" in run_hook(path, EVENT).lower()
+
+
+def test_mode_floor_records_configured_mode(queue, monkeypatch):
+    from gjallarhorn.event import Event
+    from gjallarhorn.policy import MinimumError
+
+    path, config, _ = queue
+    path.write_text(path.read_text().replace("enforce", "observe"))
+
+    def minimum(self):
+        raise MinimumError
+
+    monkeypatch.setattr(Config, "load_policy", minimum)
+    assert "minimum_mode" in run_hook(path, EVENT)
+    row = json.loads(config.audit.read_bytes())
+    assert Event.model_validate(row).mode == "observe"
+    with pytest.raises(ValueError):
+        Event.model_validate(dict(row, response="continue"))
+
+
+def test_release_deadline_includes_queue_guard(release, monkeypatch):
+    import time
+
+    run, config, _ = release
+    send = run(1)
+    monkeypatch.setattr("gjallarhorn.client.RELEASE_SECONDS", 0.1)
+    with config.guard_queue():
+        start = time.monotonic()
+        with pytest.raises(TimeoutError):
+            send()
+        assert time.monotonic() - start < 0.5

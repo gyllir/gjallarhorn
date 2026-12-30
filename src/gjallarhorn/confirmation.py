@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .actions import Action, Bash
 from .bundle import encoded
-from .json_input import decode_json
+from .json_input import MAX_EVENT, decode_json
 from .local import private_file
 from .verification import verification_key
 
@@ -33,6 +33,8 @@ if sys.platform == "win32":
 else:
     import termios
 
+# A single input byte can become a JSON Unicode escape with a second escaped backslash.
+MAX_CHALLENGE = 8 * MAX_EVENT
 DOMAIN = b"gjallarhorn:confirmation:v1\0"
 
 
@@ -63,12 +65,12 @@ class Reviewer:
             "details": details,
             "count": count,
             "nonce": secrets.token_hex(32),
-            "expires": int(time.time()) + self.timeout,
+            "expires": time.time() + self.timeout,
         }
         if self.archive:
             challenge["record"] = {"version": 1, "uid": os.getuid()}
         raw = encoded(challenge)
-        if len(raw) > 1024 * 1024:
+        if len(raw) > MAX_CHALLENGE:
             raise ValueError("Challenge too large")
         with _connect(self.socket_path, self.timeout) as channel:
             nonce = secrets.token_bytes(32)
@@ -322,7 +324,7 @@ def respond(
     count = challenge["count"]
     expires = challenge["expires"]
     if (
-        type(expires) is not int
+        type(expires) not in (int, float)
         or type(count) is not int
         or count not in (1, 2)
         or not time.time() < expires <= time.time() + 60
@@ -361,7 +363,7 @@ def respond(
                 if de
                 else "This command exceeds the review limit."
             )
-        if not details.get("model"):
+        if explained != "available":
             summary += (
                 " Es liegt keine verwertbare KI-Bewertung vor. Die Folgen sind ungewiss. Du entscheidest ohne diese Unterstützung und auf eigene Verantwortung."
                 if de
@@ -417,11 +419,18 @@ def respond(
         if event["reason"] in ("no_match", "unclassified") and event.get("advice", {}).get(
             "status"
         ) not in ("ok", "cached"):
-            summary += (
-                " Es liegt keine KI-Einschätzung vor. Du entscheidest auf eigene Verantwortung."
-                if de
-                else " No AI assessment is available. You decide at your own risk."
-            )
+            if details.get("model"):
+                summary += (
+                    " Die KI-Einschätzung ist unsicher. Du entscheidest auf eigene Verantwortung."
+                    if de
+                    else " The AI assessment is uncertain. You decide at your own risk."
+                )
+            else:
+                summary += (
+                    " Es liegt keine KI-Einschätzung vor. Du entscheidest auf eigene Verantwortung."
+                    if de
+                    else " No AI assessment is available. You decide at your own risk."
+                )
     if (
         event["kind"] == "shell.exec"
         and (verdict == "review" or event["reason"] not in ("unclassified", "split_required"))
@@ -556,7 +565,7 @@ def serve(
             with connection:
                 try:
                     authenticate(connection, key)
-                    raw = receive(connection, 1024 * 1024, time.monotonic() + 2)
+                    raw = receive(connection, MAX_CHALLENGE, time.monotonic() + 2)
                     reply = respond(
                         raw,
                         key,

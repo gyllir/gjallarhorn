@@ -215,4 +215,9 @@ def ask(job: dict) -> str:
 
 
 if __name__ == "__main__":
-    sys.stdout.buffer.write(ask(decode_json(sys.stdin.buffer.read(32768))).encode())
+    # Gateway jobs include two copies of the escaped command and its argument tree.
+    limit = 256 * 1024
+    raw = sys.stdin.buffer.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Oversized judge job")
+    sys.stdout.buffer.write(ask(decode_json(raw)).encode())
