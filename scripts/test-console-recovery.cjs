@@ -83,6 +83,8 @@ data = json.load(sys.stdin)
 sources = {k: {**{n: x for n, x in v.items() if n != "credential"}, "key_file": "/unused"} for k, v in data["sources"].items()}
 registry = Registry.model_validate({"organization": "demo", "admins": [{"team": "Payments", "id": "me"}], "sources": sources})
 Catalog.model_validate(data["config"]).validate_routes(registry)
+if "exported" not in data:
+    sys.exit()
 assert dispatch(None, {"team": "Payments", **data["preview"]})["distinct"] == len(data["lines"])
 for sample in data["samples"]:
     TestCase.model_validate(sample)
@@ -237,6 +239,20 @@ const checks = {
     await ui.modal.getByText(/Your owner first is no longer available/).waitFor();
     assert.deepEqual(await ui.modal.getByLabel("Owner").locator("option").allTextContents(), ["me", "third"]);
     assert.equal(await ui.modal.getByLabel("Owner").inputValue(), "me");
+    // The substitute is not a choice. The original stays named and returns when possible.
+    const again = async (next, names) => {
+      people = names;
+      saved = [version(next, { owner: "third", actor: "third" }), ...saved];
+      await ui.modal.getByRole("checkbox").check();
+      await ui.click("Save update");
+      await ui.modal.getByLabel(new RegExp("I compared version " + next)).waitFor();
+      return [await ui.modal.getByLabel("Owner").inputValue(), await ui.modal.getByText(/Your owner first is no longer available/).count()];
+    };
+    assert.deepEqual(await again(3, ["me", "third"]), ["me", 1]);
+    assert.deepEqual(await again(4, ["me", "first", "third"]), ["first", 0]);
+    // A deliberate selection replaces the original choice.
+    await ui.modal.getByLabel("Owner").selectOption("third");
+    assert.deepEqual(await again(5, ["me", "first", "third"]), ["third", 0]);
     return ui;
   },
   async "a refused or failed save leaves the dialog open"() {
@@ -515,13 +531,23 @@ const checks = {
     assert.match(more, /\$5\.00 per attempt/);
   },
   async "a model review lists every changed setting"() {
+    const sources = {
+      eu: source({ allow_command: true }),
+      us: source({ origin: "https://us.example.invalid", region: "us", effort_models: ["slow"], allow_command: true }),
+    };
     const before = catalog().config;
-    before.profiles.trial = profile({ stage: "evaluation" });
-    before.profiles.dropped = profile({ stage: "evaluation" });
+    // Teams use only the default. The other profiles have no team route.
+    Object.assign(before.profiles, {
+      backup: profile({ disclosure: "command", language: "de" }),
+      compact: profile({ stage: "evaluation" }),
+      dropped: profile({ stage: "evaluation" }),
+      trial: profile({ stage: "evaluation" }),
+    });
     const review = async (config, extra = {}) => {
+      acceptedByPython({ sources, config });
       const ui = await open("admin", {
         models: () => catalog({
-          config: before, independent_review: true,
+          sources, config: before, independent_review: true,
           pending: { id, team: "Security", author: "lead", base_generation: 1, created_at: stamp, independent: true, config },
           ...extra,
         }),
@@ -530,6 +556,8 @@ const checks = {
       await ui.click("Review proposal");
       const rows = await ui.modal.locator("#changes tbody tr").evaluateAll((trs) =>
         trs.map((tr) => [...tr.cells].map((td) => td.textContent)));
+      const routed = (await ui.modal.locator("details pre").allTextContents()).join();
+      assert(!routed.includes("trial"), "The profile must have no team route");
       assert.deepEqual(ui.errors, []);
       await ui.page.close();
       return rows;
@@ -538,33 +566,43 @@ const checks = {
     // A changed registry can redirect every profile of an unchanged configuration.
     assert.deepEqual(
       (await review(structuredClone(before), { paused: true })).map((r) => r.slice(0, 3)),
-      ["dropped", "standard", "trial"].map((n) => ["Profile · " + n, "destination", "Paused pending registry review"]),
+      ["backup", "compact", "dropped", "standard", "trial"].map((n) => ["Profile · " + n, "destination", "Paused pending registry review"]),
     );
+    // Evaluation alone can spend the budget of an unused profile.
+    const budget = structuredClone(before);
+    Object.assign(budget.profiles.trial, { cost_micros: 900000, daily_micros: 0 });
+    assert.deepEqual(await review(budget), [
+      ["Profile · trial", "cost_micros", "$0.0005", "$0.90"],
+      ["Profile · trial", "daily_micros", "$30.00", "$0.00"],
+    ]);
     const next = structuredClone(before);
-    // No team uses this profile. Evaluation alone can spend its budget.
     const trial = {
-      source: "other", model: "slow", effort: "high", temperature: 0.5, max_tokens: 4096, timeout_ms: 9000,
-      retries: 1, fallback: "standard", fallback_requests: 7, language: "de", template: "compact-v1",
-      prompt: "New  guidance", cost_micros: 900000, daily_micros: 0, disclosure: "command", stage: "active",
+      source: "us", model: "slow", effort: "high", max_tokens: 4096, timeout_ms: 9000, retries: 1,
+      fallback: "backup", fallback_requests: 7, language: "de", prompt: "New  guidance",
+      cost_micros: 900000, daily_micros: 0, disclosure: "command", stage: "active",
     };
-    next.profiles.trial = trial;
+    const compact = { template: "compact-v1", temperature: 0.5 };
+    Object.assign(next.profiles.trial, trial);
+    Object.assign(next.profiles.compact, compact);
     delete next.profiles.dropped;
-    Object.assign(next, { default: "trial", route: "other", daily_micros: 1000000, monthly_micros: 0 });
-    Object.assign(next.teams.Payments, { allowed_sources: ["eu"], devices: ["laptop"] });
+    Object.assign(next, { default: "backup", route: "other", daily_micros: 10000000, monthly_micros: 0 });
+    Object.assign(next.teams.Payments, {
+      allowed_sources: ["eu"], candidate: "standard", devices: ["laptop"], monthly_micros: 0,
+    });
     const rows = await review(next);
     const find = (scope, name) => rows.find((r) => r[0] === scope && r[1] === name)?.slice(2);
     for (const name of Object.keys(trial)) assert(find("Profile · trial", name), name);
-    assert.deepEqual(find("Profile · trial", "daily_micros"), ["$30.00", "$0.00"]);
-    assert.deepEqual(find("Profile · trial", "cost_micros"), ["$0.0005", "$0.90"]);
+    for (const name of Object.keys(compact)) assert(find("Profile · compact", name), name);
     assert.deepEqual(find("Profile · trial", "prompt"), ["Not set", '"New  guidance"']);
-    assert.deepEqual(find("Profile · trial", "destination"), ["https://eu.example.invalid · eu", "Unavailable"]);
+    assert.deepEqual(find("Profile · trial", "destination"), ["https://eu.example.invalid · eu", "https://us.example.invalid · us"]);
     assert.deepEqual(find("Profile · dropped", "daily_micros"), ["$30.00", "Not set"]);
-    assert.deepEqual(find("Organization", "default"), ['"standard"', '"trial"']);
+    assert.deepEqual(find("Organization", "default"), ['"standard"', '"backup"']);
     assert.deepEqual(find("Organization", "monthly_micros"), ["Not set", "$0.00"]);
     assert(find("Organization", "route") && find("Organization", "daily_micros"));
     assert.deepEqual(find("Team · Payments", "allowed_sources"), ["Not set", '["eu"]']);
     assert.deepEqual(find("Team · Payments", "devices"), ["[]", '["laptop"]']);
-    assert(!rows.some((r) => r[0] === "Profile · standard"));
+    assert(find("Team · Payments", "candidate") && find("Team · Payments", "monthly_micros"));
+    assert(!rows.some((r) => ["Profile · standard", "Profile · backup"].includes(r[0])));
   },
   async "a draft edit keeps a finished evaluation"() {
     const ui = await open("admin", {
