@@ -16,8 +16,8 @@ what they really change and lets stuck audit records through.
 3. Update the devices soon after. On each one restart the local reviewer before the hook.
 4. Only then publish a policy with the new rules. Version 0.5.0a4 and older refuse it.
 
-While versions are mixed, the server can refuse a record if the device classified the
-command differently. The record waits and is sent after the device is updated.
+The server accepts an older device's exact rule match when only a class rule in
+another policy would change the decision. It logs the difference without the command.
 
 ### Rules and classes
 
@@ -26,14 +26,20 @@ command differently. The record waits and is sent after the device is updated.
   and patches.
 - A rule can deny or review an MCP tool, or every tool of a server, with any
   arguments. Leave out `arguments`, or `tool` and `arguments`.
-- Class rules find more: secret files named inside scripts and options, recursive
-  removal through `find -exec rm -r`, `kubectl delete` behind options and inside `exec`,
-  SQL in here-documents, uploads with Wget, `bash -ec` and versioned Python tools.
+- Long sequences of numbered redirections no longer hang the hook.
+- **Existing class rules can match more commands.** They now cover secrets in scripts
+  and options, recursive removal with `find -exec rm -r`, Wget uploads, `bash -ec`
+  and versioned Python tools. They also recognize Python code after a module or script.
+- Checks follow here-documents through pipes to SQL clients and `xargs`.
+  They recognize redirections passed to `eval` and `ssh`.
+- Checks find `kubectl delete` behind other subcommands. The last `--dry-run` or
+  `--dry_run` wins. Saved Terraform and OpenTofu destroy plans count as destructive.
+  An rsync dry run can still write a log file.
+- PowerShell explanations and audit records identify redirects to system files.
+  The Windows SAM, SECURITY and SYSTEM registry files count as secrets.
   Windows system folders count for Write, Edit and patches.
-  **Existing class rules can match more commands.**
-- They also raise fewer false alarms: listing firewall rules or cron jobs, dry runs of
-  rsync, kubectl, Terraform and OpenTofu, comments, and Python options that belong to a
-  module or script.
+- Checks raise fewer false alarms for firewall and cron listings, dry runs, comments
+  and pytest configuration files.
 - `network.execute` follows a download through a saved file, a substitution and a piped
   group. With several downloads and shells in one command it prefers to ask.
 - A PowerShell command counts with the length you typed. If its expanded form exceeds
@@ -49,6 +55,7 @@ command differently. The record waits and is sent after the device is updated.
   rule supplied the directory or the chain.
 - A confirmed action only waits for the records before it, and a heartbeat can no longer
   be overtaken by a newer receipt and look like a rollback.
+- Uploads stop at the last verified record if a hook stops during a write.
 - Repairing an audit log checks the device of each record and keeps the delivery position.
 - Blocks for an outdated client, a mode that is too weak or a missing model review are
   recorded with the mode of the device.

@@ -316,3 +316,18 @@ def test_expanded_reading_limit(monkeypatch, count, reason):
     team = Policy("team", (), version=3, baseline=org, recovered=recovered)
     decision = team.evaluate(action, Mode.ENFORCE)
     assert (decision.verdict, decision.reason) == (Verdict.DENY, reason)
+
+
+@pytest.mark.parametrize("redirect", [True, False])
+def test_output_redirection(tmp_path, monkeypatch, redirect):
+    path = r"C:\Windows\System32\drivers\etc\hosts"
+    operator = ">" if redirect else "'>'"
+    command = f"Write-Output x {operator} {path}"
+    if not PWSH and sys.platform != "win32":
+        parser_output(monkeypatch, (int(not redirect), 0, "", "Write-Output", "x", operator, path))
+
+    result = _assess(tmp_path, command, 'argv=["git","status"]', "allow")
+    assert ("file.system" in classes(command)) == redirect
+    assert (result["explanation"]["category"] == "file.system") == redirect
+    record = json.loads((tmp_path / "events").read_text())
+    assert (record["action_class"] == "file.system") == redirect

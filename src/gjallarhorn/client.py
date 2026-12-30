@@ -417,7 +417,13 @@ def upload(
     if config.chain:
         from .integrity import verify
 
-        verify(config, origin=client.origin if through else None, deadline=client.deadline)
+        verified, _ = verify(
+            config, origin=client.origin if through else None, deadline=client.deadline
+        )
+        # A writer can die after appending a line but before advancing the head.
+        through = min(verified, through) if through is not None else verified
+        if not through:
+            return 0
     cursor = config.audit.with_name(config.audit.name + ".cursor")
     count = 0
     with (
@@ -444,8 +450,10 @@ def upload(
             count += len(events)
             if incremental:
                 atomic_write(cursor, encoded(_cursor(stream, client.origin)))
-                if count == UPLOAD_LIMIT or (through and events[-1]["chain"]["number"] == through):
+                if count == UPLOAD_LIMIT:
                     break
+            if through and events[-1]["chain"]["number"] == through:
+                break
         if incremental:
             _compact(config, stream, client.deadline)
     return count

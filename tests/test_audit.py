@@ -274,3 +274,38 @@ def test_deny_rule_cannot_authorize_allow(version):
     policy = Policy("both", (stop,), version=version)
     assert matches(event(rule_id="stop"), policy, None)
     assert not matches(event(rule_id="stop", verdict="allow", response="continue"), policy, None)
+
+
+@pytest.mark.parametrize(
+    "command,name",
+    [
+        ("python3.12 -m pip install demo", "python.install"),
+        ("kubectl delete deployment.apps/web -n prod", "cluster.workload"),
+        ("bash -ec ./build", "code.embedded"),
+    ],
+)
+def test_historical_class_difference(command, name, caplog):
+    allow = Rule("ok", Bash(command), Verdict.ALLOW)
+    team = Policy("both", (allow,), version=3)
+    org = Policy("org", (), version=3, class_rules=((name, Verdict.DENY),))
+    claim = event(rule_id="ok", verdict="allow", response="continue", baseline_revision="org")
+    assert matches(claim, team, replace(org, class_rules=()))
+    assert not caplog.records
+    assert not matches(claim, replace(team, class_rules=org.class_rules), org)
+    assert not matches(claim, team, replace(org, rules=(replace(allow, effect=Verdict.DENY),)))
+    assert not matches(claim, replace(team, max_command_chars=5), org)
+    assert matches(claim, team, org)
+    assert len(caplog.records) == 1
+    assert claim.request_id in caplog.text and name in caplog.text and command not in caplog.text
+
+
+def test_historical_peer_class_difference():
+    allow = Rule("ok", Bash("bash -ec ./build"), Verdict.ALLOW)
+    team = Policy("both", (allow,), version=3)
+    peer = replace(team, revision="other", class_rules=(("code.embedded", Verdict.DENY),))
+    claim = event(rule_id="ok", verdict="allow", response="continue")
+    assert not matches(claim, peer, None)
+    assert not matches(claim, intersect(team, [("B", 1, replace(peer, rules=()))]), None)
+    assert matches(claim, intersect(team, [("B", 1, peer)]), None)
+    scoped = replace(allow, action=Bash("bash -ec ./build", "/repo"))
+    assert matches(claim, intersect(team, [("B", 1, replace(peer, rules=(scoped,)))]), None)

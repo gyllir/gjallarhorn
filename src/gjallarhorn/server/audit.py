@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Validate historical rule claims without receiving the original action."""
 
+import logging
 from dataclasses import replace
 
 from fastapi import HTTPException
@@ -37,7 +38,7 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     expected = Decision(Verdict(event.verdict), event.reason, event.rule_id)
     mode = Mode(event.mode)
 
-    def decide(action):
+    def evaluate(action, policy):
         actual = policy.evaluate(action, mode)
         if actual.reason != "split_required" or not isinstance(action, Bash) or source.version < 2:
             return actual
@@ -57,6 +58,44 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
                     original = alias + compact[len(name) :]
                     return policy.evaluate(PowerShell(original, action.cwd, compact), mode)
         return actual
+
+    def decide(action):
+        actual = evaluate(action, policy)
+        if rule.effect != expected.verdict or actual.reason not in (
+            "organization_class",
+            "class_rule",
+        ):
+            return actual
+
+        # Replay without just the competing class. Keep exact rules, the citing
+        # layer's classes, limits and all membership requirements.
+        def without_class(layer: Policy) -> Policy:
+            return replace(
+                layer,
+                class_rules=tuple(pair for pair in layer.class_rules if pair[0] != actual.rule_id),
+            )
+
+        if actual.reason == "organization_class" and baseline and source is team:
+            replay = replace(policy, baseline=without_class(baseline))
+        elif actual.reason == "class_rule" and team.layers:
+            replay = replace(
+                policy,
+                layers=tuple(
+                    layer if rule in layer.rules else without_class(layer) for layer in team.layers
+                ),
+            )
+        else:
+            return actual
+        if evaluate(action, replay) != expected:
+            return actual
+        logging.getLogger("gjallarhorn.audit").warning(
+            "class_difference request_id=%s reported=%s current=%s class=%s",
+            event.request_id,
+            event.verdict,
+            actual.verdict,
+            actual.rule_id,
+        )
+        return expected
 
     actual = decide(rule.action)
     if actual == expected:

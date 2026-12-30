@@ -13,7 +13,7 @@ from .literal_tools import restrictive
 _PASSED_ON = re.compile(
     r"[$<>]\(|`"
     # A group or compound statement, with any redirections, before a pipe.
-    r"|(?:[)}]|\b(?:done|esac|fi))(?:\s*\d*[<>]+&?\s*[^\s|;&<>]+)*\s*\|(?!\|)"
+    r"|(?:[)}]|\b(?:done|esac|fi))(?:\s*\d*+[<>]+&?\s*[^\s|;&<>]++)*+\s*\|(?!\|)"
     # A file that a later command can read.
     r"|>\|?\s*(?!&|/dev/(?:null|stdout|stderr|tty)\b)[^\s;&|<>()][^;&|\n]*[;&|\n]\s*\S"
 )
@@ -141,18 +141,27 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
         and shell.literal(tuple(steps[0]))
     )
     download = False
+    heredoc = ""
+    remaining = command
     for i, parts in enumerate(steps):
         end = i
         while end < len(operators) and operators[end] == "|":
             end += 1
         displayed = not (nested or truncated) and only_displayed(steps[i + 1 : end + 1])
-        # SQL clients read statements across line and statement boundaries.
-        heredoc = command.partition("<<")[2].partition("\n")[2] if "<<" in parts else ""
+        # Carry input only through the rest of this pipeline.
+        piped = i > 0 and operators[i - 1] == "|"
+        if not piped:
+            heredoc = ""
+        if "<<" in parts and (start := parts.index("<<") + 1) < len(parts):
+            lines = remaining.partition("<<")[2].partition("\n")[2].splitlines()
+            marker = parts[start]
+            stop = lines.index(marker) if marker in lines else len(lines)
+            heredoc = "\n".join(lines[:stop])
+            remaining = "\n".join(lines[stop + 1 :])
         flags = detect(parts, displayed=displayed, heredoc=heredoc)
         if not chain:
             # A line of a script can start with the file it opens.
             flags.extend(sorted(sensitive(parts[0]).difference(flags)))
-        piped = i > 0 and operators[i - 1] == "|"
         direct = i == 1 and plain_curl
         if direct and not piped:
             download = False

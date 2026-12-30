@@ -1128,3 +1128,39 @@ def test_delivery_lock_cannot_alias_the_policy(chain):
     path.write_text(path.read_text().replace("snapshot.json", "events.jsonl.delivery.lock"))
     with pytest.raises(ValueError, match="distinct"):
         Config.load(path)
+
+
+@pytest.mark.parametrize(
+    "before,incremental,aborted",
+    [(0, True, True), (1, False, True), (2, True, True), (1, True, False)],
+)
+def test_upload_stops_at_verified_head(chain, monkeypatch, before, incremental, aborted):
+    from gjallarhorn import integrity
+
+    path, config, client = chain
+    for _ in range(before):
+        assert not run_hook(path, EVENT)
+    verify = integrity.verify
+    received = []
+
+    def interrupted(cfg, **kwargs):
+        head = verify(cfg, **kwargs)
+        if aborted:
+            stop_after_write(path, monkeypatch)
+        else:
+            assert not run_hook(path, EVENT)
+        return head
+
+    def receive(trust, url, body):
+        events = body.get("events", [body])
+        received.extend(e["request_id"] for e in events)
+        return {"request_ids": received} if "events" in body else body
+
+    monkeypatch.setattr(integrity, "verify", interrupted)
+    monkeypatch.setattr(client, "receipt", receive)
+    assert upload(client, config, incremental=incremental, batch_size=10) == before
+    assert received == ids(config)[:-1]
+    if not aborted:
+        monkeypatch.setattr(integrity, "verify", verify)
+        assert upload(client, config, incremental=True) == 1
+        assert received == ids(config)

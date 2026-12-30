@@ -4,8 +4,10 @@
 
 import posixpath
 import re
+import shlex
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+from itertools import pairwise
 
 from .actions import Action, Bash, FileEdit, FilePatch, FileRead, FileWrite, HttpRequest
 from .shell import literal
@@ -356,6 +358,10 @@ def sensitive(path: str) -> set[str]:
         result.add("file.ssh")
     if (
         (name == "config.json" and ".docker" in parts)
+        or (
+            parts[-4:-1] == ["windows", "system32", "config"]
+            and name in {"sam", "security", "system"}
+        )
         or name.startswith(".env")
         or name.endswith((".key", ".pem", ".p12"))
         or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
@@ -439,7 +445,8 @@ def _operands(args: list[str], values: str) -> tuple[list[str], dict[str, list[s
             operands.append(word)
         elif match := re.fullmatch(rf"({values})(?:=(.*))?", word):
             value = match[2] if match[2] is not None else next(words, "")
-            given.setdefault(match[1].lstrip("-")[-1:], []).append(value)
+            option = match[1] if match[1].startswith("--") else match[1][-1]
+            given.setdefault(option, []).append(value)
     return operands, given
 
 
@@ -493,12 +500,16 @@ def _changed_paths(tool: str, args: list[str], displayed: bool) -> list[str]:
         return [word.removeprefix("of=") for i, word in enumerate(args) if not _sink(tool, args, i)]
     words = without_redirections(args)
     if tool in _COPIES:
-        if tool == "rsync" and _previews(tool, words):
-            return changed
-        attached = [m[1] for w in words if (m := re.fullmatch(r"-[A-Za-z]*t(/.*)", w))]
         operands, given = _operands(words, _COPIES[tool])
-        # The last letter of -t and of --target-directory.
-        folders = given.get("t", []) + given.get("y", []) + attached if tool != "rsync" else []
+        folders = []
+        if tool == "rsync":
+            # The log is written even when transfers are only simulated.
+            changed.extend(given.get("--log-file", []))
+            if _previews(tool, words):
+                return changed
+        else:
+            attached = [m[1] for w in words if (m := re.fullmatch(r"-[A-Za-z]*t(/.*)", w))]
+            folders = given.get("t", []) + given.get("--target-directory", []) + attached
         # `ln TARGET` alone creates the link in the current directory.
         target = folders or (operands[-1:] if len(operands) > 1 else [])
         return changed + [w for w in target if tool != "cp" or w not in _SINKS]
@@ -713,16 +724,67 @@ def _subcommands(args: list[str]) -> list[str]:
     return found
 
 
+def _dry_run(args: list[str]) -> int | None:
+    for i in reversed(range(len(args))):
+        if args[i].partition("=")[0].replace("_", "-") == "--dry-run":
+            return i
+    return None
+
+
 def _client_preview(args: list[str]) -> bool:
-    """A single literal client preview, never an operand or another option's value."""
-    if [w for w in args if w.startswith("--dry-run")] != ["--dry-run=client"]:
+    """The last dry-run must be a literal option, not an operand or another option's value."""
+    last = _dry_run(args)
+    if last is None or args[last].partition("=")[2] != "client":
         return False
-    before = args[: args.index("--dry-run=client")]
+    before = args[:last]
     return (
         "--" not in before
         and literal(("kubectl", *args))
         and (not before or not before[-1].startswith("-") or "=" in before[-1])
     )
+
+
+_KUBECTL_READS = {
+    "get",
+    "describe",
+    "explain",
+    "wait",
+    "logs",
+    "top",
+    "events",
+    "diff",
+    "api-resources",
+    "api-versions",
+    "version",
+    "cluster-info",
+    "help",
+    "kustomize",
+}
+_KUBECTL_QUERIES = {
+    "auth": {"can-i", "whoami"},
+    "config": {"view", "current-context", "get-contexts", "get-clusters", "get-users"},
+    "rollout": {"status", "history"},
+    "plugin": {"list"},
+}
+
+
+def _kubectl_delete(args: list[str]) -> bool:
+    if "delete" not in args:
+        return False
+    if "--" in args:
+        boundary = args.index("--")
+        tail = args[boundary + 1 :]
+        if "delete" in tail:
+            return "delete" in args[:boundary] or not _client_preview(tail)
+    commands = _subcommands(args)
+    if commands and "delete" not in commands:
+        verb = commands[-1]
+        if verb in _KUBECTL_READS:
+            return False
+        i = args.index(verb) + 1
+        if i < len(args) and args[i] in _KUBECTL_QUERIES.get(verb, set()):
+            return False
+    return not _client_preview(args)
 
 
 def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
@@ -736,8 +798,10 @@ def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
     ):
         return "infra.destroy"
     if tool == "kubectl" and "drain" in commands:
-        runs = [w for w in options if w.startswith("--dry-run")]
-        return None if runs and runs[-1].endswith(("=client", "=server")) else "cluster.pod"
+        last = _dry_run(options)
+        if last is not None and options[last].partition("=")[2] in {"client", "server"}:
+            return None
+        return "cluster.pod"
     if (tool == "gh" and operands[:2] == ["repo", "delete"]) or (
         tool in {"gcloud", "az"} and any(w == "delete" or w.startswith("delete-") for w in operands)
     ):
@@ -1036,15 +1100,22 @@ def _recursive_rm(words: list[str]) -> bool:
 
 
 def _python_code(args: list[str]) -> bool:
-    """Stop at a known module or script. Keep possible code after ambiguous options."""
+    """Only exempt known configuration switches after the interpreter options."""
     words = iter(args)
     switches = "bBdEiIOPqRsSuvVx"
     for word in words:
         if word in {"-W", "-X"}:
             if re.fullmatch(r"[\w.:=]+", next(words, "")):
                 continue
-        elif word in {"-m", "-", "--"} or re.fullmatch(r"[\w./][\w./-]*", word):
-            return False
+        elif word == "-m" or not word.startswith("-"):
+            tool = next(words, "") if word == "-m" else word.rsplit("/", 1)[-1]
+            if tool in {"pytest", "py.test"}:
+                return False
+            # A script's own -c usually names a configuration file. A plain path has no code.
+            values = [v for w, v in pairwise(args) if w == "-c"]
+            values += [w[2:] for w in args if w.startswith("-c") and w != "-c"]
+            if word.endswith(".py") and all(re.fullmatch(r"[\w./-]+", v) for v in values):
+                return False
         elif re.fullmatch(rf"-[{switches}]+", word):
             continue
         return any(re.match(rf"-[{switches}l]*c", w) for w in args)
@@ -1066,17 +1137,25 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
     words = normalized
     tool = words[0].rsplit("/", 1)[-1]
     args = words[1:]
+    if heredoc and "xargs" in prefix:
+        try:
+            extra = shlex.split(heredoc)
+        except ValueError:
+            extra = heredoc.split()
+        if "<<" in args:
+            i = args.index("<<")
+            del args[i : i + 2]
+        args.extend(extra)
+        words = [tool, *args]
+    if tool == "ssh" or "eval" in prefix:
+        # These tools join their arguments and pass them through a shell again.
+        args = [w[1:-1] if re.fullmatch(r"""['"][<>]+['"]""", w) else w for w in args]
     flags = set(args)
     # Restrictive hints only. Keep operands, modes and attached values intact.
     options = args[: args.index("--")] if "--" in args else args
     verb = next((x for x in args if not x.startswith("-")), "")
     result = []
-    if (
-        tool == "kubectl"
-        and "delete" in flags
-        and ("delete" in _subcommands(args) or "exec" in flags or not literal(tuple(words)))
-        and not _client_preview(args)
-    ):
+    if tool == "kubectl" and _kubectl_delete(args):
         if any(
             w in ("-f", "--filename", "-k", "--kustomize")
             or w.startswith(("--filename=", "--kustomize="))
@@ -1284,7 +1363,10 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         result.append("python.install")
     if (
         tool in {"terraform", "tofu"}
-        and _subcommands(args) != ["plan"]
+        and (
+            _subcommands(args) != ["plan"]
+            or any(w.partition("=")[0] in {"-out", "--out"} for w in options)
+        )
         and (
             verb == "destroy"
             or flags & {"-destroy", "--destroy"}

@@ -39,7 +39,11 @@ function Word($item) {
         if ($item.Argument) { $text += ':' + $item.Argument.Extent.Text }
         return $text
     }
-    if ($type -like '*StringExpressionAst' -or $type -eq 'StringConstantExpressionAst') { return $item.Value }
+    if ($type -like '*StringExpressionAst' -or $type -eq 'StringConstantExpressionAst') {
+        # Only FileRedirectionAst contributes a bare operator.
+        if ($item.Value -match '^[<>]+$') { return "'" + $item.Value + "'" }
+        return $item.Value
+    }
     return $item.Extent.Text
 }
 $body = $tree.EndBlock
@@ -172,7 +176,8 @@ def read(action: Bash) -> tuple[PowerShell, tuple[tuple[str, ...], ...]]:
             # File targets still contribute classes, but are not part of argv.
             if ">" in reading[1:]:
                 found.append(_bare(reading[: reading.index(">", 1)]))
-        text += ("" if last is None else " | " if pipe == last else " ; ") + shlex.join(resolved)
+        text += "" if last is None else " | " if pipe == last else " ; "
+        text += " ".join(w if w == ">" else shlex.quote(w) for w in resolved)
         last = pipe
     if not rows or not all(row[0] for row in rows):
         names = {words[0] for words in found} | {
