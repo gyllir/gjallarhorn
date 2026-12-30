@@ -2,7 +2,7 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased
+## v0.5.0a7
 
 **This release needs a database migration.** Stop all servers and operator writers,
 take a recovery point, [migrate to schema 40](docs/upgrade.md#upgrade-an-existing-pilot)
