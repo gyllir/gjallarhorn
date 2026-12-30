@@ -31,7 +31,7 @@ logs the difference without the command.
 - **Existing class rules can match more commands.** They now cover secrets in scripts
   and options, recursive removal with `find -exec rm -r`, Wget uploads, `bash -ec`
   and versioned Python tools. They also recognize Python code after a module or script.
-- Checks follow multiple here-documents on one line through pipes to SQL clients
+- Checks follow here-documents through pipes and named files to SQL clients
   and `xargs`. They recognize commands and redirections passed to `eval` and `ssh`.
 - Dry runs and listings can still trigger restrictions when arguments expand,
   a wrapper adds arguments or another command acts on the output.
@@ -41,9 +41,10 @@ logs the difference without the command.
   An rsync dry run can still write a log file.
 - PowerShell explanations and audit records identify redirects to system files.
   The Windows SAM, SECURITY and SYSTEM registry files and `ntds.dit` count as secrets.
+  Checks recognize `SysNative` and paths passed through CMD and PowerShell.
   Windows system folders count for Write, Edit and patches.
-- Checks raise fewer false alarms for firewall and cron listings, dry runs, comments
-  and pytest configuration files.
+- Checks raise fewer false alarms for listings over `ssh` and `watch`, dry runs
+  piped to readers, comments and pytest configuration files.
 - `network.execute` follows a download through a saved file, a substitution and a piped
   group. With several downloads and shells in one command it prefers to ask.
 - A PowerShell command counts with the length you typed. If its expanded form exceeds

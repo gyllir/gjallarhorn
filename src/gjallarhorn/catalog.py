@@ -350,6 +350,10 @@ CATALOG = {
 }
 
 
+def _windows_path(path: str) -> str:
+    return posixpath.normpath(path).replace("/sysnative/", "/system32/")
+
+
 def sensitive(path: str) -> set[str]:
     parts = path.lower().replace("\\", "/").split("/")
     name = parts[-1]
@@ -359,8 +363,10 @@ def sensitive(path: str) -> set[str]:
     if (
         (name == "config.json" and ".docker" in parts)
         or (
-            parts[-4:-1] == ["windows", "system32", "config"]
-            and name in {"sam", "security", "system"}
+            name in {"sam", "security", "system"}
+            and _windows_path("/" + "/".join(parts)).endswith(
+                ("/windows/system32/config/" + name, "/windows/repair/" + name)
+            )
         )
         or name == "ntds.dit"
         or name.startswith(".env")
@@ -585,6 +591,7 @@ def _system_path(word: str) -> bool:
 
 def _previews(tool: str, words: list[str]) -> bool:
     """Whether a dry run is certain. An option before it could take it as its value."""
+    words = without_redirections(words)
     short, long, safe = {
         "git": (
             r"-[dfixXq]*n[dfinxXq]*",
@@ -602,6 +609,7 @@ def _previews(tool: str, words: list[str]) -> bool:
                 r"|one-file-system|prune-empty-dirs)"
             ),
         ),
+        "docker-compose": ("(?!)", "--dry-run", r"-v|--(volumes|remove-orphans)|--[a-z-]+=.*"),
         "restic": ("-n", "--dry-run", r"--[a-z-]+=.*|--(prune|verbose|quiet|json|compact)|-[vqc]"),
         "aws": (
             "(?!)",
@@ -731,14 +739,17 @@ def _dry_run(args: list[str]) -> int | None:
     return None
 
 
-def _client_preview(args: list[str]) -> bool:
+def _kubectl_preview(args: list[str], modes: tuple[str, ...] = ("client",)) -> bool:
     """The last dry-run must be a literal option, not an operand or another option's value."""
     last = _dry_run(args)
-    if last is None or args[last].partition("=")[2] != "client":
+    if last is None or args[last].partition("=")[2] not in modes:
         return False
     before = args[:last]
     return "--" not in before and (
-        not before or not before[-1].startswith("-") or "=" in before[-1]
+        not before
+        or not before[-1].startswith("-")
+        or "=" in before[-1]
+        or before[-1] in {"--ignore-daemonsets", "--force", "--delete-emptydir-data"}
     )
 
 
@@ -771,7 +782,7 @@ def _kubectl_delete(args: list[str]) -> bool:
         boundary = args.index("--")
         tail = args[boundary + 1 :]
         if "delete" in tail:
-            return "delete" in args[:boundary] or not _client_preview(tail)
+            return "delete" in args[:boundary] or not _kubectl_preview(tail)
     commands = _subcommands(args)
     if commands and "delete" not in commands:
         verb = commands[-1]
@@ -780,7 +791,7 @@ def _kubectl_delete(args: list[str]) -> bool:
         i = args.index(verb) + 1
         if i < len(args) and args[i] in _KUBECTL_QUERIES.get(verb, set()):
             return False
-    return not _client_preview(args)
+    return not _kubectl_preview(args)
 
 
 def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> str | None:
@@ -794,8 +805,7 @@ def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> st
     ):
         return "infra.destroy"
     if tool == "kubectl" and "drain" in commands:
-        last = _dry_run(options) if exempt else None
-        if last is not None and options[last].partition("=")[2] in {"client", "server"}:
+        if exempt and _kubectl_preview(without_redirections(args), ("client", "server")):
             return None
         return "cluster.pod"
     if (tool == "gh" and operands[:2] == ["repo", "delete"]) or (
@@ -807,7 +817,7 @@ def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> st
     if (
         tool == "docker-compose"
         and "down" in _subcommands(args)
-        and not (exempt and "--dry-run" in args)
+        and not (exempt and _previews(tool, args))
     ):
         after = args[args.index("down") + 1 :]
         if any(re.match(r"^-v|^--volumes(?!=(?:0|[fF]))", w) for w in after):
@@ -1022,7 +1032,9 @@ def _windows(tool: str, args: list[str], exempt: bool) -> list[str]:
     if (
         tool == "copy-item"
         and exempt
-        and not any(re.search(r"/(?:system32/config|ntds|repair)(?:/|$)", w) for w in words)
+        and not any(
+            re.search(r"/(?:system32/config|ntds|repair)(?:/|$)", _windows_path(w)) for w in words
+        )
     ):
         if len(words) == 2 and all(not w.startswith("-") for w in words):
             targets = words[1:]
@@ -1079,12 +1091,24 @@ _PROJECT_TOOLS = frozenset(
 )
 
 
-def only_displayed(followers: list[list[str]]) -> bool:
-    """Whether the later steps of a pipeline print their input and do nothing else with it."""
+def only_displayed(followers: list[list[str]], later: list[list[str]]) -> bool:
+    """Whether a pipeline only displays output or saves an unused copy."""
     return all(
-        step[0] in {"cat", "grep", "head", "tail", "wc", "less", "jq"}
+        step[0] in {"cat", "grep", "head", "tail", "wc", "less", "jq", "cut", "tr"}
+        or (
+            step[0] == "tee"
+            and len(step) == 2
+            and literal(tuple(step))
+            and not any(step[1] in command for command in followers[i + 1 :] + later)
+        )
+        or (step[0] == "uniq" and all(w.startswith("-") for w in step[1:]))
+        or (
+            step[0] == "sed"
+            and all(w in {"-n", "-E", "-r", "-e"} for w in step[1:-1])
+            and re.fullmatch(r"(?:[0-9,$]*[pdq]|s/[^/\\\n]*/[^/\\\n]*/[gp0-9]*)", step[-1])
+        )
         or (step[0] == "sort" and not any(re.match(r"^-[A-Za-z]*o|^--o", w) for w in step))
-        for step in followers
+        for i, step in enumerate(followers)
     )
 
 
@@ -1116,7 +1140,14 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
     tool = tool.lower().removesuffix(".exe")
     if tool == "find":
         starts = [i for i, w in enumerate(args) if w in {"-exec", "-execdir", "-ok", "-okdir"}]
-        return [args[i + 1 : end] for i, end in pairwise([*starts, len(args)])]
+        commands = []
+        for i, end in pairwise([*starts, len(args)]):
+            for j in range(i + 1, end):
+                if args[j] in {";", r"\;"} or (args[j] == "+" and args[j - 1] == "{}"):
+                    end = j
+                    break
+            commands.append(args[i + 1 : end])
+        return commands
     if tool == "ssh":
         # As for eval, recover a simple remote command from one or several words.
         remote = " ".join(args[1:])
@@ -1126,7 +1157,7 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
         start = next(
             (i + 1 for i, w in enumerate(args) if re.fullmatch(switch, w.lower())), len(args)
         )
-        args = args[start:]
+        args = [w.replace("\\", "/") for w in args[start:]]
     elif tool == "parallel" and ":::" in args:
         args = args[: args.index(":::")]
     elif tool not in {"watch", "parallel"}:
@@ -1142,15 +1173,14 @@ def detect(
     heredoc: str = "",
     later_apply: bool = False,
     depth: int = 0,
+    query: bool = True,
+    forwarded: set[str] | None = None,
 ) -> list[str]:
     """Only exempt a literal step whose arguments and output stay under its control."""
-    from .literal_tools import restrictive
+    from .literal_tools import effective
 
-    normalized = restrictive(words)
-    names = [word.rsplit("/", 1)[-1] for word in words]
-    prefix = names[:1]
-    if normalized:
-        prefix = names[: names.index(normalized[0])] if normalized[0] in names else names
+    start, normalized = effective(words) or (1, None)
+    prefix = [word.rsplit("/", 1)[-1] for word in words[:start]]
     dynamic = ["shell.dynamic"] if {"eval", "exec", "xargs"} & set(prefix) else []
     if not normalized:
         return dynamic
@@ -1160,12 +1190,13 @@ def detect(
     literals = [
         w for w in words if not _REDIRECTION.fullmatch(w) and not _QUOTED_REDIRECT.fullmatch(w)
     ]
-    controlled = tool != "ssh" and not depth and not {"eval", "xargs"}.intersection(prefix)
+    controlled = query and not {"eval", "xargs"}.intersection(prefix)
     displayed = displayed and controlled
     # A plain listing changes nothing, wherever its output goes.
     listed = controlled and literal((tool, *literals))
     exempt = (
-        displayed
+        not depth
+        and displayed
         and listed
         and not any(w.startswith("TF_CLI_ARGS") and "=" in w for w in words[: len(prefix)])
         and not (
@@ -1187,7 +1218,17 @@ def detect(
         args = [w[1:-1] if _QUOTED_REDIRECT.fullmatch(w) else w for w in args]
         if (depth or "eval" in prefix) and any(">" in w for w in args):
             args = re.sub(r">+", " > ", " ".join(args)).split()
-    preview = exempt and tool == "rsync" and _previews(tool, without_redirections(args))
+    # shlex drops quotes. Only a fixed prefix rules out an extra switch.
+    previewable = exempt or (
+        displayed
+        and not depth
+        and tool in {"git", "rsync", "aws", "restic", "docker", "docker-compose", "kubectl"}
+        and all(
+            literal((tool, w)) or re.fullmatch(r"(?:[a-zA-Z]|[.~]/)[\w./:@+,=${}-]*", w)
+            for w in literals
+        )
+    )
+    preview = previewable and tool == "rsync" and _previews(tool, args)
     flags = set(args)
     # Restrictive hints only. Keep operands, modes and attached values intact.
     options = args[: args.index("--")] if "--" in args else args
@@ -1196,8 +1237,23 @@ def detect(
     if depth < 8:
         for inner in _forwarded(tool, args):
             if inner:
-                result.extend(detect(inner, displayed=False, depth=depth + 1))
-    if tool == "kubectl" and "delete" in flags and (not exempt or _kubectl_delete(args)):
+                result.extend(
+                    detect(
+                        inner,
+                        displayed=displayed,
+                        query=controlled and tool in {"ssh", "watch"} and _lists_only(args),
+                        depth=depth + 1,
+                    )
+                )
+    if forwarded is not None:
+        # Historical replay needs the outer classes separately, even on other steps.
+        forwarded.update(result)
+        result = []
+    if (
+        tool == "kubectl"
+        and "delete" in flags
+        and (not previewable or _kubectl_delete(without_redirections(args)))
+    ):
         if any(
             w in ("-f", "--filename", "-k", "--kustomize")
             or w.startswith(("--filename=", "--kustomize="))
@@ -1232,7 +1288,7 @@ def detect(
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
         result.append("docker.volume_remove")
-    if removal := _removal(tool, args, options, exempt):
+    if removal := _removal(tool, args, options, previewable):
         result.append(removal)
     if change := _macos(tool, args):
         result.append(change)
@@ -1256,7 +1312,7 @@ def detect(
             or any(re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) or w.startswith("+") for w in args)
         ):
             result.append("git.force")
-        if verb == "clean" and not (exempt and _previews(tool, options)):
+        if verb == "clean" and not (previewable and _previews(tool, args)):
             result.append("git.clean")
         if verb == "reset" and abbreviates(args, "--hard"):
             result.append("git.discard")
@@ -1411,12 +1467,18 @@ def detect(
     ):
         result.append("infra.destroy")
     if tool == "aws" and (
-        any(a.startswith(("delete-", "terminate-")) for a in args) or _deletes_objects(args, exempt)
+        any(a.startswith(("delete-", "terminate-")) for a in args)
+        or _deletes_objects(args, previewable)
     ):
         result.append("cloud.delete")
     if (
         tool in {"ip", "ifconfig", "route"}
-        and not (listed and tool == "ip" and args[:2] == ["link", "show"])
+        and not (
+            listed
+            and tool == "ip"
+            and (args[1:] if args[:1] == ["-br"] else args)[:2]
+            in (["link", "show"], ["addr", "show"])
+        )
         and flags & {"set", "add", "del", "delete", "down", "up", "flush"}
     ):
         result.append("network.modify")
@@ -1449,6 +1511,19 @@ def detect(
     if tool in _PROJECT_TOOLS or python:
         result.append("code.indirect")
     return [*result, *dynamic]
+
+
+def forwarded_classes(action: Bash) -> set[str]:
+    """Classes contributed only by commands forwarded from literal rule steps."""
+    from .shell import parse
+
+    inner: set[str] = set()
+    if chain := parse(action.command):
+        direct: set[str] = set()
+        for step in chain.steps:
+            direct.update(detect(step.split(), forwarded=inner))
+        inner.difference_update(direct)
+    return inner
 
 
 def _change_classes(path: str) -> set[str]:

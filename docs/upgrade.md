@@ -62,8 +62,12 @@ Replace Windows short names such as `İSECRE~1` with long names before
 upgrading either server or devices. Send queued records first. The server
 rechecks exact matches against the cited policies. It accepts a different
 decision only if removing the classes expanded in a5 from all policies restores
-the reported match. The same applies to commands passed to `ssh`, `watch`, `find`
-and similar tools. It logs the request ID and class and keeps the original decision.
+the reported match. The expanded classes include `git.clean`, `cloud.delete`,
+`docker.volume_remove` and `scheduler.modify`.
+For commands passed to `ssh`, `watch`, `find` and similar tools, the server
+also discounts classes that come only from the inner command. A separate
+local `git push --force` still counts. The server logs the request ID and
+class and keeps the original decision.
 For an expanded class such as `file.remove`, the server cannot tell that older
 devices already recognized a particular command such as `rm -rf /srv/data`.
 

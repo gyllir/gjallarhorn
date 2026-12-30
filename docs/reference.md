@@ -206,13 +206,19 @@ to several classes.
 `shred`. Deleting a single file with `rm` has no class of its own. It stays an
 unmatched action and needs a decision.
 
-Dry runs and listings qualify for exceptions only with literal arguments.
-A wrapper that adds or reinterprets arguments can trigger the restriction.
-Piping output to a reader such as `head` is fine. Passing it to a command
-that runs or deletes the result keeps the restriction.
+Simple listings through `ssh` and `watch` count as queries. A wrapper such as
+`xargs` can add arguments and trigger a restriction.
+
+A dry-run switch must be literal and unambiguous. A path such as `~/docs/`
+or `s3://$BUCKET` has a fixed prefix. A bare variable can supply an option,
+even when the check has lost the original quotes.
+Readers include `head`, `sort`, `uniq`, `cut`, `tr` and simple `sed` filters.
+`tee FILE` counts as a reader unless a later step uses the file.
+`awk` and `sed` scripts that write files or run commands keep the restriction.
 
 `Copy-Item` still triggers `file.system` when copying from the Windows
-`System32/config`, `NTDS` or `repair` directories.
+`System32/config`, `SysNative/config`, `NTDS` or `repair` directories.
+Checks resolve repeated separators, `.` and `..` first.
 
 For `rsync`, a confirmed dry run skips the transfer destination and simulated
 deletions. Output redirections still count. Both `--exclude=.env` and
@@ -244,7 +250,8 @@ With a required shell parser this check also covers pipelines in recovered
 shell scripts such as the argument of `bash -c`.
 
 SQL clients also trigger `database.drop` and `database.truncate` for statements
-in here-documents. Checks follow the markers in order. With ambiguous markers
+in here-documents. Checks follow the markers in order. A later step on the
+same line can read a body saved with `> FILE`. With ambiguous markers
 or a continued line, each check includes the rest of the script.
 A secret path at the start of a script line can trigger `file.secret`.
 

@@ -3,22 +3,22 @@
 """Validate historical rule claims without receiving the original action."""
 
 import logging
-import re
 from dataclasses import replace
 
 from fastapi import HTTPException
 
 from .. import shell
 from ..actions import Bash, PowerShell
-from ..catalog import recognized
+from ..catalog import forwarded_classes
 from ..event import Event
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
 
-# Classes whose detectors gained matches in 0.5.0a5.
+# Classes whose detectors gained matches since the 0.5.0a4 release.
 # Replay cannot tell which spelling an older device already recognized.
 _WIDENED = frozenset(
     {
+        "cloud.delete",
         "cluster.namespace",
         "cluster.pod",
         "cluster.volume",
@@ -26,20 +26,20 @@ _WIDENED = frozenset(
         "code.embedded",
         "database.drop",
         "database.truncate",
+        "docker.volume_remove",
         "file.pipeline",
         "file.remove",
         "file.secret",
         "file.ssh",
         "file.system",
+        "git.clean",
         "network.download",
         "network.execute",
         "network.upload",
         "ownership.recursive",
         "python.install",
+        "scheduler.modify",
     }
-)
-_FORWARDS = re.compile(
-    r"(?:^|[;&|\n])\s*(?:sudo\s+)?(?:ssh|watch|parallel|find|cmd|powershell|pwsh)\b"
 )
 
 
@@ -97,9 +97,8 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
             return actual
 
         widened = _WIDENED
-        if isinstance(action, Bash) and _FORWARDS.search(action.command):
-            # Before 0.5.0a5 the command inside had no classes of its own.
-            widened |= set(recognized(action))
+        if isinstance(action, Bash):
+            widened |= forwarded_classes(action)
         if actual.rule_id not in widened:
             return actual
 

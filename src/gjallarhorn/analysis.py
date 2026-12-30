@@ -32,7 +32,9 @@ class Analysis:
 def substitutes(command: str) -> bool:
     """Whether a substitution, a piped group or a file can pass output on to another command."""
     # Only disregard known independent queries. Even a bare name can read a download.
-    text = re.sub(r"\$\((?:date(?: -u)?|hostname|pwd)\)", "value", command)
+    text = re.sub(
+        r"\$\((?:date(?: -u)?|hostname|pwd|git rev-parse --show-toplevel)\)", "value", command
+    )
     # Consume the redirections once, even when no pipe follows the group.
     return bool(_PASSED_ON.search(text)) or any(
         text.startswith("|", m.end()) and not text.startswith("||", m.end())
@@ -65,6 +67,12 @@ def _heredocs(command: str, steps: list[list[str]]) -> dict[int, str]:
             return fallback
         stop = lines.index(marker)
         bodies[i] = bodies.get(i, "") + "\n".join(lines[:stop]) + "\n"
+        # A later step on the header line can read the saved body.
+        saved = {path for op, path in pairwise(steps[i]) if op == ">"}
+        if saved:
+            for j in range(i + 1, len(steps)):
+                if saved.intersection(steps[j]):
+                    bodies.setdefault(j, bodies[i])
         remaining = "\n".join(lines[stop + 1 :])
         count -= 1
     return bodies
@@ -182,7 +190,9 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
         end = i
         while end < len(operators) and operators[end] == "|":
             end += 1
-        displayed = not (nested or truncated) and only_displayed(steps[i + 1 : end + 1])
+        displayed = not (nested or truncated) and only_displayed(
+            steps[i + 1 : end + 1], steps[end + 1 :]
+        )
         # Carry input only through the rest of this pipeline.
         piped = i > 0 and operators[i - 1] == "|"
         if not piped:
