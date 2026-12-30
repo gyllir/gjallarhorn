@@ -16,8 +16,9 @@ what they really change and lets stuck audit records through.
 3. Update the devices soon after. On each one restart the local reviewer before the hook.
 4. Only then publish a policy with the new rules. Version 0.5.0a4 and older refuse it.
 
-The server accepts an older device's exact rule match when only a class rule in
-another policy would change the decision. It logs the difference without the command.
+The server accepts an older device's exact rule match if only classes expanded
+in a5 change the decision. This includes rules in the same team. The server
+logs the difference without the command.
 
 ### Rules and classes
 
@@ -30,13 +31,16 @@ another policy would change the decision. It logs the difference without the com
 - **Existing class rules can match more commands.** They now cover secrets in scripts
   and options, recursive removal with `find -exec rm -r`, Wget uploads, `bash -ec`
   and versioned Python tools. They also recognize Python code after a module or script.
-- Checks follow here-documents through pipes to SQL clients and `xargs`.
-  They recognize redirections passed to `eval` and `ssh`.
+- Checks follow multiple here-documents on one line through pipes to SQL clients
+  and `xargs`. They recognize commands and redirections passed to `eval` and `ssh`.
+- Dry runs and listings can still trigger restrictions when arguments expand,
+  a wrapper adds arguments or another command acts on the output.
 - Checks find `kubectl delete` behind other subcommands. The last `--dry-run` or
-  `--dry_run` wins. Saved Terraform and OpenTofu destroy plans count as destructive.
+  `--dry_run` wins. Terraform and OpenTofu destroy plans count as destructive
+  when saved or followed by `apply`.
   An rsync dry run can still write a log file.
 - PowerShell explanations and audit records identify redirects to system files.
-  The Windows SAM, SECURITY and SYSTEM registry files count as secrets.
+  The Windows SAM, SECURITY and SYSTEM registry files and `ntds.dit` count as secrets.
   Windows system folders count for Write, Edit and patches.
 - Checks raise fewer false alarms for firewall and cron listings, dry runs, comments
   and pytest configuration files.

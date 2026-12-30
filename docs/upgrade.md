@@ -60,9 +60,12 @@ from prompts before submitting updates and resubmit affected pending changes.
 
 Replace Windows short names such as `İSECRE~1` with long names before
 upgrading either server or devices. Send queued records first. The server
-rechecks exact matches against the cited policies. If only a class rule in
-another policy changes the decision, the server accepts the record and logs
-a warning with the request ID and class. The original decision stays on record.
+rechecks exact matches against the cited policies. It accepts a different
+decision only if removing the classes expanded in a5 from all policies restores
+the reported match. The same applies to commands passed to `ssh`, `watch`, `find`
+and similar tools. It logs the request ID and class and keeps the original decision.
+For an expanded class such as `file.remove`, the server cannot tell that older
+devices already recognized a particular command such as `rm -rf /srv/data`.
 
 On installations with the decision vault, check capacity before migration.
 

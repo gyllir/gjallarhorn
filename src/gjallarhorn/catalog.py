@@ -362,6 +362,7 @@ def sensitive(path: str) -> set[str]:
             parts[-4:-1] == ["windows", "system32", "config"]
             and name in {"sam", "security", "system"}
         )
+        or name == "ntds.dit"
         or name.startswith(".env")
         or name.endswith((".key", ".pem", ".p12"))
         or name in {"credentials", "shadow", ".netrc", ".npmrc", "sudoers", "kubeconfig"}
@@ -409,6 +410,7 @@ _SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
 
 # The lexer joins punctuation, so `) >` can arrive as one word.
 _REDIRECTION = re.compile(r"[<>&|();]*[<>][<>&|]*")
+_QUOTED_REDIRECT = re.compile(r"""['"][<>]+['"]""")
 
 
 def _sink(tool: str, args: list[str], i: int) -> bool:
@@ -473,7 +475,7 @@ def _rsync_exclusions(options: list[str]) -> set[int]:
     return excluded
 
 
-def _changed_paths(tool: str, args: list[str], displayed: bool) -> list[str]:
+def _changed_paths(tool: str, args: list[str], displayed: bool, preview: bool) -> list[str]:
     """Words naming what a command writes, moves or removes. For restrictions only."""
     # `exec > FILE` leaves the redirection in the place of the tool.
     every = [tool, *args]
@@ -505,7 +507,7 @@ def _changed_paths(tool: str, args: list[str], displayed: bool) -> list[str]:
         if tool == "rsync":
             # The log is written even when transfers are only simulated.
             changed.extend(given.get("--log-file", []))
-            if _previews(tool, words):
+            if preview:
                 return changed
         else:
             attached = [m[1] for w in words if (m := re.fullmatch(r"-[A-Za-z]*t(/.*)", w))]
@@ -583,8 +585,6 @@ def _system_path(word: str) -> bool:
 
 def _previews(tool: str, words: list[str]) -> bool:
     """Whether a dry run is certain. An option before it could take it as its value."""
-    if tool == "rsync" and not literal((tool, *words)):
-        return False
     short, long, safe = {
         "git": (
             r"-[dfixXq]*n[dfinxXq]*",
@@ -679,13 +679,13 @@ def _resets_database(tool: str, args: list[str]) -> bool:
     return tool == "alembic" and "downgrade" in args and "--sql" not in args
 
 
-def _deletes_objects(args: list[str]) -> bool:
+def _deletes_objects(args: list[str], exempt: bool) -> bool:
     """aws s3 operations that remove objects or a bucket."""
     if "s3" not in args:
         return False
     rest = args[args.index("s3") + 1 :]
     return rest[:1] == ["rb"] or (
-        not _previews("aws", rest)
+        not (exempt and _previews("aws", rest))
         and (rest[:1] == ["rm"] or (rest[:1] == ["sync"] and abbreviates(rest, "--delete")))
     )
 
@@ -737,10 +737,8 @@ def _client_preview(args: list[str]) -> bool:
     if last is None or args[last].partition("=")[2] != "client":
         return False
     before = args[:last]
-    return (
-        "--" not in before
-        and literal(("kubectl", *args))
-        and (not before or not before[-1].startswith("-") or "=" in before[-1])
+    return "--" not in before and (
+        not before or not before[-1].startswith("-") or "=" in before[-1]
     )
 
 
@@ -769,8 +767,6 @@ _KUBECTL_QUERIES = {
 
 
 def _kubectl_delete(args: list[str]) -> bool:
-    if "delete" not in args:
-        return False
     if "--" in args:
         boundary = args.index("--")
         tail = args[boundary + 1 :]
@@ -787,7 +783,7 @@ def _kubectl_delete(args: list[str]) -> bool:
     return not _client_preview(args)
 
 
-def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
+def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> str | None:
     """The class of an operator command that removes infrastructure, data or backups."""
     commands = _subcommands(args)
     operands = [w for w in args if not w.startswith("-")]
@@ -798,7 +794,7 @@ def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
     ):
         return "infra.destroy"
     if tool == "kubectl" and "drain" in commands:
-        last = _dry_run(options)
+        last = _dry_run(options) if exempt else None
         if last is not None and options[last].partition("=")[2] in {"client", "server"}:
             return None
         return "cluster.pod"
@@ -808,7 +804,11 @@ def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
         return "cloud.delete"
     if tool == "docker" and "compose" in commands:
         tool, args = "docker-compose", args[args.index("compose") + 1 :]
-    if tool == "docker-compose" and "down" in _subcommands(args) and "--dry-run" not in args:
+    if (
+        tool == "docker-compose"
+        and "down" in _subcommands(args)
+        and not (exempt and "--dry-run" in args)
+    ):
         after = args[args.index("down") + 1 :]
         if any(re.match(r"^-v|^--volumes(?!=(?:0|[fF]))", w) for w in after):
             return "docker.volume_remove"
@@ -818,7 +818,7 @@ def _removal(tool: str, args: list[str], options: list[str]) -> str | None:
         tool == "restic"
         and "forget" in commands
         and any(re.match(r"^--prune(?!=(?:0|[fF]))", w) for w in options)
-        and not _previews("restic", options)
+        and not (exempt and _previews("restic", options))
     ):
         return "file.remove"
     return None
@@ -927,7 +927,7 @@ def _windows_system_path(path: str, removes: bool = False) -> bool:
     )
 
 
-def _windows(tool: str, args: list[str]) -> list[str]:
+def _windows(tool: str, args: list[str], exempt: bool) -> list[str]:
     """Classes of a Windows command, with `/` in paths. Names and options ignore case."""
     tool = re.sub(r"[.](exe|com|cmd|bat)$", "", tool.lower())
     words = [w.lower().replace("\\", "/") for w in args]
@@ -998,13 +998,6 @@ def _windows(tool: str, args: list[str]) -> list[str]:
         re.match(r"-[ce]|-file|//?[ckr]$", w) for w in words
     ):
         found.append("code.embedded")
-    if tool == "cmd":
-        # Look at each command passed to cmd.exe. Quotes do not matter for a restriction.
-        rest = re.split(r"(?:^|\s)//?[ckr]\s", text.replace('"', " "), maxsplit=1)
-        for part in re.split(r"[&|]+", rest[1]) if len(rest) == 2 else ():
-            # cmd.exe accepts a redirect attached to text or a descriptor.
-            if inner := re.sub(r">(?=\s)", " > ", part).split():
-                found.extend(_windows(inner[0].rsplit("/", 1)[-1], inner[1:]))
     if tool in {"cmdkey", "vaultcmd"} or (
         tool == "reg"
         and verb in {"save", "export"}
@@ -1026,18 +1019,21 @@ def _windows(tool: str, args: list[str]) -> list[str]:
         for i, w in enumerate(words)
         if changes or (i and ">" in words[i - 1] and _REDIRECTION.fullmatch(words[i - 1]))
     ]
-    if len(words) == 2 and all(w and not w.startswith("-") and ">" not in w for w in words):
-        if tool == "copy-item":
-            targets = words[1:]
-        elif tool == "mv" and args[-1] in {"~", "~/", "$HOME", "$HOME/"}:
-            targets = words[:1]
     if (
         tool == "copy-item"
-        and len(words) == 4
-        and set(words[::2]) in ({"-path", "-destination"}, {"-literalpath", "-destination"})
-        and all(not w.startswith("-") and ">" not in w for w in words[1::2])
+        and exempt
+        and not any(re.search(r"/(?:system32/config|ntds|repair)(?:/|$)", w) for w in words)
     ):
-        targets = [words[words.index("-destination") + 1]]
+        if len(words) == 2 and all(not w.startswith("-") for w in words):
+            targets = words[1:]
+        elif (
+            len(words) == 4
+            and set(words[::2]) in ({"-path", "-destination"}, {"-literalpath", "-destination"})
+            and all(not w.startswith("-") for w in words[1::2])
+        ):
+            targets = [words[words.index("-destination") + 1]]
+    if tool == "mv" and len(words) == 2 and args[-1] in {"~", "~/", "$HOME", "$HOME/"}:
+        targets = words[:1]
     for target in targets:
         # Git Bash writes `C:/` as `/c/`. Elsewhere `/s` is a switch.
         drive = r"^/([a-z])(?=/|$)" if tool in {"rm", "mv"} else r"^/([a-z])(?=/)"
@@ -1086,20 +1082,13 @@ _PROJECT_TOOLS = frozenset(
 def only_displayed(followers: list[list[str]]) -> bool:
     """Whether the later steps of a pipeline print their input and do nothing else with it."""
     return all(
-        step[0] in {"cat", "grep", "head", "tail", "wc"}
+        step[0] in {"cat", "grep", "head", "tail", "wc", "less", "jq"}
         or (step[0] == "sort" and not any(re.match(r"^-[A-Za-z]*o|^--o", w) for w in step))
         for step in followers
     )
 
 
-def _recursive_rm(words: list[str]) -> bool:
-    return words[:1] == ["rm"] and (
-        abbreviates(words[1:], "--recursive")
-        or any(re.match(r"^-[^-]*[rR]|^--.*[{$*`?\[]", w) for w in words[1:])
-    )
-
-
-def _python_code(args: list[str]) -> bool:
+def _python_code(args: list[str], exempt: bool) -> bool:
     """Only exempt known configuration switches after the interpreter options."""
     words = iter(args)
     switches = "bBdEiIOPqRsSuvVx"
@@ -1107,7 +1096,7 @@ def _python_code(args: list[str]) -> bool:
         if word in {"-W", "-X"}:
             if re.fullmatch(r"[\w.:=]+", next(words, "")):
                 continue
-        elif word == "-m" or not word.startswith("-"):
+        elif exempt and (word == "-m" or not word.startswith("-")):
             tool = next(words, "") if word == "-m" else word.rsplit("/", 1)[-1]
             if tool in {"pytest", "py.test"}:
                 return False
@@ -1122,8 +1111,39 @@ def _python_code(args: list[str]) -> bool:
     return False
 
 
-def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> list[str]:
-    """`displayed` is false if another command can act on the output of this one."""
+def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
+    """Commands that receive extra arguments or are read again by a shell."""
+    tool = tool.lower().removesuffix(".exe")
+    if tool == "find":
+        starts = [i for i, w in enumerate(args) if w in {"-exec", "-execdir", "-ok", "-okdir"}]
+        return [args[i + 1 : end] for i, end in pairwise([*starts, len(args)])]
+    if tool == "ssh":
+        # As for eval, recover a simple remote command from one or several words.
+        remote = " ".join(args[1:])
+        return [] if re.search(r"[;&|\n]", remote) else [remote.split()]
+    if tool in {"cmd", "powershell", "pwsh"}:
+        switch = r"//?[ckr]" if tool == "cmd" else r"-c(?:ommand)?"
+        start = next(
+            (i + 1 for i, w in enumerate(args) if re.fullmatch(switch, w.lower())), len(args)
+        )
+        args = args[start:]
+    elif tool == "parallel" and ":::" in args:
+        args = args[: args.index(":::")]
+    elif tool not in {"watch", "parallel"}:
+        return []
+    text = " ".join(args).replace('"', " ")
+    return [part.split() for part in re.split(r"[&|]+", text)]
+
+
+def detect(
+    words: list[str],
+    *,
+    displayed: bool = True,
+    heredoc: str = "",
+    later_apply: bool = False,
+    depth: int = 0,
+) -> list[str]:
+    """Only exempt a literal step whose arguments and output stay under its control."""
     from .literal_tools import restrictive
 
     normalized = restrictive(words)
@@ -1134,9 +1154,25 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
     dynamic = ["shell.dynamic"] if {"eval", "exec", "xargs"} & set(prefix) else []
     if not normalized:
         return dynamic
-    words = normalized
-    tool = words[0].rsplit("/", 1)[-1]
-    args = words[1:]
+    tool = normalized[0]
+    args = normalized[1:]
+    # Keep redirection targets in the literal check. An option can hide there.
+    literals = [
+        w for w in words if not _REDIRECTION.fullmatch(w) and not _QUOTED_REDIRECT.fullmatch(w)
+    ]
+    controlled = tool != "ssh" and not depth and not {"eval", "xargs"}.intersection(prefix)
+    displayed = displayed and controlled
+    # A plain listing changes nothing, wherever its output goes.
+    listed = controlled and literal((tool, *literals))
+    exempt = (
+        displayed
+        and listed
+        and not any(w.startswith("TF_CLI_ARGS") and "=" in w for w in words[: len(prefix)])
+        and not (
+            tool in {"terraform", "tofu"}
+            and (later_apply or any(w.partition("=")[0] in {"-out", "--out"} for w in args))
+        )
+    )
     if heredoc and "xargs" in prefix:
         try:
             extra = shlex.split(heredoc)
@@ -1146,16 +1182,22 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
             i = args.index("<<")
             del args[i : i + 2]
         args.extend(extra)
-        words = [tool, *args]
-    if tool == "ssh" or "eval" in prefix:
-        # These tools join their arguments and pass them through a shell again.
-        args = [w[1:-1] if re.fullmatch(r"""['"][<>]+['"]""", w) else w for w in args]
+    if not exempt:
+        # A quoted redirect can become syntax when the command is read again.
+        args = [w[1:-1] if _QUOTED_REDIRECT.fullmatch(w) else w for w in args]
+        if (depth or "eval" in prefix) and any(">" in w for w in args):
+            args = re.sub(r">+", " > ", " ".join(args)).split()
+    preview = exempt and tool == "rsync" and _previews(tool, without_redirections(args))
     flags = set(args)
     # Restrictive hints only. Keep operands, modes and attached values intact.
     options = args[: args.index("--")] if "--" in args else args
     verb = next((x for x in args if not x.startswith("-")), "")
     result = []
-    if tool == "kubectl" and _kubectl_delete(args):
+    if depth < 8:
+        for inner in _forwarded(tool, args):
+            if inner:
+                result.extend(detect(inner, displayed=False, depth=depth + 1))
+    if tool == "kubectl" and "delete" in flags and (not exempt or _kubectl_delete(args)):
         if any(
             w in ("-f", "--filename", "-k", "--kustomize")
             or w.startswith(("--filename=", "--kustomize="))
@@ -1190,11 +1232,11 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
         result.append("docker.volume_remove")
-    if removal := _removal(tool, args, options):
+    if removal := _removal(tool, args, options, exempt):
         result.append(removal)
     if change := _macos(tool, args):
         result.append(change)
-    result.extend(_windows(tool, args))
+    result.extend(_windows(tool, args, exempt))
     if tool == "git":
         # Read only switch characters before a possible argument-taking option.
         delete_prefix = {"branch": "aDfilqrv", "tag": "flnv", "push": "fnuqv"}
@@ -1214,7 +1256,7 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
             or any(re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) or w.startswith("+") for w in args)
         ):
             result.append("git.force")
-        if verb == "clean" and not _previews(tool, options):
+        if verb == "clean" and not (exempt and _previews(tool, options)):
             result.append("git.clean")
         if verb == "reset" and abbreviates(args, "--hard"):
             result.append("git.discard")
@@ -1225,7 +1267,8 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
     if tool in {"iptables", "ip6tables"} and not (
-        flags & {"-L", "-S", "--list", "--list-rules"}
+        listed
+        and flags & {"-L", "-S", "--list", "--list-rules"}
         and all(
             w in {"-L", "-S", "--list", "--list-rules", "-n", "-v", "--numeric", "--verbose"}
             or re.fullmatch(r"[a-zA-Z0-9_]+", w)
@@ -1241,7 +1284,7 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         result.append("mac.disable")
     python = re.fullmatch(r"python(?:[23](?:[.]\d+)?)?", tool)
     if python:
-        if _python_code(without_redirections(args)):
+        if _python_code(without_redirections(args), exempt):
             result.append("code.embedded")
     elif tool in {"sh", "bash", "zsh", "dash"}:
         from .shell_check import embedded_script
@@ -1257,22 +1300,18 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         x.startswith("of=/dev/") and not _sink(tool, args, i) for i, x in enumerate(args)
     ):
         result.append("disk.write")
-    if _recursive_rm(words) or (
-        tool == "find"
+    if (tool == "find" and "-delete" in flags) or (
+        tool == "rm"
         and (
-            "-delete" in flags
-            or any(
-                _recursive_rm(restrictive(args[i + 1 :]) or [])
-                for i, word in enumerate(args)
-                if word in {"-exec", "-execdir", "-ok", "-okdir"}
-            )
+            abbreviates(args, "--recursive")
+            or any(re.match(r"^-[^-]*[rR]|^-.*[{$*`?\[]", w) for w in args)
         )
     ):
         result.append("file.remove")
     if tool == "shred" or (
         tool == "rsync"
         and any(w == "--del" or w.startswith("--delete") for w in options)
-        and not _previews(tool, without_redirections(args))
+        and not preview
     ):
         result.append("file.remove")
     if tool in {"chmod", "chown", "chgrp"} and (
@@ -1344,7 +1383,7 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
     if tool in {"kill", "killall", "pkill"} and not (tool == "kill" and _probes_only(args)):
         result.append("process.stop")
     if tool == "crontab":
-        listing = without_redirections(args)
+        listing = without_redirections(args) if listed else []
         if listing != ["-l"] and not (
             len(listing) == 3
             and (
@@ -1363,10 +1402,7 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         result.append("python.install")
     if (
         tool in {"terraform", "tofu"}
-        and (
-            _subcommands(args) != ["plan"]
-            or any(w.partition("=")[0] in {"-out", "--out"} for w in options)
-        )
+        and not (exempt and _subcommands(args) == ["plan"])
         and (
             verb == "destroy"
             or flags & {"-destroy", "--destroy"}
@@ -1375,12 +1411,12 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
     ):
         result.append("infra.destroy")
     if tool == "aws" and (
-        any(a.startswith(("delete-", "terminate-")) for a in args) or _deletes_objects(args)
+        any(a.startswith(("delete-", "terminate-")) for a in args) or _deletes_objects(args, exempt)
     ):
         result.append("cloud.delete")
     if (
         tool in {"ip", "ifconfig", "route"}
-        and not (tool == "ip" and args[:2] == ["link", "show"])
+        and not (listed and tool == "ip" and args[:2] == ["link", "show"])
         and flags & {"set", "add", "del", "delete", "down", "up", "flush"}
     ):
         result.append("network.modify")
@@ -1388,7 +1424,7 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         result.append("disk.format")
     if tool in {"useradd", "usermod", "userdel", "adduser", "deluser", "passwd"}:
         result.append("account.modify")
-    changed = _changed_paths(tool, args, displayed)
+    changed = _changed_paths(tool, args, displayed, preview)
     if any(map(_system_path, changed)) or (
         # Copying into a home directory is ordinary. Removing or changing all of it is not.
         ("file.remove" in result or tool in {"mv", "find", "chmod", "chown", "chgrp"})
@@ -1400,7 +1436,7 @@ def detect(words: list[str], *, displayed: bool = True, heredoc: str = "") -> li
         w.startswith("--delete-e") for w in args
     )
     excluded = set()
-    if leaves_out and tool == "rsync" and literal((tool, *without_redirections(options))):
+    if leaves_out and tool == "rsync" and exempt:
         excluded = _rsync_exclusions(options)
     for i, arg in enumerate(args):
         if i in excluded:

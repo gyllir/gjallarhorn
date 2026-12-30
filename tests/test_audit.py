@@ -291,12 +291,12 @@ def test_historical_class_difference(command, name, caplog):
     claim = event(rule_id="ok", verdict="allow", response="continue", baseline_revision="org")
     assert matches(claim, team, replace(org, class_rules=()))
     assert not caplog.records
-    assert not matches(claim, replace(team, class_rules=org.class_rules), org)
     assert not matches(claim, team, replace(org, rules=(replace(allow, effect=Verdict.DENY),)))
     assert not matches(claim, replace(team, max_command_chars=5), org)
     assert matches(claim, team, org)
     assert len(caplog.records) == 1
     assert claim.request_id in caplog.text and name in caplog.text and command not in caplog.text
+    assert matches(claim, replace(team, class_rules=org.class_rules), org)
 
 
 def test_historical_peer_class_difference():
@@ -304,8 +304,33 @@ def test_historical_peer_class_difference():
     team = Policy("both", (allow,), version=3)
     peer = replace(team, revision="other", class_rules=(("code.embedded", Verdict.DENY),))
     claim = event(rule_id="ok", verdict="allow", response="continue")
-    assert not matches(claim, peer, None)
+    assert matches(claim, peer, None)
     assert not matches(claim, intersect(team, [("B", 1, replace(peer, rules=()))]), None)
     assert matches(claim, intersect(team, [("B", 1, peer)]), None)
     scoped = replace(allow, action=Bash("bash -ec ./build", "/repo"))
     assert matches(claim, intersect(team, [("B", 1, replace(peer, rules=(scoped,)))]), None)
+
+
+@pytest.mark.parametrize("effect", [Verdict.DENY, Verdict.REVIEW])
+def test_historical_same_team_class(effect):
+    allow = Rule("ok", Bash("python3.12 -m pip install demo"), Verdict.ALLOW)
+    team = Policy("a", (allow,), version=3, class_rules=(("python.install", effect),))
+    assert matches(event(rule_id="ok", verdict="allow", response="continue"), team, None)
+
+
+@pytest.mark.parametrize(
+    "command,names,accepted",
+    [
+        ("kubectl delete all --all -n prod", ("cluster.workload", "cluster.pod"), True),
+        ("git push --force", ("git.force",), False),
+        ("git push --force ./ssh", ("git.force",), False),
+        ("ssh h git push --force", ("git.force",), True),
+        ("git push --force && rm -rf /srv/data", ("file.remove", "git.force"), False),
+    ],
+)
+def test_historical_class_scope(command, names, accepted):
+    allow = Rule("ok", Bash(command), Verdict.ALLOW)
+    team = Policy("a", (allow,), version=3)
+    org = Policy("org", (), version=3, class_rules=tuple((name, Verdict.DENY) for name in names))
+    claim = event(rule_id="ok", verdict="allow", response="continue", baseline_revision="org")
+    assert matches(claim, team, org) is accepted

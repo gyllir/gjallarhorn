@@ -5,17 +5,17 @@
 import re
 import shlex
 from dataclasses import dataclass
+from itertools import pairwise
 
 from . import shell
 from .catalog import detect, only_displayed, sensitive, without_redirections
 from .literal_tools import restrictive
 
+_GROUP = re.compile(r"(?:[)}]|\b(?:done|esac|fi))(?:\s*\d*+[<>]+&?\s*[^\s|;&<>]++)*+\s*")
 _PASSED_ON = re.compile(
     r"[$<>]\(|`"
-    # A group or compound statement, with any redirections, before a pipe.
-    r"|(?:[)}]|\b(?:done|esac|fi))(?:\s*\d*+[<>]+&?\s*[^\s|;&<>]++)*+\s*\|(?!\|)"
     # A file that a later command can read.
-    r"|>\|?\s*(?!&|/dev/(?:null|stdout|stderr|tty)\b)[^\s;&|<>()][^;&|\n]*[;&|\n]\s*\S"
+    r"|>\|?(?:&(?!\d+\b))?\s*(?!/dev/(?:null|stdout|stderr|tty)\b)[^\s;&|<>()][^;&|\n]*+[;&|\n]\s*\S"
 )
 
 
@@ -32,7 +32,42 @@ class Analysis:
 def substitutes(command: str) -> bool:
     """Whether a substitution, a piped group or a file can pass output on to another command."""
     # Only disregard known independent queries. Even a bare name can read a download.
-    return bool(_PASSED_ON.search(re.sub(r"\$\((?:date(?: -u)?|hostname|pwd)\)", "", command)))
+    text = re.sub(r"\$\((?:date(?: -u)?|hostname|pwd)\)", "value", command)
+    # Consume the redirections once, even when no pipe follows the group.
+    return bool(_PASSED_ON.search(text)) or any(
+        text.startswith("|", m.end()) and not text.startswith("||", m.end())
+        for m in _GROUP.finditer(text)
+    )
+
+
+def _heredocs(command: str, steps: list[list[str]]) -> dict[int, str]:
+    """Consume pending markers in order before looking for another command line."""
+    if "<<" not in command:
+        return {}
+    pending = [
+        (i, marker) for i, step in enumerate(steps) for op, marker in pairwise(step) if op == "<<"
+    ]
+    if not pending:
+        return {}
+    rest = command.partition("<<")[2].partition("\n")[2]
+    fallback = dict.fromkeys((i for i, _ in pending), rest)
+    if command.count("<<") != len(pending) or "\\\n" in command:
+        return fallback
+    bodies: dict[int, str] = {}
+    remaining = command
+    count = 0
+    for i, marker in pending:
+        if not count:
+            header, _, remaining = remaining.partition("<<")[2].partition("\n")
+            count = 1 + header.count("<<")
+        lines = remaining.split("\n")
+        if marker not in lines:
+            return fallback
+        stop = lines.index(marker)
+        bodies[i] = bodies.get(i, "") + "\n".join(lines[:stop]) + "\n"
+        remaining = "\n".join(lines[stop + 1 :])
+        count -= 1
+    return bodies
 
 
 def _runs_input(words: list[str], *, direct: bool) -> bool:
@@ -142,7 +177,7 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
     )
     download = False
     heredoc = ""
-    remaining = command
+    bodies = _heredocs(command, steps)
     for i, parts in enumerate(steps):
         end = i
         while end < len(operators) and operators[end] == "|":
@@ -152,13 +187,15 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
         piped = i > 0 and operators[i - 1] == "|"
         if not piped:
             heredoc = ""
-        if "<<" in parts and (start := parts.index("<<") + 1) < len(parts):
-            lines = remaining.partition("<<")[2].partition("\n")[2].splitlines()
-            marker = parts[start]
-            stop = lines.index(marker) if marker in lines else len(lines)
-            heredoc = "\n".join(lines[:stop])
-            remaining = "\n".join(lines[stop + 1 :])
-        flags = detect(parts, displayed=displayed, heredoc=heredoc)
+        heredoc = bodies.get(i, heredoc)
+        if parts[0] == "!" and len(parts) > 1:
+            parts = parts[1:]
+        flags = detect(
+            parts,
+            displayed=displayed,
+            heredoc=heredoc,
+            later_apply=any("apply" in step for step in steps[i + 1 :]),
+        )
         if not chain:
             # A line of a script can start with the file it opens.
             flags.extend(sorted(sensitive(parts[0]).difference(flags)))

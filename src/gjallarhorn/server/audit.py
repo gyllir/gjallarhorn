@@ -3,15 +3,44 @@
 """Validate historical rule claims without receiving the original action."""
 
 import logging
+import re
 from dataclasses import replace
 
 from fastapi import HTTPException
 
 from .. import shell
 from ..actions import Bash, PowerShell
+from ..catalog import recognized
 from ..event import Event
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
+
+# Classes whose detectors gained matches in 0.5.0a5.
+# Replay cannot tell which spelling an older device already recognized.
+_WIDENED = frozenset(
+    {
+        "cluster.namespace",
+        "cluster.pod",
+        "cluster.volume",
+        "cluster.workload",
+        "code.embedded",
+        "database.drop",
+        "database.truncate",
+        "file.pipeline",
+        "file.remove",
+        "file.secret",
+        "file.ssh",
+        "file.system",
+        "network.download",
+        "network.execute",
+        "network.upload",
+        "ownership.recursive",
+        "python.install",
+    }
+)
+_FORWARDS = re.compile(
+    r"(?:^|[;&|\n])\s*(?:sudo\s+)?(?:ssh|watch|parallel|find|cmd|powershell|pwsh)\b"
+)
 
 
 def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
@@ -67,26 +96,23 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         ):
             return actual
 
-        # Replay without just the competing class. Keep exact rules, the citing
-        # layer's classes, limits and all membership requirements.
-        def without_class(layer: Policy) -> Policy:
+        widened = _WIDENED
+        if isinstance(action, Bash) and _FORWARDS.search(action.command):
+            # Before 0.5.0a5 the command inside had no classes of its own.
+            widened |= set(recognized(action))
+        if actual.rule_id not in widened:
+            return actual
+
+        # A single action can now match several classes across multiple policies.
+        def without_widened(layer: Policy) -> Policy:
             return replace(
                 layer,
-                class_rules=tuple(pair for pair in layer.class_rules if pair[0] != actual.rule_id),
+                class_rules=tuple(pair for pair in layer.class_rules if pair[0] not in widened),
+                layers=tuple(without_widened(peer) for peer in layer.layers),
+                baseline=without_widened(layer.baseline) if layer.baseline else None,
             )
 
-        if actual.reason == "organization_class" and baseline and source is team:
-            replay = replace(policy, baseline=without_class(baseline))
-        elif actual.reason == "class_rule" and team.layers:
-            replay = replace(
-                policy,
-                layers=tuple(
-                    layer if rule in layer.rules else without_class(layer) for layer in team.layers
-                ),
-            )
-        else:
-            return actual
-        if evaluate(action, replay) != expected:
+        if evaluate(action, without_widened(policy)) != expected:
             return actual
         logging.getLogger("gjallarhorn.audit").warning(
             "class_difference request_id=%s reported=%s current=%s class=%s",

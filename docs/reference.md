@@ -201,10 +201,18 @@ to several classes.
 | `http.request` | Contact an HTTPS endpoint |
 
 `file.remove` covers recursive removal (including `find -exec rm -rf` and
-long `rm` options that may expand to `--recursive`),
+`rm` options that may expand to a recursive flag),
 `find -delete`, `rsync --delete` and
 `shred`. Deleting a single file with `rm` has no class of its own. It stays an
 unmatched action and needs a decision.
+
+Dry runs and listings qualify for exceptions only with literal arguments.
+A wrapper that adds or reinterprets arguments can trigger the restriction.
+Piping output to a reader such as `head` is fine. Passing it to a command
+that runs or deletes the result keeps the restriction.
+
+`Copy-Item` still triggers `file.system` when copying from the Windows
+`System32/config`, `NTDS` or `repair` directories.
 
 For `rsync`, a confirmed dry run skips the transfer destination and simulated
 deletions. Output redirections still count. Both `--exclude=.env` and
@@ -218,7 +226,8 @@ deletions. Output redirections still count. Both `--exclude=.env` and
 `auth can-i` query only checks permissions. A single
 unambiguous `--dry-run=client` skips the deletion classes.
 
-Terraform and OpenTofu `plan -destroy` preview removals. Both `destroy` and
+Terraform and OpenTofu `plan -destroy` preview removals. Saving the plan or
+running `apply` later in the same command triggers `infra.destroy`. Both `destroy` and
 `apply -destroy` match `infra.destroy`. Ambiguous options stay restricted.
 
 `code.embedded` covers shell options such as `bash -ec` and `bash -xc`.
@@ -235,7 +244,8 @@ With a required shell parser this check also covers pipelines in recovered
 shell scripts such as the argument of `bash -c`.
 
 SQL clients also trigger `database.drop` and `database.truncate` for statements
-in here-documents. The check conservatively includes later lines of the script.
+in here-documents. Checks follow the markers in order. With ambiguous markers
+or a continued line, each check includes the rest of the script.
 A secret path at the start of a script line can trigger `file.secret`.
 
 ## Reason codes
