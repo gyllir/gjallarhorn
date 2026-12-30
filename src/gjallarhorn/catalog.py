@@ -753,6 +753,8 @@ def _drops(sql: str) -> bool:
 def _installs(args: list[str]) -> bool:
     """Whether uv adds packages that the command line names."""
     args = args[_after_options(args, _RUN_VALUES) :]
+    if {"--help", "-h", "--dry-run"} & set(args):
+        return False
     return args[:1] == ["add"] or args[:2] in (["pip", "install"], ["tool", "install"])
 
 
@@ -895,6 +897,7 @@ def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> st
     if (
         tool in {"pacman", "yay", "paru"}
         and any(re.match(r"-[A-Za-z]*R|--remove$", w) for w in options)
+        and not (exempt and {"-p", "--print"} & set(options))
     ) or (
         tool == "dpkg"
         and any(re.fullmatch(r"-[rP]|--(?:remove|purge)", w) for w in options)
@@ -1234,6 +1237,10 @@ _READERS = frozenset(
 )
 
 
+# Comparisons in awk. `print > 5` followed by `}` would write a file.
+_COMPARED = re.compile(r">=|[|]{2}|>\s*[\d.]+(?=\s*(?:[{)]|&&|[|]{2}|$))")
+
+
 def only_displayed(followers: list[list[str]]) -> bool:
     """Whether a pipeline only displays its output. `substitutes` finds files read later."""
     return all(
@@ -1241,9 +1248,11 @@ def only_displayed(followers: list[list[str]]) -> bool:
         or (step[0] == "xargs" and (restrictive(step) or [""])[0] in _READERS)
         or (
             step[0] in {"awk", "gawk", "mawk"}
-            and all(re.fullmatch(r"-F.*|[^-].*", w) for w in step[1:])
+            and all(re.fullmatch(r"-F.*|-v|[^-].*", w) for w in step[1:])
             # Any of these can write a file or run a program. So can text from a variable.
-            and not re.search(r"system|getline|[>|@`]|[$](?!\d|NF\b)", " ".join(step))
+            and not re.search(
+                r"system\s*[(]|getline|[>|@`]|[$](?!\d|NF\b)", _COMPARED.sub(" ", " ".join(step))
+            )
         )
         or (step[0] == "tee" and len(step) == 2 and literal(tuple(step)))
         or (step[0] == "uniq" and all(w.startswith("-") for w in step[1:]))
@@ -1348,8 +1357,6 @@ def _python_code(args: list[str], exempt: bool) -> bool:
 
 
 _CONTAINERS = frozenset({"docker", "docker-compose", "kubectl"})
-# These pass each argument on unchanged.
-_PASSING = _CONTAINERS | {"uv", "poetry"}
 _SEPARATORS = re.compile(r"[;&|\n]+")
 _RUN_VALUES = (
     r"-[pCP]|--(?:python|with|with-editable|with-requirements|extra|group|only-group|project|package"
@@ -1405,9 +1412,6 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
         remote = re.sub(r"(>+)", r" \1 ", " ".join(args))
         # `_reread` analyzes several remote commands as a whole.
         return [] if _SEPARATORS.search(remote) else [remote.split()]
-    if tool in {"uv", "poetry"}:
-        args = args[_after_options(args, _RUN_VALUES) :]
-        return [args[1:][_after_options(args[1:], _RUN_VALUES) :]] if args[:1] == ["run"] else []
     if tool in {"cmd", "powershell", "pwsh"}:
         switch = r"//?[ckr]" if tool == "cmd" else r"-c(?:ommand)?"
         start = next(
@@ -1420,6 +1424,14 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
         return []
     text = " ".join(args).replace('"', " ")
     return [part.split() for part in _SEPARATORS.split(text)]
+
+
+def _runs(tool: str, args: list[str]) -> list[str]:
+    """The command that `uv run` or `poetry run` starts with unchanged arguments."""
+    args = args[_after_options(args, _RUN_VALUES) :]
+    if tool not in {"uv", "poetry"} or args[:1] != ["run"]:
+        return []
+    return args[1 + _after_options(args[1:], _RUN_VALUES) :]
 
 
 def _reread(tool: str, args: list[str], evaluated: bool) -> str:
@@ -1481,7 +1493,7 @@ def detect(
             del args[i : i + 2]
         args.extend(extra)
     # Only a shell reads the arguments again. A container receives them unchanged.
-    unchanged = not reread and (depth or tool in _PASSING)
+    unchanged = not reread and (depth or tool in _CONTAINERS)
     if "eval" in prefix or tool in _REREADS or not (exempt or unchanged):
         # A quoted redirect can become syntax when the command is read again.
         args = [w[1:-1] if _QUOTED_REDIRECT.fullmatch(w) else w for w in args]
@@ -1525,19 +1537,33 @@ def detect(
                         inner,
                         displayed=displayed,
                         heredoc="" if closed else heredoc,
-                        reread=tool not in _PASSING,
+                        reread=tool not in _CONTAINERS,
                         query=controlled
-                        and tool in {"ssh", "watch", *_PASSING}
+                        and tool in {"ssh", "watch", *_CONTAINERS}
                         and _lists_only(args),
                         depth=depth + 1,
                         level=level,
                     )
                 )
+        if inner := _runs(tool, args):
+            # The same command, so a preview stays a preview.
+            result.extend(
+                detect(
+                    inner,
+                    displayed=displayed,
+                    heredoc=heredoc,
+                    later_apply=later_apply,
+                    depth=depth,
+                    level=level + 1,
+                    reread=reread,
+                    query=controlled,
+                )
+            )
         if text := _reread(tool, args, "eval" in prefix):
             from .analysis import analyze
 
-            inner = analyze(text, nested=not displayed, depth=depth + level + 1).categories
-            result.extend(name for name in inner if name not in _GENERIC)
+            found = analyze(text, nested=not displayed, depth=depth + level + 1).categories
+            result.extend(name for name in found if name not in _GENERIC)
     if forwarded is not None:
         # Historical replay needs the outer classes separately, even on other steps.
         forwarded.update(result)
@@ -1642,7 +1668,9 @@ def detect(
         result.append(
             "firewall.clear" if "-F" in flags or abbreviates(args, "--flush") else "firewall.modify"
         )
-    if tool == "nft" and not (listed and verb == "list"):
+    if tool == "nft" and not (
+        listed and (verb == "list" or any(re.fullmatch(r"-[a-z]*c[a-z]*|--check", w) for w in args))
+    ):
         named = {w for arg in args for w in re.findall(r"\w+", arg)}
         if "flush" in named:
             result.append("firewall.clear")
@@ -1733,8 +1761,18 @@ def detect(
         # With `-G`, curl appends the data to the address. Only a file is an upload.
         query_only = (
             tool == "curl"
-            and any(w == "--get" or re.fullmatch(r"-[sSkLfivq#0-9N]*G", w) for w in args)
-            and not any(re.match(r"(?:-d|--data[a-z-]*=)?[^=@]*@", w) for w in args)
+            and any(w == "--get" or re.match(r"-[sSkLfivq#0-9N]*G", w) for w in args)
+            and not any(
+                re.match(r"(?:-[sSkLfivq#0-9NG]*d|--data[a-z-]*[= ])\s*[^=@]*@", w)
+                for w in (
+                    *args,
+                    *(
+                        f"{a} {b}"
+                        for a, b in pairwise(args)
+                        if re.fullmatch(r"-\w*d|--data[a-z-]*", a)
+                    ),
+                )
+            )
             and not any(
                 re.match(r"-[sSkLfivq#0-9N]*[TF]|--(?:form|upload-file|json)", w) for w in args
             )

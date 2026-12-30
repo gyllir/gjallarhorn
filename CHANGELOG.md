@@ -4,6 +4,9 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
 ## Unreleased
 
+**Update the servers before the devices.** An older server can refuse records of a newer
+device for an exact allow of a command that no longer has a class.
+
 - **Existing class rules can match more commands.** Checks now read every command that a
   quoted `ssh`, `eval` or `watch` text contains, including the last one:
   `ssh web 'cd /srv && rm -rf data'` counts as `file.remove`, and a download piped into a
@@ -17,7 +20,8 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   print, `if a > b:` in a script, the word `drop` in a quoted SQL value, and `curl -G`,
   which puts its data into the address.
 - A declined review now says so. Agents were told only that the action is blocked, and
-  tried it again. A policy that changes during a review has its own message.
+  tried it again. A policy or device configuration that changes during a review has
+  its own message.
 - Ctrl+D at the reviewer declines the request. It used to end the reviewer.
 - `validate` warns if the audit file cannot be written, and names `file_permissions` for a
   symbolic link.

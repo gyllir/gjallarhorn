@@ -511,12 +511,13 @@ def _terminal_prompt(deadline: float):
         if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
             raise TimeoutError
         # The terminal already echoes the line. Avoid readline redisplay.
+        if sys.stdin.isatty():
+            # Ctrl+D delivers what was typed without a line ending. It declines like an empty line.
+            line = os.read(sys.stdin.fileno(), 4096).decode(errors="replace")
+            return line[:-1] if line.endswith("\n") else ""
         line = sys.stdin.readline()
         if not line.endswith("\n"):
-            # Ctrl+D ends the line only. It declines like an empty one.
-            if not sys.stdin.isatty():
-                raise EOFError
-            return ""
+            raise EOFError
         return line[:-1]
 
     return ask

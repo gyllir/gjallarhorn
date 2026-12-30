@@ -175,7 +175,9 @@ def setup_warnings(config: Config, policy: Policy) -> list[str]:
         found.append(
             "The judge rates risk without a plain-language explanation. Set explain = true."
         )
-    if config.mode is not Mode.EXPLAIN and not _writable(config.audit):
+    if config.mode is not Mode.EXPLAIN and not (
+        _writable(config.audit) and (not config.guarded or _writable(config.guard))
+    ):
         found.append(
             "Dieses Konto kann die Audit-Datei nicht schreiben. Außer im Modus observe wird dann jede Aktion gesperrt."
             if de
@@ -546,7 +548,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             event["confirmation"] = result
         except ExceptionProhibited:
             description = {**description, "exception_prohibited": True}
-        except PolicyChanged:
+        except (PolicyChanged, MinimumError):
+            # A new minimum can refuse the device setting before the comparison.
             description = {**description, "policy_changed": True}
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except MissingReviewFactor:
@@ -574,7 +577,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         try:
             acknowledge_decision(config, event)
             if Config.load(config_path) != config or _load_policy(config, config_path) != policy:
-                raise ValueError("Policy changed")
+                raise PolicyChanged
+        except (PolicyChanged, MinimumError):
+            return failure_result("policy_changed")
         except Exception:  # noqa: BLE001 - never release on an ambiguous delivery
             return failure_result("receipt_unavailable")
     if installation_error:
@@ -640,6 +645,8 @@ def format_reason(result: dict) -> str:
         reason += f" · {why} {instruction}"
     if reason == "receipt_unavailable":
         return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
+    if reason == "policy_changed":
+        return "Blocked. The policy or device configuration changed during the review. Submit the action again."
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
     if result.get("diagnostic"):
@@ -658,9 +665,9 @@ def format_reason(result: dict) -> str:
         )
     elif result.get("explanation", {}).get("policy_changed"):
         reason += " · " + (
-            "Die Richtlinie wurde während der Rückfrage geändert. Bitte erneut vorlegen."
+            "Richtlinie oder Gerätekonfiguration wurde während der Rückfrage geändert. Bitte erneut vorlegen."
             if result["explanation"].get("language") == "de"
-            else "Policy changed during the review. Submit the action again."
+            else "The policy or device configuration changed during the review. Submit the action again."
         )
     elif result.get("confirmation", {}).get("outcome") == "declined":
         de = result.get("explanation", {}).get("language") == "de"

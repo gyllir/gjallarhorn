@@ -192,7 +192,7 @@ def test_changed_policy_or_wrong_key(tmp_path, wrong):
         result = attempt(cfg, "git status")
         assert result["response"] == "block"
         assert result["confirmation"]["outcome"] == "unavailable"
-        assert ("Policy changed" in format_reason(result)) is not wrong
+        assert ("changed during the review" in format_reason(result)) is not wrong
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a pseudo terminal")
@@ -207,7 +207,7 @@ def test_end_of_input_declines(monkeypatch):
     with os.fdopen(slave) as terminal:
         monkeypatch.setattr(sys, "stdin", terminal)
         ask = _terminal_prompt(monotonic() + 5)
-        for typed, answer in ((b"\x04", ""), (b"abc\n", "abc")):
+        for typed, answer in ((b"\x04", ""), (b"abc\x04", ""), (b"abc\n", "abc")):
             timer = threading.Timer(0.2, os.write, (master, typed))
             timer.start()
             assert ask("") == answer
@@ -1896,6 +1896,19 @@ def test_shape_warning(tmp_path):
         ESCALATE.replace("analysis", "shape").replace("escalate=true", "").encode()
     )
     assert "shape" in setup_warnings(cfg, policy)[0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+@pytest.mark.parametrize("broken", ["events", "events.guard"])
+def test_audit_warning(tmp_path, broken):
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    cfg = replace(Config.load(config(tmp_path)), audit_queue_bytes=65536)
+    policy = Policy.parse(POLICY.encode())
+    assert not any("audit file" in text for text in setup_warnings(cfg, policy))
+    cfg.audit.with_name(broken).touch(0o644)
+    assert any("audit file" in text for text in setup_warnings(cfg, policy))
 
 
 @pytest.mark.parametrize(
