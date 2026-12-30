@@ -154,7 +154,9 @@ rows still occupy space and can identify devices.
 
 Before retirement, drain pending queues with incremental refresh and verify
 the export. Keep the cutoff older than any expected retry window. A full
-replay of a local log containing retired IDs will stop. Preserve the log,
+replay of a local log containing retired IDs will stop. A device after v0.5.0a5 with an
+audit chain steps over them, because a later accepted record proves the earlier ones.
+Otherwise preserve the log,
 reconcile affected IDs against the pre-retirement export and separate
 already delivered records before resuming. Never change IDs just to retry.
 

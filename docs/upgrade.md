@@ -105,6 +105,19 @@ Use a separate restored database with the matching previous build if an
 upgrade must be abandoned. Reconcile all post-backup changes. Editing
 migration rows to force a downgrade is unsupported.
 
+## Return to v0.5.0a5
+
+The schema is the same, so the service can go back without a restore. Expect these limits
+until you update again:
+
+- v0.5.0a5 accepts requests with model settings up to 256 KiB. A larger catalog stays active
+  and readable, but every change gets HTTP 413. Reduce it before you go back.
+- A stale model proposal that a newer one replaced is open again after the newer one is
+  decided. A model administrator who is a different person from its author has to reject it.
+  If there is none, add one to the registry.
+- Records that only the newer service accepts stop the upload of the device again. The
+  queue continues after the next update.
+
 ## Upgrade from v0.4.0a5, a6 or a7
 
 These releases use schema 37.

@@ -41,14 +41,14 @@ def stats(config: Config) -> dict:
         return {**state, "entries": len(state["entries"])}
 
 
-def identity(job: dict, revision: str, action, profile: str, lifetime: int) -> str:
+def identity(job: dict, revision: str, action, profile: str) -> str:
     from dataclasses import asdict
 
-    # An entry stores its expiry. A changed lifetime must not extend an older one.
     raw = json.dumps(
-        [job, profile, revision, asdict(action), lifetime], sort_keys=True, separators=(",", ":")
+        [job, profile, revision, asdict(action)], sort_keys=True, separators=(",", ":")
     ).encode()
-    return hashlib.sha256(b"gjallarhorn:advice:v1\0" + raw).hexdigest()
+    # Entries of version 1 lack the lifetime.
+    return hashlib.sha256(b"gjallarhorn:advice:v2\0" + raw).hexdigest()
 
 
 def lookup(config: Config, key: str) -> dict | None:
@@ -59,8 +59,13 @@ def lookup(config: Config, key: str) -> dict | None:
     with _state(config) as state:
         now = int(time.time())
         if not local.explain and key in state["entries"]:
-            expiry, verdict = state["entries"][key]
-            if now < expiry <= now + local.cache_seconds and verdict in RISK:
+            # A changed lifetime must not extend an older entry.
+            expiry, verdict, lifetime = state["entries"][key]
+            if (
+                lifetime == local.cache_seconds
+                and now < expiry <= now + lifetime
+                and verdict in RISK
+            ):
                 state["hits"] += 1
                 return {"status": "cached", "verdict": verdict, "risk": RISK[verdict]}
         if local.breaker_seconds and now < state["until"] <= now + local.breaker_seconds:
@@ -77,11 +82,16 @@ def update(config: Config, key: str, result: dict):
         now = int(time.time())
         if result["status"] in ("ok", "uncertain"):
             state["failures"] = state["until"] = 0
+            state["entries"].pop(key, None)
             if result["status"] == "ok" and local.cache_seconds and not local.explain:
                 entries = state["entries"]
                 if len(entries) >= 128:
                     del entries[next(iter(entries))]
-                entries[key] = [now + local.cache_seconds, result["verdict"]]
+                entries[key] = [
+                    now + local.cache_seconds,
+                    result["verdict"],
+                    local.cache_seconds,
+                ]
         elif result["status"] in ("timeout", "error") and local.breaker_seconds:
             state["failures"] += 1
             if state["failures"] >= 3:

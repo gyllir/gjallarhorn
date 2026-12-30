@@ -162,7 +162,7 @@ def advise(
         if (local.cache_seconds and not local.explain) or local.breaker_seconds:
             from .judge_state import identity, lookup, update
 
-            key = identity(job, revision, action, local.profile, local.cache_seconds)
+            key = identity(job, revision, action, local.profile)
             if hit := lookup(config, key):
                 return hit
         result = _call(config, local, job)

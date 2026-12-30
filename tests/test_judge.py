@@ -1302,7 +1302,8 @@ def test_hint_operands(command, key, value):
 def test_shorter_cache_lifetime_never_revives_an_older_assessment(tmp_path, stub, monkeypatch):
     from types import SimpleNamespace
 
-    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), cache_seconds=3600)
+    options = {"cache_seconds": 3600, "max_calls_per_day": 9, "max_cost_per_day_micros": 18}
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), **options)
     stub.answer = '{"verdict":"review","risk":"medium","category":"shell.exec","confidence":85}'
     start = 1_800_000_000
 
@@ -1314,6 +1315,15 @@ def test_shorter_cache_lifetime_never_revives_an_older_assessment(tmp_path, stub
     assert run(0) == "ok" and run(3000) == "cached"
     path.write_text(path.read_text().replace("cache_seconds=3600", "cache_seconds=60"))
     assert [run(3550), run(3590), run(3611)] == ["ok", "cached", "ok"]
+    # The newer assessment still counts after the lifetime changes back.
+    path.write_text(path.read_text().replace("cache_seconds=60", "cache_seconds=3600"))
+    assert [run(3620), run(3630)] == ["ok", "cached"]
+    # An uncertain assessment also replaces an older one.
+    stub.answer = stub.answer.replace("85", "69")
+    path.write_text(path.read_text().replace("cache_seconds=3600", "cache_seconds=600"))
+    assert run(3650) == "uncertain"
+    path.write_text(path.read_text().replace("cache_seconds=600", "cache_seconds=3600"))
+    assert run(3660) == "uncertain"
 
 
 @pytest.mark.parametrize("pinned", [True, False])

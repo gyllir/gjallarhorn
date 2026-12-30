@@ -10,6 +10,7 @@ pytest.importorskip("fastapi")
 from gjallarhorn.actions import Bash, PowerShell
 from gjallarhorn.event import Event
 from gjallarhorn.layers import intersect
+from gjallarhorn.patterns import FileChange
 from gjallarhorn.policy import Decision, JudgeRequest, Mode, Policy, Rule, Verdict
 from gjallarhorn.server.audit import matches
 
@@ -380,6 +381,7 @@ def reviews(name, *commands, judged=True, **options):
         ("pwd", [["pwd && git status"]], "pwd && git status"),
         ("pwd", [["sudo pwd"]], "sudo pwd"),
         ("whoami", [["ls", "pwd"], ["git status"]], "pwd ; git status ; whoami"),
+        ("pwd ; whoami", [["ls"], ["whoami"]], "ls ; pwd ; whoami"),
     ],
 )
 def test_reviews_of_several_teams(home, peers, command):
@@ -399,6 +401,56 @@ def test_reviews_of_several_teams(home, peers, command):
     assert not matches(claim.model_copy(update={"baseline_revision": "org"}), team, org)
     assert not matches(claim.model_copy(update={"verdict": "allow"}), team, None)
     assert not matches(claim, team, Policy("org", (), version=3, max_command_chars=2))
+
+
+def test_reviews_that_another_team_denies_are_no_witness():
+    home, ls = reviews("a", "pwd"), Rule("no", Bash("ls"), Verdict.DENY)
+    third = reviews("c", "whoami")
+    folder = Rule("folder", FileChange("/work"), Verdict.REVIEW)
+    third = replace(third, rules=(folder, *third.rules, ls))
+    claim = event(verdict="review", reason="review_rule", rule_id="a0", mode="guard")
+
+    def team(*steps):
+        return intersect(home, [("T0", 1, reviews("b", *steps)), ("T1", 1, third)])
+
+    joint = team("ls", "git status")
+    actual = joint.evaluate(Bash("pwd ; git status ; whoami"), Mode.GUARD)
+    assert (actual.reason, actual.rule_id) == (claim.reason, claim.rule_id)
+    assert matches(claim, joint, None)
+    assert not matches(claim, team("ls", "ls ; git status"), None)
+    # The first team would report its review of a single step instead.
+    longer = reviews("a", "pwd ; date", "git status")
+    hidden = intersect(longer, [("T0", 1, reviews("b", "git status"))])
+    actual = hidden.evaluate(Bash("git status ; pwd ; date"), Mode.GUARD)
+    assert actual.rule_id == "a1"
+    assert not matches(claim, hidden, None)
+    # The position in the policy does not matter.
+    third = replace(
+        third,
+        rules=(*third.rules, *(Rule(f"n{i}", Bash(f"a{i}"), Verdict.DENY) for i in range(99))),
+    )
+    names = [f"a{i}" for i in range(99)]
+    assert matches(claim, team(*names, "git status"), None)
+    assert not matches(claim, team(*names), None)
+
+
+def test_reviews_beyond_the_checked_steps_are_accepted_and_logged(caplog):
+    many = [f"a{i}" for i in range(300)]
+    third = reviews("c", "whoami")
+    third = replace(
+        third,
+        rules=(*third.rules, *(Rule(f"n{i}", Bash(a), Verdict.DENY) for i, a in enumerate(many))),
+    )
+    peers = [("T0", 1, reviews("b", *many, "git status")), ("T1", 1, third)]
+    team = intersect(reviews("a", "pwd"), peers)
+    decision = team.evaluate(Bash("pwd ; git status ; whoami"), Mode.GUARD)
+    assert decision == Decision(Verdict.REVIEW, "review_rule", "a0")
+    claim = event(**vars(decision), mode="guard")
+    assert matches(claim, team, None)
+    assert "unchecked_review" in caplog.text
+    # The rule itself is always checked.
+    org = Policy("org", (Rule("no", Bash("pwd"), Verdict.DENY),), version=3)
+    assert not matches(claim.model_copy(update={"baseline_revision": "org"}), team, org)
 
 
 @pytest.mark.parametrize("count", [1, 2, 3])

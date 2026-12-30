@@ -78,7 +78,7 @@ def compact(action: Bash) -> Bash:
     return Bash(chain.steps[0] + "".join(op + step for op, step in steps), action.cwd)
 
 
-def _variants(action: Action | Pattern) -> tuple[Action, ...]:
+def _variants(action: Action | Pattern, version: int) -> tuple[Action, ...]:
     """Inputs of one rule that limits and classes can decide differently."""
     if isinstance(action, Pattern):
         example = action.example()
@@ -86,7 +86,8 @@ def _variants(action: Action | Pattern) -> tuple[Action, ...]:
             path, digest = example.path, example.sha256
             return example, FileEdit(path, digest), FilePatch((path,), digest)
         return (example,)
-    return (action, compact(action)) if isinstance(action, Bash) else (action,)
+    # Version 1 compares the exact text. Another spacing can belong to another rule.
+    return (action, compact(action)) if isinstance(action, Bash) and version >= 2 else (action,)
 
 
 def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, tuple[Action, ...]]:
@@ -94,15 +95,22 @@ def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, 
 
     A broad rule gives examples unless a given case stands for it.
     """
-    return {
-        variants[0]: variants
-        for policy in policies
-        for layer in (policy, policy.baseline)
-        if layer
-        for rule in layer.rules
-        if not (isinstance(rule.action, Pattern) and any(map(rule.action.covers, cases)))
-        for variants in (_variants(rule.action),)
-    }
+    found: dict[Action, tuple[Action, ...]] = {}
+    for policy in policies:
+        for layer in filter(None, (policy, policy.baseline)):
+            for rule in layer.rules:
+                if isinstance(rule.action, Pattern) and any(map(rule.action.covers, cases)):
+                    continue
+                variants = _variants(rule.action, layer.version)
+                # Policies of both versions can contain the same command. Keep every spelling.
+                if len(variants) > len(found.get(variants[0], ())):
+                    found[variants[0]] = variants
+    return found
+
+
+def notable(changes: list[tuple[Decision, Decision]]) -> tuple[Decision, Decision]:
+    """One change stands for a rule. Never let a stricter one hide a new allow."""
+    return max(changes, key=lambda change: change[1].verdict is Verdict.ALLOW)
 
 
 def effective(policy: Policy) -> dict[Action, Decision]:
@@ -180,13 +188,9 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
         if preview(current, action).verdict != preview(candidate, action).verdict
     }
     for variants in subjects(current, candidate, cases=changed).values():
-        # A case for one spelling stands for the rule unless the length limit hides the rule.
-        if any(
-            action in changed
-            or (action in labeled and preview(candidate, action).reason != "split_required")
-            for action in variants
-        ):
-            continue
+        # A case for one spelling also stands for another one with the same result.
+        known = {preview(candidate, action).verdict for action in variants if action in labeled}
+        changes = []
         for action in variants:
             before = preview(current, action)
             after = preview(candidate, action)
@@ -198,16 +202,18 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
                 and action in candidate_inputs
                 and after.verdict is Verdict.ALLOW
             )
-            if before.verdict != after.verdict or expanded:
-                uncovered.append(
-                    {
-                        "before": before.verdict,
-                        "after": after.verdict,
-                        "before_rule": before.rule_id,
-                        "after_rule": after.rule_id,
-                    }
-                )
-                break
+            if (before.verdict != after.verdict or expanded) and after.verdict not in known:
+                changes.append((before, after))
+        if changes:
+            before, after = notable(changes)
+            uncovered.append(
+                {
+                    "before": before.verdict,
+                    "after": after.verdict,
+                    "before_rule": before.rule_id,
+                    "after_rule": after.rule_id,
+                }
+            )
 
     results = []
     for case in cases:

@@ -961,7 +961,15 @@ def remote(args):
         return result
     if args.cmd == "upload":
         assert device
-        return {"acknowledged": upload(client, device, batch_size=args.batch_size)}
+        count = upload(client, device, batch_size=args.batch_size)
+        if device.chain and not count:
+            # An empty queue proves nothing. Compare the head with the server.
+            from .client import AuditGap
+            from .integrity import heartbeat
+
+            if heartbeat(client, device, args.config)["status"] == "pending":
+                raise AuditGap
+        return {"acknowledged": count}
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")
     path = f"/v1/teams/{label(args.team)}"

@@ -49,12 +49,15 @@ def test_rejected_item_rolls_back_whole_batch(database, server, tmp_path):
     assert len(received()) == 2
 
 
-def test_overlapping_submissions_of_one_device(database, server, tmp_path, monkeypatch):
+@pytest.mark.parametrize("chained", [False, True])
+def test_overlapping_submissions_of_one_device(database, server, tmp_path, monkeypatch, chained):
     import threading
 
     from gjallarhorn.server import integrity
 
-    a = Team(database, server, tmp_path, "overlap", "A")
+    a = Team(database, server, tmp_path, f"overlap{int(chained)}", "A")
+    if chained:
+        a.path.write_text("audit_chain=true\n" + a.path.read_text())
     publish(a.admin, "A", A)
     a.sync()
     for _ in range(2):
@@ -80,6 +83,15 @@ def test_overlapping_submissions_of_one_device(database, server, tmp_path, monke
     single.join(5)
     assert results == [{"request_id": expected[1]}]
     assert len(a.admin.request("GET", "/v1/teams/A/events")) == 2
+    if chained:
+        # Both records advanced the sequence once. The next one follows without a gap.
+        assert run_hook(a.path, EVENT) == ""
+        last = json.loads(a.config.audit.read_text().splitlines()[-1])
+        assert last["chain"]["number"] == 3
+        for number in (4, 2):
+            forged = dict(last, request_id=str(uuid4()), chain=dict(last["chain"], number=number))
+            reject(409, a.device.request, "POST", "/v1/events", forged)
+        assert a.device.request("POST", "/v1/events", last) == {"request_id": last["request_id"]}
     # The same ID with other content is still refused.
     reject(409, a.device.request, "POST", "/v1/events", dict(events[1], mode="observe"))
 
