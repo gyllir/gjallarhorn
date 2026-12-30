@@ -10,6 +10,7 @@ from functools import lru_cache
 from itertools import pairwise
 
 from .actions import Action, Bash, FileEdit, FilePatch, FileRead, FileWrite, HttpRequest
+from .literal_tools import effective, restrictive
 from .shell import literal
 
 
@@ -732,6 +733,29 @@ def _resets_database(tool: str, args: list[str]) -> bool:
     return tool == "alembic" and "downgrade" in args and "--sql" not in args
 
 
+_DROP = r"(?:\b|-[ec])drop(?:\s|/[*].*?[*]/|--[^\n]*\n)++"
+_DROPPED = (
+    r"(?:all|column|constraint|database|extension|foreign|function|index|materialized|owned|partition"
+    r"|policy|primary|procedure|publication|role|schema|sequence|subscription|table|tablespace"
+    r"|temporary|trigger|type|user|view)\b"
+)
+
+
+def _drops(sql: str) -> bool:
+    """Whether a statement drops something. In a quoted value the word needs a known object."""
+
+    def found(text: str, following: str) -> bool:
+        return bool(re.search(_DROP + following, text, re.IGNORECASE | re.DOTALL))
+
+    return found(sql, _DROPPED) or found(re.sub(r"'[^']*'", "''", sql), r"[\w$`\"\[{]")
+
+
+def _installs(args: list[str]) -> bool:
+    """Whether uv adds packages that the command line names."""
+    args = args[_after_options(args, _RUN_VALUES) :]
+    return args[:1] == ["add"] or args[:2] in (["pip", "install"], ["tool", "install"])
+
+
 def _deletes_objects(args: list[str], exempt: bool) -> bool:
     """aws s3 operations that remove objects or a bucket."""
     if "s3" not in args:
@@ -767,7 +791,7 @@ def _lists_only(args: list[str]) -> bool:
     readers = _forwarded("find", args)
     return (
         not ((_FIND_ACTIONS - {"-exec", "-execdir"}) | {"&"}).intersection(args)
-        and all(c and (c[0] in {"ls", "stat"} or only_displayed([c])) for c in readers)
+        and all(c and only_displayed([c]) for c in readers)
         and not any(c in word for word in args if word != "{}" for c in "$`{|")
     )
 
@@ -865,6 +889,18 @@ def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> st
     operands = [w for w in args if not w.startswith("-")]
     if tool == "zpool" and "destroy" in commands:
         return "disk.format"
+    if tool == "zfs" and "destroy" in commands:
+        dry = exempt and any(re.fullmatch(r"-[fprRv]*n[fnprRv]*", w) for w in options)
+        return None if dry else "file.remove"
+    if (
+        tool in {"pacman", "yay", "paru"}
+        and any(re.match(r"-[A-Za-z]*R|--remove$", w) for w in options)
+    ) or (
+        tool == "dpkg"
+        and any(re.fullmatch(r"-[rP]|--(?:remove|purge)", w) for w in options)
+        and not (exempt and {"--dry-run", "--simulate", "--no-act"} & set(options))
+    ):
+        return "package.remove"
     if (tool in {"qm", "pct"} and "destroy" in commands) or (
         tool == "talosctl" and "reset" in commands
     ):
@@ -1116,7 +1152,14 @@ def _windows(tool: str, args: list[str], fixed: bool) -> list[str]:
     targets = [
         w
         for i, w in enumerate(words)
-        if changes or (i and ">" in words[i - 1] and _REDIRECTION.fullmatch(words[i - 1]))
+        if changes
+        or (
+            i
+            and ">" in words[i - 1]
+            and _REDIRECTION.fullmatch(words[i - 1])
+            # A drive alone is no file. `if a > b:` in a script only looks like one.
+            and not re.fullmatch(r"[a-z]:", w)
+        )
     ]
     if (
         tool == "copy-item"
@@ -1182,10 +1225,26 @@ _PROJECT_TOOLS = frozenset(
 )
 
 
+# None of these writes a file, whatever arguments follow.
+_READERS = frozenset(
+    {
+        *("cat", "grep", "head", "tail", "wc", "cut", "tr", "ls", "stat", "du"),
+        *("md5sum", "sha1sum", "sha256sum", "sha512sum"),
+    }
+)
+
+
 def only_displayed(followers: list[list[str]]) -> bool:
     """Whether a pipeline only displays its output. `substitutes` finds files read later."""
     return all(
-        step[0] in {"cat", "grep", "head", "tail", "wc", "less", "jq", "cut", "tr"}
+        step[0] in _READERS | {"less", "jq"}
+        or (step[0] == "xargs" and (restrictive(step) or [""])[0] in _READERS)
+        or (
+            step[0] in {"awk", "gawk", "mawk"}
+            and all(re.fullmatch(r"-F.*|[^-].*", w) for w in step[1:])
+            # Any of these can write a file or run a program. So can text from a variable.
+            and not re.search(r"system|getline|[>|@`]|[$](?!\d|NF\b)", " ".join(step))
+        )
         or (step[0] == "tee" and len(step) == 2 and literal(tuple(step)))
         or (step[0] == "uniq" and all(w.startswith("-") for w in step[1:]))
         or (
@@ -1289,6 +1348,13 @@ def _python_code(args: list[str], exempt: bool) -> bool:
 
 
 _CONTAINERS = frozenset({"docker", "docker-compose", "kubectl"})
+# These pass each argument on unchanged.
+_PASSING = _CONTAINERS | {"uv", "poetry"}
+_SEPARATORS = re.compile(r"[;&|\n]+")
+_RUN_VALUES = (
+    r"-[pCP]|--(?:python|with|with-editable|with-requirements|extra|group|only-group|project|package"
+    r"|directory|env-file|index|index-url|default-index|extra-index-url|find-links|config-file|cache-dir)"
+)
 _SSH_VALUES = r"-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]"
 _EXEC_VALUES = r"-[ditT]*[euw]|--(?:env|env-file|user|workdir|detach-keys|index)"
 
@@ -1337,7 +1403,11 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
         args = args[_after_options(args, _SSH_VALUES) :]
         # As for eval, recover a simple remote command from one or several words.
         remote = re.sub(r"(>+)", r" \1 ", " ".join(args))
-        return [] if re.search(r"[;&|\n]", remote) else [remote.split()]
+        # `_reread` analyzes several remote commands as a whole.
+        return [] if _SEPARATORS.search(remote) else [remote.split()]
+    if tool in {"uv", "poetry"}:
+        args = args[_after_options(args, _RUN_VALUES) :]
+        return [args[1:][_after_options(args[1:], _RUN_VALUES) :]] if args[:1] == ["run"] else []
     if tool in {"cmd", "powershell", "pwsh"}:
         switch = r"//?[ckr]" if tool == "cmd" else r"-c(?:ommand)?"
         start = next(
@@ -1349,7 +1419,18 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
     elif tool not in {"watch", "parallel"}:
         return []
     text = " ".join(args).replace('"', " ")
-    return [part.split() for part in re.split(r"[&|]+", text)]
+    return [part.split() for part in _SEPARATORS.split(text)]
+
+
+def _reread(tool: str, args: list[str], evaluated: bool) -> str:
+    """The text of several commands that `eval` or a remote shell splits up."""
+    text = ""
+    if evaluated:
+        text = " ".join([tool, *args])
+    elif tool == "ssh":
+        args = args[_after_options(args, _SSH_VALUES) + 1 :]
+        text = " ".join(args[_after_options(args, _SSH_VALUES) :])
+    return text if _SEPARATORS.search(text) else ""
 
 
 def detect(
@@ -1359,13 +1440,12 @@ def detect(
     heredoc: str = "",
     later_apply: bool = False,
     depth: int = 0,
+    level: int = 0,
     reread: bool = False,
     query: bool = True,
     forwarded: set[str] | None = None,
 ) -> list[str]:
     """Only exempt a literal step whose arguments and output stay under its control."""
-    from .literal_tools import effective
-
     start, normalized = effective(words) or (1, None)
     prefix = [word.rsplit("/", 1)[-1] for word in words[:start]]
     dynamic = ["shell.dynamic"] if {"eval", "exec", "xargs"} & set(prefix) else []
@@ -1401,7 +1481,7 @@ def detect(
             del args[i : i + 2]
         args.extend(extra)
     # Only a shell reads the arguments again. A container receives them unchanged.
-    unchanged = not reread and (depth or tool in _CONTAINERS)
+    unchanged = not reread and (depth or tool in _PASSING)
     if "eval" in prefix or tool in _REREADS or not (exempt or unchanged):
         # A quoted redirect can become syntax when the command is read again.
         args = [w[1:-1] if _QUOTED_REDIRECT.fullmatch(w) else w for w in args]
@@ -1429,7 +1509,7 @@ def detect(
     options = args[: args.index("--")] if "--" in args else args
     verb = next((x for x in args if not x.startswith("-")), "")
     result = []
-    if depth < 8:
+    if depth + level < 8:
         # `docker exec` and `kubectl exec` need an option to pass their input on. Compose
         # does it without one, and a variable can hold the option.
         closed = tool in {"docker", "kubectl"} and not any(
@@ -1445,14 +1525,19 @@ def detect(
                         inner,
                         displayed=displayed,
                         heredoc="" if closed else heredoc,
-                        # `docker exec` and `kubectl exec` pass each argument on unchanged.
-                        reread=tool not in _CONTAINERS,
+                        reread=tool not in _PASSING,
                         query=controlled
-                        and tool in {"ssh", "watch", *_CONTAINERS}
+                        and tool in {"ssh", "watch", *_PASSING}
                         and _lists_only(args),
                         depth=depth + 1,
+                        level=level,
                     )
                 )
+        if text := _reread(tool, args, "eval" in prefix):
+            from .analysis import analyze
+
+            inner = analyze(text, nested=not displayed, depth=depth + level + 1).categories
+            result.extend(name for name in inner if name not in _GENERIC)
     if forwarded is not None:
         # Historical replay needs the outer classes separately, even on other steps.
         forwarded.update(result)
@@ -1557,6 +1642,12 @@ def detect(
         result.append(
             "firewall.clear" if "-F" in flags or abbreviates(args, "--flush") else "firewall.modify"
         )
+    if tool == "nft" and not (listed and verb == "list"):
+        named = {w for arg in args for w in re.findall(r"\w+", arg)}
+        if "flush" in named:
+            result.append("firewall.clear")
+        elif "-f" in flags or named & {"add", "create", "delete", "destroy", "insert", "replace"}:
+            result.append("firewall.modify")
     if tool == "ufw" and verb == "disable":
         result.append("firewall.disable")
     if tool == "setenforce" and flags & {"0", "Permissive", "permissive"}:
@@ -1634,11 +1725,20 @@ def detect(
                 re.IGNORECASE,
             )
         }
-        if "DROP" in upper:
+        if "DROP" in upper and _drops(" ".join([*args, heredoc])):
             result.append("database.drop")
         if "TRUNCATE" in upper:
             result.append("database.truncate")
     if tool in {"curl", "wget"}:
+        # With `-G`, curl appends the data to the address. Only a file is an upload.
+        query_only = (
+            tool == "curl"
+            and any(w == "--get" or re.fullmatch(r"-[sSkLfivq#0-9N]*G", w) for w in args)
+            and not any(re.match(r"(?:-d|--data[a-z-]*=)?[^=@]*@", w) for w in args)
+            and not any(
+                re.match(r"-[sSkLfivq#0-9N]*[TF]|--(?:form|upload-file|json)", w) for w in args
+            )
+        )
         # Preserve download and pipeline restrictions when adding upload evidence.
         if (
             tool == "wget"
@@ -1648,6 +1748,7 @@ def detect(
             )
         ) or (
             tool == "curl"
+            and not query_only
             and any(
                 re.match(r"^-[sSkLfivq#0-9N]*[dTF]", w)
                 or w.partition("=")[0]
@@ -1693,7 +1794,7 @@ def detect(
         (python or re.fullmatch(r"pip(?:[23](?:[.]\d+)?)?", tool))
         and "install" in flags
         and (tool.startswith("pip") or "pip" in flags)
-    ):
+    ) or (tool == "uv" and _installs(args)):
         result.append("python.install")
     if (
         tool in {"terraform", "tofu"}

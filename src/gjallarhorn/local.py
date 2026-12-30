@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Trusted local configuration and per-attempt audit storage."""
 
+import errno
 import json
 import os
 import stat
@@ -60,7 +61,8 @@ def validation_hint(error: Exception) -> str:
         return "broad_allow: an allow must name the complete action"
     if isinstance(error, FileNotFoundError):
         return "missing_file: check the configured file and its parent directory"
-    if isinstance(error, PermissionError):
+    # Files are opened without following a symbolic link.
+    if isinstance(error, PermissionError) or getattr(error, "errno", None) == errno.ELOOP:
         return (
             "file_permissions: check ownership, access, links and group or other write permissions"
         )

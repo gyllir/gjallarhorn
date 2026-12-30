@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from gjallarhorn import claude, cli
+from gjallarhorn.local import Config
 from gjallarhorn.policy import Policy
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
@@ -276,7 +277,7 @@ def test_reject_fifo_instead_of_waiting_for_a_writer(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "reason", ["missing_file", "file_permissions", "invalid_toml", "shell_rule_format"]
+    "reason", ["missing_file", "file_permissions", "link", "invalid_toml", "shell_rule_format"]
 )
 def test_validate_safe_hints(tmp_path, monkeypatch, capsys, reason):
     cfg = setup_config(tmp_path)
@@ -285,6 +286,10 @@ def test_validate_safe_hints(tmp_path, monkeypatch, capsys, reason):
         rules.unlink()
     elif reason == "file_permissions":
         rules.chmod(0o660)
+    elif reason == "link":
+        rules.rename(tmp_path / "real.toml")
+        rules.symlink_to("real.toml")
+        reason = "file_permissions"
     elif reason == "invalid_toml":
         rules.write_text("private-input = [")
     else:
@@ -296,6 +301,18 @@ def test_validate_safe_hints(tmp_path, monkeypatch, capsys, reason):
     message = capsys.readouterr().err
     assert f"Invalid policy [{reason}:" in message
     assert "private-input" not in message and str(tmp_path) not in message
+
+
+def test_validate_warns_about_the_audit(tmp_path, monkeypatch, capsys):
+    cfg = setup_config(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(cfg)])
+    audit = Config.load(cfg).audit
+    assert cli.main() == 0
+    assert "audit" not in capsys.readouterr().err and not audit.exists()
+    audit.write_text("")
+    audit.chmod(0o644)
+    assert cli.main() == 0
+    assert "cannot write the audit file" in capsys.readouterr().err
 
 
 def test_plan_explains_legacy_command_field(monkeypatch, capsys):

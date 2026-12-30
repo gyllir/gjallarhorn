@@ -2,6 +2,26 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- **Existing class rules can match more commands.** Checks now read every command that a
+  quoted `ssh`, `eval` or `watch` text contains, including the last one:
+  `ssh web 'cd /srv && rm -rf data'` counts as `file.remove`, and a download piped into a
+  shell on the other host as `network.execute`. If you deny a class, expect matches that
+  were missed before.
+- Checks also follow `sudo` with options such as `-iu USER`, `-S` and `-b`, and commands
+  behind `uv run` and `poetry run`. `python.install` covers `uv add`, `uv pip install` and
+  `uv tool install`. New are `nft` (`firewall.clear`, `firewall.modify`), `zfs destroy`
+  (`file.remove`), and `pacman -R` and `dpkg -r` (`package.remove`).
+- Fewer false alarms: `find /etc | xargs grep` and other readers, `awk` programs that only
+  print, `if a > b:` in a script, the word `drop` in a quoted SQL value, and `curl -G`,
+  which puts its data into the address.
+- A declined review now says so. Agents were told only that the action is blocked, and
+  tried it again. A policy that changes during a review has its own message.
+- Ctrl+D at the reviewer declines the request. It used to end the reviewer.
+- `validate` warns if the audit file cannot be written, and names `file_permissions` for a
+  symbolic link.
+
 ## v0.5.0a7
 
 **This release needs a database migration.** Stop all servers and operator writers,

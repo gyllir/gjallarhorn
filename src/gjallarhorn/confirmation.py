@@ -513,7 +513,10 @@ def _terminal_prompt(deadline: float):
         # The terminal already echoes the line. Avoid readline redisplay.
         line = sys.stdin.readline()
         if not line.endswith("\n"):
-            raise EOFError
+            # Ctrl+D ends the line only. It declines like an empty one.
+            if not sys.stdin.isatty():
+                raise EOFError
+            return ""
         return line[:-1]
 
     return ask

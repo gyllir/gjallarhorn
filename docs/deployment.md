@@ -61,9 +61,9 @@ namespace before any pilot use.
    describes the keys. Keep secret values outside Git and Helm values.
 4. Optionally point `federationConfigMap` at a trusted ConfigMap containing
    [federation.toml](federation.md) and all referenced public PEM files. Protect
+   write access to this configuration as carefully as the trust store.
    The init container stages these files under `/keys/federation`. Restart
    the pods after updating the ConfigMap to load the new keys.
-   write access to this configuration as carefully as the trust store.
 5. The Service name equals the Helm release name. Use a DNS-compatible
    release name starting with a letter. Issue a certificate covering the
    actual Service DNS name clients use. Validate with a client connected
@@ -390,7 +390,6 @@ head makes that condition an error. Without either marker an empty first run
 and total local state loss look the same. Reconcile central receipts separately.
 
 The control client budgets five seconds per HTTP exchange (15 for model
-evaluation). Connection time consumes this budget. A timer interrupts a slow
-response on the connected socket. Operating system name resolution and
-connection setup can still overrun the budget. Use a supervisor for a strict
-deadline over an entire multi-request command.
+evaluation). Name resolution and connection setup consume this budget. A timer
+interrupts a slow response on the connected socket. Use a supervisor for a
+strict deadline over an entire multi-request command.
