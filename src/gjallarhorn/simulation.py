@@ -105,7 +105,11 @@ def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, 
                 # Policies of both versions can contain the same command. Keep every spelling.
                 if len(variants) > len(found.get(variants[0], ())):
                     found[variants[0]] = variants
-    return found
+    # A spelling with a rule of its own does not stand for another rule.
+    return {
+        action: (action, *(v for v in variants[1:] if v not in found))
+        for action, variants in found.items()
+    }
 
 
 def notable(changes: list[tuple[Decision, Decision]]) -> tuple[Decision, Decision]:

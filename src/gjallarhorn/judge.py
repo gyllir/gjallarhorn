@@ -165,6 +165,9 @@ def advise(
             key = identity(job, revision, action, local.profile)
             if hit := lookup(config, key):
                 return hit
+        else:
+            # Nothing uses the state now. A later cache must not start with older assessments.
+            config.advice_state.unlink(missing_ok=True)
         result = _call(config, local, job)
         if key:
             update(config, key, result)

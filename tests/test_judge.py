@@ -1302,28 +1302,35 @@ def test_hint_operands(command, key, value):
 def test_shorter_cache_lifetime_never_revives_an_older_assessment(tmp_path, stub, monkeypatch):
     from types import SimpleNamespace
 
-    options = {"cache_seconds": 3600, "max_calls_per_day": 9, "max_cost_per_day_micros": 18}
+    options = {"cache_seconds": 3600, "max_calls_per_day": 20, "max_cost_per_day_micros": 40}
     path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), **options)
-    stub.answer = '{"verdict":"review","risk":"medium","category":"shell.exec","confidence":85}'
+    sure = '{"verdict":"review","risk":"medium","category":"shell.exec","confidence":85}'
     start = 1_800_000_000
 
-    def run(after):
+    def run(after, lifetime, answer=sure):
+        stub.answer = answer
+        lines = path.read_text().splitlines(keepends=True)
+        path.write_text(
+            "".join(
+                f"cache_seconds={lifetime}\n" if line.startswith("cache_seconds=") else line
+                for line in lines
+            )
+        )
         clock = SimpleNamespace(time=lambda: start + after)
         monkeypatch.setattr("gjallarhorn.judge_state.time", clock)
         return assess(path, RAW, source="action_json")["advice"]["status"]
 
-    assert run(0) == "ok" and run(3000) == "cached"
-    path.write_text(path.read_text().replace("cache_seconds=3600", "cache_seconds=60"))
-    assert [run(3550), run(3590), run(3611)] == ["ok", "cached", "ok"]
-    # The newer assessment still counts after the lifetime changes back.
-    path.write_text(path.read_text().replace("cache_seconds=60", "cache_seconds=3600"))
-    assert [run(3620), run(3630)] == ["ok", "cached"]
+    assert [run(0, 3600), run(3000, 3600)] == ["ok", "cached"]
+    assert [run(3550, 60), run(3560, 60)] == ["ok", "cached"]
+    # The first assessment would last until 3600, but a newer one exists.
+    assert [run(3570, 3600), run(3580, 3600)] == ["ok", "cached"]
     # An uncertain assessment also replaces an older one.
-    stub.answer = stub.answer.replace("85", "69")
-    path.write_text(path.read_text().replace("cache_seconds=3600", "cache_seconds=600"))
-    assert run(3650) == "uncertain"
-    path.write_text(path.read_text().replace("cache_seconds=600", "cache_seconds=3600"))
-    assert run(3660) == "uncertain"
+    unsure = sure.replace("85", "69")
+    assert [run(3590, 600, unsure), run(3591, 3600, unsure)] == ["uncertain", "uncertain"]
+    # So does one without a cache.
+    assert [run(3600, 3600), run(3610, 3600)] == ["ok", "cached"]
+    assert [run(3620, 0), run(3630, 3600), run(3640, 3600)] == ["ok", "ok", "cached"]
+    assert [run(3700, 60), run(3761, 60)] == ["ok", "ok"]
 
 
 @pytest.mark.parametrize("pinned", [True, False])
