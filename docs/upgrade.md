@@ -29,7 +29,10 @@ replicas and operator writers before migrating to schema 40. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
-for each team login pair and start both services. Retire the earlier shared operations login. Schema 35 adds the
+for each team login pair and start both services. Use the same options as before for each
+pair. The script withdraws access to the organization report unless you pass
+`-v organization_reports=true` again. Without `organization` and `team`, both services stay
+locked. Retire the earlier shared operations login. Schema 35 adds the
 team integrity credential. Schema 36 records the peer generation list.
 Sync clients with additional teams before relying on rollout status.
 Schema 37 supports earlier expiry for budget approvals. Existing grants
@@ -50,6 +53,22 @@ refuses schema 40 and the updated server refuses schema 39. Reapply the
 [operator read](../examples/operator-read-grants.sql) grants as well. Test both direct SQL visibility and the
 team endpoints after the switch. Restore the complete backup and matching
 service versions if rollback is necessary.
+
+### Compare the recovery inventory
+
+Schema 40 adds a column to `budget_grants`. If an organization has reserve grants, their
+digest in the [recovery inventory](recovery.md#prepare-a-recovery-point) changes and an
+older reference no longer matches.
+
+1. After you stop all writers and before you migrate, run `gjallarhorn control inventory`
+   for each organization. Compare the output with your last reference and resolve
+   any difference.
+2. After the migration, run the command again before you start the servers. From schema 39,
+   only `recovery_digests.budget_grants.sha256` may differ. Its `rows` value stays the same.
+3. Save this output as the new reference. Keep the old one with the backup from before
+   the migration.
+
+### Check earlier versions and capacity
 
 Schema 12 preserves previous organization
 policies in direct mode and adds [optional two-key review](organization-review.md).
@@ -130,7 +149,8 @@ These releases use schema 37.
 
 1. Upload pending events and back up the database.
 2. Stop the old service, [migrate to schema 40](#upgrade-an-existing-pilot)
-   and reapply the runtime, baseline review and operator read grants.
+   and reapply the runtime, baseline review and operator read grants with the same
+   options as before.
 3. Start the central services and update export and receipt readers.
 4. Update reviewers together with their clients. The new service accepts events
    from these clients under the new confirmation defaults.
@@ -149,7 +169,7 @@ These releases use schema 20, 31 or 34.
    Retain the old binaries and a verified backup.
 2. Finish or abort active trials. Stop all API replicas and writers. Follow the [procedure above](#upgrade-an-existing-pilot)
    as the migration owner to reach schema 40. Reapply the runtime grants
-   for each team pair and retire the shared operations login.
+   with the same options as before for each team pair and retire the shared operations login.
    Check a denied cross-team read. Never grant the
    API ownership to fix missing permissions.
 3. Start both central services. Verify TLS, readiness and an authenticated

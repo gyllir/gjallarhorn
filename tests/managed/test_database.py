@@ -15,7 +15,7 @@ from gjallarhorn.client import Client, upload
 from gjallarhorn.server.store import enroll, migrate
 from scripts.demo import running_server
 
-from .support import EXAMPLES, A, B, Team, docker, publish, reject, unpublished_counts
+from .support import EXAMPLES, A, B, Team, docker, one_month, publish, reject, unpublished_counts
 
 
 def test_restore_to_fresh_database(postgres, tmp_path):
@@ -236,10 +236,11 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
     from psycopg.types.json import Jsonb
 
     from gjallarhorn.server import budget, gateway
-    from gjallarhorn.server.store import MIGRATIONS
+    from gjallarhorn.server.store import MIGRATIONS, inventory
 
     from .test_model_gateway import CONFIG
 
+    one_month()
     url, container = postgres
     old = url.rsplit("/", 1)[0] + "/schema39"
     docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "schema39")
@@ -250,12 +251,14 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
         teams={name: {"daily_micros": 1000, "monthly_micros": 20} for name in teams},
     )
     choose = random.Random(40)
-    month = datetime.now(UTC).strftime("%Y-%m")
+    # All bookings use one day, also if the test runs past midnight.
+    day = datetime.now(UTC).date()
+    month = day.strftime("%Y-%m")
     insert = """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,
         expires_at,spent_at_issue) VALUES ('org',%s,%s,1,%s,%s,'x',
         clock_timestamp()+%s*interval '1 hour',%s)"""
     use = """INSERT INTO judge_usage(organization,generation,team,profile,day,purpose,calls,units)
-        VALUES ('org',1,%s,'primary',(now() AT TIME ZONE 'UTC')::date,'live',1,%s)
+        VALUES ('org',1,%s,'primary',%s,'live',1,%s)
         ON CONFLICT(organization,day,team,generation,profile,purpose)
         DO UPDATE SET units=judge_usage.units+excluded.units"""
     with psycopg.connect(old) as db:
@@ -280,7 +283,7 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
                 amount = choose.randint(1, 30)
                 db.execute(insert, (f"{team}-{index}", team, month, amount, hours, spent))
                 spent += choose.choice([0, 0, choose.randint(1, 25)])
-            db.execute(use, (team, spent + 20 if spent else choose.choice([0, 10, 20])))
+            db.execute(use, (team, day, spent + 20 if spent else choose.choice([0, 10, 20])))
     # The ceiling of schema 39 above the allocation.
     earlier = """SELECT coalesce(max(ceiling),0) AS ceiling FROM (
         SELECT spent_at_issue+sum(amount) OVER (ORDER BY spent_at_issue DESC) AS ceiling
@@ -293,9 +296,13 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
         unused = budget.extra(db, "org", 1, day).get(team, 0) + max(0, 20 - spent)
         return before, unused
 
-    with psycopg.connect(old, row_factory=dict_row) as db:
-        day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+    before = inventory(old, "org")
     migrate(old)
+    after = inventory(old, "org")
+    # A recovery reference from before the migration differs in this one digest.
+    grants = [state["recovery_digests"].pop("budget_grants") for state in (before, after)]
+    assert before == after and grants[0]["rows"] == grants[1]["rows"]
+    assert grants[0]["sha256"] != grants[1]["sha256"]
     positive = 0
     for team in teams:
         for _ in range(8):
@@ -311,7 +318,7 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
                 else:
                     assert cost <= expected
                     budget.charge(db, "org", shares)
-                    db.execute(use, (team, cost))
+                    db.execute(use, (team, day, cost))
                 if choose.random() < 0.4:
                     db.execute(
                         """UPDATE budget_grants SET expires_at=clock_timestamp() WHERE ticket=(

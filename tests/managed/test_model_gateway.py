@@ -19,7 +19,7 @@ from gjallarhorn.server.providers import Registry
 from gjallarhorn.server.store import enroll, publish_baseline
 from scripts.demo import running_server
 
-from .support import Team, publish, reject
+from .support import Team, one_month, publish, reject
 
 ROOT = "/v1/teams/A/models"
 PROFILE = {
@@ -1286,6 +1286,7 @@ def _monthly_team(database, tmp_path, org, limit=100, allocation=20):
 
     from gjallarhorn.server import budget, gateway
 
+    one_month()
     models = registry(org)
     config = dict(
         CONFIG,
@@ -1379,27 +1380,28 @@ def test_parallel_calls_share_a_grant(database, tmp_path):
         assert _used(team, org) == {"short": 15, "long": 15}
 
 
-def test_call_charges_many_grants_at_once(database, tmp_path):
-    from gjallarhorn.server import budget
+def test_call_charges_many_grants_at_once(database, tmp_path, monkeypatch):
+    from gjallarhorn.server import gateway
 
     org = "many-grants"
     with _monthly_team(database, tmp_path, org, allocation=0) as team:
+
+        def statements():
+            calls = []
+            with team.connect() as db, monkeypatch.context() as patch:
+                execute = db.execute
+                patch.setattr(db, "execute", lambda *args: calls.append(args) or execute(*args))
+                gateway._reserve(db, org, "A", 1, "primary", "live", team.catalog, None)
+            return len(calls)
+
+        team.grant("one", 10)
+        single = statements()
         for index in range(12):
             team.grant(f"g{index:02}", 1)
-        statements = []
-        with team.connect() as db:
-
-            def execute(*args):
-                statements.append(args)
-                return db.execute(*args)
-
-            day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
-            shares = budget.check(db, org, "A", team.catalog, day, 10, 1)
-            # The organization lock is held here, so the round trips must not grow with the grants.
-            budget.charge(SimpleNamespace(execute=execute), org, shares)
-            budget.charge(SimpleNamespace(execute=execute), org, {})
-        assert len(statements) == 1
-        assert _used(team, org) == {f"g{index:02}": int(index < 10) for index in range(12)}
+        # Other calls wait for the organization lock, so the round trips must not grow.
+        assert statements() == single
+        used = {f"g{index:02}": int(index < 10) for index in range(12)}
+        assert _used(team, org) == {"one": 10, **used}
 
 
 def test_grant_expires_during_a_call(database, tmp_path, monkeypatch):

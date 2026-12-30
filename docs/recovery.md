@@ -170,9 +170,11 @@ createdb -T template0 recovery
 pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarhorn.dump
 ```
 
-1. Point the operator connection at `recovery`. Run `gjallarhorn control
-   migrate` and compare the output of `control inventory --org pilot` with
-   both the saved inventory and the latest independent reference.
+1. Point the operator connection at `recovery`. With the build that matches the archive,
+   compare the output of `gjallarhorn control inventory --org pilot` with the inventory
+   saved with it. Then use the current build to run `gjallarhorn control
+   migrate` and compare again with the latest independent reference. A migration to schema 40
+   [changes one digest](upgrade.md#compare-the-recovery-inventory).
 2. Reapply later revocations before accepting traffic. A credential created
    after the archive will be absent. A later token rotation may also be
    lost. Compare credential generations and rotate affected tokens again. Enroll a replacement and distribute
