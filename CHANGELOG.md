@@ -4,10 +4,13 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
 ## Unreleased
 
-- Reports and suggestions count an action that stopped in observe mode, for example with
-  `minimum_mode`, `upgrade_required` or `judge_required`. Actions that continued in observe
-  mode still do not count. Reapply the [runtime grants](examples/runtime-grants.sql) so
-  that the organization report of the split services counts them as well.
+- Reports count an action that stopped in observe mode, for example with `minimum_mode`,
+  `upgrade_required` or `judge_required`. Such a stop also prevents a 30-day draft for the
+  same action. Daily suggestions still follow explicit decisions only, and actions that
+  continued in observe mode still do not count.
+  Reapply the [runtime grants](examples/runtime-grants.sql) so that the organization report
+  of the split services counts them as well. When you return to an earlier release, apply
+  the runtime grants of that release again with the same options.
 
 ## v0.5.0a6
 
