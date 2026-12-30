@@ -7,6 +7,7 @@ import errno
 import hashlib
 import json
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -117,6 +118,17 @@ def _check_destination(target):
         raise ValueError("Untrusted target directory")
 
 
+def _existing(target: Path) -> bytes:
+    """Read a registration and finish a publication that stopped between link and cleanup."""
+    info = target.lstat()
+    if stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and trusted_directory(target.parent):
+        for name in target.parent.glob(tempfile.gettempprefix() + "*"):
+            if name != target and os.path.samestat(info, name.lstat()):
+                name.unlink()
+                break
+    return read_limited(target, trusted=True)
+
+
 def _publish(target, content):
     _check_destination(target)
     with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as tmp:
@@ -141,7 +153,7 @@ def _publish(target, content):
             else:
                 os.link(tmp.name, target)
         except FileExistsError:
-            if (existing := read_limited(target, trusted=True)) != content:
+            if (existing := _existing(target)) != content:
                 raise _conflict(existing, content) from None
             return False
     sync_directory(target.parent)
@@ -192,7 +204,7 @@ def activate(args):
             args.profile if host == "claude" else None,
         )
         content = (json.dumps(data, indent=2) + "\n").encode()
-        if os.path.lexists(target) and (existing := read_limited(target, trusted=True)) != content:
+        if os.path.lexists(target) and (existing := _existing(target)) != content:
             raise _conflict(existing, content)
         planned[str(target)] = content
     pending = 0

@@ -72,10 +72,14 @@ API does not query the issuer for early token revocation.
    policy access. The local name appears in publication history. Keep identifiers
    opaque. The database stores a digest of the issuer and subject pair in
    the grant. Treat this digest and inventory exports as sensitive.
+   Stop the API from the pilot before starting it again with the federation
+   settings. `--service combined` suits the pilot's owner connection. Without it
+   the API expects a [separate operations login](database-roles.md#split-audit-access-across-services)
+   and answers every request with 503.
 
 ```sh
 gjallarhorn control bind --federation "$state/federation.toml" --team A --kind admin --name lead-sso --subject subject-01
-gjallarhorn control serve --key "$state/signer.key" --federation "$state/federation.toml"
+gjallarhorn control serve --service combined --key "$state/signer.key" --federation "$state/federation.toml"
 ```
 
 3. In the client shell, supply a private regular file containing the access

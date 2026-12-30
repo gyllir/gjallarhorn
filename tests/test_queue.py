@@ -1164,3 +1164,136 @@ def test_upload_stops_at_verified_head(chain, monkeypatch, before, incremental, 
         monkeypatch.setattr(integrity, "verify", verify)
         assert upload(client, config, incremental=True) == 1
         assert received == ids(config)
+
+
+@pytest.mark.parametrize(
+    "content,problem", [(None, "missing"), ("rules = [", "invalid"), ("other", "invalid")]
+)
+def test_status_checks_personal_restrictions(queue, content, problem):
+    from gjallarhorn.client import status
+
+    path, _, client = queue
+    path.write_text('personal = "personal.toml"\n' + path.read_text())
+    config = Config.load(path)
+    personal = path.parent / "personal.toml"
+    rules = 'version=3\nrevision="own"\nrules=[{id="no",argv=["pwd"],effect="deny"}]\n'
+    personal.write_text(rules)
+    report = status(config, client.origin)
+    assert report["ok"] and report["policy"]["personal"] == "valid"
+    if content is None:
+        personal.unlink()
+    else:
+        # A setting for the organization has no place in personal rules.
+        personal.write_text('minimum_mode="guard"\n' + rules if content == "other" else content)
+    report = status(config, client.origin)
+    assert not report["ok"] and report["policy"]["status"] == "invalid"
+    assert report["policy"]["personal"] == problem and report["policy"]["revision"] == "A1"
+    assert "invalid_policy" in run_hook(path, EVENT)
+
+
+def test_parallel_repairs_leave_one_note(chain, monkeypatch):
+    from contextlib import suppress
+
+    from gjallarhorn import local
+    from gjallarhorn.integrity import repair, verify
+
+    path, config, _ = chain
+    assert run_hook(path, EVENT) == ""
+    stop_after_write(path, monkeypatch)
+    append, started = local.append_event, []
+
+    def overtaken(*args, **kwargs):
+        if not started:
+            started.append(True)
+            with suppress(BlockingIOError):
+                repair(config, apply=True)
+        append(*args, **kwargs)
+
+    monkeypatch.setattr(local, "append_event", overtaken)
+    assert repair(config, apply=True)["applied"]
+    assert started and verify(config)[0] == 2
+    assert len(set(ids(config))) == len(ids(config)) == 2
+
+
+def test_refresh_reports_upload_and_heartbeat_failures(chain, monkeypatch, capsys):
+    from gjallarhorn.client import Rejected
+
+    path, config, client = chain
+    run_hook(path, EVENT)
+    envelope = json.loads(config.policy.read_bytes())
+
+    def refuse(*_):
+        raise Rejected(422)
+
+    def request(self, method, url, *args):
+        return envelope if method == "GET" else {"status": "changed"}
+
+    monkeypatch.setattr("gjallarhorn.control._credential", lambda *_: "unused")
+    monkeypatch.setattr(Client, "receipt", refuse)
+    monkeypatch.setattr(Client, "request", request)
+    options = ("--config", str(path), "--token-file", "unused", "--url", client.origin)
+    code, _, error = control(capsys, "refresh", *options)
+    assert code == 1 and "HTTP 422" in error and "heartbeat failed" in error
+    monkeypatch.setattr(Client, "receipt", lambda self, method, url, body: body)
+    code, _, error = control(capsys, "refresh", *options)
+    assert code == 1 and "refresh failed (ValueError)" in error
+
+
+def test_snapshot_replaced_while_opening(queue, monkeypatch):
+    from gjallarhorn import local
+
+    _, config, _ = queue
+    raw = config.policy.read_bytes()
+    trusted, replaced = local._trusted_file, []
+
+    def refresh(path, fd):
+        if path == config.policy and not replaced:
+            replaced.append(True)
+            local.atomic_write(path, raw)
+        return trusted(path, fd)
+
+    monkeypatch.setattr(local, "_trusted_file", refresh)
+    assert config.load_policy().revision == "A1" and replaced
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+@pytest.mark.parametrize("change", ["link", "folder", "unreadable"])
+def test_replaced_registration_is_only_a_changed_registration(chain, change):
+    from gjallarhorn.integrity import registration_check, seal, sign_installation
+
+    if change == "unreadable" and not os.getuid():
+        pytest.skip("root reads everything")
+    path, _, _ = chain
+    key = Ed25519PrivateKey.generate()
+    signer = key.public_key().public_bytes_raw().hex()
+    root = path.parent
+    (root / "key").write_text(key.private_bytes_raw().hex())
+    (root / "key").chmod(0o600)
+    path.write_text(
+        f'integrity_manifest="signed"\nintegrity_signer="{signer}"\n' + path.read_text()
+    )
+    settings, other = root / "hooks.json", root / "other"
+    settings.write_text("{}")
+    other.write_text("{}")
+    seal(root / "pins", [path, settings, other])
+    config = Config.load(path)
+    sign_installation(root / "pins", config.manifest, [settings], root / "key")
+    rules = {"signer": signer}
+    assert registration_check(config, path, rules)
+
+    def replace(target):
+        copy = target.rename(root / (target.name + ".copy"))
+        if change == "link":
+            target.symlink_to(copy)
+        elif change == "folder":
+            target.mkdir()
+        else:
+            target.write_text("{}")
+            target.chmod(0)
+
+    replace(settings)
+    assert not registration_check(config, path, rules)
+    # Any other pinned file still blocks.
+    replace(other)
+    with pytest.raises((ValueError, OSError)):
+        registration_check(config, path, rules)

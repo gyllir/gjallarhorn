@@ -47,6 +47,18 @@ def test_cli_round_trip(database, tmp_path, tls_files):
     preflight = control("model-check", "--model-registry", registry, expected=1)
     assert "no_catalog" in json.loads(preflight)["issues"]
     assert "/keys/" not in preflight
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    login = conninfo_to_dict(database)
+    rotating = tmp_path / "database.json"
+    rotating.write_text(json.dumps({key: login.pop(key) for key in ("user", "password")}))
+    rotating.chmod(0o600)
+    env["GJALLARHORN_DATABASE_URL"] = make_conninfo(**login)
+    check = ["model-check", "--model-registry", registry]
+    control(*check, expected=1, error="OperationalError")
+    assert control(*check, "--database-credentials", rotating, expected=1) == preflight
+    control(*check, "--require-database-tls", expected=1, error="ValueError")
+    env["GJALLARHORN_DATABASE_URL"] = database
     public_key = control("keygen", "--key", "sign.key")
     assert len(public_key) == 64
     control("keygen", "--key", "sign.key", expected=1)

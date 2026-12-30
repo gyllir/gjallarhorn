@@ -178,7 +178,8 @@ def test_windows_selection(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux publication")
-def test_retry_after_publication(tmp_path):
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_retry_after_publication(tmp_path, platform):
     from gjallarhorn.activation import _publish
 
     target = tmp_path / "hooks"
@@ -195,12 +196,30 @@ def interrupted(*args, **kwargs):
     link(*args, **kwargs)
     os._exit(0)
 os.link = interrupted
+sys.platform = sys.argv[2]
 activation.sync_directory = lambda directory: os._exit(0)
 activation._publish(Path(sys.argv[1]), b'expected')
 """,
             target,
+            platform,
         ],
         check=True,
     )
+    assert target.stat().st_nlink == (1 if platform == "linux" else 2)
+    unrelated = tmp_path / "tmp-unrelated"
+    unrelated.write_bytes(b"expected")
     assert not _publish(target, b"expected")
     assert target.stat().st_nlink == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+def test_other_links_to_a_registration_stay_refused(tmp_path):
+    from gjallarhorn.activation import _publish
+
+    target = tmp_path / "hooks"
+    assert _publish(target, b"expected")
+    alias = tmp_path / "alias"
+    alias.hardlink_to(target)
+    with pytest.raises(PermissionError):
+        _publish(target, b"expected")
+    assert alias.exists()

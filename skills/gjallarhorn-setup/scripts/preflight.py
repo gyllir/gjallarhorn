@@ -4,6 +4,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,8 @@ def state(path: Path) -> str:
 
 
 def probe(cli: Path) -> bool:
+    # The CLI refuses files that a group may write to.
+    os.umask(0o077)
     with tempfile.TemporaryDirectory() as name:
         work = Path(name)
         (work / "config.toml").write_text(
@@ -73,6 +76,8 @@ def diagnose(cli: Path, config: Path, profile: str, url: str | None) -> tuple[di
             return {"error": "cli_failed"}, 2
         if profile == "standalone":
             if not result.returncode:
+                if b"Every shell command is blocked." in result.stderr:
+                    return {"configuration": "warning", "reason": "shell_parser_unavailable"}, 1
                 return {"configuration": "valid"}, 0
             failure = {"configuration": "validation_failed"}
             # Older clients may have no category. Never forward arbitrary CLI text.

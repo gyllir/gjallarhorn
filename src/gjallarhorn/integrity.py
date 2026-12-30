@@ -178,6 +178,15 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
     Such a record claims the same place as the next linked one. All others must still lead
     to the authenticated head, so a changed, missing or foreign record is never accepted.
     """
+    from .client import delivery
+
+    # A second repair would describe the same interruption again at another place in the
+    # chain, and the server refuses a request ID with two different records.
+    with delivery(config):
+        return _repair(config, apply)
+
+
+def _repair(config: "Config", apply: bool) -> dict:
     import secrets
 
     from .client import _cursor, _event, _resume
@@ -275,12 +284,15 @@ def repair(config: "Config", *, apply: bool = False) -> dict:
     }
 
 
+MAX_PINNED = 16 * 1024 * 1024
+
+
 def fingerprint(path: Path) -> str:
     from .local import read_limited
 
     if not path.is_absolute() or path.is_symlink():
         raise ValueError("Expected an absolute regular file")
-    return hashlib.sha256(read_limited(path, 16 * 1024 * 1024)).hexdigest()
+    return hashlib.sha256(read_limited(path, MAX_PINNED)).hexdigest()
 
 
 def seal(manifest: Path, files: list[Path]):
@@ -394,7 +406,8 @@ def registration_check(config, path, requirements):
         try:
             if fingerprint(Path(name)) == expected:
                 continue
-        except FileNotFoundError:
+        except (OSError, ValueError):
+            # Missing, unreadable or no longer a regular file.
             pass
         if name not in registrations:
             raise ValueError("Installation changed")
@@ -474,13 +487,13 @@ def restore(manifest: Path, target: Path, source: Path, signer: str | None = Non
     ):
         raise ValueError("Expected a canonical target and trusted files")
     pins = _pins(manifest, signer)
-    clean = read_limited(source)
+    clean = read_limited(source, MAX_PINNED)
     if not isinstance(pins, dict) or hashlib.sha256(clean).hexdigest() != pins.get(str(target)):
         raise ValueError("Recovery copy does not match the pin")
     if target.exists():
         with private_file(target, os.O_RDONLY) as fd:
-            prior = os.read(fd, 1024 * 1024 + 1)
-            if len(prior) > 1024 * 1024:
+            prior = os.read(fd, MAX_PINNED + 1)
+            if len(prior) > MAX_PINNED:
                 raise ValueError("Oversized settings")
             if prior == clean:
                 return False

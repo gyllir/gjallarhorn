@@ -18,6 +18,8 @@ from .policy import Mode, Response
 HOSTS = ("codex", "copilot", "kiro")
 _ABSOLUTE = re.compile(r"/|[A-Za-z]:[\\/]")
 DYNAMIC = {"codex", "copilot"}
+# Indented text that a tolerant reader could take for a header.
+_HEADER = re.compile(r"\*{3}\s*(?:add|delete|update|move|begin|end|environment)\b", re.IGNORECASE)
 
 
 def _patch(data: dict) -> Action:
@@ -39,7 +41,7 @@ def _patch(data: dict) -> Action:
     operation = ""
     can_move = False
     for line in lines[1:-1]:
-        if line.lstrip().startswith("***") and not line.startswith("***"):
+        if line[:1].isspace() and _HEADER.match(line.lstrip()):
             raise ValueError("Ambiguous patch header")
         if not line.startswith("***"):
             can_move = False

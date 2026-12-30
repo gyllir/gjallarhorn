@@ -331,3 +331,37 @@ def test_output_redirection(tmp_path, monkeypatch, redirect):
     assert (result["explanation"]["category"] == "file.system") == redirect
     record = json.loads((tmp_path / "events").read_text())
     assert (record["action_class"] == "file.system") == redirect
+
+
+@pytest.mark.parametrize("size", [100, 4096])
+def test_long_reading_has_no_exceptional_review(tmp_path, monkeypatch, size):
+    pytest.importorskip("cryptography")
+    from dataclasses import replace
+
+    from gjallarhorn.local import Config, JudgeConfig
+    from gjallarhorn.policy import JudgeEndpoint, JudgeRequest, Policy
+
+    endpoint = ("local", "openai_chat", 8080, "test")
+    org = Policy(
+        "org",
+        (),
+        version=3,
+        command_judge=JudgeEndpoint(*endpoint),
+        exceptions=(("unclassified", "explained"),),
+    )
+    judged = JudgeRequest("local", "command")
+    policy = Policy("team", (), version=3, baseline=org, judge=judged)
+    judge = JudgeConfig(*endpoint, 1000, 1, 0, 0, allow_command=True, explain=True)
+    load = Config.load
+    # The event scope is all that the hook needs from the enrollment here.
+    scope = type("Scope", (), {"organization": "o", "team": "t", "device": "d"})()
+    monkeypatch.setattr(Config, "load", lambda path: replace(load(path), trust=scope, judge=judge))
+    monkeypatch.setattr("gjallarhorn.hook._load_policy", lambda *_: policy)
+    asked = []
+    monkeypatch.setattr(
+        "gjallarhorn.judge.advise", lambda *_, **__: asked.append(1) or {"status": "timeout"}
+    )
+    parser_output(monkeypatch, (0, 0, "ForEach-Object", "%", "{ x }".ljust(size)))
+    result = _assess(tmp_path, "gci | % { x }", 'argv=["pwd"]', "deny")
+    assert (result["verdict"], result["reason"]) == ("deny", "unclassified")
+    assert bool(asked) == (size == 100)

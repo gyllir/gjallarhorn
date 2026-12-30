@@ -2,6 +2,29 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- Two audit repairs at the same time no longer record an interruption twice and stop
+  the upload.
+- `login-sync` and `activate-hooks` check a required installation signer and the local
+  manifest before they replace a working assignment.
+- `activate-hooks` can run again after an interruption on macOS and on file systems
+  without an exclusive rename.
+- `control status` reports a personal policy that the hook cannot load.
+- A policy refresh during a hook no longer blocks the action by chance.
+- With `on_registration_change = "report"`, a registration that became a link or cannot
+  be read is reported and no longer blocks.
+- `restore-settings` accepts files up to 16 MiB, like the manifest.
+- `control refresh` names the failed upload even if the heartbeat fails as well.
+- Codex patches may contain unchanged lines that start with asterisks.
+- A PowerShell command with an expanded form over 4096 characters stays blocked even
+  if the policy permits exceptions.
+- `model-check` accepts `--database-credentials` and `--require-database-tls`.
+- The setup skill no longer depends on the umask and reports a missing shell parser.
+  The package check no longer depends on the umask either.
+- The guide for removing Gjallarhorn on Windows delivers all events first. The guides
+  for the manual pilot, federation, findings and signed Windows settings work as written.
+
 ## v0.5.0a5
 
 This release adds rules for file changes and MCP tools, recognizes more commands by

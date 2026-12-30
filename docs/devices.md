@@ -13,8 +13,9 @@ registration and refresh before the one-hour expiry.
 
 For scheduled use run `control refresh` with the same arguments as `sync`.
 It attempts sync first, then sends up to 100 pending events even when
-sync fails. Either failure results in a nonzero exit. On sync failure
-stderr reports upload progress and heartbeat failures separately. A failed upload
+sync fails. Either failure results in a nonzero exit. The first failure is
+the reported cause. Stderr names later upload and heartbeat failures
+separately. A failed upload
 leaves a successfully installed policy in place. The private `.cursor` file beside the log advances only after each server
 acknowledgment. If a response is lost, the server recognizes an identical
 retry. Invalid lines stop delivery. Resolve the cause and preserve the log
@@ -24,7 +25,11 @@ the beginning without changing the cursor.
 If the cached snapshot cannot be verified, sync identifies the file
 and preserves it. Stop the refresh timer and check the device scope,
 signer pins, clock and known-good generations before restoring a trusted
-copy. Deleting the cache loses local rollback protection. If trust cannot
+copy. Deleting the cache loses local rollback protection. If the error first
+appears after a client upgrade, the new version may refuse a rule in the cached
+policy. Publish a corrected revision, reinstall the previous client version, run
+`control refresh` and check the revision with `control status` before you upgrade
+again. This keeps the rollback protection. If trust cannot
 be recovered, revoke the device and provision a new identity.
 
 Clients now normalize omitted ports to 443 for HTTPS and 80 for HTTP.
@@ -56,7 +61,9 @@ gjallarhorn control status --config "$state/device.toml" --url http://127.0.0.1:
 
 The report shows device scope, mode, verified revisions, remaining local
 lifetime in seconds and which key pin matched. An incompatible device mode
-or client version makes the policy invalid. The command checks up to 100 pending
+or client version makes the policy invalid. So does a
+[personal policy](policy.md#layer-rules) that the hook could not load. `personal`
+then says whether it is `missing`, `unavailable` or `invalid`. The command checks up to 100 pending
 audit records for the right shape and device scope. `pending_bytes` covers
 the entire remaining file. `more_pending` indicates records beyond this
 bounded check. `cursor: replay` means refresh would start at byte zero,
@@ -196,8 +203,8 @@ a manifest reports `unchecked`. Inspect the following states.
 A managed endpoint task may opt into repair of **one private settings
 file** by running the following after reporting drift. It requires a
 matching pinned recovery copy. It preserves a changed file alongside the
-target with a quarantine suffix. Use a trusted parent and no concurrent
-editors. Protect and retire quarantined copies like the original.
+target with a quarantine suffix. Pinned files can be up to 16 MiB in size. Use a
+trusted parent and no concurrent editors. Protect and retire quarantined copies like the original.
 
 ```sh
 gjallarhorn restore-settings --manifest "$pins" --target "$settings" --source "$known_good"
@@ -266,7 +273,8 @@ stale_minutes = 10
 With this section present a missing manifest, wrong signer, invalid
 signature, changed device configuration or changed non-registration file
 blocks the hook. The default `block` also stops a changed or missing
-registration. During deployment `report` lets an invoked hook warn on
+registration. A registration that became a link or cannot be read counts as
+changed. During deployment `report` lets an invoked hook warn on
 stderr and continue normal policy evaluation for that specific drift.
 The next refresh reports a still-present discrepancy and exits with an
 error. A short-lived discrepancy between refreshes may escape central

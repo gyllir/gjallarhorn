@@ -265,7 +265,11 @@ a different verdict. Check the revision and mode before proceeding.
 
 **Managed devices only.** Deliver the event and check the queue. A new
 device with one event should show `acknowledged` equal to 1, then
-`pending_bytes` equal to 0. Have the team admin confirm the receipt.
+`pending_bytes` equal to 0. The client only counts an event as acknowledged
+after it has verified the server's signature. Have the team admin check that
+`control devices` lists this device with B1 and the status `current`. Admins cannot
+read single events. To confirm the denial independently, give its request ID to a
+responder for a [trace](audit-data.md#trace-one-decision).
 Arrange [scheduled refresh](organization-rollout.md#keep-devices-current)
 before ongoing use.
 
@@ -362,7 +366,8 @@ Use a dedicated absolute path inside a trusted directory.
 The client performs a fresh HTTPS sync and validates the signed assignment
 and mode before publishing the settings file. If installation pins are
 configured, prepare them on a staging system with matching absolute paths
-using the existing settings generator. Include the exact generated file
+using the existing settings generator. On Windows save its output
+[with line feeds](windows.md#install). Include the exact generated file
 bytes and path in the [approved manifest](devices.md#sign-expected-hook-registrations).
 For multiple hosts add `--also codex="$state/codex.json"` (repeat per host).
 One invocation checks all requested outputs before writing. Each file is

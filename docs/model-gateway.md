@@ -75,6 +75,16 @@ database in `GJALLARHORN_DATABASE_URL` and a trusted candidate registry.
 gjallarhorn control model-check --model-registry /keys/models/models.toml
 ```
 
+If the service reads its database login from a [separate file](deployment.md#rotate-database-logins-while-serving-requests),
+pass the same file. In a pod from the Helm chart with `databaseCredentialsSecret` that is
+
+```sh
+gjallarhorn control model-check --model-registry /keys/models/models.toml \
+  --database-credentials /database-credentials/credentials.json
+```
+
+Add `--require-database-tls` if the service uses it.
+
 The check reads a consistent PostgreSQL snapshot and checks local key files.
 It sends no inference requests and writes no configuration. Exit 0 means the
 checks passed. Exit 1 means a finding or an execution error. Read `issues` in

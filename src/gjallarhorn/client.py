@@ -239,6 +239,14 @@ def activate(config: Config, envelope: dict, *, check_policy: bool = False):
         new = trust.verify(envelope)
         if check_policy:
             config.check_policy(new.policy)
+            baseline = new.policy.baseline
+            if baseline and baseline.installation:
+                from .integrity import _pins
+
+                signer = baseline.installation["signer"]
+                if not config.manifest or config.integrity_signer != signer:
+                    raise ValueError("Missing installation trust")
+                _pins(config.manifest, signer)
         for cached in (target, config.policy_floor):
             try:
                 previous = read_limited(cached, MAX_BUNDLE, trusted=True)
@@ -500,6 +508,12 @@ def _queue_status(config: Config, origin: str) -> dict:
         return dict(info, status="invalid")
 
 
+def _problem(error: Exception) -> str:
+    if isinstance(error, FileNotFoundError):
+        return "missing"
+    return "unavailable" if isinstance(error, OSError) else "invalid"
+
+
 def status(config: Config, url: str | None) -> dict:
     """Inspect only local files. The URL selects the expected receipt cursor."""
     trust = config.trust
@@ -526,12 +540,17 @@ def status(config: Config, url: str | None) -> dict:
             "remaining_seconds": remaining,
             "pin": "current" if snapshot.signer == trust.public_key else "next",
         }
-    except FileNotFoundError:
-        policy = {"status": "missing"}
-    except OSError:
-        policy = {"status": "unavailable"}
-    except (ValueError, TypeError, RecursionError, KeyError, OverflowError):
-        policy = {"status": "invalid"}
+    except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError) as exc:
+        policy = {"status": _problem(exc)}
+    if config.personal:
+        try:
+            config.load_personal()
+            policy["personal"] = "valid"
+        except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError) as exc:
+            policy["personal"] = _problem(exc)
+            # The hook refuses the whole policy without the personal restrictions.
+            if policy["status"] == "valid":
+                policy["status"] = "invalid"
     queue = _queue_status(config, origin)
     return {
         "organization": trust.organization,
