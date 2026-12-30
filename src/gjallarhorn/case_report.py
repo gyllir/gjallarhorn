@@ -65,6 +65,13 @@ def resolve(data, issuer, document):
     return binding["account"]
 
 
+def _factor(value: str | None) -> tuple[str, str]:
+    """verify_receipt already checked the proof. Name what it establishes."""
+    if value and value.startswith("ff"):
+        return "Federated MFA", "Verified. No FIDO2 assertion."
+    return "FIDO2 assertion", "Verified" if value else "None"
+
+
 def report(args):
     from .confirmation import verify_receipt
     from .event import Receipt
@@ -134,7 +141,7 @@ def report(args):
         ("Original verdict", event["verdict"]),
         ("Enrolled account", account or "Unverified"),
         ("Reviewer decision", proof["outcome"]),
-        ("FIDO2 assertion", "Verified" if proof.get("factor") else "None"),
+        _factor(proof.get("factor")),
         ("Reported hook response", event["response"]),
         *host,
         ("Received", receipt.received_at),

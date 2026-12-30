@@ -1297,3 +1297,110 @@ def test_hint_operands(command, key, value):
 
     tree = analyze(command, semantic_hints=True).tree
     assert tree.get("hints", {}).get(key) == value
+
+
+def test_shorter_cache_lifetime_never_revives_an_older_assessment(tmp_path, stub, monkeypatch):
+    from types import SimpleNamespace
+
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), cache_seconds=3600)
+    stub.answer = '{"verdict":"review","risk":"medium","category":"shell.exec","confidence":85}'
+    start = 1_800_000_000
+
+    def run(after):
+        clock = SimpleNamespace(time=lambda: start + after)
+        monkeypatch.setattr("gjallarhorn.judge_state.time", clock)
+        return assess(path, RAW, source="action_json")["advice"]["status"]
+
+    assert run(0) == "ok" and run(3000) == "cached"
+    path.write_text(path.read_text().replace("cache_seconds=3600", "cache_seconds=60"))
+    assert [run(3550), run(3590), run(3611)] == ["ok", "cached", "ok"]
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_gateway_uses_the_certificate_of_the_pinned_collector(tmp_path, tls_files, pinned):
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.bundle import Trust
+    from gjallarhorn.judge import advise
+    from gjallarhorn.local import Endpoint, JudgeConfig
+    from gjallarhorn.policy import Bash, JudgeRequest, Mode
+
+    signer = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    root, cert, key = tls_files
+    key.chmod(0o600)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            raw = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    context.load_verify_locations(root)
+    context.verify_mode = ssl.CERT_REQUIRED
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    server.handle_error = lambda *args: None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    token = tmp_path / "token"
+    token.write_text("secret")
+    token.chmod(0o600)
+    local = JudgeConfig(
+        "ai",
+        "gateway",
+        server.server_port,
+        "managed",
+        host="127.0.0.1",
+        timeout_ms=5000,
+        max_calls_per_day=9,
+        cost_per_call_micros=0,
+        max_cost_per_day_micros=0,
+        explain=True,
+        gateway_token_file=str(token),
+        gateway_ca_file=str(root),
+    )
+    port = server.server_port if pinned else server.server_port % 65535 + 1
+    config = Config(
+        Mode.GUARD,
+        tmp_path / "policy",
+        tmp_path / "audit",
+        judge=local,
+        trust=Trust("org", "A", "one", signer),
+        endpoint=Endpoint(f"https://127.0.0.1:{port}", root, cert, key),
+    )
+    from unittest.mock import patch
+
+    request = JudgeRequest("ai", "analysis")
+    jobs = []
+    original = json.dumps
+
+    def record(value, *args, **kwargs):
+        if isinstance(value, dict) and "gateway" in value:
+            jobs.append(value)
+        return original(value, *args, **kwargs)
+
+    try:
+        with (
+            patch("gjallarhorn.judge.json.dumps", record),
+            patch("gjallarhorn.judge._assessment", lambda job, raw: raw),
+        ):
+            # Another origin never gets the certificate, so its handshake fails here.
+            expected = {"status": "ok" if pinned else "error"}
+            assert advise(config, request, Bash("git status")) == expected
+            assert ("client_key" in jobs[0]) is pinned
+            key.chmod(0o644)
+            assert advise(config, request, Bash("git status")) == {"status": "error"}
+    finally:
+        server.shutdown()
+        server.server_close()

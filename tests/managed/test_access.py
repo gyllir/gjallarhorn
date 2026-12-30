@@ -454,6 +454,15 @@ def test_keycloak_membership_refresh(issuer, monkeypatch):
             run()
     pages = [[], []]
     assert not run().groups
+    # Any number of mapped groups can give the same role.
+    names = [f"g{index:03}" for index in range(256)]
+    mapped = {name: {"team": "A", "role": "reader"} for name in names}
+    small = directory
+    directory = Directory.model_validate({"organization": cfg.organization, "groups": mapped})
+    half = [[{"id": name} for name in names[at : at + 128]] for at in (0, 128)]
+    pages = [*half, []] * 2
+    assert directory.plan(run()) == {"role.A": {"team": "A", "kind": "reader"}}
+    directory = small
     enabled = False
     assert run() == entry
     entry.groups.append("group1")

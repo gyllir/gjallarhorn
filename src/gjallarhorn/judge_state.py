@@ -41,11 +41,12 @@ def stats(config: Config) -> dict:
         return {**state, "entries": len(state["entries"])}
 
 
-def identity(job: dict, revision: str, action, profile: str) -> str:
+def identity(job: dict, revision: str, action, profile: str, lifetime: int) -> str:
     from dataclasses import asdict
 
+    # An entry stores its expiry. A changed lifetime must not extend an older one.
     raw = json.dumps(
-        [job, profile, revision, asdict(action)], sort_keys=True, separators=(",", ":")
+        [job, profile, revision, asdict(action), lifetime], sort_keys=True, separators=(",", ":")
     ).encode()
     return hashlib.sha256(b"gjallarhorn:advice:v1\0" + raw).hexdigest()
 

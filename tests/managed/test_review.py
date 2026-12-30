@@ -205,3 +205,41 @@ def test_database_requires_matching_independent_vote(database, server, tmp_path)
                     (org, row["id"], reviewer),
                 )
     assert team.admin.request("GET", ROOT + "/policy") == {"generation": 0}
+
+
+def test_person_cannot_review_their_proposal_under_a_new_grant(database, server, tmp_path):
+    import psycopg
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.planning import state_digest
+    from gjallarhorn.server.publication import (
+        Publish,
+        Resolution,
+        policy_state,
+        resolve,
+        submit,
+    )
+    from gjallarhorn.server.store import bind
+
+    org = "policy-regrant"
+    scope = (org, "A")
+    enroll(database, org, "A", "device", "device")
+    bind(database, org, "A", "before", b"a" * 32)
+    bind(database, org, "A", "other", b"b" * 32)
+    set_review(database, *scope, 0, True)
+    with psycopg.connect(database, row_factory=dict_row, autocommit=True) as db:
+        state = state_digest(policy_state(db, scope))
+        body = Publish(expected_generation=0, expected_state=state, policy=A)
+        with db.transaction():
+            key = submit(db, scope, "before", body, propose=True)["id"]
+        revoke(database, org, "A", "before")
+        bind(database, org, "A", "after", b"a" * 32, "policy")
+        reject_it = Resolution(decision="rejected", expected_state=state)
+        for decision in ("rejected", "approved", "withdrawn"):
+            choice = reject_it.model_copy(update={"decision": decision})
+            with pytest.raises(HTTPException) as exc, db.transaction():
+                resolve(db, scope, key, "after", choice)
+            assert exc.value.status_code == 403
+        with db.transaction():
+            assert resolve(db, scope, key, "other", reject_it)["status"] == "rejected"

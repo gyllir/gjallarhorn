@@ -699,6 +699,276 @@ share="analysis"
         assert seen == expected
 
 
+@pytest.mark.parametrize("budget", [0, 10])
+def test_exhausted_fallback_returns_to_the_primary(database, tmp_path, monkeypatch, budget):
+    org = f"fallback-budget-{budget}"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        publish(
+            team.admin,
+            "A",
+            """version=3
+revision="r1"
+rules=[{id="pwd",effect="allow",argv=["pwd"]}]
+[judge]
+profile="ai"
+share="analysis"
+""",
+        )
+        primary = dict(
+            PROFILE, disclosure="analysis", fallback="secondary", fallback_requests=2, model="small"
+        )
+        secondary = dict(primary, fallback=None, daily_micros=budget)
+        catalog = dict(
+            CONFIG,
+            profiles={"primary": primary, "secondary": secondary},
+            teams={"A": {"daily_micros": 1000}},
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": catalog})
+        broken, calls = True, []
+
+        def infer(source, profile, job, timeout):
+            calls.append("P" if profile.fallback else "F")
+            if profile.fallback and broken:
+                raise OSError
+            return ANSWER.copy()
+
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", infer)
+        query = {
+            "profile": "ai",
+            "route": "managed",
+            "share": "analysis",
+            "revision": "r1/None",
+            "language": "en",
+            "action": {
+                "kind": "shell.exec",
+                "categories": ["shell.exec"],
+                "supported": True,
+                "tree": {"type": "unknown"},
+            },
+        }
+
+        def ask():
+            try:
+                team.device.request("POST", "/v1/judge", query)
+                return 200
+            except Rejected as exc:
+                return exc.status
+
+        # The primary fails twice. The fallback answers while its own budget lasts.
+        assert [ask(), ask()] == ([200, 429] if budget else [429, 429])
+        broken = False
+        # The bounded window still passes, then the recovered primary answers again.
+        assert [ask() for _ in range(4)] == [429, 429, 200, 200]
+        assert "".join(calls) == ("PFPPP" if budget else "PPPP")
+        assert _accounting(database, org)["live"]["reserved_micros"] == 10 * len(calls)
+
+
+def test_stored_catalog_can_be_submitted_again(database, tmp_path):
+    from gjallarhorn.server.gateway import MAX_CATALOG
+
+    org = "ai-restore"
+    models = registry(org)
+    for index in range(20):
+        models.sources[f"regional-src-{index:03}"] = models.sources["east"]
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        import psycopg
+
+        names = ["A", *(f"T{index:03}" for index in range(499))]
+        with psycopg.connect(database) as db, db.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO teams VALUES (%s,%s)", [(org, name) for name in names[1:]]
+            )
+        assignment = {
+            "daily_micros": 1,
+            "allowed_sources": [f"regional-src-{index:03}" for index in range(20)],
+        }
+        config = dict(CONFIG, default=None, teams=dict.fromkeys(names, assignment))
+        for generation in range(2):
+            team.admin.request("PUT", ROOT, {"expected_generation": generation, "config": config})
+            config = team.admin.request("GET", ROOT)["config"]
+        assert len(json.dumps(config, separators=(",", ":"))) > 262144
+        # Nothing is stored that a restore would have to refuse.
+        prompts = {f"p{index}": dict(PROFILE, prompt="\U0001f512" * 2000) for index in range(32)}
+        big = {"expected_generation": 2, "config": dict(config, profiles=prompts, default=None)}
+        assert len(json.dumps(big, ensure_ascii=False).encode()) < MAX_CATALOG
+        reject(413, team.admin.request, "PUT", ROOT, big)
+        assert team.admin.request("GET", ROOT)["generation"] == 2
+
+
+def test_blank_evaluation_command_is_invalid(database, tmp_path, monkeypatch):
+    org = "ai-blank"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": CONFIG})
+        monkeypatch.setattr("gjallarhorn.server.providers.infer", lambda *a: ANSWER.copy())
+        sample = {"generation": 1, "profile": "primary"}
+        for command in ("   ", "\n", "a\0b"):
+            body = dict(sample, command=command)
+            reject(422, team.admin.request, "POST", ROOT + "/evaluate", body)
+        assert not _accounting(database, org)
+        team.admin.request("POST", ROOT + "/evaluate", dict(sample, command=" echo test"))
+
+
+def test_new_administrators_replace_a_stale_proposal(database, tmp_path):
+    import psycopg
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import gateway
+    from gjallarhorn.server.store import bind, revoke
+
+    org = "ai-roster"
+
+    def roster(*admins):
+        return Registry.model_validate(
+            dict(
+                registry(org).model_dump(),
+                admins=[{"team": team, "id": name} for team, name in admins],
+                independent_review=True,
+            )
+        )
+
+    old = roster(("A", "lead"), ("B", "other"))
+    new = roster(("B", "alice"), ("C", "lead"))
+    with running_server(database, models=old) as server:
+        for name in ("A", "B", "C"):
+            enroll(database, org, name, "device", "device")
+        assert server
+    bind(database, org, "A", "lead", b"a" * 32)
+    update = gateway.Update(expected_generation=0, config=CONFIG)
+
+    def person(team, name):
+        return {"organization": org, "team": team, "id": name, "kind": "admin"}
+
+    with psycopg.connect(database, row_factory=dict_row, autocommit=True) as db:
+
+        def call(function, *args, **options):
+            with db.transaction():
+                return function(db, *args, **options)
+
+        def refused(status, function, *args, **options):
+            with pytest.raises(HTTPException) as exc:
+                call(function, *args, **options)
+            assert exc.value.status_code == status
+
+        first = call(gateway.save, old, person("A", "lead"), update, propose=True)["proposal"]
+        revoke(database, org, "A", "lead")
+        bind(database, org, "B", "alice", b"a" * 32)
+        bind(database, org, "C", "lead", b"c" * 32)
+        alice, lead = person("B", "alice"), person("C", "lead")
+        for admin in (alice, lead):
+            for decision in ("approved", "rejected", "withdrawn"):
+                refused(403, gateway.decide, new, admin, _uuid(first), decision)
+            # Nothing here is left for this person to close.
+            assert call(gateway.view, new, admin)["pending"] is None
+        second = call(gateway.save, new, alice, update, propose=True)["proposal"]
+        refused(409, gateway.save, new, lead, update, propose=True)
+        refused(409, gateway.decide, new, lead, _uuid(first), "approved")
+        refused(403, gateway.decide, new, alice, _uuid(second), "approved")
+        assert call(gateway.decide, new, lead, _uuid(second), "approved")["generation"] == 1
+        state = call(gateway.view, new, alice)
+        assert state["pending"] is None and not state["paused"]
+
+
+def _uuid(text):
+    from uuid import UUID
+
+    return UUID(text)
+
+
+def test_proposal_from_an_earlier_version_can_be_approved(database, tmp_path):
+    import psycopg
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+
+    from gjallarhorn.server import gateway
+
+    org = "ai-earlier"
+    data = registry(org).model_dump()
+    data["admins"].append({"team": "A", "id": "peer"})
+    models = Registry.model_validate(dict(data, independent_review=True))
+    for name in ("lead", "peer"):
+        enroll(database, org, "A", name, "admin")
+    lead, peer = (
+        {"organization": org, "team": "A", "id": name, "kind": "admin"} for name in ("lead", "peer")
+    )
+    stored = gateway.Catalog.model_validate(CONFIG).model_dump()
+    del stored["teams"]["A"]["device_daily_micros"]
+    key = "8a4c6b0e-6a53-4c5e-9d3f-0a4f6d1f2b11"
+    with psycopg.connect(database, row_factory=dict_row, autocommit=True) as db:
+        db.execute(
+            """INSERT INTO model_proposals(organization,id,base_generation,team,author,config,registry_digest)
+            VALUES (%s,%s,0,'A','lead',%s,%s)""",
+            (org, key, Jsonb(stored), gateway._digest(models)),
+        )
+        with pytest.raises(HTTPException) as exc, db.transaction():
+            gateway.decide(db, models, lead, _uuid(key), "approved")
+        assert exc.value.status_code == 403
+        with db.transaction():
+            result = gateway.decide(db, models, peer, _uuid(key), "approved")
+        assert result == {"status": "approved", "generation": 1}
+        assert gateway._head(db, org)["config"] == stored
+
+
+def test_grant_retry_during_the_repeated_hour():
+    """The database can return the deadline in a local zone."""
+    from datetime import UTC, date, datetime
+    from zoneinfo import ZoneInfo
+
+    from fastapi import HTTPException
+
+    from gjallarhorn.server import budget
+
+    deadline = datetime(2026, 10, 25, 1, 30, tzinfo=UTC)
+    stored = {
+        "team": "A",
+        "generation": 1,
+        "month": "2026-10",
+        "amount": 5,
+        "expires_at": deadline.astimezone(ZoneInfo("Europe/Berlin")),
+        "delegate": "workflow",
+    }
+
+    class Database:
+        def execute(self, query, *args):
+            self.row = (
+                {"today": date(2026, 10, 20)}
+                if "today" in query
+                else {"future": True}
+                if "future" in query
+                else dict(stored)
+            )
+            return self
+
+        def fetchone(self):
+            return self.row
+
+    record = {"generation": 1, "config": {"monthly_micros": 100, "teams": {"A": {}}}}
+
+    def retry(**changes):
+        grant = budget.Grant.model_validate(
+            {
+                "ticket": "one",
+                "generation": 1,
+                "month": "2026-10",
+                "amount_micros": 5,
+                "expires_at": "2026-10-25T01:30:00Z",
+                **changes,
+            }
+        )
+        return budget.issue(Database(), "org", "A", record, grant, "workflow")
+
+    assert retry()["ticket"] == "one"
+    # The other 02:30 of that night is a different deadline.
+    for changes in ({"expires_at": "2026-10-25T00:30:00Z"}, {"amount_micros": 6}):
+        with pytest.raises(HTTPException) as exc:
+            retry(**changes)
+        assert exc.value.status_code == 409
+
+
 def test_monthly_limits_survive_catalog_changes(database, tmp_path, monkeypatch):
     org = "monthly"
     with running_server(database, models=registry(org)) as server:

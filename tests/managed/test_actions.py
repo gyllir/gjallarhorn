@@ -272,3 +272,108 @@ def test_signed_outage_floor(database, server, tmp_path, org_mode, team_mode):
         dict(row, reason="judge_review", verdict="review"),
     )
     assert upload(team.device, team.config) == 1
+
+
+JUDGED = '[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\n'
+
+
+def _rules(revision, *rules, extra=""):
+    lines = "".join(f"[[rules]]\n{rule}\n" for rule in rules)
+    return f'version=3\nrevision="{revision}"\n{extra}{lines}'
+
+
+@pytest.mark.parametrize(
+    "name,home,peer,source,command,forged",
+    [
+        (
+            "two-steps",
+            _rules("a", 'id="ask"\neffect="review"\nargv=["git","status"]') + JUDGED,
+            _rules("b", 'id="ask"\neffect="review"\nargv=["pwd"]') + JUDGED,
+            "claude_code",
+            "git status && pwd",
+            {"verdict": "allow", "reason": "matched", "response": "continue"},
+        ),
+        (
+            "whole-chain",
+            _rules("a", 'id="ask"\neffect="review"\nargv=["pwd"]') + JUDGED,
+            _rules(
+                "b",
+                'id="ask"\neffect="review"\nsteps=[["pwd"],["git","status"]]\noperators=["&&"]',
+            )
+            + JUDGED,
+            "claude_code",
+            "pwd && git status",
+            {"rule_id": "other"},
+        ),
+        (
+            "aliases",
+            _rules(
+                "a",
+                'id="read"\neffect="allow"\noperators=[";"]\n'
+                'steps=[["get-content","README.md"],["get-content","LICENSE"]]',
+                extra="max_command_chars=24\n",
+            ),
+            None,
+            "claude_powershell",
+            "gc README.md;gc LICENSE",
+            {"source": "claude_code"},
+        ),
+        (
+            "wrapper",
+            _rules(
+                "a",
+                'id="push"\neffect="deny"\nargv=["git","push","origin","main"]',
+                'id="sudo-push"\neffect="deny"\nargv=["sudo","git","push","origin","main"]',
+            ),
+            None,
+            "claude_code",
+            "sudo git push origin main 2>&1 | tee push.log",
+            {"verdict": "allow", "response": "continue"},
+        ),
+    ],
+)
+def test_genuine_records_never_stop_the_queue(
+    database, server, tmp_path, monkeypatch, name, home, peer, source, command, forged
+):
+    from uuid import uuid4
+
+    from gjallarhorn.actions import PowerShell
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import enroll
+
+    from .support import publish
+
+    org = "queue-" + name
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", home)
+    if peer:
+        other = Client(server[0], enroll(database, org, "B", "lead", "admin"))
+        publish(other, "B", peer)
+        token = enroll(database, org, "A", "shared", "device", policy_teams=("B",))
+        team.device = Client(server[0], token)
+        team.path.write_text(team.path.read_text().replace('"client"', '"shared"'))
+    team.path.write_text(team.path.read_text().replace('mode="enforce"', 'mode="guard"'))
+    team.sync()
+
+    def read(action):
+        reading = action.command.replace("gc ", "get-content ").replace(";", " ; ")
+        return PowerShell(action.command, None, reading), ()
+
+    monkeypatch.setattr("gjallarhorn.powershell.read", read)
+    tool = "PowerShell" if source == "claude_powershell" else "Bash"
+
+    def attempt(text):
+        raw = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {"command": text}}
+        return assess(team.path, json.dumps(raw).encode(), source=source)
+
+    record = attempt(command)
+    assert record["rule_id"]
+    attempt("whoami")
+    assert upload(team.device, team.config, incremental=True) == 2
+    assert upload(team.device, team.config, incremental=True) == 0
+    saved = json.loads(team.config.audit.read_text().splitlines()[0])
+    for changes in (forged, {"revision": "unknown"}, {"rule_id": "absent"}):
+        event = dict(saved, request_id=str(uuid4()), **changes)
+        if event["verdict"] == "allow":
+            event.pop("action_class", None)
+        reject(422, team.device.request, "POST", "/v1/events", event)

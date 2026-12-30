@@ -8,7 +8,10 @@ PostgreSQL and credentials are external. There is no public ingress,
 registry publication, cluster installation or automatic migration step.
 
 For optional centralized inference see [model registry and Helm Secret setup](model-gateway.md#configure-the-collector).
-When reusing older Helm values, explicitly set `eventsPerMinute` if missing.
+When reusing older Helm values, explicitly set `eventsPerMinute` and `serviceMode`
+if missing. Before the first upgrade to `operations`, set up the
+[separate database logins](database-roles.md#split-audit-access-across-services)
+and a reports release.
 Use 600 for the default limit. Zero disables it and null fails validation.
 Set `HELM_BIN` to the Kubernetes Helm executable if another program shares its name.
 
@@ -66,7 +69,8 @@ namespace before any pilot use.
    actual Service DNS name clients use. Validate with a client connected
    over [HTTPS](managed-pilot.md#test-https-locally).
 6. The chart allows inbound TCP traffic on 8765 from same-namespace pods
-   labeled `gjallarhorn-client=<release-name>`. Check that the network
+   labeled `gjallarhorn-client=<release-name>` or
+   `gjallarhorn-client/<release-name>=true`. Check that the network
    plugin enforces [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
    Other policies may add permissions. Restrict who can create or relabel
    pods. Plan database and DNS egress separately.
@@ -92,16 +96,24 @@ skip certificate verification.
 
 ## Organization access and models
 
-An optional values file can enable [aggregate organization reports](audit-learning.md#central-security-console)
-and mount the [model registry](model-gateway.md). Each reader needs an active
+An optional values file can enable [aggregate organization reports](audit-learning.md#central-security-console).
+Set the readers on the reports release, which answers these requests, and on the
+operations release, which shows the console its rights. Each reader needs an active
 membership. Specify the exact identifiers, without wildcards. The reader
-grant does not confer model administration rights.
+grant does not confer model administration rights. The reports login also needs
+`-v organization_reports=true` in its [runtime grants](database-roles.md#restrict-a-reporting-process-to-one-team).
 
 ```yaml
 securityReaders:
   - organization: pilot
     team: Security
     id: lead
+```
+
+Mount the [model registry](model-gateway.md) only in the operations release.
+The chart refuses it for reports.
+
+```yaml
 modelRegistrySecret: judge-credentials
 ```
 
@@ -182,6 +194,11 @@ and key in addition to its normal credential. The in-container readiness
 probe uses a dedicated client pair (`probe.crt`, `probe.key`) and server
 CA bundle (`probe-ca.pem`). Include the IP SAN `127.0.0.1` on the server
 certificate for this loopback check. Restart pods after probe credential rotation.
+
+Devices with a gateway judge need a version after v0.5.0a5 and a `[managed.endpoint]`
+with `client_cert` and `client_key`. The judge presents this pair if its `host` and
+`port` name the same origin. Older devices get no assessment behind mutual TLS.
+Update them before you publish a policy that depends on it.
 
 Set `restrictEgress: true` to isolate outbound traffic. An empty list denies
 all egress under this policy. Replace the illustrative addresses below with
@@ -277,7 +294,9 @@ including optional client authentication and probe files. Keep signer and
 provider secrets out of the reports release. The chart rejects model and
 vault intake settings there. The enterprise option requires split services
 and sets database TLS verification and specialist-only access on both.
-Configure the client-facing route split separately. Check both endpoints
+Configure the client-facing route split separately. A proxy in the same
+namespace needs one label per release, for example `gjallarhorn-client/ops-a=true`
+and `gjallarhorn-client/reports-a=true`. Check both endpoints
 and use the same issuer and public verification key across the pair.
 Use the separate organization baseline settings for personal confirmations,
 receipt requirements and signed registration checks.
@@ -306,8 +325,10 @@ gjallarhorn control switch-database-login \
 ```
 
 The command connects with the new password, checks the schema and that the
-login is unprivileged and then replaces the file. If it fails, the
-current file stays in place. New connections get HTTP 503 between steps 2
+login is unprivileged and then replaces the file. If a check fails, the
+current file stays in place. A storage error while replacing the file can also be
+reported after the new file became active. Compare both files and check readiness
+before you retry or go back. New connections get HTTP 503 between steps 2
 and 3. Hooks treat this like any short server outage. Actions that need a
 live receipt block and queued events upload later. Prepare step 3 before step 2 to keep this to seconds. For a change
 without that gap use two logins as described below. Delete `next.json`
@@ -331,7 +352,9 @@ gjallarhorn control switch-database-login \
 Both files must already exist and be private. The command connects
 with both pairs, checks the schema and compares table, column, function and sequence
 permissions, direct row policy expressions and schema creation rights in the public schema before atomically replacing the current file.
-Authentication failures leave the original in place. The command does
+Authentication failures leave the original in place. After a storage error the
+candidate can already be active. Check the file and readiness before you retire
+either login. The command does
 not change PostgreSQL passwords, validate arbitrary policy semantics or disable the previous login. Check readiness and application
 access before retiring it. Keep a protected rollback copy. Use your
 secret manager for projected volumes, custom row policies or fleets.

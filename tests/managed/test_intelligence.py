@@ -168,3 +168,73 @@ def test_suppressed_slice_does_not_contribute_to_other_totals(database, server, 
     changed = overview(database, "demo")
     for name in ("answers", "days", "escalations", "decisions"):
         assert changed[name] == summary[name]
+
+
+def _receipts(database, org, rows):
+    """Aggregate fixtures. Each row names a team, a person and the fields that differ."""
+    base = {
+        "source": "claude_code",
+        "mode": "enforce",
+        "verdict": "review",
+        "response": "continue",
+        "reason": "no_match",
+        "action_class": "git.status.plain",
+        "confirmation": {"outcome": "confirmed"},
+    }
+    with psycopg.connect(database) as db:
+        for team, person, fields in rows:
+            event = {k: v for k, v in (base | fields).items() if v is not None}
+            db.execute(
+                """INSERT INTO audit_events (organization,team,device,request_id,event)
+                   VALUES (%s,%s,%s,gen_random_uuid(),%s)""",
+                (org, team, person, json.dumps(event)),
+            )
+
+
+def _people(database, org, **teams):
+    for team, names in teams.items():
+        for name in names:
+            enroll(database, org, team, name, "device", subject=f"{team}{name}".encode().ljust(32))
+
+
+def test_receipts_without_a_class_do_not_change_partitions(database):
+    from gjallarhorn.server.learning import overview, report
+
+    org = "classless"
+    _people(database, org, A=[f"p{i}" for i in range(5)], B=["p"])
+    _receipts(database, org, [("A", f"p{i}", {}) for i in range(4)] + [("B", "p", {})])
+    backdate(database, org)
+    expected = report(database, org)
+    assert [group["attempts"] for group in expected["groups"]] == [5]
+    _receipts(database, org, [("A", f"p{i}", {"action_class": None}) for i in range(5)])
+    backdate(database, org)
+    assert report(database, org) == expected
+    backdate(database, org, 168)
+    assert [total for _, _, total in overview(database, org)["days"]] == [5]
+    # A fifth person with a class makes the team visible on its own.
+    _receipts(database, org, [("A", "p4", {})])
+    backdate(database, org)
+    assert [group["attempts"] for group in report(database, org)["groups"]] == [5]
+
+
+@pytest.mark.parametrize(
+    "reason, answer, unanimous",
+    [
+        ("split_required", "declined", False),
+        ("split_required", "confirmed", True),
+        ("split_required", "unavailable", True),
+        ("no_match", "declined", False),
+        # A personal denial is no answer to a review.
+        ("personal_deny", "declined", True),
+    ],
+)
+def test_exceptional_decline_prevents_a_suggestion(database, reason, answer, unanimous):
+    from gjallarhorn.server.learning import proposals
+
+    org = f"objection-{reason}-{answer}".replace("_", "-")
+    _people(database, org, A=[f"p{i}" for i in range(5)], B=["p"])
+    other = {"verdict": "deny", "reason": reason, "confirmation": {"outcome": answer}}
+    _receipts(database, org, [("A", f"p{i}", {}) for i in range(5)] + [("B", "p", other)])
+    backdate(database, org)
+    found = [(p["action_class"], p["decisions"]) for p in proposals(database, org)["proposals"]]
+    assert found == ([("git.status.plain", 5)] if unanimous else [])

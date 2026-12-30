@@ -86,10 +86,13 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
                 suspended: list[str | None] = []
                 reviews = 0
                 freezes = 0
-                for action in subjects(previous_policy, proposed):
-                    before = previous_policy.evaluate(action)
-                    after = proposed.evaluate(action)
-                    if before.verdict == after.verdict:
+                for variants in subjects(previous_policy, proposed).values():
+                    for action in variants:
+                        before = previous_policy.evaluate(action)
+                        after = proposed.evaluate(action)
+                        if before.verdict != after.verdict:
+                            break
+                    else:
                         continue
                     if before.verdict is Verdict.ALLOW:
                         (stops if after.verdict is Verdict.DENY else suspended).append(

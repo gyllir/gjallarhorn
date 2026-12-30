@@ -33,12 +33,13 @@ WITH raw AS (
         AND event->>'source'<>'kiro_replay' AND event->>'mode'<>'observe'
 ), named AS (
     -- Never pool a team that could be displayed at the minimum supported setting.
-    SELECT day,team FROM raw GROUP BY day,team HAVING count(DISTINCT subject) >= 5
+    -- Rows without a class are never displayed. They only count for unanimity.
+    SELECT day,team FROM raw WHERE class IS NOT NULL GROUP BY day,team HAVING count(DISTINCT subject) >= 5
 ), classified AS (
     SELECT r.*,jsonb_build_array(r.day,n.team,r.class,r.verdict,r.response,r.answer,r.reason) AS cell
     FROM raw r LEFT JOIN named n USING(day,team)
 ), eligible AS (
-    SELECT cell FROM classified GROUP BY cell HAVING count(DISTINCT subject) >= %s
+    SELECT cell FROM classified WHERE class IS NOT NULL GROUP BY cell HAVING count(DISTINCT subject) >= %s
 ), marked AS (
     SELECT c.*,e.cell IS NOT NULL AS visible FROM classified c LEFT JOIN eligible e USING(cell)
 )
@@ -98,7 +99,9 @@ def proposals(dsn: str, org: str) -> dict:
             ELSE class END AS class,answer
             FROM marked WHERE verdict IN ('review','deny')
             AND (reason IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
-                OR (reason='unclassified' AND verdict='review'))
+                OR (reason='unclassified' AND verdict='review')
+                -- An exceptional review can only object.
+                OR (reason IN ('split_required','unclassified') AND answer='declined'))
             AND answer IN ('confirmed','declined')
         )
         SELECT class,min(answer),count(*) FROM votes

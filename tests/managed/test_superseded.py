@@ -237,3 +237,41 @@ max_cost_per_day_micros=0
     del event["confirmation"]
     event["confirmation"] = Reviewer.ask(None, event, None, None, 2)
     reject(422, team.device.request, "POST", "/v1/events", event)
+
+
+def test_personal_denial_from_a_previous_client_does_not_stop_the_queue(
+    database, server, tmp_path, approver
+):
+    """v0.5.0a5 did not ask for the review factor after a personal denial."""
+    org = "previous-personal"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    organization(database, org, 0, approver)
+    (team.root / "personal.toml").write_text(
+        'version=3\nrevision="mine"\nrules=[{id="no",effect="deny",argv=["git","push"]}]\n'
+    )
+    text = team.path.read_text().replace("\n[managed]", '\npersonal="personal.toml"\n[managed]', 1)
+    team.path.write_text(
+        text + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
+    )
+    team.sync()
+    assert evaluate(team, "git push")["response"] == "continue"
+    first = last(team)
+    assert first["reason"] == "personal_deny" and first["confirmation"]["count"] == 2
+
+    def deliver(baseline, **changes):
+        event = {**first, "request_id": str(uuid4()), "baseline_revision": baseline, **changes}
+        del event["confirmation"]
+        event["confirmation"] = Reviewer.ask(None, event, None, None, 2)
+        team.device.request("POST", "/v1/events", event)
+        return event["request_id"]
+
+    organization(database, org, 1, approver, '[confirmation]\nreview="fido2"\n')
+    deliver("r1")
+    # Another reason does not get this exemption, and one confirmation is not enough.
+    for changes in ({"reason": "judge_outage"}, {"verdict": "review"}):
+        with pytest.raises(Rejected, match="422"):
+            deliver("r1", **changes)
+    organization(database, org, 2, approver, '[confirmation]\ndeny="fido2"\n')
+    with pytest.raises(Rejected, match="422"):
+        deliver("r2")

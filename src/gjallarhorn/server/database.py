@@ -83,7 +83,9 @@ def switch_login(dsn: str, current: Path, candidate: Path, require_tls: bool):
     if not params.get("dbname") or not isinstance(host, str) or not host:
         raise ValueError("Expected explicit database name and host")
     base = configure(
-        dsn, current, require_tls or (host not in ("127.0.0.1", "::1") and not host.startswith("/"))
+        dsn,
+        current,
+        require_tls or (host not in ("localhost", "127.0.0.1", "::1") and not host.startswith("/")),
     )
     if current == candidate:
         raise ValueError("Provide separate files")

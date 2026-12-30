@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.hpke import AEAD, KDF, KEM, Suite
 from .actions import Action, McpCall, label
 from .bundle import encoded
 from .json_input import decode_json
-from .local import private_file
+from .local import private_file, sync_directory
 
 SUITE = Suite(KEM.X25519, KDF.HKDF_SHA256, AEAD.AES_128_GCM)
 SIZE = 1536  # Fits the existing 4096-byte receipt, including two HPKE envelopes.
@@ -80,6 +80,8 @@ def _record(path: Path, case: str, event: dict, key: X25519PrivateKey, stage: st
         if os.write(fd, raw) != len(raw):
             raise OSError("Incomplete access record")
         os.fsync(fd)
+    # A new log also has to survive a crash before anything is disclosed.
+    sync_directory(path.parent)
 
 
 def release(
@@ -97,6 +99,8 @@ def release(
 
     from .event import Event
 
+    if binding and log.exists() and os.path.samefile(binding, log):
+        raise ValueError("Use a separate access log")
     scope = label(org), label(team), label(device), str(request_id)
     with psycopg.connect(dsn) as db:
         row = db.execute(
