@@ -2365,11 +2365,16 @@ async function finding(device, id) {
   const conflict = div("stack");
   conflict.id = "conflict";
   let wanted, unavailable = false;
+  // Only a selection by the person changes this, never a substitute.
+  let picked = owner.value;
+  owner.onchange = () => {
+    picked = owner.value;
+  };
   /** Load the version saved in the meantime and keep every entry. */
   async function reconcile() {
     const newer = await rpc("finding", { device, id }),
       people = await eligible(),
-      chosen = owner.value;
+      chosen = picked;
     latest = newer.rows[0];
     render(newer);
     owner.replaceChildren(...people.map((name) => new Option(name, name)));
