@@ -345,6 +345,42 @@ def test_coverage_includes_the_compact_spelling_near_the_length_limit():
     assert not changes((who, chain), (who,), 14)
 
 
+def test_changed_limit_never_hides_a_new_allow():
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    who = Rule("who", Bash("whoami"), Verdict.ALLOW)
+    chain = Rule("chain", Bash("pwd && git status"), Verdict.ALLOW)
+    before = _policy("a", who)
+    after = _policy("b", who, chain, max_command_chars=15)
+    cases = [Case("who", who.action, Verdict.ALLOW)]
+    for case in (None, Case("chain", chain.action, Verdict.DENY)):
+        coverage = simulate(before, after, cases + [case] * bool(case), Mode.ENFORCE)["coverage"]
+        assert coverage["uncovered_new_allows"] == ["chain"]
+        assert len(coverage["uncovered_changes"]) == 1
+    cases.append(Case("short", Bash("pwd&&git status"), Verdict.ALLOW))
+    coverage = simulate(before, after, cases, Mode.ENFORCE)["coverage"]
+    assert not coverage["uncovered_new_allows"]
+    # The command in the written form is now blocked instead of reviewed. That is still shown.
+    assert [row["after"] for row in coverage["uncovered_changes"]] == ["deny"]
+
+
+def test_spacing_separates_rules_of_version_one():
+    from gjallarhorn.policy import Bash, Mode, Policy, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    def policy(revision, effect):
+        wide = Rule("wide", Bash("git  status"), effect)
+        return Policy(revision, (Rule("plain", Bash("git status"), Verdict.ALLOW), wide))
+
+    plans = policy("a", Verdict.DENY), policy("b", Verdict.ALLOW)
+    cases = [Case("plain", Bash("git status"), Verdict.ALLOW)]
+    coverage = simulate(*plans, cases, Mode.ENFORCE)["coverage"]
+    assert coverage["uncovered_new_allows"] == ["wide"]
+    cases.append(Case("wide", Bash("git  status"), Verdict.ALLOW))
+    assert not simulate(*plans, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+
+
 def test_coverage_includes_every_kind_of_file_change():
     from gjallarhorn.patterns import FileChange
     from gjallarhorn.policy import Bash, Mode, Rule, Verdict
@@ -357,6 +393,17 @@ def test_coverage_includes_every_kind_of_file_change():
     before, after = _policy("a", who, **classes), _policy("b", who, folder, **classes)
     (row,) = simulate(before, after, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
     assert (row["before"], row["after"], row["after_rule"]) == ("review", "deny", "folder")
+    # Each of the other kinds can be the only one that changes.
+    for kind in ("file.edit", "file.patch"):
+        others = tuple(
+            (name, Verdict.DENY)
+            for name in ("file.write", "file.edit", "file.patch")
+            if name != kind
+        )
+        before = _policy("a", who, class_rules=others)
+        after = _policy("b", who, folder, class_rules=others)
+        (row,) = simulate(before, after, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+        assert (row["before"], row["after"], row["after_rule"]) == ("review", "deny", "folder")
     # The rule is reported once, also where it changes every kind.
     plain = _policy("a", who), _policy("b", who, folder)
     assert len(simulate(*plain, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]) == 1

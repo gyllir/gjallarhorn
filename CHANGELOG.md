@@ -41,7 +41,8 @@ file, HTTP or MCP review rule next to a class review.
 - **The server accepts more genuine receipts that stopped the upload of a device.**
   They cover reviews from several teams for one command, repeated steps, denials
   behind `sudo`, PowerShell aliases in every step and personal denials without the
-  review factor. Existing queues continue after the server update.
+  review factor. Existing queues continue after the server update. See
+  [what changes if you go back](docs/upgrade.md#return-to-v050a5).
 - Overlapping uploads of one device no longer cause a false gap or an exceeded minute limit.
 - The server accepts observation records of an action that stopped without a valid
   policy or event. Devices do not send them yet.
@@ -53,11 +54,15 @@ file, HTTP or MCP review rule next to a class review.
   update. An exhausted fallback budget no longer delays the return to the primary.
   Invalid test commands get HTTP 422. Repeated budget grants work during the clock change.
 - Policy and organization previews include chains without optional spaces, edits and
-  patches, and a current policy that refuses the selected mode.
-- Suggestions respect a declined exceptional review. Records without a class no longer
-  change report groups.
-- The gateway judge works with mutual TLS. A shorter `cache_seconds` applies to
-  existing assessments at once.
+  patches, and a current policy that refuses the selected mode. A stricter result for one
+  spelling never hides that another one is newly allowed.
+- Suggestions respect a declined exceptional review. In reports by day or week
+  and in suggestions, records without a class no longer change groups. The organization
+  intelligence still counts them.
+- `control upload` continues after records that the server retired and reports an error if
+  an emptied audit queue leaves records missing on the server.
+- The gateway judge works with mutual TLS. A changed `cache_seconds` applies at
+  once and never brings back an older assessment.
 - Decision reports tell federated MFA from a FIDO2 assertion. Releasing an incident
   protects the enrollment file and saves a new access log durably.
 - Helm requires `serviceMode`, copies files with a leading dot and accepts a client label

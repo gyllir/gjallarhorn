@@ -9,7 +9,7 @@ import psycopg
 
 from ..bundle import encoded
 from ..policy import SHELL_WARNING, Policy, Verdict, label
-from ..simulation import subjects
+from ..simulation import notable, subjects
 from .approvals import settings
 
 # Include both live revisions. Promotion retires the stable row and invalidates a preview.
@@ -87,13 +87,11 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
                 reviews = 0
                 freezes = 0
                 for variants in subjects(previous_policy, proposed).values():
-                    for action in variants:
-                        before = previous_policy.evaluate(action)
-                        after = proposed.evaluate(action)
-                        if before.verdict != after.verdict:
-                            break
-                    else:
+                    pairs = [(previous_policy.evaluate(a), proposed.evaluate(a)) for a in variants]
+                    changes = [(b, a) for b, a in pairs if b.verdict != a.verdict]
+                    if not changes:
                         continue
+                    before, after = notable(changes)
                     if before.verdict is Verdict.ALLOW:
                         (stops if after.verdict is Verdict.DENY else suspended).append(
                             before.rule_id

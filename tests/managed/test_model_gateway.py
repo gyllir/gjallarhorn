@@ -765,6 +765,7 @@ share="analysis"
 
 
 def test_stored_catalog_can_be_submitted_again(database, tmp_path):
+    from gjallarhorn.bundle import encoded
     from gjallarhorn.server.gateway import MAX_CATALOG
 
     org = "ai-restore"
@@ -790,10 +791,15 @@ def test_stored_catalog_can_be_submitted_again(database, tmp_path):
             config = team.admin.request("GET", ROOT)["config"]
         assert len(json.dumps(config, separators=(",", ":"))) > 262144
         # Nothing is stored that a restore would have to refuse.
+        # The request itself fits. Only the stored form with every default is too large.
         prompts = {f"p{index}": dict(PROFILE, prompt="\U0001f512" * 2000) for index in range(32)}
-        big = {"expected_generation": 2, "config": dict(config, profiles=prompts, default=None)}
-        assert len(json.dumps(big, ensure_ascii=False).encode()) < MAX_CATALOG
-        reject(413, team.admin.request, "PUT", ROOT, big)
+        big = {"expected_generation": 2, "config": dict(CONFIG, profiles=prompts, default=None)}
+        for name in names:
+            big["config"]["teams"] = dict(big["config"].get("teams", {}), **{name: assignment})
+            if len(encoded(big)) > MAX_CATALOG - 4096:
+                break
+        assert len(encoded(big)) < MAX_CATALOG
+        reject(422, team.admin.request, "PUT", ROOT, big)
         assert team.admin.request("GET", ROOT)["generation"] == 2
 
 

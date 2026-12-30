@@ -5,7 +5,6 @@
 import logging
 import re
 from dataclasses import replace
-from itertools import chain as joined
 
 from fastapi import HTTPException
 
@@ -45,8 +44,8 @@ _WIDENED = frozenset(
     }
 )
 
-# Extending a chain step by step stays cheap even for a made-up claim.
-_PEER_RULES = 32
+# A policy can hold thousands of steps, and each one is compared with every team.
+_PEER_STEPS = 250
 
 
 def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
@@ -87,7 +86,7 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
             return policy.evaluate(PowerShell(original, action.cwd, short.command), mode)
         return actual
 
-    def decide(action, policy=policy):
+    def decide(action):
         actual = evaluate(action, policy)
         if rule.effect != expected.verdict or actual.reason not in (
             "organization_class",
@@ -95,22 +94,8 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         ):
             return actual
 
-        widened = _WIDENED
-        if isinstance(action, Bash):
-            widened |= forwarded_classes(action)
-        if actual.rule_id not in widened:
-            return actual
-
-        # A single action can now match several classes across multiple policies.
-        def without_widened(layer: Policy) -> Policy:
-            return replace(
-                layer,
-                class_rules=tuple(pair for pair in layer.class_rules if pair[0] not in widened),
-                layers=tuple(without_widened(peer) for peer in layer.layers),
-                baseline=without_widened(layer.baseline) if layer.baseline else None,
-            )
-
-        if evaluate(action, without_widened(policy)) != expected:
+        widened = _widened(action)
+        if actual.rule_id not in widened or evaluate(action, _without(policy, widened)) != expected:
             return actual
         logging.getLogger("gjallarhorn.audit").warning(
             "class_difference request_id=%s reported=%s current=%s class=%s",
@@ -161,45 +146,60 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     if expected.reason != "review_rule":
         return False
 
-    # The claim cannot show how the device joined the steps below, so only each single
-    # step has to fit the length limit.
-    open_ended = _unlimited(policy)
-    if not team.layers or rule not in team.layers[0].rules or not isinstance(rule.action, Bash):
+    if not team.layers or rule not in team.layers[0].rules:
         return False
-    # Every team can review its own step of one chain. Add those steps one team at a time.
-    command = rule.action
-    for i, peer in enumerate(open_ended.layers[1:], 2):
-        view = replace(open_ended, layers=open_ended.layers[:i])
-        steps = sorted(
-            (
-                r.action.command
-                for r in peer.rules
-                if r.effect is Verdict.REVIEW and isinstance(r.action, Bash)
-            ),
-            key=len,
-        )
-        options = (
-            Bash(text)
-            for step in steps[:_PEER_RULES]
-            if evaluate(Bash(step), policy).reason != "split_required"
-            for text in (
-                step,
-                *(f"{step} {operator} {command.command}" for operator in (";", "&&", "|")),
-            )
-        )
-        found = next((a for a in joined((command,), options) if decide(a, view) == expected), None)
-        if not found:
+    # Every team can review its own step of one command. The claim cannot show the other
+    # steps or how they were joined. Such a command needs a first team that reports this rule
+    # on its own and a step for every other team, and no team may deny any of these steps.
+    first, *others = (replace(layer, baseline=baseline) for layer in team.layers)
+    own = {r.id: r.action.command for r in first.rules if isinstance(r.action, Bash)}
+
+    def possible(action) -> bool:
+        for layer in (first, *others):
+            found = evaluate(action, layer)
+            if found.verdict is Verdict.DENY and found.reason in (
+                "organization_class",
+                "class_rule",
+            ):
+                found = evaluate(action, _without(layer, _widened(action)))
+            if found.verdict is Verdict.DENY:
+                return False
+            # In its own team, a review of fewer steps would take the place of this rule.
+            if layer is first and found.reason == "review_rule" and found.rule_id != rule.id:
+                other = shell.parse(own[found.rule_id])
+                if other and len(other.steps) < len(chain.steps):
+                    return False
+        return True
+
+    if not matches(event, first, baseline) or not possible(rule.action):
+        return False
+    for peer in others:
+        steps = [
+            r.action
+            for r in peer.rules
+            if r.effect is Verdict.REVIEW and isinstance(r.action, Bash)
+        ]
+        if any(map(possible, steps[:_PEER_STEPS])):
+            continue
+        if len(steps) <= _PEER_STEPS:
             return False
-        command = found
+        # A refusal would stop the queue of a device that may be right.
+        logging.getLogger("gjallarhorn.audit").warning(
+            "unchecked_review request_id=%s rule=%s", event.request_id, event.rule_id
+        )
     return True
 
 
-def _unlimited(policy: Policy) -> Policy:
+def _widened(action) -> frozenset[str]:
+    return _WIDENED | forwarded_classes(action) if isinstance(action, Bash) else _WIDENED
+
+
+def _without(policy: Policy, classes: frozenset[str]) -> Policy:
     return replace(
         policy,
-        max_command_chars=None,
-        layers=tuple(replace(layer, max_command_chars=None) for layer in policy.layers),
-        baseline=policy.baseline and replace(policy.baseline, max_command_chars=None),
+        class_rules=tuple(pair for pair in policy.class_rules if pair[0] not in classes),
+        layers=tuple(_without(peer, classes) for peer in policy.layers),
+        baseline=policy.baseline and _without(policy.baseline, classes),
     )
 
 

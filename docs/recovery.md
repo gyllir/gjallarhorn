@@ -253,7 +253,8 @@ After restoring an older backup, a device with an audit chain can be ahead of
 the server. Before you reconnect devices, stop their scheduled refresh and copy
 queue, cursor and head. A refresh resumes at its cursor and can remove records
 that it delivered before the restore. An idle device even reports success although
-records are missing. With new records its refresh fails with HTTP 409. Replay the
+records are missing. It then shows `"acknowledged": 0` and `"integrity": {"status":
+"pending"}`. With new records its refresh fails with HTTP 409. Replay the
 whole queue once on every device with an audit chain. Then start the refresh again.
 
 ```sh
@@ -261,7 +262,13 @@ gjallarhorn control upload --url "$api" --config "$config" --token-file "$device
 ```
 
 Records the server already has are accepted as retries, the missing ones
-follow in order, and normal refreshes continue. A compacted queue also works if
+follow in order, and normal refreshes continue. Devices after v0.5.0a5 step over
+records that the server [retired](audit-data.md#retire-older-server-event-payloads).
+They also report an error if the queue is empty and the server lacks records.
+Older devices stop with HTTP 409 at a retired record and report success for an
+empty queue. Update them first or compare their head with a heartbeat from
+`control refresh`. If the last record itself is retired, the replay ends with 409 as
+well. Nothing is missing if the next refresh does not report `pending`. A compacted queue also works if
 its first record follows the restored position or lies before it. Otherwise the
 server lacks the records in between and keeps returning
 409. There is no command to skip that gap. Record the missing range, preserve
