@@ -1119,20 +1119,27 @@ def _check_split_summary(owner, scoped, summary, key):
         team = "A" if i < 2 else "B"
         name = f"subject{i}"
         enroll(owner, "split", team, name, "device", subject=bytes([i]) * 32)
+        denied = {"verdict": "deny", "action_class": "git.clean", "length_band": "short"}
+        observed = denied | {"mode": "observe", "action_class": "git.status.plain"}
+        stopped = observed | {"verdict": "error", "reason": "minimum_mode", "response": "block"}
         with psycopg.connect(owner) as db:
-            db.execute(
-                """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
-              SELECT organization,team,%s,gen_random_uuid(),
-               event || jsonb_build_object('verdict','deny','action_class','git.clean','length_band','short'),
-               date_bin(interval '720 hours',transaction_timestamp(),timestamptz '2026-01-01 00:00:00+00')-interval '1 hour'
-               FROM audit_events WHERE organization='split' AND team=%s AND device='client'""",
-                (name, team),
-            )
+            for changes in (denied, observed, stopped):
+                db.execute(
+                    """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+                  SELECT organization,team,%s,gen_random_uuid(),event || %s::jsonb,
+                   date_bin(interval '720 hours',transaction_timestamp(),timestamptz '2026-01-01 00:00:00+00')-interval '1 hour'
+                   FROM audit_events WHERE organization='split' AND team=%s AND device='client'""",
+                    (name, json.dumps(changes), team),
+                )
         if i == 3:
             assert not read(summary)["actions"]
     with psycopg.connect(owner, row_factory=dict_row) as db:
         expected = learning.closed_signals(db, "split")
-    assert expected["actions"] and expected["length_estimates"]
+    assert [(row["name"], row["detail"]) for row in expected["actions"]] == [
+        ("git.clean", "deny"),
+        ("git.status.plain", "error"),
+    ]
+    assert expected["length_estimates"]
     assert read(summary) == expected
     with psycopg.connect(summary) as db:
         assert db.execute("SELECT DISTINCT team FROM audit_events").fetchall() == [("A",)]

@@ -2184,7 +2184,7 @@ async function intelligence(organization = false) {
         (organization ? "Organization" : "Team") +
           " receipts from the last closed 30-day period. Each row covers at least " +
           data.minimum +
-          " distinct people. Smaller groups, observation and Kiro replay are excluded. Counts refer to attempts.",
+          " distinct people. Smaller groups, actions that continued in observe mode and Kiro replay are excluded. Counts refer to attempts.",
       ),
     ),
     organization
