@@ -226,17 +226,28 @@ def test_upgrade_preserves_existing_device_and_policy(postgres):
             migrate(old)
 
 
+def _schema39(dsn):
+    from importlib.resources import files
+
+    from gjallarhorn.server.store import MIGRATIONS
+
+    with psycopg.connect(dsn) as db:
+        db.execute("CREATE TABLE gjallarhorn_migrations (version int PRIMARY KEY)")
+        for i, name in enumerate(MIGRATIONS[:39], 1):
+            db.execute(files("gjallarhorn.server").joinpath(name).read_text())
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (i,))
+
+
 def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
     import random
     from datetime import UTC, datetime
-    from importlib.resources import files
 
     from fastapi import HTTPException
     from psycopg.rows import dict_row
     from psycopg.types.json import Jsonb
 
     from gjallarhorn.server import budget, gateway
-    from gjallarhorn.server.store import MIGRATIONS, inventory
+    from gjallarhorn.server.store import inventory
 
     from .test_model_gateway import CONFIG
 
@@ -261,11 +272,8 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
         VALUES ('org',1,%s,'primary',%s,'live',1,%s)
         ON CONFLICT(organization,day,team,generation,profile,purpose)
         DO UPDATE SET units=judge_usage.units+excluded.units"""
+    _schema39(old)
     with psycopg.connect(old) as db:
-        db.execute("CREATE TABLE gjallarhorn_migrations (version int PRIMARY KEY)")
-        for i, name in enumerate(MIGRATIONS[:39], 1):
-            db.execute(files("gjallarhorn.server").joinpath(name).read_text())
-            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (i,))
         db.execute("INSERT INTO organizations VALUES ('org')")
         for team in teams:
             db.execute("INSERT INTO teams VALUES ('org',%s)", (team,))
@@ -1223,8 +1231,15 @@ def _check_integrity_exports(rows, root, tls_files):
 
 
 def test_inventory_is_independent_of_database_defaults(postgres):
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+
+    from gjallarhorn.server import budget, gateway
     from gjallarhorn.server.store import inventory, publish_baseline
 
+    from .test_model_gateway import CONFIG
+
+    one_month()
     url, container = postgres
     base = url.rsplit("/", 1)[0]
 
@@ -1235,11 +1250,30 @@ def test_inventory_is_independent_of_database_defaults(postgres):
 
     source = create("sorted_c")
     target = create("sorted_en", "--locale-provider", "icu", "--icu-locale", "en-US")
-    migrate(source)
+    _schema39(source)
     for team in ("Beta", "alpha"):
         for name in ("Beta", "alpha"):
             enroll(source, "order", team, name, "device", subject=name.encode().ljust(32))
     publish_baseline(source, "order", (EXAMPLES / "organization.toml").read_bytes(), 0)
+    config = dict(
+        CONFIG, monthly_micros=1000, teams={"Beta": {"daily_micros": 1000, "monthly_micros": 20}}
+    )
+    with psycopg.connect(source, row_factory=dict_row) as db:
+        day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+        db.execute(
+            "INSERT INTO judge_catalogs VALUES ('order',1,'Beta','Beta',%s)", (Jsonb(config),)
+        )
+        for ticket in ("Beta", "alpha", "Gamma"):
+            db.execute(
+                """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate)
+                VALUES ('order',%s,'Beta',1,%s,10,'x')""",
+                (ticket, day.strftime("%Y-%m")),
+            )
+        db.execute(
+            """INSERT INTO judge_usage(organization,generation,team,profile,day,purpose,calls,units)
+            VALUES ('order',1,'Beta','primary',%s,'live',1,30)""",
+            (day,),
+        )
     dump = ("exec", container, "pg_dump", "-U", "postgres", "-Fc", "-f", "/tmp/order.dump")
     docker(*dump, "sorted_c")
     restore = ("pg_restore", "-U", "postgres", "--no-owner", "--exit-on-error")
@@ -1249,6 +1283,14 @@ def test_inventory_is_independent_of_database_defaults(postgres):
         assert names == [("alpha",), ("Beta",)]
         db.execute("ALTER DATABASE sorted_en SET DateStyle TO 'German'")
         db.execute("ALTER DATABASE sorted_en SET TimeZone TO 'Asia/Tokyo'")
+    # The migration charges earlier spending to the same grants, and so do later calls.
+    catalog = gateway.Catalog.model_validate(config)
+    for database in (source, target):
+        migrate(database)
+        with psycopg.connect(database, row_factory=dict_row) as db:
+            used = db.execute("SELECT ticket FROM budget_grants WHERE spent>0").fetchall()
+            assert used == [{"ticket": "Beta"}]
+            assert budget.check(db, "order", "Beta", catalog, day, 10, 1) == {"Gamma": 10}
     expected = inventory(source, "order")
     assert expected["recovery_digests"]["report_subjects"]["rows"] == 4
     assert inventory(target, "order") == expected

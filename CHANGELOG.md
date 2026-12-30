@@ -6,10 +6,11 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
 **This release needs a database migration.** Stop all servers and operator writers,
 take a recovery point, [migrate to schema 40](docs/upgrade.md#upgrade-an-existing-pilot)
-and reapply the [runtime grants](examples/runtime-grants.sql) with the same options as before,
-then start the new servers. Without `-v organization_reports=true`, a reports login that had
-this option loses the organization report. Afterwards, save a
-[new recovery inventory](docs/upgrade.md#compare-the-recovery-inventory).
+and reapply the [runtime grants](examples/runtime-grants.sql) with the same options as before.
+Without `-v organization_reports=true`, a reports login that had this option loses the
+organization report. Save a
+[new recovery inventory](docs/upgrade.md#compare-the-recovery-inventory), then start the
+new servers.
 
 - When a used reserve grant expires, the team keeps the unused part of its other grants.
   Spending uses the grant that expires next first. Grants from before the migration are

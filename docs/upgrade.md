@@ -60,12 +60,17 @@ Schema 40 adds a column to `budget_grants`. If an organization has reserve grant
 digest in the [recovery inventory](recovery.md#prepare-a-recovery-point) changes and an
 older reference no longer matches.
 
-1. After you stop all writers and before you migrate, run `gjallarhorn control inventory`
-   for each organization. Compare the output with your last reference and resolve
-   any difference.
-2. After the migration, run the command again before you start the servers. From schema 39,
+Create both inventories for this comparison with the updated build. It can read databases
+from schema 34. v0.5.0a5 and earlier sort by the locale of the database, so their
+inventories can differ without any change to the data.
+
+1. Stop all writers. Compare an inventory from the previous build with your last reference
+   and resolve any difference.
+2. Install the updated build. Before you migrate, run its `gjallarhorn control inventory`
+   for each organization and save the output.
+3. After the migration, run the command again before you start the servers. From schema 39,
    only `recovery_digests.budget_grants.sha256` may differ. Its `rows` value stays the same.
-3. Save this output as the new reference. Keep the old one with the backup from before
+4. Save this output as the new reference. Keep the old one with the backup from before
    the migration.
 
 ### Check earlier versions and capacity

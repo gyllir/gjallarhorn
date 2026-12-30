@@ -14,14 +14,14 @@ UPDATE budget_grants SET spent=amount;
 WITH RECURSIVE live AS (
     SELECT g.organization,g.team,g.generation,g.ticket,g.amount,g.spent_at_issue,
         row_number() OVER (PARTITION BY g.organization,g.team,g.generation
-            ORDER BY g.expires_at DESC NULLS FIRST,g.ticket DESC) AS place,
+            ORDER BY g.expires_at DESC NULLS FIRST,g.ticket COLLATE "C") AS place,
         row_number() OVER team-1 AS block,
         count(*) OVER (PARTITION BY g.organization,g.team,g.generation) AS blocks
     FROM budget_grants g
     WHERE g.month=to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM')
       AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
     WINDOW team AS (PARTITION BY g.organization,g.team,g.generation
-        ORDER BY g.spent_at_issue,g.ticket)
+        ORDER BY g.spent_at_issue,g.ticket COLLATE "C")
 ), merged AS (
     SELECT organization,team,generation,ticket,place,block,blocks,
         amount::numeric AS total,(spent_at_issue+amount)::numeric AS ceiling

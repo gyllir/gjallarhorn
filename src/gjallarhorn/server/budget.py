@@ -124,7 +124,7 @@ def _live(db, org, generation, day, team=None):
               AND (expires_at IS NULL OR expires_at > statement_timestamp())
             ORDER BY spent_at_issue IS NULL,
               CASE WHEN spent_at_issue IS NOT NULL THEN expires_at END DESC NULLS FIRST,
-              expires_at NULLS LAST,ticket""",
+              expires_at NULLS LAST,ticket COLLATE "C" """,
             (org, generation, day.strftime("%Y-%m"), team, team),
         )
     ]
