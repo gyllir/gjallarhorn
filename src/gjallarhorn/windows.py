@@ -227,8 +227,8 @@ def discard_input() -> None:
         msvcrt.getwch()
 
 
-def read_line(deadline: float) -> str:
-    """Read one echoed line from the console, or raise at the deadline."""
+def read_line(deadline: float, *, echo: bool = True) -> str:
+    """Read one line from the console, or raise at the deadline."""
     line = ""
     while time.monotonic() < deadline:
         if not msvcrt.kbhit():
@@ -248,10 +248,12 @@ def read_line(deadline: float) -> str:
         elif key == "\b":
             if line:
                 line = line[:-1]
-                print("\b \b", end="", file=sys.stderr, flush=True)
+                if echo:
+                    print("\b \b", end="", file=sys.stderr, flush=True)
         elif key.isprintable():
             line += key
-            print(key, end="", file=sys.stderr, flush=True)
+            if echo:
+                print(key, end="", file=sys.stderr, flush=True)
     raise TimeoutError
 
 

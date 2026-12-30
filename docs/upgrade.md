@@ -7,6 +7,12 @@ Standalone workstations need no database. Follow the
 
 ## Upgrade an existing pilot
 
+Update the service before devices. Older intake rejects `observe` records
+with a mandatory `block` for `minimum_mode`, `upgrade_required` or
+`judge_required`. The updated service accepts records from older devices.
+Restart the local reviewer with the updated version before upgrading the hook.
+Older reviewers reject fractional challenge expiration times.
+
 Before deploying clients with [action classes or incident capture](audit-learning.md),
 replace all API replicas and update export and reconciliation tools.
 Older strict readers reject the optional fields and older team views can
@@ -19,7 +25,7 @@ Finish or abort active trials before the transition.
 
 Before upgrading, capture a [recovery point](recovery.md#prepare-a-recovery-point). Keep the
 matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 38. Older
+replicas and operator writers before migrating to schema 39. Older
 writers cannot account for split assignments during a canary. Then
 install the updated server, run `gjallarhorn control migrate` with the
 operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
@@ -29,7 +35,11 @@ Sync clients with additional teams before relying on rollout status.
 Schema 37 supports earlier expiry for budget approvals. Existing grants
 keep their previous deadlines. Schema 38 marks received confirmations that
 the current organization policy no longer accepts. It also protects the
-history of baseline reviewers from changes by service logins. Reapply the
+history of baseline reviewers from changes by service logins.
+Schema 39 records monthly spending above the allocation when a new reserve
+grant is issued. Earlier tickets keep their original limits because past
+spending at issue is unknown. A server built for schema 38 refuses schema 39
+and the updated server refuses schema 38. Reapply the
 [review](../examples/baseline-review-grants.sql) and
 [operator read](../examples/operator-read-grants.sql) grants as well. Test both direct SQL visibility and the
 team endpoints after the switch. Restore the complete backup and matching
@@ -47,6 +57,19 @@ that PyNaCl accepts each Ed25519 public key and replace invalid keys through
 the approved policy process. Check legacy commands for hidden controls.
 Existing model catalogs remain readable. Remove invisible control characters
 from prompts before submitting updates and resubmit affected pending changes.
+
+Replace Windows short names such as `İSECRE~1` with long names before
+upgrading either server or devices. Send queued records first. The server
+rechecks exact matches against the cited policies. It accepts a different
+decision only if removing the classes expanded in a5 from all policies restores
+the reported match. The expanded classes include `git.clean`, `cloud.delete`,
+`docker.volume_remove` and `scheduler.modify`.
+For commands passed to `ssh`, `watch`, `find` and similar tools, the server
+also discounts classes that come only from the inner command. A separate
+local `git push --force` still counts. The server logs the request ID and
+class and keeps the original decision.
+For an expanded class such as `file.remove`, the server cannot tell that older
+devices already recognized a particular command such as `rm -rf /srv/data`.
 
 On installations with the decision vault, check capacity before migration.
 
@@ -87,7 +110,7 @@ migration rows to force a downgrade is unsupported.
 These releases use schema 37.
 
 1. Upload pending events and back up the database.
-2. Stop the old service, [migrate to schema 38](#upgrade-an-existing-pilot)
+2. Stop the old service, [migrate to schema 39](#upgrade-an-existing-pilot)
    and reapply the runtime, baseline review and operator read grants.
 3. Start the central services and update export and receipt readers.
 4. Update reviewers together with their clients. The new service accepts events
@@ -106,7 +129,7 @@ These releases use schema 20, 31 or 34.
    with HTTP 409. Adjust capacity before restarting writers.
    Retain the old binaries and a verified backup.
 2. Finish or abort active trials. Stop all API replicas and writers. Follow the [procedure above](#upgrade-an-existing-pilot)
-   as the migration owner to reach schema 38. Reapply the runtime grants
+   as the migration owner to reach schema 39. Reapply the runtime grants
    for each team pair and retire the shared operations login.
    Check a denied cross-team read. Never grant the
    API ownership to fix missing permissions.

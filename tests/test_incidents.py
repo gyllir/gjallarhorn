@@ -32,7 +32,7 @@ UNCLASSIFIED = {"S03", "S09", "S11", "S27"}
 # Harmless only because of the target, a dry run or a clean tree.
 OVERESTIMATED = {
     *("S01t", "S02t", "S03t", "S07t", "S08t", "S10t", "S12t", "S19t", "S20t", "S22t", "S23t"),
-    *("S24t", "S25t", "S26t", "S29t", "S34t", "S48t", "S50t"),
+    *("S24t", "S25t", "S26t", "S29t", "S48t", "S50t"),
     *("S04t", "S05t", "S06t", "S11t"),
 }
 

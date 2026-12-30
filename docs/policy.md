@@ -84,7 +84,8 @@ applies everywhere, so remove broad rules when introducing a restriction.
   step. This is a lexical comparison. Branch reachability is irrelevant.
 - Organization denials win over team denials. Within each layer the
   longest matching denial wins, then the leftmost, then the first
-  declaration. A scoped allow takes precedence over an unscoped allow.
+  declaration. This order includes both submitted and normalized spellings.
+  A scoped allow takes precedence over an unscoped allow.
   The last identical allow wins. An unmatched action requires review.
 - When the team or organization uses v2 or v3, structured shell checks
   also apply to personal restrictions, including v1 denial files.
@@ -107,6 +108,10 @@ and duplicate JSON keys are errors. To cover a whole folder or tool, use a
 | `file.write` | `path`, `sha256` | Lowercase digest of the proposed bytes |
 | `http.request` | `method`, `url` | GET or HEAD with a literal HTTPS URL, lowercase ASCII host and simple path. No credentials, port, query or fragment. |
 | `mcp.call` | `server`, `tool`, `arguments` | Two identifiers and an object. Key order is ignored. Array order and value types matter. No floating point. TOML cannot represent null. |
+
+Literal paths preserve no-break spaces (U+00A0 and U+202F), including those
+in macOS screenshot names. Update all readers before publishing rules with
+these characters or long Windows filenames containing a tilde and digit.
 
 Paths exclude empty, dot and parent components. The checker cannot
 establish filesystem identity, inspect file content, bind a connection
@@ -272,9 +277,14 @@ owner = "Payments"
 ```
 
 The signed assignment includes the text. A reviewer sees the guidance
-alongside the action. The decision trace and team snapshot look up the
+alongside the action, with the revision of the team that supplied the rule.
+The decision trace and team snapshot look up the
 historical revision. Changing the wording requires a new revision and
-does not change past explanations. Class rules retain the built-in text.
+does not change past explanations. For an additional team's rule, the trace
+uses the recorded generation and shows its guidance, `rule_team`,
+`rule_generation` and `rule_author` only with matching trace access to both
+teams. A device assignment alone grants no reporting access.
+Class rules retain the built-in text.
 
 ## Tighten individual team rules
 
@@ -347,18 +357,23 @@ a sequence. Upgrade all readers before using this version 3 extension.
 ## Command review size
 
 With a version 3 policy the default is 4096 Unicode characters, counted
-before whitespace normalization. A version 3 organization baseline can
+before whitespace normalization or PowerShell alias expansion. A version 3
+organization baseline can
 set `max_command_chars = 256` at the top level (1–4096) to keep reviews
 short, as the enterprise example does. Teams may lower the limit. A longer
 fully parsed command receives `split_required` unless an organization veto
 already applies. A longer unclassified command is denied without an exception.
+The normalized PowerShell reading must also fit the analyzer's fixed limit
+of 4096 characters.
 A judge that receives full commands accepts up to 4096 bytes. A command close
 to the default limit with many non-ASCII characters is reviewed without advice. The agent must propose separate actions. Each one
 receives a fresh decision. By default there is no exception. Splitting is never automatic.
 
 For recognized chains the review includes numbered local risk descriptions
-and keeps the original command. Priority is a presentation aid based on
-known classes. It cannot determine runtime effects or branch reachability.
+and keeps the original command. When parsing is incomplete, the explanation
+and audit class use the same priority for recognized risks. A matching class
+rule still supplies its own explanation. Priority cannot determine runtime
+effects or branch reachability.
 
 ## Literal tool prefixes
 
@@ -367,7 +382,8 @@ literal prefixes such as `sudo -u deploy --`, `env -u TEMP` and
 `nice -n 10`, absolute executable directories and selected global Git,
 Docker and Helm options. An allow still needs the actual submitted words
 and any required working directory. Unknown wrapper options and incomplete
-option operands make the command unclassified. This bounded vocabulary
+option operands make the command unclassified. Plain `env` and `nice` are
+complete commands and can match exact rules. This bounded vocabulary
 does not resolve executable contents, shell aliases or environment state.
 
 The built-in analyzer recognizes common literal process wrappers, including
@@ -380,7 +396,9 @@ Gjallarhorn does not read manifests to infer the affected resource types.
 For partial parses of up to 4096 characters the engine also checks
 recoverable literal segments before and after the unknown part for
 organization vetoes. A separator inside a quoted string can cause a
-conservative block. Recovered segments never authorize execution.
+conservative block. Simple comments after plain words end at the newline.
+Separators in these comments do not create command fragments. Recovered
+segments never authorize execution.
 Larger inputs stay blocked even when exceptional review is enabled.
 
 ## Programs that load more code
@@ -499,7 +517,10 @@ The `interventions` section compares how many expected allows would be
 blocked before human confirmation. It lists unmatched routine case IDs
 and expected denials that would get a weaker verdict. Observation can
 show zero blocks even when the verdicts disagree with the labels. The
-preview uses fallback routing without a model call.
+preview applies the same outage routing to labeled and uncovered inputs
+without a model call. An escalating judge defaults to `elevated` (deny).
+The judge summary omits `escalate` for the default guard and enforce
+behavior. Explicit `true` also escalates in advise mode.
 
 The summary counts labeled cases. The separate `coverage` section lists
 effective verdict changes for rule inputs outside the corpus, including
@@ -533,7 +554,10 @@ canonical case for each new allow, including v1 to v2 shell migrations.
 Add negative cases for extra arguments, different directories and chains.
 Coverage cannot enumerate all possible inputs. A receipt can establish
 that the reported rule could win for a representative input. It cannot
-reconstruct the actual action.
+reconstruct the actual action. For structured shell rules, the collector
+checks the recorded mode and can use a compact spelling of the operators
+or an assigned team's matching directory or chain as a representative
+input. The cited rule must still win across the combined policy.
 
 See [action tests](../tests/test_actions.py), [loopback fixtures](../tests/test_judge.py)
 and [managed checks](../tests/managed/test_actions.py). The provider tests

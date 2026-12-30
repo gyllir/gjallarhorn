@@ -63,7 +63,7 @@ Choose coverage for `claude-settings` or `control activate-hooks --host claude`.
 
 On Windows every profile also includes PowerShell.
 
-Existing commands with neither flag keep Bash only and print a reminder
+With neither flag, the generator uses the minimal profile and prints a reminder
 on stderr. Existing registrations stay unchanged. Choose a profile or
 an explicit tool list. Supplying
 `--tool` replaces the default selection. Include `--tool Bash` to keep Bash.

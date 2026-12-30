@@ -371,7 +371,16 @@ def test_peer_change_blocks_promotion_until_next_sync(database, server, tmp_path
     assert a.admin.request("GET", ROOT + "/rollout")["ready"]
     publish(b.admin, "B", v.replace("one", "two").replace("allow", "deny"), 1)
     reject(409, a.admin.request, "POST", path, {"decision": "promoted"})
-    a.sync()
+    latest = a.sync()
+    delayed = {
+        "generation": latest.generation,
+        "revision": latest.policy.revision,
+        "signer": latest.signer,
+        "expires": latest.expires,
+        "peer_generations": [1],
+    }
+    reject(409, a.device.request, "POST", "/v1/installed", delayed)
+    reject(409, a.device.request, "POST", "/v1/installed", dict(delayed, peer_generations=[]))
     assert a.admin.request("POST", path, {"decision": "promoted"})["decision"] == "promoted"
 
 

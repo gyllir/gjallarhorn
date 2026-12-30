@@ -49,7 +49,8 @@ mismatch or refused disclosure records `disabled`. Teams cannot set a URL,
 model name, port, timeout or spending limit on the device.
 
 - `shape` sends the action kind and, for recognized shell input, word
-  counts and operators. It cannot convey most command semantics.
+  counts and operators. It supports verdicts only. Plain-language explanations
+  require `analysis` or `command` sharing.
 - `analysis` shares a bounded tree of command slots, operators and
   [fixed categories](../src/gjallarhorn/catalog.py). It sends no argument
   values. Non-shell inputs send kind and categories. Unsupported Bash
@@ -60,7 +61,9 @@ model name, port, timeout or spending limit on the device.
   when model explanations are disabled or unusable.
 - `share = "command"` requires local `allow_command = true` and sends
   the complete shell string up to 4096 UTF-8 bytes. That string can
-  contain secrets. Other kinds send just the kind. The adapter omits
+  contain secrets. PowerShell keeps its original spelling while categories,
+  structure and hints use the normalized reading. Other kinds send just the
+  kind and receive only a verdict and risk rating. The adapter omits
   separate cwd, identifiers, conversation, descriptions and tool payloads.
 - For direct local profiles a short-lived worker sends one POST to `127.0.0.1`. `openai_chat` uses
   `/v1/chat/completions` and `ollama_chat` uses `/api/chat`. No redirects,
@@ -79,7 +82,8 @@ model name, port, timeout or spending limit on the device.
   `.advice` sidecar stores up to 128 hashed keys and verdicts. Identical
   actions under the same team and baseline revisions, profile and model
   job can return `cached`. Treat the hashes as sensitive. Three consecutive
-  provider errors or timeouts activate `circuit_open`. Inspect counters
+  provider errors or timeouts activate `circuit_open`. A valid uncertain answer
+  resets the failure count and stays out of the cache. Inspect counters
   with `gjallarhorn judge-stats --config /absolute/config.toml`. No
   cached result can replace policy evaluation, audit or a fresh confirmation.
 - The private `.budget` file beside the audit log reserves a call and a

@@ -64,10 +64,19 @@ def _script(args: list[str]) -> str | None:
     return None
 
 
-def commands(raw: bytes, depth: int = 0) -> list[list[str]]:
-    """List simple commands anywhere in the tree, including text passed to a shell."""
+def embedded_script(words: list[str]) -> str | None:
     from .literal_tools import restrictive
 
+    plain = restrictive(words, frozenset({"eval"})) or words
+    if plain[0].rsplit("/", 1)[-1] in _SHELLS:
+        return _script(plain[1:])
+    if plain[0] == "eval":
+        return " ".join(plain[1:])
+    return None
+
+
+def commands(raw: bytes, depth: int = 0) -> list[list[str]]:
+    """List simple commands anywhere in the tree, including text passed to a shell."""
     root = _root(raw)
     if root.has_error:
         return []
@@ -86,12 +95,7 @@ def commands(raw: bytes, depth: int = 0) -> list[list[str]]:
         if not words:
             continue
         found.append(words)
-        plain = restrictive(words, frozenset({"eval"})) or words
-        script = None
-        if plain[0].rsplit("/", 1)[-1] in _SHELLS:
-            script = _script(plain[1:])
-        elif plain[0] == "eval":
-            script = " ".join(plain[1:])
+        script = embedded_script(words)
         if script and depth < 4:
             found.extend(commands(script.encode(), depth + 1))
     return found

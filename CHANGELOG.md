@@ -2,17 +2,95 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased
+## v0.5.0a5
 
-Update the server before the devices, and the devices before you publish a policy
-with the new rules. Version 0.5.0a4 and older refuse such a policy. No database
-migration is needed.
+This release adds rules for file changes and MCP tools, recognizes more commands by
+what they really change and lets stuck audit records through.
+
+**This release needs a database migration.** Update in this order:
+
+1. Run `gjallarhorn control refresh` on the devices so that no records wait.
+2. Stop all previous servers and operator writers, take a
+   [recovery point](docs/recovery.md#prepare-a-recovery-point) and
+   [migrate to schema 39](docs/upgrade.md). Start the new servers.
+3. Update the devices soon after. On each one restart the local reviewer before the hook.
+4. Only then publish a policy with the new rules. Version 0.5.0a4 and older refuse it.
+
+The server accepts an older device's exact rule match if only classes expanded
+in a5 change the decision. This includes rules in the same team. The server
+logs the difference without the command.
+
+### Rules and classes
 
 - A rule can [deny or review file changes by path](docs/policy.md#restrict-a-path-or-an-mcp-tool)
   with `action = { kind = "file.change", path = "migrations" }`. It covers Write, Edit
   and patches.
 - A rule can deny or review an MCP tool, or every tool of a server, with any
   arguments. Leave out `arguments`, or `tool` and `arguments`.
+- Long sequences of numbered redirections no longer hang the hook.
+- **Existing class rules can match more commands.** They now cover secrets in scripts
+  and options, recursive removal with `find -exec rm -r`, Wget uploads, `bash -ec`
+  and versioned Python tools. They also recognize Python code after a module or script.
+- Checks follow here-documents through pipes and named files to SQL clients
+  and `xargs`. They recognize commands and redirections passed to `eval` and `ssh`.
+- Dry runs and listings can still trigger restrictions when arguments expand,
+  a wrapper adds arguments or another command acts on the output.
+- Checks find `kubectl delete` behind other subcommands. The last `--dry-run` or
+  `--dry_run` wins. Terraform and OpenTofu destroy plans count as destructive
+  when saved or followed by `apply`.
+  An rsync dry run can still write a log file.
+- PowerShell explanations and audit records identify redirects to system files.
+  The Windows SAM, SECURITY and SYSTEM registry files and `ntds.dit` count as secrets.
+  Checks recognize `SysNative` and paths passed through CMD and PowerShell.
+  Windows system folders count for Write, Edit and patches.
+- Checks raise fewer false alarms for listings over `ssh` and `watch`, dry runs
+  piped to readers, comments and pytest configuration files.
+- `network.execute` follows a download through a saved file, a substitution and a piped
+  group. With several downloads and shells in one command it prefers to ask.
+- A PowerShell command counts with the length you typed. If its expanded form exceeds
+  4096 characters, structured policies block it.
+- Standalone `env` and `nice` can match exact rules.
+
+### Audit and confirmation
+
+- A denied or reviewed change to a system file such as `/etc/hosts` with Write, Edit or
+  a patch can be confirmed again and no longer stops the audit upload. **This affects
+  v0.5.0a4.** Records already waiting are sent after the server and the device are updated.
+- Records from devices in several teams no longer stop the upload when another team's
+  rule supplied the directory or the chain.
+- A confirmed action only waits for the records before it, and a heartbeat can no longer
+  be overtaken by a newer receipt and look like a rollback.
+- Uploads stop at the last verified record if a hook stops during a write.
+- Repairing an audit log checks the device of each record and keeps the delivery position.
+- Blocks for an outdated client, a mode that is too weak or a missing model review are
+  recorded with the mode of the device.
+- The review prompt says when the policy permits no exception and when the model was
+  unsure. It handles larger MCP calls. Entering a PIN ends with the request.
+
+### Devices and sign-in
+
+- `login` checks the mode and client version before it installs anything. `status`
+  reports the same problems, and `validate` counts class rules.
+- Failed installation checks name the installation as the cause.
+- Sign-in files can contain UTF-8 names, and issuer addresses may state port 443.
+
+### Model review
+
+- The time limit also covers profiles that only return a verdict. Unsure answers no
+  longer count as failures in a row.
+- Actions a gateway cannot assess follow the outage setting of the policy.
+- `share = "command"` sends only the kind of an action that is not a shell command.
+
+### Organization
+
+- A new reserve grant counts from what the team has already spent. Earlier grants keep
+  their limits.
+- Responders with access to both teams see which team's rule applied, with its guidance.
+- `model-check` tells teams it cannot see from missing administrators.
+- Returning to the default outage mode marks approvals that no longer meet it.
+- Policy previews apply the outage setting to every example. A suggestion needs the
+  minimum number of people for its own group.
+- Learning periods stay 24 hours and 7 days long when the clocks change.
 
 ## v0.5.0a4
 

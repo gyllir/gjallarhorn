@@ -92,8 +92,15 @@ def extra(db, org, generation, day):
     return {
         r["team"]: int(r["amount"])
         for r in db.execute(
-            """SELECT team,sum(amount) AS amount FROM budget_grants
-        WHERE organization=%s AND generation=%s AND month=%s AND (expires_at IS NULL OR expires_at > clock_timestamp()) GROUP BY team""",
+            # Each grant extends the greater of the existing ceiling and spending
+            # at issue. Take the largest such floor plus all subsequent live grants.
+            """SELECT team,max(ceiling) AS amount FROM (
+                SELECT team,spent_at_issue + sum(amount) OVER (
+                    PARTITION BY team ORDER BY spent_at_issue DESC
+                ) AS ceiling FROM budget_grants
+                WHERE organization=%s AND generation=%s AND month=%s
+                  AND (expires_at IS NULL OR expires_at > statement_timestamp())
+            ) active GROUP BY team""",
             (org, generation, day.strftime("%Y-%m")),
         )
     }
@@ -138,16 +145,17 @@ def issue(db, org, team, record, body, delegate):
         }:
             raise HTTPException(409, "Ticket already used")
     else:
+        used = totals(db, org, day)
         if body.amount_micros > available(
             config["monthly_micros"],
             config["teams"],
             extra(db, org, body.generation, day),
-            totals(db, org, day),
+            used,
         ):
             raise HTTPException(409, "Insufficient reserve")
         db.execute(
-            """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,expires_at)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+            """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,expires_at,spent_at_issue)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (
                 org,
                 body.ticket,
@@ -157,6 +165,7 @@ def issue(db, org, team, record, body, delegate):
                 body.amount_micros,
                 delegate,
                 expires,
+                max(0, used.get(team, 0) - config["teams"][team]["monthly_micros"]),
             ),
         )
     return body.model_dump(exclude_none=True)

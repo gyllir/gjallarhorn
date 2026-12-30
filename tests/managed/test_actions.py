@@ -184,7 +184,14 @@ def test_signed_judge_routing(database, server, tmp_path, monkeypatch):
         (EXAMPLES / "actions.toml").read_text().replace("version = 2", "version = 3")
         + '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate=true\n'
     )
-    args = team.admin, "A", policy, EXAMPLES / "action-cases.toml", Mode.ENFORCE
+    cases = tmp_path / "cases.toml"
+    # Without a cwd, the unmatched command takes the default elevated outage route.
+    cases.write_text(
+        (EXAMPLES / "action-cases.toml")
+        .read_text()
+        .replace('expected = "review"', 'expected = "deny"')
+    )
+    args = team.admin, "A", policy, cases, Mode.ENFORCE
     preview = plan(*args, None)
     assert preview["judge"]["after"]["escalate"]
     assert plan(*args, preview["plan"])["applied"]

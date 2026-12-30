@@ -8,7 +8,7 @@ can disappear before upload. Monitor missing copies separately.
 
 ## Enable only on an approved collector
 
-Stop old writers, back up and migrate to **schema 38**. Use
+Stop old writers, back up and migrate to **schema 39**. Use
 [restricted service credentials](database-roles.md#separate-the-database-roles).
 Grant the extra column privileges only to the API runtime that accepts deposits.
 
@@ -107,7 +107,9 @@ checks device scope and file fingerprint and removes a marker only after
 the collector confirms the same SHA-256. A crash can result in a harmless
 duplicate. Encrypted files remain local. Use one private directory per
 device and monitor free space, marker age, failures and pending counts.
-Failure of one item leaves it queued behind older items. The exit code
+Failure of one item normally moves it to the back. A marker that cannot
+be re-timestamped stays in place for investigation. The worker counts the
+failure and continues to the next item within the transfer limit. The exit code
 is 2 for individual failures and 1 for a failed run. A successful batch
 may have more work pending.
 

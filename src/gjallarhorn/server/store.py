@@ -54,6 +54,7 @@ MIGRATIONS = (
     "036.sql",
     "037.sql",
     "038.sql",
+    "039.sql",
 )
 
 
@@ -393,6 +394,7 @@ def _recovery_digests(conn, org):
         "model_proposals": ("id",),
         "model_decisions": ("id",),
         "judge_usage": ("day", "team", "generation", "profile", "purpose"),
+        "judge_device_usage": ("team", "device"),
         "judge_failover": ("generation", "team", "profile"),
         "judge_comparisons": (
             "day",

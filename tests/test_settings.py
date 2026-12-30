@@ -130,3 +130,77 @@ def test_registration_conflicts_name_the_difference(tmp_path):
         target.write_text("{}")
         with pytest.raises(RegistrationConflict, match="not a registration"):
             publish(target, registration(host))
+
+
+def test_reformatted_registration(tmp_path):
+    from gjallarhorn.activation import RegistrationConflict, _publish
+
+    target = tmp_path / "hooks"
+    target.write_bytes(b'{"command": "hook"}')
+    with pytest.raises(RegistrationConflict, match="formatting"):
+        _publish(target, b'{"command":"hook"}')
+    assert target.read_bytes() == b'{"command": "hook"}'
+
+
+def test_verdict_timeout(tmp_path):
+    from types import SimpleNamespace
+
+    from gjallarhorn.activation import fragment
+    from gjallarhorn.policy import Mode
+
+    cfg = SimpleNamespace(
+        mode=Mode.GUARD,
+        endpoint=None,
+        reviewer=SimpleNamespace(timeout=20),
+        judge=SimpleNamespace(explain=False, timeout_ms=2000),
+    )
+    data = fragment(cfg, tmp_path / "device", "codex", None)
+    assert data["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] == (
+        52 if sys.platform == "win32" else 27
+    )
+
+
+def test_windows_selection(tmp_path, monkeypatch, capsys):
+    import argparse
+
+    from gjallarhorn import activation
+    from gjallarhorn.local import Config
+
+    monkeypatch.setitem(activation.PROFILES, "minimal", ("Bash", "PowerShell"))
+    # Windows runners share the checkout. Load the configuration from a private directory.
+    path = tmp_path / "local.toml"
+    path.write_bytes((EXAMPLES / "local.toml").read_bytes())
+    activation.fragment(Config.load(path), path, "claude", None)
+    assert "Bash and PowerShell" in capsys.readouterr().err
+    parser = argparse.ArgumentParser()
+    activation.add_selection(parser)
+    assert "Bash and PowerShell" in " ".join(parser.format_help().split())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux publication")
+def test_retry_after_publication(tmp_path):
+    from gjallarhorn.activation import _publish
+
+    target = tmp_path / "hooks"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os, sys
+from pathlib import Path
+from gjallarhorn import activation
+link = os.link
+def interrupted(*args, **kwargs):
+    link(*args, **kwargs)
+    os._exit(0)
+os.link = interrupted
+activation.sync_directory = lambda directory: os._exit(0)
+activation._publish(Path(sys.argv[1]), b'expected')
+""",
+            target,
+        ],
+        check=True,
+    )
+    assert not _publish(target, b"expected")
+    assert target.stat().st_nlink == 1

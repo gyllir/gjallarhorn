@@ -34,6 +34,12 @@ def _credential(path: Path) -> str:
     return token
 
 
+def _subject(path: Path) -> str:
+    # Federation.binding validates the identifier, including surrounding whitespace.
+    with private_file(path, os.O_RDONLY) as fd:
+        return os.read(fd, 2051).decode().removesuffix("\n").removesuffix("\r")
+
+
 def _write(path: Path, value: str):
     with private_file(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as fd:
         try:
@@ -607,9 +613,7 @@ def operator(args):
             federation.organization,
             args.team,
             args.name,
-            federation.binding(
-                _credential(args.subject_file) if args.subject_file else args.subject
-            ),
+            federation.binding(_subject(args.subject_file) if args.subject_file else args.subject),
             args.kind,
         )
     elif args.cmd == "review-mode":
@@ -817,7 +821,7 @@ def operator(args):
             federation and args.org != federation.organization
         ):
             raise ValueError("Expected matching federation and IdP subject")
-        binding = federation.binding(_credential(args.idp_subject_file)) if federation else None
+        binding = federation.binding(_subject(args.idp_subject_file)) if federation else None
         print(
             json.dumps(
                 store.offboard(
@@ -926,17 +930,18 @@ def remote(args):
             # Preserve the sync failure even when a separate upload also fails.
             if args.cmd == "refresh":
                 try:
-                    try:
-                        count = deliver()
-                    finally:
-                        if config.chain:
-                            from .integrity import heartbeat
-
-                            heartbeat(client, config, args.config)
+                    count = deliver()
                 except Exception as exc:  # noqa: BLE001 - never echo event contents
                     print(f"Audit upload failed ({type(exc).__name__})", file=sys.stderr)
                 else:
                     print(f"Audit events acknowledged: {count}", file=sys.stderr)
+                if config.chain:
+                    from .integrity import heartbeat
+
+                    try:
+                        heartbeat(client, config, args.config)
+                    except Exception as exc:  # noqa: BLE001 - preserve the original sync failure
+                        print(f"Integrity heartbeat failed ({type(exc).__name__})", file=sys.stderr)
             raise
         result = {
             "revision": snapshot.policy.revision,

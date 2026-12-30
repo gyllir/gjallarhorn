@@ -1041,6 +1041,12 @@ runpy.run_module("gjallarhorn.judge_worker", run_name="__main__")
 """
     job = {"provider": "gateway", "host": "h", "port": 1, "timeout": 1}
     job |= {"ca_file": "", "gateway": {}, "token": "t"}
+    from gjallarhorn.analysis import analyze
+
+    command = " ; ".join(["echo " + " ".join(["тест"] * 63)] * 7)
+    action = dict(kind="shell.exec", command=command, **analyze(command).redacted())
+    job.update(action=action, gateway={"action": action})
+    assert len(command.encode()) <= 4096 and len(json.dumps(job)) > 32768
     result = subprocess.run(
         [sys.executable, "-c", stub],
         input=json.dumps(job).encode(),
@@ -1154,3 +1160,140 @@ def test_marked_up_names_keep_the_explanation():
     fields = {name: f"The file `{name}` changes." for name in _TEXT_FIELDS}
     words = _prose(fields, None)
     assert words and words["effect"] == "The file effect changes."
+
+
+def test_command_uses_powershell_reading(tmp_path, monkeypatch):
+    from gjallarhorn import judge
+    from gjallarhorn.actions import PowerShell, analyzed
+    from gjallarhorn.analysis import analyze
+    from gjallarhorn.catalog import describe
+
+    path = configure(
+        tmp_path,
+        SimpleNamespace(server_port=1),
+        policy=POLICY.replace("shape", "command"),
+        allow_command=True,
+        explain=True,
+        semantic_hints=True,
+    )
+    config = Config.load(path)
+    sent = []
+    monkeypatch.setattr(judge, "_call", lambda cfg, local, job: sent.append(job) or {})
+    action = PowerShell("ri -Recurse build", None, "remove-item -recurse build")
+    judge.advise(config, config.load_policy().judge, action)
+    payload = sent[0]["action"]
+    assert payload["command"] == action.command
+    assert "file.remove" in payload["categories"]
+    assert payload["reference"] == describe(analyzed(action))
+    assert payload["tree"] == analyze(action.reading, semantic_hints=True).redacted()["tree"]
+
+
+@pytest.mark.parametrize("kind", ["file.read", "mcp.call"])
+def test_command_non_shell_only_kind(tmp_path, stub, kind):
+    path = configure(
+        tmp_path, stub, policy=POLICY.replace("shape", "command"), allow_command=True, explain=True
+    )
+    data = (
+        {"path": "/work/.env"}
+        if kind == "file.read"
+        else {"server": "s", "tool": "t", "arguments": {}}
+    )
+    result = assess(path, json.dumps(dict(data, kind=kind)).encode(), source="action_json")
+    assert json.loads(stub.requests[0][1]["messages"][1]["content"]) == {"kind": kind}
+    assert result["advice"]["status"] == "ok"
+
+
+def test_shape_timeout(tmp_path, monkeypatch):
+    from gjallarhorn import judge
+    from gjallarhorn.actions import Bash
+
+    config = Config.load(
+        configure(tmp_path, SimpleNamespace(server_port=1), explain=True, timeout_ms=10000)
+    )
+    monkeypatch.setattr(judge, "_call", lambda cfg, local, job: job)
+    job = judge.advise(config, config.load_policy().judge, Bash("pwd"))
+    assert job.get("timeout") == 10
+
+
+def test_explanations_ignore_damaged_unused_cache(tmp_path, stub):
+    path = configure(
+        tmp_path, stub, policy=POLICY.replace("shape", "analysis"), explain=True, cache_seconds=600
+    )
+    config = Config.load(path)
+    config.advice_state.write_bytes(b"bad")
+    config.advice_state.chmod(0o600)
+    stub.answer = explanation()
+    assert assess(path, RAW, source="action_json")["advice"]["status"] == "ok"
+
+
+def test_backtick_command_is_not_prose():
+    from gjallarhorn.judge import _prose
+
+    command = "echo `cat token.txt` > out.log"
+    assert _prose(json.loads(explanation(effect=command)), command) is None
+
+
+def test_uncertain_breaks_consecutive_failures(tmp_path):
+    from gjallarhorn.judge_state import stats, update
+
+    cfg = Config.load(
+        configure(tmp_path, SimpleNamespace(server_port=1), cache_seconds=600, breaker_seconds=60)
+    )
+    for status in ("timeout", "error", "uncertain", "timeout"):
+        update(cfg, "action", {"status": status})
+    state = stats(cfg)
+    assert state["failures"] == 1 and not state["entries"] and not state["until"]
+
+
+@pytest.mark.parametrize("exceptional", [True, False])
+def test_uncertain_prompt(tmp_path, stub, capsys, exceptional):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.bundle import encoded
+    from gjallarhorn.confirmation import respond
+
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), explain=True)
+    path.write_text(path.read_text().replace("delegate", "guard"))
+    stub.answer = explanation(confidence=50, verdict="deny", risk="high")
+    details = assess(path, RAW, source="action_json")["explanation"]
+    event = json.loads((tmp_path / "events.jsonl").read_text())
+    if exceptional:
+        event.pop("advice")
+        event.update(verdict="deny", reason="split_required", denial_explanation="uncertain")
+    raw = encoded(
+        {
+            "event": event,
+            "action": {"command": "echo private", "cwd": "/private/path"},
+            "count": 2 if exceptional else 1,
+            "details": details,
+            "nonce": "ab" * 32,
+            "expires": int(time.time()) + 15,
+        }
+    )
+    respond(raw, Ed25519PrivateKey.generate(), lambda *_: "")
+    text = capsys.readouterr().err
+    assert "50%" in text and "uncertain" in text.splitlines()[-1] and "at your own risk" in text
+    assert "No AI assessment is available" not in text
+
+
+@pytest.mark.parametrize(
+    "command,key,value",
+    [
+        ("ls > src/main.py", "operation", None),
+        ("ls -al", "operation", "list_directory_entries"),
+        ("git status -- --short", "format", None),
+        ("git status --short -- path", "format", "compact"),
+        ("terraform workspace select production", "environment_names", ["production"]),
+        ("terraform workspace new staging", "environment_names", ["staging"]),
+        ("terraform workspace delete dev", "environment_names", ["development"]),
+        ("git grep -e --hard", "option_names", None),
+        ("git grep -e --force", "option_names", None),
+        ("git reset --hard", "option_names", ["discard_changes"]),
+    ],
+)
+def test_hint_operands(command, key, value):
+    from gjallarhorn.analysis import analyze
+
+    tree = analyze(command, semantic_hints=True).tree
+    assert tree.get("hints", {}).get(key) == value

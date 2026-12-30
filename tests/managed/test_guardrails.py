@@ -222,6 +222,46 @@ max_cost_per_day_micros=0
     assert upload(team.device, team.config) == 2
 
 
+def test_suggestions_count_people_per_matching_class(database):
+    from psycopg.types.json import Jsonb
+
+    from gjallarhorn.server.store import enroll
+
+    org = "class-votes"
+
+    def vote(person, rule):
+        device = f"device{person}"
+        enroll(database, org, "A", device, "device", subject=bytes([person]) * 32)
+        event = {
+            "action_class": "git.status.plain",
+            "reason": "class_rule",
+            "rule_id": rule,
+            "source": "action_json",
+            "mode": "enforce",
+            "verdict": "review",
+            "response": "continue",
+            "confirmation": {"outcome": "confirmed"},
+        }
+        with psycopg.connect(database) as db:
+            db.execute(
+                """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+                SELECT %s,'A',%s,gen_random_uuid(),%s,date_trunc('day',now(),'UTC') - interval '1h'
+                FROM generate_series(1,2)""",
+                (org, device, Jsonb(event)),
+            )
+
+    for i in range(5):
+        vote(i, "git.inspect" if i < 2 else "code.indirect")
+    assert not proposals(database, org)["proposals"]
+    with psycopg.connect(database) as db:
+        db.execute("INSERT INTO report_thresholds VALUES (%s,6)", (org,))
+    for i in range(5, 8):
+        vote(i, "git.inspect")
+    assert not proposals(database, org)["proposals"]
+    vote(8, "git.inspect")
+    assert [p["action_class"] for p in proposals(database, org)["proposals"]] == ["git.inspect"]
+
+
 def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatch):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -608,10 +648,16 @@ def test_scoped_learning_through_peer_review(database, server, tmp_path, monkeyp
     for name, directory in [
         ("shell.other", "/repo"),
         ("git.status.s", "/"),
+        ("git.status.s", "C:/"),
+        ("git.status.s", "d:\\"),
         ("git.status.s", "relative"),
     ]:
         with pytest.raises(ValueError):
             scoped_example(database, org, name, directory)
+    from gjallarhorn.actions import parse_action
+
+    windows = scoped_example(database, org, "git.status.s", "C:/repo")
+    assert all(parse_action(case["action"]) for case in windows["cases"])
     draft = scoped_example(database, org, "git.status.s", "/workspace")
     assert draft["requires_review"] and draft["decisions"] == 5
     target = teams[0]
@@ -1413,3 +1459,51 @@ def test_new_default_accepts_events_from_previous_clients(database, server, tmp_
     )
     send(shown)
     reject(422, send, {**shown, "verdict": "deny", "reason": "judge_outage", "response": "block"})
+
+
+@pytest.mark.parametrize("hours", [24, 168])
+@pytest.mark.parametrize("date", ["2026-03-09", "2026-11-02"])
+def test_learning_windows_are_elapsed_utc_hours(hours, date):
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from gjallarhorn.server.learning import _period
+
+    end = datetime.fromisoformat(date).replace(tzinfo=UTC)
+    _, start, stop, _ = _period("org", end.astimezone(ZoneInfo("America/New_York")), hours, 5)
+    assert stop == end and start == end - timedelta(hours=hours)
+
+
+def test_scoped_peer_allows_and_denials_drain_together(database, server, tmp_path):
+    from gjallarhorn.client import Client
+    from gjallarhorn.server.store import enroll
+
+    org = "scoped-queue"
+    a = Team(database, server, tmp_path, org, "A")
+    b = Team(database, server, tmp_path, org, "B")
+    text = """version=3
+revision="checks"
+rules=[
+ {id="check",effect="allow",argv=["git","status"]},
+ {id="publish",effect="allow",argv=["git","push"]}
+]"""
+    publish(a.admin, "A", text)
+    scoped = text.replace('argv=["git","status"]', 'argv=["git","status"],cwd="/repo"')
+    publish(
+        b.admin,
+        "B",
+        scoped.replace('effect="allow",argv=["git","push"]', 'effect="deny",argv=["git","push"]'),
+    )
+    token = enroll(database, org, "A", "joint", "device", policy_teams=("B",))
+    a.device = Client(server[0], token)
+    a.path.write_text(a.path.read_text().replace('device="client"', 'device="joint"'))
+    a.sync()
+    for command, verdict in [("git status", "allow"), ("git push", "deny")]:
+        action = {"kind": "shell.exec", "command": command, "cwd": "/repo"}
+        assert (
+            assess(a.path, json.dumps(action).encode(), source="action_json")["verdict"] == verdict
+        )
+    first = json.loads(a.config.audit.read_text().splitlines()[0])
+    reject(422, a.device.request, "POST", "/v1/events", dict(first, rule_id="publish"))
+    assert upload(a.device, a.config, incremental=True) == 2
+    assert upload(a.device, a.config, incremental=True) == 0

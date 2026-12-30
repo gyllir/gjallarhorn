@@ -143,21 +143,28 @@ RUNNERS = frozenset({"builtin", "exec", "eval", "xargs"})
 
 def restrictive(words: list[str], keep: frozenset[str] = frozenset()) -> list[str] | None:
     """Return a possible effective command, never an authorization key. Stop at a tool in `keep`."""
+    command = effective(words, keep)
+    return command[1] if command else None
+
+
+def effective(words: list[str], keep: frozenset[str] = frozenset()) -> tuple[int, list[str]] | None:
+    """Return the prefix length and the command after wrapper and global options."""
     i = 0
     while i < len(words):
         if _ASSIGNMENT.fullmatch(words[i]):
             i += 1
             continue
         tool = words[i].rsplit("/", 1)[-1]
-        if tool in keep:
+        if tool in keep or (tool in {"env", "nice"} and i + 1 == len(words)):
             break
         if tool == "eval":
             # The arguments are joined and read again as a command.
-            return restrictive(" ".join(words[i + 1 :]).split())
+            inner = effective(" ".join(words[i + 1 :]).split())
+            return (i + 1 + inner[0], inner[1]) if inner else None
         if tool == "xargs":
             next_index = _after_xargs(words, i + 1)
             if next_index is not None and next_index >= len(words):
-                return ["echo"]
+                return len(words), ["echo"]
         elif tool in _WRAPPERS:
             next_index = _skip(words, i + 1, _WRAPPERS[tool])
         else:
@@ -176,9 +183,9 @@ def restrictive(words: list[str], keep: frozenset[str] = frozenset()) -> list[st
         return None
     if tool in _GLOBAL and i + 1 < len(words):
         if words[i + 1 :] in (["--version"], ["--help"], ["-h"], ["-v"]):
-            return [tool, *words[i + 1 :]]
+            return i, [tool, *words[i + 1 :]]
         start = _skip(words, i + 1, _GLOBAL[tool])
         if start is None or start >= len(words):
             return None
-        return [tool, *words[start:]]
-    return [tool, *words[i + 1 :]]
+        return i, [tool, *words[start:]]
+    return i, [tool, *words[i + 1 :]]

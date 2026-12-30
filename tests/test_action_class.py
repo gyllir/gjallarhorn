@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from gjallarhorn.action_class import CLASSES, LITERALS, classify
-from gjallarhorn.actions import Bash, parse_action
-from gjallarhorn.catalog import CATALOG, describe
+from gjallarhorn.actions import Bash, FilePatch, parse_action
+from gjallarhorn.catalog import CATALOG, categories, describe
 from gjallarhorn.hook import assess
 from gjallarhorn.shell import parse
 
@@ -28,6 +28,10 @@ CASES = [
         ("git status && echo private", "shell.chain"),
         ("git status '--short'", "shell.unsupported"),
         ("private secret", "shell.other"),
+        ("command -v git", "shell.unsupported"),
+        ("git status && terraform destroy", "infra.destroy"),
+        ("git log && git clean -fd", "git.clean"),
+        ("git diff && git push --force", "git.force"),
     ],
 )
 def test_fixed_vocabulary(command, expected):
@@ -44,6 +48,8 @@ def test_fixed_vocabulary(command, expected):
         ('cd "$DIR"\nkubectl delete pvc demo', "cluster.volume"),
         ("cat .env | xargs echo\nls", "file.secret"),
         ('rm -rf "demo dir"\nterraform destroy', "file.remove"),
+        ('curl -sO "$URL"; rm -rf "$HOME"', "file.system"),
+        ('curl -sO "$URL"; rm -rf "$DIR"', "file.remove"),
         # A literal bucket would suggest an allow rule for the wrong command.
         ("git status\nls", "shell.unsupported"),
         ('git status "demo"', "shell.unsupported"),
@@ -55,6 +61,12 @@ def test_incomplete_commands_report_the_most_specific_class(command, expected):
     assert expected in CLASSES["shell.exec"]
     if expected in CATALOG and not expected.startswith("shell."):
         assert describe(action)["category"] == expected
+
+
+def test_incomplete_command_keeps_the_matching_rule_explanation():
+    action = Bash('curl -sO "$URL"; rm -rf "$HOME"')
+    assert describe(action, "network.download")["category"] == "network.download"
+    assert describe(action, language="de")["category"] == "file.system"
 
 
 def test_no_incomplete_command_gets_a_class_the_server_rejects():
@@ -77,6 +89,46 @@ def test_no_incomplete_command_gets_a_class_the_server_rejects():
 )
 def test_non_shell_classes(data, expected):
     assert classify(parse_action(data)) == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/etc/hosts",
+        "/usr/lib/a.so",
+        "C:/Windows/System32/drivers/etc/hosts",
+        "/etc/gjallarhorn/policy.toml",
+        "/srv/app/.env",
+        "/srv/app/main.py",
+    ],
+)
+def test_no_file_action_gets_a_class_the_server_rejects(path):
+    digest = "0" * 64
+    for action in (
+        parse_action({"kind": "file.read", "path": path}),
+        parse_action({"kind": "file.write", "path": path, "sha256": digest}),
+        FilePatch((path,), digest),
+    ):
+        assert set(categories(action)) <= CLASSES[action.kind]
+
+
+@pytest.mark.parametrize("kind", ["file.write", "file.edit", "file.patch"])
+def test_windows_system_changes(kind):
+    def changes(path):
+        target = {"paths": [path]} if kind == "file.patch" else {"path": path}
+        return categories(parse_action({"kind": kind, "sha256": "0" * 64, **target}))
+
+    path = r"C:\Windows\System32\drivers\etc\hosts"
+    assert "file.system" in changes(path)
+    assert "file.system" in changes(r"D:\Program Files\App\app.exe")
+    assert "file.system" not in changes(r"C:\Users\demo\work\hosts")
+    assert "file.system" not in changes(r"C:\WindowsOld\hosts")
+    assert "file.system" not in categories(parse_action({"kind": "file.read", "path": path}))
+
+
+def test_windows_patch_checks_each_path_case_insensitively():
+    action = FilePatch(("C:/Work/file", "C:/Windows/System32/drivers/etc/hosts"), "0" * 64)
+    assert "file.system" in categories(action)
 
 
 @pytest.mark.parametrize("mode", ["observe", "enforce", "delegate"])

@@ -590,6 +590,10 @@ def create_app(
                WHERE device_reports.generation<=EXCLUDED.generation
                  AND (device_reports.expires_at IS NULL OR device_reports.expires_at<=EXCLUDED.expires_at)
                  AND coalesce(device_reports.baseline_generation,0)<=coalesce(EXCLUDED.baseline_generation,0)
+                 AND NOT EXISTS (
+                     SELECT FROM generate_subscripts(device_reports.peer_generations,1) i
+                     WHERE device_reports.peer_generations[i] > coalesce(EXCLUDED.peer_generations[i],0)
+                 )
                RETURNING generation""",
             (
                 principal["id"],
@@ -845,7 +849,9 @@ def create_app(
         )
 
     @app.get("/v1/teams/{team}/incident/{request_id}")
-    def incident_lookup(team: str, request_id: UUID, principal=authenticated, db=connection):
+    def incident_lookup(
+        team: str, request_id: UUID, principal=authenticated, db=connection, rows=memberships
+    ):
         scope = check(principal, team, "responder")
         matches = db.execute(
             """SELECT device FROM audit_events WHERE organization=%s AND team=%s
@@ -855,11 +861,16 @@ def create_app(
         if len(matches) != 1:
             record_lookup(principal, scope, request_id, "not_found")
             raise HTTPException(404, "No unique decision")
-        return trace(team, matches[0]["device"], request_id, principal, db)
+        return trace(team, matches[0]["device"], request_id, principal, db, rows)
 
     @app.get("/v1/teams/{team}/events/{device}/{request_id}")
     def trace(
-        team: str, device: Identifier, request_id: UUID, principal=authenticated, db=connection
+        team: str,
+        device: Identifier,
+        request_id: UUID,
+        principal=authenticated,
+        db=connection,
+        rows=memberships,
     ):
         scope = (
             check(principal, team, "responder")
@@ -881,7 +892,8 @@ def create_app(
                 found["event"]["confirmation"] = {k: confirmation[k] for k in ("outcome", "count")}
         if agent := registration(db, scope, device):
             found["agent"] = agent
-        reporting.attach_guidance(db, scope, [found])
+        allowed = {r["team"] for r in rows if r["kind"] == principal["kind"]}
+        reporting.attach_guidance(db, scope, [found], allowed - {team})
         return found
 
     if service != "combined":

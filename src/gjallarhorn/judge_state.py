@@ -74,9 +74,9 @@ def update(config: Config, key: str, result: dict):
     assert local
     with _state(config) as state:
         now = int(time.time())
-        if result["status"] == "ok":
+        if result["status"] in ("ok", "uncertain"):
             state["failures"] = state["until"] = 0
-            if local.cache_seconds and not local.explain:
+            if result["status"] == "ok" and local.cache_seconds and not local.explain:
                 entries = state["entries"]
                 if len(entries) >= 128:
                     del entries[next(iter(entries))]

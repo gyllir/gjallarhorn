@@ -84,7 +84,11 @@ PowerShell. Gjallarhorn passes the text to the parser of Windows PowerShell 5.1
 in the system folder. The parser only reads. It never runs the command.
 
 The result is a normalized reading. Rules and classes apply to it, while the
-audit and the confirmation window keep the original.
+audit and the confirmation window keep the original. The size limit counts
+the submitted characters. Structured policies also block a normalized reading
+over 4096 characters, even when aliases made the original shorter.
+Cmdlet parameter names are lowercased. Quoted values
+such as `'-Release'` keep their case.
 
 | In the command | In the reading |
 | --- | --- |
@@ -126,10 +130,17 @@ double quotes when it starts a program.
 
 ## Paths in rules for files
 
+Write, Edit and patches in system folders such as `C:\Windows\System32`
+and `C:\Program Files` match `file.system`. This includes output redirected
+by `cmd /c`, even with an attached operator such as `2>`. Reading those files alone
+does not trigger this class.
+
 Write a path with drive letter, for example `c:/work/secret.txt`. Case and the
 direction of slashes do not matter. Gjallarhorn refuses network paths such as
 `\\server\share`, short names such as `SECRET~1` for files, trailing dots or
-spaces, and alternate streams. Links are not resolved, as on Linux.
+spaces, and alternate streams. The short-name check measures each component
+before lowercasing. Long names such as `quarterly-report~2025.txt`
+are accepted. Links are not resolved, as on Linux.
 
 A [restriction for a folder](policy.md#restrict-a-path-or-an-mcp-tool) such as
 `C:/work/app` also covers `/c/work/app`. It does not cover `/work/app` without a

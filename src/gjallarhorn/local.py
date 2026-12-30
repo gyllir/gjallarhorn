@@ -43,8 +43,14 @@ class AssignmentTime(ValueError):
 
 def validation_hint(error: Exception) -> str:
     """Static categories only. Exception text may include inputs or secrets."""
+    from .client_version import UpgradeRequired
     from .patterns import BroadRuleError, RulePathError
-    from .policy import ShellRuleFormatError
+    from .policy import MinimumError, ShellRuleFormatError
+
+    if isinstance(error, UpgradeRequired):
+        return "upgrade_required: update the managed client"
+    if isinstance(error, MinimumError):
+        return "minimum_mode: the configured device mode is too weak for this policy"
 
     if isinstance(error, ShellRuleFormatError):
         return "shell_rule_format: use argv or steps with operators for v2/v3 shell rules"
@@ -228,7 +234,7 @@ class Endpoint:
         paths = {}
         for key, value in fields.items():
             if key != "url":
-                if not isinstance(value, str) or not value.strip() or "\\0" in value:
+                if not isinstance(value, str) or not value.strip() or "\0" in value:
                     raise ValueError("Expected certificate path")
                 paths[key] = root / value
         return cls(endpoint_origin(url), **paths)
@@ -293,6 +299,10 @@ class Config:
         return self.audit.with_name(self.audit.name + ".budget.lock")
 
     @property
+    def delivery_guard(self):
+        return self.audit.with_name(self.audit.name + ".delivery.lock")
+
+    @property
     def guard(self):
         return self.audit.with_name(self.audit.name + ".guard")
 
@@ -302,13 +312,16 @@ class Config:
         return self.audit_queue_bytes is not None or self.chain or sys.platform == "win32"
 
     @contextmanager
-    def guard_queue(self):
+    def guard_queue(self, deadline: float | None = None):
         """Serialize short local writes and compaction, never network I/O."""
         if not self.guarded:
             yield
             return
         with private_file(self.guard, os.O_CREAT | os.O_RDWR) as lock:
-            wait_lock(lock)
+            if deadline is None:
+                wait_lock(lock)
+            else:
+                wait_lock(lock, max(0, min(LOCK_SECONDS, deadline - time.monotonic())))
             yield
 
     @classmethod
@@ -433,7 +446,7 @@ class Config:
         if key_file:
             paths.append(key_file)
         if chain:
-            paths.append(config.anchor)
+            paths.extend([config.anchor, config.delivery_guard])
         if config.guarded:
             paths.append(config.guard)
         if trust:
@@ -474,17 +487,20 @@ class Config:
             raise ValueError("Assignment changed outside sync. Refresh required.")
         return self.trust.verify(decode_json(active), allow_expired=allow_expired)
 
+    def check_policy(self, policy: Policy) -> None:
+        if self.trust and policy.baseline and policy.baseline.minimum_client_version:
+            from .client_version import UpgradeRequired, installed, supported
+
+            if not supported(installed(), policy.baseline.minimum_client_version):
+                raise UpgradeRequired("Update the managed client")
+        policy.check_mode(self.mode)
+
     def load_policy(self) -> Policy:
         if self.trust:
             policy = self.snapshot().policy
-            if policy.baseline and policy.baseline.minimum_client_version:
-                from .client_version import UpgradeRequired, installed, supported
-
-                if not supported(installed(), policy.baseline.minimum_client_version):
-                    raise UpgradeRequired("Update the managed client")
         else:
             policy = Policy.parse(read_limited(self.policy, trusted=True))
-        policy.check_mode(self.mode)
+        self.check_policy(policy)
         if self.personal:
             layer = Policy.parse(read_limited(self.personal, trusted=True), deny_only=True)
             if (

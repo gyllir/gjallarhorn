@@ -50,7 +50,8 @@ def test_independent_enrollment_covers_every_step():
         resolve(data, pub(registrar), document)
 
 
-def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path):
+@pytest.mark.parametrize("private", [True, False])
+def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path, private):
     import base64
     import hashlib
     from types import SimpleNamespace
@@ -84,6 +85,8 @@ def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path):
         os.utime(marker, (0, 0))
 
     entry("a", "B")
+    if not private:
+        (tmp_path / ("a" * 64 + ".pending")).chmod(0o644)
     entry("b", "A")
     calls = []
 
@@ -92,10 +95,11 @@ def test_queue_retries_keep_scopes_and_ciphertext_separate(tmp_path):
         return {"sha256": digest if len(calls) > 1 else "wrong"}
 
     client = SimpleNamespace(receipt=request)
-    assert flush(client, config, 1) == {"sent": 0, "failed": 1, "pending": 2}
-    assert not calls
-    assert flush(client, config, 1) == {"sent": 0, "failed": 1, "pending": 2}
-    assert flush(client, config) == {"sent": 1, "failed": 1, "pending": 1}
+    if private:
+        assert flush(client, config, 1) == {"sent": 0, "failed": 1, "pending": 2}
+        assert not calls
+    assert flush(client, config, 1) == {"sent": 0, "failed": 1 if private else 2, "pending": 2}
+    assert flush(client, config, 10 if private else 1) == {"sent": 1, "failed": 1, "pending": 1}
     assert calls == ["b" * 64] * 2
     assert len(list(tmp_path.glob("*.sealed"))) == 2
 

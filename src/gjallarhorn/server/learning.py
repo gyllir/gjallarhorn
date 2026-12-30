@@ -46,8 +46,9 @@ WITH raw AS (
 
 
 def _period(org, end, hours, minimum):
-    from datetime import timedelta
+    from datetime import UTC, timedelta
 
+    end = end.astimezone(UTC)
     return org, end - timedelta(hours=hours), end, minimum
 
 
@@ -93,7 +94,7 @@ def proposals(dsn: str, org: str) -> dict:
         rows = db.execute(
             _LEARNING_CELLS
             + """, votes AS (
-            SELECT visible,CASE WHEN reason='class_rule' THEN event->>'rule_id'
+            SELECT visible,subject,CASE WHEN reason='class_rule' THEN event->>'rule_id'
             ELSE class END AS class,answer
             FROM marked WHERE verdict IN ('review','deny')
             AND (reason IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
@@ -102,8 +103,9 @@ def proposals(dsn: str, org: str) -> dict:
         )
         SELECT class,min(answer),count(*) FROM votes
         GROUP BY class HAVING bool_and(visible) AND min(answer)=max(answer)
+            AND count(DISTINCT subject) >= %s
         ORDER BY class""",
-            _yesterday(db, org, minimum),
+            (*_yesterday(db, org, minimum), minimum),
         )
         for name, answer, count in rows:
             if name in names:
@@ -193,9 +195,9 @@ def scoped_example(dsn: str, org: str, action_class: str, cwd: str) -> dict:
 
     label(action_class)
     command = next((key for key, value in LITERALS.items() if value == action_class), None)
-    if not command or cwd == "/":
+    directory = Bash(command, cwd).cwd if command else None
+    if not command or not directory or directory.endswith("/"):
         raise ValueError("Choose a known literal and a specific work directory")
-    Bash(command, cwd)
     data = proposals(dsn, org)
     match = next(
         (

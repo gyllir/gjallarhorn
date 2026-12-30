@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import shell
-from .actions import Action, Bash
+from .actions import Action, Bash, analyzed
 from .json_input import decode_json
 from .local import Config, JudgeConfig, atomic_write, private_file, wait_lock
 from .policy import JudgeRequest
@@ -94,6 +94,7 @@ def advise(
     try:
         job: dict = {
             "port": local.port,
+            "timeout": local.timeout_ms / 1000,
             "model": local.model,
             "provider": local.provider,
             "action": _payload(action, request, semantic_hints=local.semantic_hints),
@@ -102,37 +103,39 @@ def advise(
             job["semantic_hints"] = True
         if local.structured_output:
             job["structured_output"] = True
-        explain = local.explain and request.share in ("analysis", "command")
-        if explain or (request.share == "command" and request.escalate is not False):
-            from .catalog import categories
-
-            job["action"]["categories"] = list(categories(action))
+        # Full disclosure keeps the original spelling, with the same reading as policy.
+        view = analyzed(action)
+        command = request.share == "command" and isinstance(action, Bash)
+        explain = local.explain and (request.share == "analysis" or command)
         if explain:
-            if request.share == "command" and isinstance(action, Bash):
+            if command:
                 from .analysis import analyze
 
                 job["action"].update(
-                    analyze(action.command, semantic_hints=local.semantic_hints).redacted()
+                    analyze(view.command, semantic_hints=local.semantic_hints).redacted()
                 )
             if local.semantic_hints and (request.share == "analysis" or isinstance(action, Bash)):
                 from .catalog import describe
 
                 job["semantic_hints"] = True
                 # Category names alone can obscure the operation (e.g. namespace deletion).
-                job["action"]["reference"] = describe(action, language=config.language)
+                job["action"]["reference"] = describe(view, language=config.language)
             job["language"] = config.language
-            job["timeout"] = local.timeout_ms / 1000
             # A pending review is not evidence of risk. Only denials constrain the explanation.
             if denied:
                 job["action"]["policy"] = "deny"
-        if "categories" in job["action"]:
+        if "categories" in job["action"] or (
+            command and (explain or request.escalate is not False)
+        ):
             from .catalog import recognized
 
             # The reference may name a step found in an incomplete analysis.
-            job["action"]["categories"] = list(recognized(action))
+            job["action"]["categories"] = list(recognized(view))
         if local.provider == "gateway":
-            if not config.trust or not explain or not isinstance(action, Bash):
+            if not config.trust or request.share == "shape":
                 return {"status": "disabled"}
+            if not isinstance(action, Bash):
+                return {"status": "error"}
             job.update(
                 host=local.host,
                 ca_file=local.gateway_ca_file,
@@ -148,7 +151,7 @@ def advise(
                 },
             )
         key = None
-        if local.cache_seconds or local.breaker_seconds:
+        if (local.cache_seconds and not local.explain) or local.breaker_seconds:
             from .judge_state import identity, lookup, update
 
             key = identity(job, revision, action, local.profile)
@@ -216,7 +219,7 @@ def _prose(fields: dict, command: str | None) -> dict[str, str] | None:
         text = value.replace("`", "").strip()
         if (
             not 8 <= len(text) <= 360
-            or (command and len(command) >= 8 and command in text)
+            or (command and len(command) >= 8 and (command in value or command in text))
             or any(marker in text.lower() for marker in ("http://", "https://"))
         ):
             return None

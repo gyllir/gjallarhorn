@@ -806,10 +806,17 @@ def test_device_daily_cap_shared_by_replicas(database, tmp_path):
         with ThreadPoolExecutor(2) as pool:
             assert sorted(pool.map(charge, ["client", "client"])) == [200, 429]
         assert charge("other") == 200
+        from gjallarhorn.server.store import inventory
+
+        before = inventory(database, org)["recovery_digests"]
+        assert before["judge_device_usage"]["rows"] == 2
         team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": cfg})
         assert charge("client", 2) == 429
         with psycopg.connect(database) as db:
             db.execute("UPDATE judge_device_usage SET day=day-1 WHERE organization=%s", (org,))
+        after = inventory(database, org)["recovery_digests"]
+        assert after["judge_device_usage"] != before["judge_device_usage"]
+        assert after["judge_usage"] == before["judge_usage"]
         assert charge("client", 2) == 200
 
 
@@ -894,3 +901,94 @@ def test_signed_budget_group_and_deadline(database, tmp_path, issuer):
         sleep(max(0, (until - datetime.now(UTC)).total_seconds()))
         assert _reserve_left(database, org) == 20
         reject(409, client.request, "POST", endpoint, grant)
+
+
+def test_catalog_change_stops_evaluation_retry(database, tmp_path, monkeypatch):
+    from gjallarhorn.server import gateway
+
+    org = "retrycatalog"
+    with running_server(database, models=registry(org)) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        cfg = dict(CONFIG, profiles={"primary": dict(PROFILE, retries=1)})
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": cfg})
+
+        def fail(*args):
+            team.admin.request("PUT", ROOT, {"expected_generation": 1, "config": cfg})
+            raise TimeoutError
+
+        monkeypatch.setattr(gateway.providers, "infer", fail)
+        run = {"generation": 1, "profile": "primary", "command": "echo simulated"}
+        result = team.admin.request("POST", ROOT + "/evaluate", run)
+        assert result["generation"] == 1 and result["latency_ms"] >= 0
+        assert result["assessment"] == {"status": "timeout"}
+        assert result["micros"] == _accounting(database, org)["evaluation"]["reserved_micros"] == 10
+        reject(409, team.admin.request, "POST", ROOT + "/evaluate", run)
+
+
+def test_model_check_distinguishes_hidden_teams(database, monkeypatch):
+    from gjallarhorn.server import gateway, model_check
+
+    org = "split-check"
+    enroll(database, org, "A", "lead", "admin")
+    admins = [{"team": "A", "id": "lead"}, {"team": "B", "id": "peer"}]
+    models = Registry.model_validate(
+        dict(registry(org).model_dump(), admins=admins, independent_review=True)
+    )
+    monkeypatch.setattr(gateway, "_team_scoped", lambda db: True)
+    monkeypatch.setattr(gateway, "_pending", lambda *args: None)
+    issues = model_check.check(database, models)["issues"]
+    assert "unverifiable_admins" in issues
+    assert "no_independent_pair" not in issues and "unavailable_admins" not in issues
+    models.admins[1].team = "A"
+    assert "unavailable_admins" in model_check.check(database, models)["issues"]
+
+
+def test_new_grant_after_spent_reserve_expires(database, tmp_path):
+    import psycopg
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import budget, gateway
+
+    org = "spent-reserve"
+    models = registry(org)
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        config = dict(
+            CONFIG, monthly_micros=100, teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=20)}
+        )
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+    catalog = gateway.Catalog.model_validate(config)
+    with psycopg.connect(database, row_factory=dict_row) as db:
+        day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+        month = day.strftime("%Y-%m")
+        db.execute(
+            """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,expires_at)
+            VALUES (%s,'prior','A',1,%s,30,'workflow',now()-interval '1 second')""",
+            (org, month),
+        )
+        db.execute(
+            """INSERT INTO judge_usage(organization,generation,team,profile,day,purpose,calls,units)
+            VALUES (%s,1,'A','primary',%s,'live',5,50)""",
+            (org, day),
+        )
+
+        def check(cost):
+            budget.check(db, org, "A", catalog, day, cost, 1)
+
+        with pytest.raises(HTTPException, match="Monthly budget exhausted"):
+            check(1)
+        grant = budget.Grant(ticket="new", generation=1, month=month, amount_micros=10)
+        for _ in range(2):
+            gateway.grant(db, models, "A", grant, "workflow")
+        check(10)
+        with pytest.raises(HTTPException, match="Monthly budget exhausted"):
+            check(11)
+        assert budget.status(db, org, gateway._head(db, org))["rows"][1]["warning"] == 80
+        # A second ticket adds only its own amount, even after more spending.
+        db.execute("UPDATE judge_usage SET units=55 WHERE organization=%s", (org,))
+        gateway.grant(db, models, "A", grant.model_copy(update={"ticket": "next"}), "workflow")
+        check(15)
+        with pytest.raises(HTTPException, match="Monthly budget exhausted"):
+            check(16)
+    assert _reserve_left(database, org) == 30

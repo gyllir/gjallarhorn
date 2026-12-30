@@ -14,7 +14,7 @@ registration and refresh before the one-hour expiry.
 For scheduled use run `control refresh` with the same arguments as `sync`.
 It attempts sync first, then sends up to 100 pending events even when
 sync fails. Either failure results in a nonzero exit. On sync failure
-stderr reports upload progress or failure separately. A failed upload
+stderr reports upload progress and heartbeat failures separately. A failed upload
 leaves a successfully installed policy in place. The private `.cursor` file beside the log advances only after each server
 acknowledgment. If a response is lost, the server recognizes an identical
 retry. Invalid lines stop delivery. Resolve the cause and preserve the log
@@ -38,8 +38,9 @@ The CLI does not install these units. Keep the token readable only by the
 device account. The process refreshes outside the hook's critical path.
 An unattended client must monitor failures and log space. Drain the backlog
 before rotating a log. The cursor detects common file replacements and
-truncations but cannot recover a deleted log. A cursor without its log
-causes refresh to fail. For unchained logs, pause writers and refresh,
+truncations but cannot recover a deleted log. A cursor or chain head without
+its log causes refresh to fail and offline status to report a missing queue.
+For unchained logs, pause writers and refresh,
 drain the queue, then install a private empty replacement before resuming.
 Never truncate a chained log to silence a refresh error.
 
@@ -54,7 +55,8 @@ gjallarhorn control status --config "$state/device.toml" --url http://127.0.0.1:
 ```
 
 The report shows device scope, mode, verified revisions, remaining local
-lifetime in seconds and which key pin matched. It checks up to 100 pending
+lifetime in seconds and which key pin matched. An incompatible device mode
+or client version makes the policy invalid. The command checks up to 100 pending
 audit records for the right shape and device scope. `pending_bytes` covers
 the entire remaining file. `more_pending` indicates records beyond this
 bounded check. `cursor: replay` means refresh would start at byte zero,
@@ -141,7 +143,7 @@ guarantee that the database retains the record indefinitely.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 38 and
+Upgrade operators, database, API replicas and readers to schema 39 and
 [refresh grants](../examples/runtime-grants.sql) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
@@ -174,7 +176,13 @@ Schedule refresh independently of the hook, more often than every ten
 minutes. Review the Devices table. Each receipt links to the previous
 digest. The service checks sequence and digest in the transaction that
 commits the event. A heartbeat can commit a pending tip before it arrives.
-Retries of identical receipts are idempotent. Inspect the following states.
+Retries of identical receipts are idempotent. Chained uploads, immediate
+receipts and heartbeats take turns using a private `.delivery.lock` file
+beside the log. Hooks can still append events. Update all processes sharing
+the queue together. A busy lock can delay delivery. If the head advances
+during three consecutive checks, refresh reports a busy queue and leaves the
+next heartbeat to the next run. Before the first assignment, a device without
+a manifest reports `unchecked`. Inspect the following states.
 
 | State | Operator action |
 |---|---|

@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 
 pytest.importorskip("fastapi")
+from gjallarhorn.actions import Bash
 from gjallarhorn.event import Event
-from gjallarhorn.policy import Policy
+from gjallarhorn.layers import intersect
+from gjallarhorn.policy import Policy, Rule, Verdict
 from gjallarhorn.server.audit import matches
 
 TEAM = b'''revision = "both"
@@ -153,3 +156,195 @@ def test_explanation_status_only_for_fixed_denials(changes):
     assert event(denial_explanation="no_text").denial_explanation == "no_text"
     with pytest.raises(ValueError):
         event(**({"denial_explanation": "available"} | changes))
+
+
+def test_historical_allow_uses_a_possible_common_directory():
+    from gjallarhorn.layers import intersect
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+
+    status = Bash("git status")
+    home = Policy("both", (Rule("status", status, Verdict.ALLOW),), version=3)
+
+    def peer(command, cwd, effect=Verdict.ALLOW):
+        return Policy("peer", (Rule("r", Bash(command, cwd), effect),), version=3)
+
+    scoped = peer(status.command, "/repo")
+    team = intersect(home, [("B", 1, scoped)])
+    claim = event(rule_id="status", verdict="allow", response="continue")
+    assert team.evaluate(Bash("git status", "/repo"), Mode.ENFORCE).rule_id == "status"
+    assert matches(claim, team, None)
+    for conflict in (
+        peer("git status", "/other"),
+        peer("git status", None, Verdict.DENY),
+        peer("git push", "/repo"),
+    ):
+        assert not matches(claim, intersect(home, [("B", 1, scoped), ("C", 1, conflict)]), None)
+
+
+def test_historical_peer_review_of_one_step():
+    from gjallarhorn.layers import intersect
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+
+    action = Bash("pwd && git status")
+    home = Policy("both", (Rule("check", action, Verdict.ALLOW),), version=3)
+    peer = Policy("peer", (Rule("ask", Bash("pwd"), Verdict.REVIEW),), version=3)
+    team = intersect(home, [("B", 1, peer)])
+    decision = team.evaluate(action, Mode.ENFORCE)
+    assert decision.reason == "review_rule"
+    assert matches(
+        event(rule_id=decision.rule_id, verdict="review", reason="review_rule"), team, None
+    )
+    assert not matches(event(rule_id="check", verdict="allow", response="continue"), team, None)
+
+
+def test_historical_length_limit_applies_before_rendering():
+    from dataclasses import replace
+
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+
+    rule = Rule("check", Bash("pwd && git status"), Verdict.ALLOW)
+    team = Policy("both", (rule,), version=3, max_command_chars=15)
+    claim = event(rule_id="check", verdict="allow", response="continue")
+    assert team.evaluate(Bash("pwd&&git status"), Mode.ENFORCE).rule_id == "check"
+    assert matches(claim, team, None)
+    assert not matches(claim, replace(team, max_command_chars=14), None)
+    denied = Rule("freeze", Bash("git status"), Verdict.DENY)
+    assert not matches(claim, replace(team, rules=(rule, denied)), None)
+
+
+@pytest.mark.parametrize("mode", ["observe", "advise"])
+def test_historical_review_uses_recorded_mode(mode):
+    from gjallarhorn.policy import Bash, JudgeRequest, Mode, Rule, Verdict
+
+    rule = Rule("ask", Bash("sudo -i"), Verdict.REVIEW)
+    team = Policy("both", (rule,), version=3, judge=JudgeRequest("p", "analysis"))
+    claim = {"rule_id": "ask", "verdict": "review", "reason": "review_rule"}
+    assert team.evaluate(rule.action, Mode(mode)).rule_id == "ask"
+    assert matches(event(**claim, mode=mode, response="continue"), team, None)
+    assert not matches(event(**claim), team, None)
+
+
+def historical_match(policy, decision):
+    record = event(
+        **vars(decision), response="continue" if decision.verdict == "allow" else "block"
+    )
+    return matches(record, policy, None)
+
+
+def test_peer_fragment_audit():
+    chain = Bash("pwd && git status")
+    home = Policy("a", (Rule("ok", chain, Verdict.ALLOW),), version=3)
+    peer = Policy("b", (Rule("ask", Bash("pwd"), Verdict.REVIEW),), version=3)
+    policy = intersect(home, [("ops", 1, peer)])
+    decision = policy.evaluate(chain)
+    assert decision.reason == "review_rule"
+    assert historical_match(policy, decision)
+
+
+def test_compact_chain_audit():
+    rule = Rule("ok", Bash("git status && git diff --stat"), Verdict.ALLOW)
+    policy = Policy("a", (rule,), version=3, max_command_chars=28)
+    decision = policy.evaluate(Bash("git status&&git diff --stat"))
+    assert decision.verdict == Verdict.ALLOW
+    assert policy.evaluate(rule.action).reason == "split_required"
+    assert historical_match(policy, decision)
+    assert not historical_match(replace(policy, max_command_chars=26), decision)
+
+
+def test_powershell_alias_audit():
+    rule = Rule("ok", Bash("get-content README.md"), Verdict.ALLOW)
+    policy = Policy("a", (rule,), version=3, max_command_chars=16)
+    record = event(source="claude_powershell", rule_id="ok", verdict="allow", response="continue")
+    assert matches(record, policy, None)
+    assert not matches(record.model_copy(update={"source": "claude_code"}), policy, None)
+
+
+def test_legacy_identical_denial():
+    first = Rule("first", Bash("pwd"), Verdict.DENY)
+    last = replace(first, id="last")
+    policy = Policy("a", (first, last), version=3)
+    assert matches(event(rule_id="first"), policy, None)
+    assert matches(event(rule_id="last"), policy, None)
+    assert not matches(event(rule_id="last", verdict="allow", response="continue"), policy, None)
+
+
+@pytest.mark.parametrize("version", [1, 3])
+def test_deny_rule_cannot_authorize_allow(version):
+    stop = Rule("stop", Bash("git push"), Verdict.DENY)
+    policy = Policy("both", (stop,), version=version)
+    assert matches(event(rule_id="stop"), policy, None)
+    assert not matches(event(rule_id="stop", verdict="allow", response="continue"), policy, None)
+
+
+@pytest.mark.parametrize(
+    "command,name",
+    [
+        ("python3.12 -m pip install demo", "python.install"),
+        ("kubectl delete deployment.apps/web -n prod", "cluster.workload"),
+        ("bash -ec ./build", "code.embedded"),
+    ],
+)
+def test_historical_class_difference(command, name, caplog):
+    allow = Rule("ok", Bash(command), Verdict.ALLOW)
+    team = Policy("both", (allow,), version=3)
+    org = Policy("org", (), version=3, class_rules=((name, Verdict.DENY),))
+    claim = event(rule_id="ok", verdict="allow", response="continue", baseline_revision="org")
+    assert matches(claim, team, replace(org, class_rules=()))
+    assert not caplog.records
+    assert not matches(claim, team, replace(org, rules=(replace(allow, effect=Verdict.DENY),)))
+    assert not matches(claim, replace(team, max_command_chars=5), org)
+    assert matches(claim, team, org)
+    assert len(caplog.records) == 1
+    assert claim.request_id in caplog.text and name in caplog.text and command not in caplog.text
+    assert matches(claim, replace(team, class_rules=org.class_rules), org)
+
+
+def test_historical_peer_class_difference():
+    allow = Rule("ok", Bash("bash -ec ./build"), Verdict.ALLOW)
+    team = Policy("both", (allow,), version=3)
+    peer = replace(team, revision="other", class_rules=(("code.embedded", Verdict.DENY),))
+    claim = event(rule_id="ok", verdict="allow", response="continue")
+    assert matches(claim, peer, None)
+    assert not matches(claim, intersect(team, [("B", 1, replace(peer, rules=()))]), None)
+    assert matches(claim, intersect(team, [("B", 1, peer)]), None)
+    scoped = replace(allow, action=Bash("bash -ec ./build", "/repo"))
+    assert matches(claim, intersect(team, [("B", 1, replace(peer, rules=(scoped,)))]), None)
+
+
+@pytest.mark.parametrize("effect", [Verdict.DENY, Verdict.REVIEW])
+def test_historical_same_team_class(effect):
+    allow = Rule("ok", Bash("python3.12 -m pip install demo"), Verdict.ALLOW)
+    team = Policy("a", (allow,), version=3, class_rules=(("python.install", effect),))
+    assert matches(event(rule_id="ok", verdict="allow", response="continue"), team, None)
+
+
+@pytest.mark.parametrize(
+    "command,names,accepted",
+    [
+        ("kubectl delete all --all -n prod", ("cluster.workload", "cluster.pod"), True),
+        ("git push --force", ("git.force",), False),
+        ("git push --force ./ssh", ("git.force",), False),
+        ("ssh h git push --force", ("git.force",), True),
+        ("timeout 60 ssh h systemctl stop nginx", ("service.stop",), True),
+        ("sudo -u deploy ssh h git push --force", ("git.force",), True),
+        ("/usr/bin/ssh h git push --force", ("git.force",), True),
+        ("env LANG=C ssh h systemctl stop nginx", ("service.stop",), True),
+        ("nohup ssh h systemctl stop nginx", ("service.stop",), True),
+        ("ssh h uptime && git push --force", ("git.force",), False),
+        ("find . -name x && git reset --hard", ("git.discard",), False),
+        ("find . -name x ; terraform destroy", ("infra.destroy",), False),
+        ("ssh h git push --force && git push --force", ("git.force",), False),
+        ("docker compose down -v --dry-run | tee log", ("docker.volume_remove",), True),
+        ("ls | xargs crontab -l", ("scheduler.modify",), True),
+        ("ls | xargs git clean -nd", ("git.clean",), True),
+        ("ls | xargs aws s3 rm s3://b/x --dryrun", ("cloud.delete",), True),
+        ("ls | xargs docker compose down -v --dry-run", ("docker.volume_remove",), True),
+        ("git push --force && rm -rf /srv/data", ("file.remove", "git.force"), False),
+    ],
+)
+def test_historical_class_scope(command, names, accepted):
+    allow = Rule("ok", Bash(command), Verdict.ALLOW)
+    team = Policy("a", (allow,), version=3)
+    org = Policy("org", (), version=3, class_rules=tuple((name, Verdict.DENY) for name in names))
+    claim = event(rule_id="ok", verdict="allow", response="continue", baseline_revision="org")
+    assert matches(claim, team, org) is accepted

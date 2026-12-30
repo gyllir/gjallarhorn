@@ -376,7 +376,7 @@ for [token rotation](team-operations.md#replace-a-local-credential) and
 
 ## Require a minimum client version
 
-Set `minimum_client_version = "0.5.0a4"` at the top level of a version 3
+Set `minimum_client_version = "0.5.0a5"` at the top level of a version 3
 organization policy. Use three numeric components with an optional
 `aN`, `bN` or `rcN` suffix. Deploy compatible clients through the normal
 software distribution channel before activating the requirement.
@@ -407,8 +407,11 @@ device, endpoint and a fresh nonce. A missing credential, network error,
 wrong signature or intervening policy change prevents release. The hook
 never releases an action later when queued delivery succeeds. Retry with
 a new request after restoring connectivity. With chained delivery an
-earlier unsent record can prevent immediate acknowledgement. Refresh to
-drain the queue first.
+earlier unsent record can prevent immediate acknowledgement. The hook
+checks the last acknowledged link and the pending suffix against the head
+within its five-second receipt budget. It uploads through the waiting decision.
+Later events wait for normal delivery. Scheduled refresh still verifies the
+entire local chain.
 
 An event marked `receipt_required` records the intended policy response
 before delivery. Its `continue` value indicates a confirmed decision
@@ -424,7 +427,8 @@ confirmation that was valid then but fails the newest organization policy
 is stored and acknowledged. Its `superseded_by` field holds the newest
 generation at first receipt. Causes include a withdrawn reviewer key, a
 stricter confirmation level, blocked exceptions, personal review and a
-stricter outage mode. Responders see the field in the incident view. Exports
+stricter outage mode, including a return from `review` to the default
+`elevated`. Responders see the field in the incident view. Exports
 and SIEM records carry it as well. Retries never change it.
 
 The field documents authority on arrival. It cannot establish whether the
@@ -446,7 +450,8 @@ It also supports distinct-person counting for aggregate reports.
 On departure disable sign-in at the IdP, stop pending provisioning, and run
 the operator command with the original reference. Include both optional
 federation arguments to terminate the associated federated grants as well.
-The IdP file holds the exact subject string for the configured issuer.
+The private IdP file holds the exact UTF-8 subject string for the configured
+issuer. Embedded spaces are preserved. A final line ending is optional.
 Check the mapping in the source directory before submitting it.
 
 ```sh
@@ -493,7 +498,9 @@ generations in sorted team order. Peer rule references use an opaque digest
 of team, revision and rule ID. Historical checks use the original generation
 even after a new policy is published. From schema 36, a current installation
 and canary confirmation also require the ordered generations of all additional
-teams. Reapply both grant files and any team scopes before starting services.
+teams. A delayed installation report that lowers or omits a previously
+acknowledged generation returns HTTP 409. Reapply both grant files and
+any team scopes before starting services.
 Older reports with multiple memberships remain behind until a new client
 syncs. A scoped database reader unable to verify another team sees unverified. To change membership revoke
 the previous credential and provision a fresh device ID and snapshot location.
@@ -583,9 +590,11 @@ user manager startup. With lingering or concurrent sessions this may
 differ from every login. The unit requires the installation path shown
 above. Keep the existing refresh timer for subsequent synchronization.
 
-A successful command verifies the current assignment and generates missing
-registrations. Identical files are left in place. Configure each host to
-load its dedicated file and complete any required interactive trust prompt.
+Login activation checks the candidate against the device mode and client
+version before replacing the cache or reporting installation. A successful
+command generates missing registrations. Identical files are left in place.
+Configure each host to load its dedicated file and complete any required
+interactive trust prompt.
 A missing credential, failed sync, incomplete signed set or conflicting
 file fails the command. Correct the cause and retry. A failed login sync
 does not remove previous registrations or invalidate an unexpired offline

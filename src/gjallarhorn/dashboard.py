@@ -267,7 +267,9 @@ def render(team: str, report: dict) -> str:
             ),
             event_rows,
             (4, 5),
-        ),
+        )
+        if records
+        else "",
         history_table=_table(
             (
                 "Generation",

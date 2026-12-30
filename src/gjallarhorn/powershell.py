@@ -39,7 +39,11 @@ function Word($item) {
         if ($item.Argument) { $text += ':' + $item.Argument.Extent.Text }
         return $text
     }
-    if ($type -like '*StringExpressionAst' -or $type -eq 'StringConstantExpressionAst') { return $item.Value }
+    if ($type -like '*StringExpressionAst' -or $type -eq 'StringConstantExpressionAst') {
+        # Only FileRedirectionAst contributes a bare operator.
+        if ($item.Value -match '^[<>]+$') { return "'" + $item.Value + "'" }
+        return $item.Value
+    }
     return $item.Extent.Text
 }
 $body = $tree.EndBlock
@@ -73,6 +77,16 @@ foreach ($node in $tree.FindAll($wanted, $true)) {
             $found = $ExecutionContext.InvokeCommand.GetCommand($words[0], 'Alias')
             if ($found) { $alias = $found.Definition }
         } else { $words[0] = 'invoke-dynamic' }
+        $program = if ($alias) { $alias } else { $words[0] }
+        if ($program -match '(?:^|[\\/])[a-z]+-[a-z][a-z0-9]*$') {
+            for ($i = 1; $i -lt $node.CommandElements.Count; $i++) {
+                $part = $node.CommandElements[$i]
+                if ($part.GetType().Name -eq 'CommandParameterAst') {
+                    $words[$i] = '-' + $part.ParameterName.ToLowerInvariant() +
+                        $words[$i].Substring(1 + $part.ParameterName.Length)
+                }
+            }
+        }
     } else {
         $words = @('invoke-member', $node.Member.Extent.Text, $node.Expression.Extent.Text) +
             @($node.Arguments | Where-Object { $_ } | ForEach-Object { Word $_ })
@@ -113,8 +127,6 @@ def _words(name: str, words: list[str]) -> list[str]:
     """Fold what PowerShell treats alike: case and the direction of slashes."""
     first = (name or words[0]).replace("\\", "/").lower()
     plain = [word.replace("\\", "/") for word in words[1:]]
-    if _CMDLET.fullmatch(first.rsplit("/", 1)[-1]):
-        plain = [word.lower() if re.match(r"-[A-Za-z]", word) else word for word in plain]
     return [first, *plain]
 
 
@@ -159,14 +171,24 @@ def read(action: Bash) -> tuple[PowerShell, tuple[tuple[str, ...], ...]]:
         if not words:
             raise ValueError("Shell parser unavailable")
         resolved = _words(alias, words)
-        found += [_bare(resolved), _bare(_words("", words))]
-        text += ("" if last is None else " | " if pipe == last else " ; ") + shlex.join(resolved)
+        for reading in (resolved, _words("", words)):
+            found.append(_bare(reading))
+            # File targets still contribute classes, but are not part of argv.
+            if ">" in reading[1:]:
+                found.append(_bare(reading[: reading.index(">", 1)]))
+        text += "" if last is None else " | " if pipe == last else " ; "
+        text += " ".join(w if w == ">" else shlex.quote(w) for w in resolved)
         last = pipe
     if not rows or not all(row[0] for row in rows):
         names = {words[0] for words in found} | {
             words[1].lower() for words in found if words[0] == "invoke-member" and len(words) > 1
         }
-        if "invoke-expression" in names and names & _DOWNLOADS:
+        # A fixed cmdlet name has no reference to the download. Actual pipes remain in text.
+        if names & _DOWNLOADS and any(
+            row[0] == "invoke-expression"
+            and not (len(row) == 2 and _CMDLET.fullmatch(row[1].lower()))
+            for row in found
+        ):
             # The download may reach the interpreter through a variable or an argument.
             text += " ; invoke-webrequest | invoke-expression"
         # Parentheses never form a literal chain, so no allow rule can match.

@@ -109,7 +109,10 @@ listener proves possession of the key before receiving command text or
 MCP arguments. Anyone who can access that terminal may see sensitive
 data. Enter the displayed random code for each required step, or
 decline with any other input. Both steps share the timeout and may be
-performed by one person. Two independent custodians are required for
+performed by one person. PIN entry and both federated exchanges share the
+same deadline. The local reviewer accepts up to 8 MiB for the encoded
+challenge, including escaped MCP arguments. The host input limit stays at
+1 MiB. Two independent custodians are required for
 [opening sealed evidence](audit-learning.md), a separate operation.
 
 ### Optional private browser view

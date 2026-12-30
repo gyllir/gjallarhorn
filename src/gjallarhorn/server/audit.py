@@ -2,13 +2,45 @@
 # SPDX-License-Identifier: MPL-2.0
 """Validate historical rule claims without receiving the original action."""
 
+import logging
 from dataclasses import replace
 
 from fastapi import HTTPException
 
+from .. import shell
+from ..actions import Bash, PowerShell
+from ..catalog import forwarded_classes
 from ..event import Event
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
+
+# Classes whose detectors gained matches since the 0.5.0a4 release.
+# Replay cannot tell which spelling an older device already recognized.
+_WIDENED = frozenset(
+    {
+        "cloud.delete",
+        "cluster.namespace",
+        "cluster.pod",
+        "cluster.volume",
+        "cluster.workload",
+        "code.embedded",
+        "database.drop",
+        "database.truncate",
+        "docker.volume_remove",
+        "file.pipeline",
+        "file.remove",
+        "file.secret",
+        "file.ssh",
+        "file.system",
+        "git.clean",
+        "network.download",
+        "network.execute",
+        "network.upload",
+        "ownership.recursive",
+        "python.install",
+        "scheduler.modify",
+    }
+)
 
 
 def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
@@ -31,8 +63,94 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         )
     if rule.action.kind != event.kind:
         return False
-    actual = replace(team, baseline=baseline).evaluate(rule.action)
-    return actual == Decision(Verdict(event.verdict), event.reason, event.rule_id)
+    policy = replace(team, baseline=baseline)
+    expected = Decision(Verdict(event.verdict), event.reason, event.rule_id)
+    mode = Mode(event.mode)
+
+    def evaluate(action, policy):
+        actual = policy.evaluate(action, mode)
+        if actual.reason != "split_required" or not isinstance(action, Bash) or source.version < 2:
+            return actual
+        # The event omits the spelling. Try the same literal chain without optional spaces.
+        chain = shell.parse(action.command)
+        if not chain:
+            return actual
+        compact = chain.steps[0] + "".join(
+            op + step for op, step in zip(chain.operators, chain.steps[1:], strict=True)
+        )
+        actual = policy.evaluate(Bash(compact, action.cwd), mode)
+        if actual.reason == "split_required" and event.source in ("claude_powershell", "codex"):
+            # The device expands PowerShell aliases before matching rules.
+            aliases = {"get-content": "gc", "get-childitem": "ls", "remove-item": "ri"}
+            for name, alias in aliases.items():
+                if compact.startswith(name + " "):
+                    original = alias + compact[len(name) :]
+                    return policy.evaluate(PowerShell(original, action.cwd, compact), mode)
+        return actual
+
+    def decide(action):
+        actual = evaluate(action, policy)
+        if rule.effect != expected.verdict or actual.reason not in (
+            "organization_class",
+            "class_rule",
+        ):
+            return actual
+
+        widened = _WIDENED
+        if isinstance(action, Bash):
+            widened |= forwarded_classes(action)
+        if actual.rule_id not in widened:
+            return actual
+
+        # A single action can now match several classes across multiple policies.
+        def without_widened(layer: Policy) -> Policy:
+            return replace(
+                layer,
+                class_rules=tuple(pair for pair in layer.class_rules if pair[0] not in widened),
+                layers=tuple(without_widened(peer) for peer in layer.layers),
+                baseline=without_widened(layer.baseline) if layer.baseline else None,
+            )
+
+        if evaluate(action, without_widened(policy)) != expected:
+            return actual
+        logging.getLogger("gjallarhorn.audit").warning(
+            "class_difference request_id=%s reported=%s current=%s class=%s",
+            event.request_id,
+            event.verdict,
+            actual.verdict,
+            actual.rule_id,
+        )
+        return expected
+
+    actual = decide(rule.action)
+    if actual == expected:
+        return True
+    if (
+        rule.effect is Verdict.DENY
+        and event.verdict == "deny"
+        and actual.verdict is Verdict.DENY
+        and actual.reason == event.reason
+    ):
+        # Older devices selected the last identical denial in the same policy.
+        for layer in source.layers or (source,):
+            if rule in layer.rules:
+                same = [
+                    r for r in layer.rules if r.action == rule.action and r.effect is Verdict.DENY
+                ]
+                if len(same) > 1 and actual.rule_id == same[0].id and rule == same[-1]:
+                    return True
+    # Another layer's allow can supply the missing cwd or the whole chain
+    # containing a reviewed step. Require a witness that wins across all layers.
+    if not team.layers or not isinstance(rule.action, Bash):
+        return False
+    command = rule.action.command
+    return any(
+        other.effect is Verdict.ALLOW
+        and isinstance(other.action, Bash)
+        and command in other.action.command
+        and decide(other.action) == expected
+        for other in team.rules
+    )
 
 
 def authorize(
@@ -61,7 +179,7 @@ def authorize(
         event.reason == "judge_review"
         and event.advice
         and event.advice.status not in ("ok", "cached")
-        and effective.outage_configured
+        and (not earlier or effective.outage_configured)
         and effective.outage_mode != "review"
     ):
         raise ValueError("Outage review requirements changed")

@@ -3,6 +3,7 @@
 """Publish a separate host registration only after a fresh managed sync."""
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -50,6 +51,8 @@ def _conflict(existing: bytes, planned: bytes) -> RegistrationConflict:
     programs = ("command", "bash")
     if not _values(old, programs):
         cause = "The existing file is not a registration from this tool."
+    elif old == new:
+        cause = "The JSON values match but the formatting differs."
     elif _values(old, ("matcher",)) != _values(new, ("matcher",)):
         cause = "It covers a different tool profile. Repeat the original --profile or --tool."
     elif _values(old, programs) != _values(new, programs):
@@ -67,8 +70,8 @@ def add_selection(parser: argparse.ArgumentParser) -> None:
     group.add_argument(
         "--profile",
         choices=PROFILES,
-        help="Claude Code: minimal (Bash), standard (+Write/Edit), extended (+Read/MCP). "
-        "Omitting both options keeps Bash only.",
+        help=f"Claude Code: minimal ({' and '.join(PROFILES['minimal'])}, default), "
+        "standard (+Write/Edit), extended (+Read/MCP).",
     )
     group.add_argument(
         "--tool",
@@ -90,13 +93,16 @@ def fragment(config, path, host, tools, profile=None):
     )
     if config.endpoint and config.endpoint.token_file:
         timeout += 6
-    if config.judge and config.judge.explain:
+    if config.judge:
         timeout += (config.judge.timeout_ms + 999) // 1000
     if host == "claude":
         if profile and tools:
             raise ValueError("Choose a profile or individual tools")
         if not profile and not tools:
-            print("Bash only. Use --profile standard to include Write and Edit.", file=sys.stderr)
+            shells = " and ".join(PROFILES["minimal"])
+            print(
+                f"{shells} only. Use --profile standard to include Write and Edit.", file=sys.stderr
+            )
         selected = tuple(tools) if tools else PROFILES[profile or "minimal"]
         return claude.hook_settings(binary, path, config.mode, tools=selected, timeout=timeout)
     if tools or profile:
@@ -113,12 +119,27 @@ def _check_destination(target):
 
 def _publish(target, content):
     _check_destination(target)
-    with tempfile.NamedTemporaryFile(dir=target.parent) as tmp:
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as tmp:
         tmp.write(content)
         tmp.flush()
         os.fsync(tmp.fileno())
         try:
-            os.link(tmp.name, target)
+            if sys.platform == "linux":
+                # RENAME_NOREPLACE publishes exactly one name even if the process stops here.
+                import ctypes
+
+                rename = ctypes.CDLL(None, use_errno=True).renameat2
+                at_fdcwd, noreplace = -100, 1
+                if rename(
+                    at_fdcwd, os.fsencode(tmp.name), at_fdcwd, os.fsencode(target), noreplace
+                ):
+                    error = ctypes.get_errno()
+                    if error not in (errno.EINVAL, errno.ENOSYS):
+                        raise OSError(error, os.strerror(error))
+                    # Network file systems can lack the flag.
+                    os.link(tmp.name, target)
+            else:
+                os.link(tmp.name, target)
         except FileExistsError:
             if (existing := read_limited(target, trusted=True)) != content:
                 raise _conflict(existing, content) from None
@@ -150,7 +171,7 @@ def activate(args):
     if not endpoint or not endpoint.token_file:
         raise ValueError("Expected pinned endpoint and credential")
     client = Client(endpoint.url, _credential(endpoint.token_file), **endpoint.options({}))
-    snapshot = client.sync(config)
+    snapshot = client.sync(config, check_policy=True)
     policy = config.load_policy()
     if (
         policy.baseline

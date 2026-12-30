@@ -15,13 +15,17 @@ def label(value: object) -> str:
     return value
 
 
+def _printable_path(value: str) -> bool:
+    return value.replace("\u202f", " ").replace("\u00a0", " ").isprintable()
+
+
 def _path(value: str) -> str:
     if isinstance(value, str) and re.match(r"[A-Za-z]:[\\/]", value):
         # Windows ignores case and accepts both separators. It also drops trailing dots and
         # spaces, and a colon opens another stream of the same file.
         value = value.replace("\\", "/").lower()
         parts = value[3:].split("/") if len(value) > 3 else []
-        if not value.isprintable() or any(
+        if not _printable_path(value) or any(
             part.endswith((".", " ")) or not part or ":" in part for part in parts
         ):
             raise ValueError("Expected a literal absolute path")
@@ -29,7 +33,7 @@ def _path(value: str) -> str:
     if (
         not isinstance(value, str)
         or not value.startswith("/")
-        or not value.isprintable()
+        or not _printable_path(value)
         or (value != "/" and any(part in ("", ".", "..") for part in value.split("/")[1:]))
     ):
         raise ValueError("Expected a literal absolute path")
@@ -65,7 +69,10 @@ def analyzed(action):
 def _file(value: str) -> str:
     path = _path(value)
     # A short name such as `SECRET~1` would hide the real one from a rule.
-    if path[1:2] == ":" and re.search(r"~[0-9]", path):
+    if path[1:2] == ":" and any(
+        re.fullmatch(r"(?=[^.]{1,8}(?:[.]|$))[^.]*~[0-9]+(?:[.][^.]{1,3})?", part)
+        for part in re.split(r"[\\/]", value)
+    ):
         raise ValueError("Use the long file name")
     return path
 

@@ -82,8 +82,8 @@ def _judge(request: JudgeRequest | None) -> dict | None:
         result["shadow"] = True
     if request.required:
         result["required"] = True
-    if request.escalate is not False and request.share != "shape":
-        result["escalate"] = True
+    if request.share != "shape" and request.escalate is not None:
+        result["escalate"] = request.escalate
     return result
 
 
@@ -122,24 +122,30 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     if candidate.revision == current.revision and current != candidate:
         raise ValueError("Revision reused for different rules")
 
+    def preview(policy: Policy, action: Action) -> Decision:
+        # Without a model response, apply the effective outage setting.
+        return policy.route(policy.evaluate(action, mode), mode)
+
     labeled = {case.action for case in cases}
+    candidate_inputs = {rule.action for rule in candidate.rules}
     uncovered = []
     # A case with the same verdict before and after says nothing about a wider rule.
     changed = {
         action
         for action in labeled
-        if current.evaluate(action, mode).verdict != candidate.evaluate(action, mode).verdict
+        if preview(current, action).verdict != preview(candidate, action).verdict
     }
     for action in subjects(current, candidate, cases=changed):
         if action in labeled:
             continue
-        before = current.evaluate(action, mode)
-        after = candidate.evaluate(action, mode)
+        before = preview(current, action)
+        after = preview(candidate, action)
         # A v2 allow can also accept spacing variants that v1 did not.
         expanded = (
             current.version == 1
             and candidate.version >= 2
             and isinstance(action, Bash)
+            and action in candidate_inputs
             and after.verdict is Verdict.ALLOW
         )
         if before.verdict != after.verdict or expanded:
@@ -154,13 +160,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     results = []
     for case in cases:
-        # No model runs here. Only an outage mode that a policy sets replaces the review.
-        before, after = (
-            policy.route(
-                policy.evaluate(case.action, mode), mode, unavailable=policy.outage_configured
-            )
-            for policy in (current, candidate)
-        )
+        before, after = preview(current, case.action), preview(candidate, case.action)
         results.append(
             {
                 "case": case.id,
