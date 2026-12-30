@@ -44,10 +44,13 @@ def check(db, org, team, catalog, day, cost, generation):
 
 
 def charge(db, org, shares):
-    for ticket, amount in shares.items():
+    # One statement for all grants. The caller holds the organization lock.
+    if shares:
         db.execute(
-            "UPDATE budget_grants SET spent=spent+%s WHERE organization=%s AND ticket=%s",
-            (amount, org, ticket),
+            """UPDATE budget_grants g SET spent=g.spent+s.amount
+            FROM unnest(%s::text[],%s::bigint[]) AS s(ticket,amount)
+            WHERE g.organization=%s AND g.ticket=s.ticket""",
+            (list(shares), list(shares.values()), org),
         )
 
 

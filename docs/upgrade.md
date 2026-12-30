@@ -40,7 +40,10 @@ Schema 39 records monthly spending above the allocation when a new reserve
 grant is issued. Earlier tickets keep their original limits because past
 spending at issue is unknown. Schema 40 records how much of each reserve grant is used,
 so an expired grant no longer reduces the others. Grants from before the migration keep
-their earlier limits. The API login now needs to update this one column. Without the
+their earlier limits. For these grants, the migration sets `spent` in `budget_grants` to
+the amount that the earlier limit no longer permits. Expired grants and those of past
+months count as fully used. Do not read these values as actual consumption. The usage
+records in `judge_usage` are unchanged. The API login now needs to update this one column. Without the
 reapplied runtime grants, model calls that use a grant fail. A server built for schema 39
 refuses schema 40 and the updated server refuses schema 39. Reapply the
 [review](../examples/baseline-review-grants.sql) and

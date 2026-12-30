@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import calendar
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
@@ -1378,6 +1379,29 @@ def test_parallel_calls_share_a_grant(database, tmp_path):
         assert _used(team, org) == {"short": 15, "long": 15}
 
 
+def test_call_charges_many_grants_at_once(database, tmp_path):
+    from gjallarhorn.server import budget
+
+    org = "many-grants"
+    with _monthly_team(database, tmp_path, org, allocation=0) as team:
+        for index in range(12):
+            team.grant(f"g{index:02}", 1)
+        statements = []
+        with team.connect() as db:
+
+            def execute(*args):
+                statements.append(args)
+                return db.execute(*args)
+
+            day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+            shares = budget.check(db, org, "A", team.catalog, day, 10, 1)
+            # The organization lock is held here, so the round trips must not grow with the grants.
+            budget.charge(SimpleNamespace(execute=execute), org, shares)
+            budget.charge(SimpleNamespace(execute=execute), org, {})
+        assert len(statements) == 1
+        assert _used(team, org) == {f"g{index:02}": int(index < 10) for index in range(12)}
+
+
 def test_grant_expires_during_a_call(database, tmp_path, monkeypatch):
     from gjallarhorn.server import budget, gateway
 
@@ -1402,6 +1426,12 @@ def test_grant_expires_during_a_call(database, tmp_path, monkeypatch):
             # A call that waits for another one sees the deadline that passed meanwhile.
             gateway._lock(db, org)
             waiting = pool.submit(team.spend)
+            blocked = """SELECT count(*) AS calls FROM pg_locks
+                WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))"""
+            deadline = time.monotonic() + 10
+            while not db.execute(blocked).fetchone()["calls"]:
+                assert not waiting.done() and time.monotonic() < deadline
+                time.sleep(0.01)
             team.expire("three")
             db.commit()
             assert waiting.result() == 0

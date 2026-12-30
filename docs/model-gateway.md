@@ -599,6 +599,11 @@ future within the current UTC month. Spending above the allocation uses the gran
 that expires next first. Expiry releases only the unused part of that grant and leaves
 the others unchanged. For example, a team allocated 20 has a grant of 30 until noon and
 one of 10 without a deadline. If it has spent 50 by noon, it can still spend the 10.
+
+Grants issued before the migration to schema 40 are used before all newer ones, and
+the one that expires last is used first. This keeps their earlier limit. If both grants
+in the example are that old, the team can spend nothing more after noon.
+
 Each new grant adds its amount above the greater of the team's current
 ceiling and its spending so far. For example, a team allocated 20 that has
 spent 50 under an expired grant can spend up to 60 after a new grant of 10.

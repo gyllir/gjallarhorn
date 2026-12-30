@@ -9,8 +9,8 @@ take a recovery point, [migrate to schema 40](docs/upgrade.md#upgrade-an-existin
 and reapply the [runtime grants](examples/runtime-grants.sql) before you start the new servers.
 
 - When a used reserve grant expires, the team keeps the unused part of its other grants.
-  Spending uses the grant that expires next first. Grants from before the migration keep
-  their earlier limits.
+  Spending uses the grant that expires next first. Grants from before the migration are
+  used before newer ones, the last to expire first, and keep their earlier limits.
 
 ## v0.5.0a6
 

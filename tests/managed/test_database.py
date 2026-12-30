@@ -274,7 +274,8 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
         db.execute("INSERT INTO judge_catalogs VALUES ('org',1,'T00','lead',%s)", (Jsonb(config),))
         for team in teams:
             spent = 0
-            for index in range(choose.randint(1, 5)):
+            # The last team has many grants. The migration must stay within its time limit.
+            for index in range(1000 if team == teams[-1] else choose.randint(1, 5)):
                 hours = choose.choice([None, None, -1, 1, 2, 3])
                 amount = choose.randint(1, 30)
                 db.execute(insert, (f"{team}-{index}", team, month, amount, hours, spent))
@@ -1009,6 +1010,7 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
 def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
     from dataclasses import replace
 
+    from gjallarhorn.server import budget
     from gjallarhorn.server.providers import Registry
     from gjallarhorn.server.store import bind, revoke
 
@@ -1078,11 +1080,13 @@ def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
                 VALUES ('split','own','B',1,'2026-01',10,'x'),('split','peer','A',1,'2026-01',10,'x')"""
             )
         # Each operations login counts only the use of its own team.
-        use = "UPDATE budget_grants SET spent=5 WHERE ticket=%s"
         with psycopg.connect(b_dsn) as db:
-            assert db.execute(use, ("own",)).rowcount == 1
+            budget.charge(db, "split", {"own": 5})
+            assert db.execute("SELECT spent FROM budget_grants WHERE ticket='own'").fetchone() == (
+                5,
+            )
             with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
-                db.execute(use, ("peer",))
+                budget.charge(db, "split", {"peer": 5})
         second = peer.request(
             "POST", root + "/proposals", {"expected_generation": 1, "config": catalog}
         )["proposal"]
