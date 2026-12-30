@@ -84,7 +84,8 @@ applies everywhere, so remove broad rules when introducing a restriction.
   step. This is a lexical comparison. Branch reachability is irrelevant.
 - Organization denials win over team denials. Within each layer the
   longest matching denial wins, then the leftmost, then the first
-  declaration. This order includes both submitted and normalized spellings.
+  declaration. This order includes both submitted and normalized spellings
+  and also applies to the parts found in an incompletely parsed command.
   A scoped allow takes precedence over an unscoped allow.
   The last identical allow wins. An unmatched action requires review.
 - When the team or organization uses v2 or v3, structured shell checks
@@ -255,7 +256,8 @@ To tighten local policy, add `personal = "personal.toml"` at the top level
 of the device configuration. The file uses a deny-only policy with its
 own revision. Minimum mode, reviewer selection and advice are forbidden
 there. Personal rule names stay on the device. An organization denial
-always wins in a blocking mode.
+always wins in a blocking mode. A personal denial needs at least the
+confirmation of the review it replaces.
 
 ## Explain a team rule
 

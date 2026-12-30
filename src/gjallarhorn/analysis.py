@@ -2,14 +2,22 @@
 # SPDX-License-Identifier: MPL-2.0
 """Bounded shell analysis for warnings and denials only. Never expand or run input."""
 
+import posixpath
 import re
 import shlex
 from dataclasses import dataclass
 from itertools import pairwise
 
 from . import shell
-from .catalog import detect, only_displayed, sensitive, without_redirections
-from .literal_tools import restrictive
+from .catalog import (
+    changed_paths,
+    detect,
+    only_displayed,
+    script_operand,
+    sensitive,
+    without_redirections,
+)
+from .literal_tools import RUNNERS, effective, restrictive
 
 _GROUP = re.compile(r"(?:[)}]|\b(?:done|esac|fi))(?:\s*\d*+[<>]+&?\s*[^\s|;&<>]++)*+\s*")
 _PASSED_ON = re.compile(
@@ -97,21 +105,75 @@ def _runs_input(words: list[str], *, direct: bool) -> bool:
         return name in {"stdin", "-"} or name.isdigit()
     if tool in {"invoke-expression", "iex"}:
         return True
-    if not re.fullmatch(r"python[0-9.]*|node|perl|ruby|php|deno|bun", tool):
-        return False
-    for word in without_redirections(words[1:]):
-        if word == "-":
-            return True
-        if not word.startswith("-") or re.match(r"-[A-Za-z]*[cemprn]|--(eval|print|version)", word):
-            return False
-    return True
+    return script_operand(tool, words[1:]) == "-"
+
+
+def _name(path: str) -> str:
+    return path.rsplit("/", 1)[-1].partition("?")[0]
+
+
+def _among(path: str, files: set[str]) -> bool:
+    """Whether a path can name one of the files. Only two plain absolute paths surely differ."""
+
+    def fixed(file: str) -> str:
+        # On macOS, `/tmp` is a link to `/private/tmp`.
+        plain = re.fullmatch(r"(?:/private(?=/))?(/[\w./@+-]*)", file)
+        return posixpath.normpath(plain[1]) if plain else ""
+
+    return bool(_name(path)) and any(
+        _name(path) == _name(file)
+        and (not fixed(path) or not fixed(file) or fixed(path) == fixed(file))
+        for file in files
+    )
+
+
+def _saved(words: list[str], files: set[str]) -> set[str]:
+    """The files that a download writes, or the new names of these files after a copy."""
+    tool, *args = words
+    if tool in {"cp", "mv"}:
+        moved = {_name(w) for w in args if _among(w, files)}
+        return moved | set(changed_paths("cp", args)) if moved else set()
+    paths = changed_paths(tool, args)
+    named = any(re.match(r"-[A-Za-z]*O|--(?:remote-name|output-document)", w) for w in args)
+    # With `-O`, curl keeps the name in the address. Wget does so without it.
+    if (tool == "curl" and named) or (tool == "wget" and not named):
+        paths += [_name(w) for w in args if "/" in w and not w.startswith("-")]
+    return set(paths)
+
+
+def _runs_file(words: list[str], files: set[str]) -> bool:
+    """Whether a command runs one of these files, directly or as the script of an interpreter."""
+    start, (tool, *args) = effective(words) or (0, [""])
+    if tool in {"source", "."}:
+        script = "".join(args[:1])
+    elif (script := script_operand(tool, args) or "") == "-":
+        script = next((name for op, name in pairwise(args) if op == "<"), "")
+    if "eval" in words[:start]:
+        words = " ".join(words).split()
+    program = "".join(words[start : start + 1])
+    return _among(script, files) or ("/" in program and _among(program, files))
 
 
 # `bash -c "$(curl ...)"`, `source <(curl ...)` and similar forms.
 _RUNS_DOWNLOAD = re.compile(
-    r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|eval|source|[.])(?:\s+-\w+)*\s+[\"']?(?:[$<][(]|`)\s*"
-    r"(?:sudo\s+)?(?:curl|wget)\s"
+    r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|eval|source|[.]|python[0-9.]*|node|perl|ruby|php)"
+    r"(?:\s+--?\w+)*[\s=]+[\"']?(?:[$<][(]|`)\s*(?:sudo\s+)?(?:curl|wget)\s"
 )
+# The text of a here-document up to its marker.
+_BODY = re.compile(
+    r"((?<!<)<<-?[ \t]*[\\'\"]?([\w.-]+)[^\n]*\n).*?(?=^\t*\2$)", re.DOTALL | re.MULTILINE
+)
+
+
+def _lexical(command: str) -> str:
+    """The text for the lexer. An unpaired quote in a here-document does not hide the rest."""
+    text = shell.analysis_text(command)
+    if "<<" in command:
+        try:
+            shlex.split(text)
+        except ValueError:
+            return shell.analysis_text(_BODY.sub(r"\1", command))
+    return text
 
 
 def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False) -> Analysis:
@@ -140,7 +202,7 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
         steps = [step.split() for step in chain.steps]
         operators = list(chain.operators)
     else:
-        lexer = shlex.shlex(shell.analysis_text(command), posix=True, punctuation_chars=";&|<>()")
+        lexer = shlex.shlex(_lexical(command), posix=True, punctuation_chars=";&|<>()")
         lexer.whitespace_split = True
         lexer.commenters = ""
         words: list[str] = []
@@ -149,6 +211,9 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
                 if word in ("(", "{", ")", "}"):
                     dynamic = True
                     continue
+                if word == r"\;" and (restrictive(words, RUNNERS) or [""])[0] != "find":
+                    # `ssh` and `eval` read it again as an operator.
+                    word = ";"
                 if word == ";" and not words and "\n" in command:
                     continue
                 # The last newline inside a piped group ended its final command.
@@ -169,8 +234,6 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
                         break
                 else:
                     words.append(word)
-                    if len(words) > 64:
-                        return unknown
         except ValueError:
             return unknown
         if not words:
@@ -192,25 +255,36 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
         and shell.literal(tuple(steps[0]))
     )
     download = False
+    fetched = False
+    saved: set[str] = set()
     heredoc = ""
     bodies = _heredocs(command, steps)
-    for i, parts in enumerate(steps):
+
+    def shown(i: int) -> bool:
         end = i
         while end < len(operators) and operators[end] == "|":
             end += 1
-        displayed = not (nested or truncated) and only_displayed(steps[i + 1 : end + 1])
+        return not (nested or truncated) and only_displayed(steps[i + 1 : end + 1])
+
+    for i, parts in enumerate(steps):
         # Carry input only through the rest of this pipeline.
         piped = i > 0 and operators[i - 1] == "|"
         if not piped:
             heredoc = ""
+            fetched = False
         heredoc = bodies.get(i, heredoc)
         if parts[0] == "!" and len(parts) > 1:
             parts = parts[1:]
         flags = detect(
             parts,
-            displayed=displayed,
+            displayed=shown(i),
             heredoc=heredoc,
-            later_apply=any("apply" in step for step in steps[i + 1 :]),
+            # Only a filter or a message can name `apply` without doing it.
+            later_apply=any(
+                "apply" in step
+                and not (shown(j) and (step[0] in {"echo", "printf"} or only_displayed([step])))
+                for j, step in enumerate(steps[i + 1 :], i + 1)
+            ),
         )
         if not chain:
             # A line of a script can start with the file it opens.
@@ -218,9 +292,18 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
         direct = i == 1 and plain_curl
         if direct and not piped:
             download = False
-        if piped and download and _runs_input(restrictive(parts) or [""], direct=direct):
+        command_words = restrictive(parts) or [""]
+        if (piped and download and _runs_input(command_words, direct=direct)) or _runs_file(
+            parts, saved
+        ):
             flags.insert(0, "network.execute")
-        download |= "network.download" in flags
+        fetched |= "network.download" in flags
+        download |= fetched
+        if fetched or command_words[0] in {"cp", "mv"}:
+            saved |= _saved(command_words, saved)
+        if command_words[0] in {"echo", "printf"}:
+            # Visible text for the next command of the pipeline.
+            heredoc = " ".join(without_redirections(command_words[1:]))
         for group in flags:
             if group == "network.execute":
                 classes.insert(0, group)

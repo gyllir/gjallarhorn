@@ -159,6 +159,7 @@ def authorize(
     """Raise ValueError unless this organization policy accepts the signed answer.
 
     Clients up to v0.4.0a7 did not ask for the review factor on an escalated denial.
+    Clients up to v0.5.0a5 did not ask for it on a personal denial.
     """
     assert event.confirmation and event.confirmation.outcome != "unavailable"
     reviewer = event.confirmation.reviewer
@@ -186,7 +187,7 @@ def authorize(
     pin = effective.verification(
         event.verdict,
         reviewer,
-        "" if earlier and event.reason == "judge_escalation" else event.reason,
+        "" if earlier and event.reason in ("judge_escalation", "personal_deny") else event.reason,
         event.denial_explanation,
         rule_id=event.rule_id,
     )
