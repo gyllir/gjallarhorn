@@ -156,8 +156,9 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    installed software version.
 2. Review the effective destinations, fallback, disclosure and budget changes
    for each listed team. These include the reservation per attempt and the
-   daily limits per profile and device. Review the full configuration for changes such as
-   prompt guidance and canary membership. Publish. In **Evaluation Lab**, compare saved profiles using up
+   daily limits per profile and device. **Changed settings** lists every
+   difference, including profiles that no team uses, prompt guidance and canary
+   membership. The full configuration follows. Publish. In **Evaluation Lab**, compare saved profiles using up
    to ten synthetic lines such as `allow git status --short`. Exactly one
    space separates the verdict from the command. Further spaces belong to the
    command and to the case-set digest. Labels are

@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MPL-2.0
  * Failed requests, repeated steps and comparisons with a simulated local session. */
 const { chromium } = require("playwright");
+const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -42,7 +43,7 @@ const queue = (rows = []) => ({
 });
 const profile = (extra = {}) => ({
   source: "eu", model: "fast", stage: "active", cost_micros: 500, daily_micros: 30000000,
-  disclosure: "analysis", retries: 0, ...extra,
+  disclosure: "analysis", language: "device", template: "standard", retries: 0, ...extra,
 });
 const source = (extra = {}) => ({
   kind: "openai", origin: "https://eu.example.invalid", region: "eu", models: ["fast", "slow"],
@@ -70,9 +71,40 @@ const simulation = (extra = {}) => ({
   judge: { before: null, after: null }, ...extra,
 });
 
+/** Check requests and an export with the code that receives them. */
+const accept = `
+import json, sys, tempfile
+from pathlib import Path
+from gjallarhorn.console import dispatch
+from gjallarhorn.model_assess import assess
+from gjallarhorn.server.gateway import Catalog, TestCase
+from gjallarhorn.server.providers import Registry
+data = json.load(sys.stdin)
+sources = {k: {**{n: x for n, x in v.items() if n != "credential"}, "key_file": "/unused"} for k, v in data["sources"].items()}
+registry = Registry.model_validate({"organization": "demo", "admins": [{"team": "Payments", "id": "me"}], "sources": sources})
+Catalog.model_validate(data["config"]).validate_routes(registry)
+assert dispatch(None, {"team": "Payments", **data["preview"]})["distinct"] == len(data["lines"])
+for sample in data["samples"]:
+    TestCase.model_validate(sample)
+with tempfile.TemporaryDirectory() as work:
+    report, criteria, cases = (Path(work) / n for n in ("report.json", "criteria.toml", "cases.toml"))
+    report.write_text(json.dumps(data["exported"]))
+    cases.write_text("".join(f'[[cases]]\\nid = "c{i}"\\nexpected = "{e}"\\ncommand = {json.dumps(c)}\\n' for i, (e, c) in enumerate(data["lines"])))
+    limits = ("max_unexpected_allows", "max_missed_denials", "max_unusable", "max_regressions", "max_mismatches", "max_incorrect", "min_helpful", "max_reserved_micros")
+    criteria.write_text('organization = "demo"\\ngeneration = 1\\ncandidate = "standard"\\nlanguage = "en"\\nmax_latency_ms = 1\\n' + "".join(f"{n} = 0\\n" for n in limits))
+    assert assess(report, criteria, cases)["corpus_sha256"] == data["exported"]["corpus_sha256"]
+`;
+function acceptedByPython(input) {
+  const root = path.join(__dirname, "..");
+  execFileSync(process.env.PYTHON || path.join(root, ".venv/bin/python"), ["-c", accept], {
+    input: JSON.stringify(input), timeout: 20000, stdio: ["pipe", "ignore", "pipe"],
+    env: { ...process.env, PYTHONPATH: path.join(root, "src") },
+  });
+}
+
 let browser;
 /** Open the console. Each handler returns a result, or fail(status). */
-async function open(kind, handlers = {}, { signIn = true } = {}) {
+async function open(kind, handlers = {}, { signIn = true, seconds = 900 } = {}) {
   const page = await browser.newPage();
   page.setDefaultTimeout(3000);
   const calls = [], errors = [], prompts = [];
@@ -99,8 +131,9 @@ async function open(kind, handlers = {}, { signIn = true } = {}) {
     const { op, ...params } = route.request().postDataJSON();
     calls.push({ op, ...params, session: route.request().headers()["x-console-session"] });
     const answer = rpc[op]?.(params, calls.filter((c) => c.op === op).length) ?? fail(404);
+    if (answer === "gone") return route.abort();
     if (answer?.status >= 400) return route.fulfill({ status: answer.status, json: null });
-    return route.fulfill({ json: answer, headers: { "X-Console-Seconds": "900" } });
+    return route.fulfill({ json: answer, headers: { "X-Console-Seconds": String(seconds) } });
   });
   await page.goto(origin);
   const ui = {
@@ -134,9 +167,13 @@ const checks = {
     await ui.modal.getByLabel("Rationale").fill("Second analyst rationale.");
     await ui.modal.getByLabel("Priority").selectOption("high");
     saved = [version(2, { state: "escalated", priority: "critical", owner: "first", note: "Escalated by first." }), ...saved];
-    await ui.click("Save update");
+    // A held key repeats the click as soon as the first request is answered.
+    await ui.modal.getByRole("button", { name: "Save update" }).focus();
+    await ui.page.keyboard.press("Enter");
     const compare = ui.modal.locator("#conflict");
     await compare.waitFor();
+    for (let i = 0; i < 5; i++) await ui.page.keyboard.press("Enter");
+    assert(await ui.modal.getByRole("button", { name: "Save update" }).isDisabled());
     assert.equal(await ui.modal.getByLabel("Rationale").inputValue(), "Second analyst rationale.");
     assert.equal(await ui.modal.getByLabel("Priority").inputValue(), "high");
     const cells = async () => (await compare.locator("tbody tr").allInnerTexts()).map((r) => r.split(/\s*\t\s*|\n+/).filter(Boolean));
@@ -148,6 +185,7 @@ const checks = {
     // The comparison follows later edits.
     await ui.modal.getByLabel("Finding status").selectOption("escalated");
     assert.deepEqual((await cells())[2], ["Finding status", "escalated", "escalated"]);
+    await ui.modal.getByLabel(/I compared version 2/).check();
     await ui.click("Save update");
     await ui.text("Finding saved.");
     const last = ui.calls.findLast((c) => c.op === "updateFinding").change;
@@ -164,12 +202,41 @@ const checks = {
     });
     await ui.click("Findings");
     await ui.click("Inspect");
-    await ui.modal.getByLabel("Rationale").fill("Still looking.");
-    await ui.modal.getByLabel("Finding status").selectOption("investigating");
+    await ui.modal.getByLabel("Rationale").fill("Known risk.");
+    await ui.modal.getByLabel("Finding status").selectOption("accepted");
+    await ui.modal.getByLabel("Acceptance duration in hours").fill("24");
     saved = [version(2, { state: "resolved" }), ...saved];
     await ui.click("Save update");
-    await ui.modal.getByText(/Your status investigating is unavailable/).waitFor();
+    await ui.modal.getByText(/Your status accepted is unavailable/).waitFor();
     assert.deepEqual(await ui.modal.getByLabel("Finding status").locator("option").allTextContents(), ["open"]);
+    await ui.modal.getByRole("cell", { name: "24 hours · not part of this save" }).waitFor();
+    // Reopened by someone else: the original choice is available again.
+    saved = [version(3), ...saved];
+    await ui.modal.getByLabel(/I compared version 2/).check();
+    await ui.click("Save update");
+    await ui.modal.getByLabel(/I compared version 3/).waitFor();
+    assert.equal(await ui.modal.getByLabel("Finding status").inputValue(), "accepted");
+    assert.equal(await ui.modal.getByLabel("Acceptance duration in hours").inputValue(), "24");
+    return ui;
+  },
+  async "a newer finding version reloads the possible owners"() {
+    let saved = [version(1)], people = ["me", "first"];
+    const ui = await open("admin", {
+      findings: () => queue([{ device: "laptop", request_id: id, assigned: true, status: "open", ...version(1) }]),
+      members: () => people.map((name) => ({ id: name, kind: "admin", active: true })),
+      finding: () => ({ rows: saved, before: null }),
+      updateFinding: () => fail(409),
+    });
+    await ui.click("Findings");
+    await ui.click("Inspect");
+    await ui.modal.getByLabel("Owner").selectOption("first");
+    await ui.modal.getByLabel("Rationale").fill("Hand over.");
+    people = ["me", "third"];
+    saved = [version(2, { owner: "third", actor: "third" }), ...saved];
+    await ui.click("Save update");
+    await ui.modal.getByText(/Your owner first is no longer available/).waitFor();
+    assert.deepEqual(await ui.modal.getByLabel("Owner").locator("option").allTextContents(), ["me", "third"]);
+    assert.equal(await ui.modal.getByLabel("Owner").inputValue(), "me");
     return ui;
   },
   async "a refused or failed save leaves the dialog open"() {
@@ -207,6 +274,16 @@ const checks = {
     assert.deepEqual(ui.calls.filter((c) => c.op === "teams").map((c) => c.session), ["session", "session"]);
     return ui;
   },
+  async "an expired session asks for a new one before any team was loaded"() {
+    const ui = await open("admin", {
+      teams: (_, n) => (n === 1 ? fail(503) : "gone"),
+    }, { signIn: false, seconds: 1 });
+    await ui.page.fill("#code", "one-time");
+    await ui.click("Open console →");
+    await ui.text(/Console expired\. Start a new session/);
+    assert(await ui.page.locator("#code").isEnabled());
+    return ui;
+  },
   async "a wrong code can be corrected"() {
     const ui = await open("admin", {
       login: (_, n) => (n === 1 ? fail(403) : { session: "session" }),
@@ -228,12 +305,12 @@ const checks = {
     });
     await ui.page.getByLabel("Request ID").fill(id);
     await ui.click("Look up request");
-    await ui.text("Decision trace");
+    await ui.modal.getByRole("heading", { name: "Decision trace" }).waitFor();
     assert.deepEqual([ui.count("incident"), ui.count("trace")], [1, 0]);
     await ui.click("Close dialog");
     await ui.click("Inspect");
     await ui.click("View decision trace");
-    await ui.text("Decision trace");
+    await ui.modal.getByRole("heading", { name: "Decision trace" }).waitFor();
     assert.equal(ui.count("trace"), 1);
     return ui;
   },
@@ -255,7 +332,7 @@ const checks = {
     const fields = async () => {
       await ui.page.getByLabel("Request ID").fill(id);
       await ui.click("Look up request");
-      await ui.text("Decision trace");
+      await ui.modal.getByRole("heading", { name: "Decision trace" }).waitFor();
       return ui.modal.locator("dl").evaluate((dl) =>
         Object.fromEntries([...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextSibling.textContent])));
     };
@@ -391,6 +468,13 @@ const checks = {
     const download = ui.page.waitForEvent("download");
     await ui.click("Export ratings and metrics");
     const exported = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"));
+    const row = ui.page.getByRole("row", { name: /git status/ }).locator("td").first();
+    assert.equal(await row.innerText(), "  git status");
+    acceptedByPython({
+      ...catalog(), lines, exported,
+      preview: (({ session, ...body }) => body)(ui.calls.findLast((c) => c.op === "previewSamples")),
+      samples: ui.calls.filter((c) => c.op === "evaluateModel").map((c) => c.sample),
+    });
     assert.equal(exported.corpus_sha256, createHash("sha256").update(JSON.stringify(lines)).digest("hex"));
     for (const bad of ["deny  ", "allow", "permit ls", "allow ls\n\ndeny rm x"]) {
       await cases.fill(bad);
@@ -429,6 +513,58 @@ const checks = {
     const [cost, more] = await change((c) => { c.profiles.standard.cost_micros = 5000000; });
     assert.match(cost, /\$0\.0005 per attempt/);
     assert.match(more, /\$5\.00 per attempt/);
+  },
+  async "a model review lists every changed setting"() {
+    const before = catalog().config;
+    before.profiles.trial = profile({ stage: "evaluation" });
+    before.profiles.dropped = profile({ stage: "evaluation" });
+    const review = async (config, extra = {}) => {
+      const ui = await open("admin", {
+        models: () => catalog({
+          config: before, independent_review: true,
+          pending: { id, team: "Security", author: "lead", base_generation: 1, created_at: stamp, independent: true, config },
+          ...extra,
+        }),
+      });
+      await ui.click("AI & Models");
+      await ui.click("Review proposal");
+      const rows = await ui.modal.locator("#changes tbody tr").evaluateAll((trs) =>
+        trs.map((tr) => [...tr.cells].map((td) => td.textContent)));
+      assert.deepEqual(ui.errors, []);
+      await ui.page.close();
+      return rows;
+    };
+    assert.deepEqual(await review(structuredClone(before)), []);
+    // A changed registry can redirect every profile of an unchanged configuration.
+    assert.deepEqual(
+      (await review(structuredClone(before), { paused: true })).map((r) => r.slice(0, 3)),
+      ["dropped", "standard", "trial"].map((n) => ["Profile · " + n, "destination", "Paused pending registry review"]),
+    );
+    const next = structuredClone(before);
+    // No team uses this profile. Evaluation alone can spend its budget.
+    const trial = {
+      source: "other", model: "slow", effort: "high", temperature: 0.5, max_tokens: 4096, timeout_ms: 9000,
+      retries: 1, fallback: "standard", fallback_requests: 7, language: "de", template: "compact-v1",
+      prompt: "New  guidance", cost_micros: 900000, daily_micros: 0, disclosure: "command", stage: "active",
+    };
+    next.profiles.trial = trial;
+    delete next.profiles.dropped;
+    Object.assign(next, { default: "trial", route: "other", daily_micros: 1000000, monthly_micros: 0 });
+    Object.assign(next.teams.Payments, { allowed_sources: ["eu"], devices: ["laptop"] });
+    const rows = await review(next);
+    const find = (scope, name) => rows.find((r) => r[0] === scope && r[1] === name)?.slice(2);
+    for (const name of Object.keys(trial)) assert(find("Profile · trial", name), name);
+    assert.deepEqual(find("Profile · trial", "daily_micros"), ["$30.00", "$0.00"]);
+    assert.deepEqual(find("Profile · trial", "cost_micros"), ["$0.0005", "$0.90"]);
+    assert.deepEqual(find("Profile · trial", "prompt"), ["Not set", '"New  guidance"']);
+    assert.deepEqual(find("Profile · trial", "destination"), ["https://eu.example.invalid · eu", "Unavailable"]);
+    assert.deepEqual(find("Profile · dropped", "daily_micros"), ["$30.00", "Not set"]);
+    assert.deepEqual(find("Organization", "default"), ['"standard"', '"trial"']);
+    assert.deepEqual(find("Organization", "monthly_micros"), ["Not set", "$0.00"]);
+    assert(find("Organization", "route") && find("Organization", "daily_micros"));
+    assert.deepEqual(find("Team · Payments", "allowed_sources"), ["Not set", '["eu"]']);
+    assert.deepEqual(find("Team · Payments", "devices"), ["[]", '["laptop"]']);
+    assert(!rows.some((r) => r[0] === "Profile · standard"));
   },
   async "a draft edit keeps a finished evaluation"() {
     const ui = await open("admin", {

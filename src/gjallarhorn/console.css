@@ -459,6 +459,10 @@ dialog::backdrop {
 #detail {
   margin-top: 16px;
 }
+.exact {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

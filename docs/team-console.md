@@ -134,7 +134,10 @@ issuer access token also requires a fresh process.
   developer tools, clipboard history or a session with other users.
 - If the console accepts the code but cannot load your teams, select
   **Open console** again without a code. A failed request leaves an open
-  dialog and its entries in place.
+  form and its entries in place. Confirmations for a policy or canary close
+  first and report the failure on the page. The policy draft stays in the
+  editor. When the session ends or expires, the console clears every page,
+  dialog and draft.
 - The listener binds to IPv4 loopback on a random port by default. Keep
   it local. It checks Host, Origin and the session header on data requests.
   It accepts a fixed set of operations. It has no public login or session

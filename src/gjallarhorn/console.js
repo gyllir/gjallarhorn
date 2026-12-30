@@ -152,7 +152,7 @@ async function rpc(op, params = {}) {
     };
     if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
     if (op === "updateFinding") {
-      messages[409] = "Another analyst updated this finding. Compare the newer version with your entries, then save again.";
+      messages[409] = "Another analyst updated this finding. Compare the newer version with your entries and confirm before you save again.";
       messages[422] = "Check the owner, status, one-line rationale and acceptance duration.";
     }
     const forbidden = response.status === 403 && response.headers.get("X-Console-Upstream") === "1";
@@ -163,7 +163,7 @@ async function rpc(op, params = {}) {
       { status: response.status },
     );
   }
-  if (op === "teams") {
+  if (op === "login" || op === "teams") {
     clearTimeout(expiry);
     const remaining = Number(response.headers.get("X-Console-Seconds"));
     expiry = setTimeout(
@@ -1590,7 +1590,7 @@ async function models() {
               rating,
             });
             rows.push([
-              command,
+              el("span", "exact", command),
               expected,
               v || r.assessment.status,
               r.latency_ms + " ms",
@@ -1673,6 +1673,38 @@ async function models() {
       out,
     );
   }
+  /** Every setting that differs, whether or not a team currently uses it. */
+  function changes(before, after) {
+    const show = (key, value) =>
+      value == null ? "Not set" : key.endsWith("_micros") ? money(value) : JSON.stringify(value);
+    const rows = [];
+    function compare(scope, old = {}, next = {}) {
+      for (const key of Object.keys({ ...old, ...next })) {
+        const [from, to] = [show(key, old[key]), show(key, next[key])];
+        if (from !== to) rows.push([scope, key, el("span", "exact", from), el("span", "exact", to)]);
+      }
+    }
+    const organization = ({ profiles, teams, ...rest }) => rest;
+    compare("Organization", organization(before || {}), organization(after));
+    const target = (p) => {
+      const s = sources[p?.source];
+      return !p ? "Not set" : s ? s.origin + " · " + s.region : "Unavailable";
+    };
+    const profiles = { ...before?.profiles, ...after.profiles };
+    for (const name of Object.keys(profiles).sort()) {
+      const old = before?.profiles[name], next = after.profiles[name];
+      // An unapproved registry may have changed the destination of any profile.
+      const from = state.paused ? "Paused pending registry review" : target(old);
+      if (from !== target(next)) rows.push(["Profile · " + name, "destination", from, target(next)]);
+      compare("Profile · " + name, old, next);
+    }
+    for (const name of Object.keys({ ...before?.teams, ...after.teams }).sort())
+      compare("Team · " + name, before?.teams[name], after.teams[name]);
+    const block = div("stack", title("Changed settings"),
+      table(["Scope", "Setting", "Current", "Proposed"], rows, "No changed settings."));
+    block.id = "changes";
+    return block;
+  }
   function impact(before, after) {
     function route(c, t) {
       const team = c?.teams[t];
@@ -1750,9 +1782,8 @@ async function models() {
           el("pre", "", next),
         ),
       ),
-      txt(
-        "Also inspect the complete configuration for changes to guidance, language, temperature, output tokens, timeouts, trial devices, retries, fallback requests and source restrictions.",
-      ),
+      changes(before, after),
+      txt("The complete proposed configuration follows."),
     );
   }
   function reviews() {
@@ -2302,9 +2333,10 @@ async function findings(before = null, view = "all") {
 async function finding(device, id) {
   const history = await rpc("finding", { device, id });
   let latest = history.rows[0];
-  const admins = member.kind === "responder" ? [member.id] : (await rpc("members"))
+  const eligible = async () => member.kind === "responder" ? [member.id] : (await rpc("members"))
     .filter((r) => r.active && ["admin", "responder"].includes(r.kind))
     .map((r) => r.id);
+  const admins = await eligible();
   const owner = select(admins, admins.includes(latest?.owner) ? latest.owner : member.id);
   const priority = select(["low", "medium", "high", "critical"], latest?.priority || "medium");
   const status = el("select");
@@ -2332,28 +2364,51 @@ async function finding(device, id) {
   note.maxLength = 500;
   const conflict = div("stack");
   conflict.id = "conflict";
+  let wanted, unavailable = false;
   /** Load the version saved in the meantime and keep every entry. */
   async function reconcile() {
     const newer = await rpc("finding", { device, id }),
-      wanted = status.value;
+      people = await eligible(),
+      chosen = owner.value;
     latest = newer.rows[0];
     render(newer);
+    owner.replaceChildren(...people.map((name) => new Option(name, name)));
+    owner.value = people.includes(chosen) ? chosen : member.id;
+    // A forced status does not replace the original choice.
+    if (!unavailable) wanted = status.value;
     offer(wanted);
-    const unavailable = status.value !== wanted;
+    unavailable = status.value !== wanted;
     save.textContent = "Save update";
+    save.disabled = true;
+    const seen = el("input"),
+      comparison = div("stack");
+    seen.type = "checkbox";
+    seen.onchange = () => {
+      save.disabled = !seen.checked;
+    };
+    conflict.replaceChildren(
+      comparison,
+      el("label", "", seen, " I compared version " + latest.version + ". Save my entries as the next version."),
+    );
     function compare() {
-      conflict.replaceChildren(
+      const period = hours.value ? hours.value + " hours" : "";
+      comparison.replaceChildren(
         title("Newer version"),
         ...(unavailable ? [
           txt("Your status " + wanted + " is unavailable for this version. Reopen the finding first."),
         ] : []),
+        ...(people.includes(chosen) ? [] : [
+          txt("Your owner " + chosen + " is no longer available. Check the new selection."),
+        ]),
         table(
           ["Field", "Version " + latest.version + " by " + latest.actor, "Your update"],
           [
             ["Owner", latest.owner, owner.value],
             ["Priority", latest.priority, priority.value],
             ["Finding status", latest.state, status.value],
-            ["Acceptance", ts(latest.expires_at), status.value === "accepted" ? hours.value + " hours from saving" : "—"],
+            ["Acceptance", ts(latest.expires_at), status.value === "accepted"
+              ? (period || "No duration") + " from saving"
+              : period ? period + " · not part of this save" : "—"],
             ["Rationale", latest.note, note.value],
           ],
         ),
@@ -2361,6 +2416,8 @@ async function finding(device, id) {
     }
     for (const field of [owner, priority, status, hours, note]) field.oninput = compare;
     compare();
+    // Repeated key presses must not reach the save button.
+    seen.focus({ preventScroll: true });
   }
   const log = div("stack");
   function render(entries) {

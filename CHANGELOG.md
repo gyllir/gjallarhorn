@@ -7,7 +7,7 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 ### Console
 
 - If another analyst saved a finding first, your entries stay and appear next to
-  the newer version. Failed requests no longer close a dialog with your entries.
+  the newer version. Saving again needs a confirmation. Failed requests no longer close a dialog with your entries.
 - If your teams cannot be loaded after sign-in, retry without a new code.
 - Looking up a decision reads and records it once. Traces name the team, generation
   and author of a rule from another team.
@@ -15,8 +15,9 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   Submitted policies show their proposal ID.
 - The policy simulation shows review settings that a candidate removes.
 - Model profiles can be moved or removed after their source left the registry.
-- The model review compares the daily limits per device and profile and the
-  reservation per attempt.
+- The model review lists every changed setting, including profiles no team uses. Its
+  comparison per team covers daily limits per device and profile and the reservation
+  per attempt.
 - Evaluation Lab keeps every space of a command. Exactly one space follows the
   verdict. Results and ratings stay while you edit the draft.
 

@@ -5,8 +5,8 @@ review, denial or error. Kiro replays are excluded. In **Findings**, choose
 an active team administrator as owner, set priority and record a short
 rationale. Each update adds a version with the authenticated actor and UTC
 time. A stale edit returns 409. The console then keeps your entries and shows
-them next to the newer version. Compare both before you save again. Nothing is
-retried automatically.
+them next to the newer version. Compare both and confirm this before you save
+again. Nothing is retried automatically.
 A revoked owner is marked in the queue. Assign the case to another admin.
 
 Open, investigate, escalate or resolve a finding. Reopen a resolved one
