@@ -52,9 +52,9 @@ and owners for every copy. See [governance](governance.md).
 
 ## Split policy maintenance from incident response
 
-Migrate to schema 39 with writers stopped. The new index on team request
-IDs can take time on a large audit table. Back up first and measure the
-migration on a copy. Existing grants remain unchanged. Review and revoke
+Follow the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot)
+to schema 40. It includes reapplying the runtime grants with the same options as before.
+Without them, model calls that use a reserve grant fail. Review and revoke
 broad admin and reader accounts before issuing specialist access. Keep
 the service database credential out of both teams' environments.
 

@@ -23,14 +23,24 @@ before starting new ones. The lock shared between installation reports
 and canary promotion changed. Mixing versions loses this coordination.
 Finish or abort active trials before the transition.
 
-Before upgrading, capture a [recovery point](recovery.md#prepare-a-recovery-point). Keep the
-matching application build, key and configuration. Stop all previous API
-replicas and operator writers before migrating to schema 39. Older
-writers cannot account for split assignments during a canary. Then
-install the updated server, run `gjallarhorn control migrate` with the
-operator connection, reapply the [runtime grants](../examples/runtime-grants.sql)
-for each team login pair and start both services. Retire the earlier shared operations login. Schema 35 adds the
-team integrity credential. Schema 36 records the peer generation list.
+Migrate to schema 40 in this order:
+
+1. Stop all previous API replicas and operator writers. Older
+   writers cannot account for split assignments during a canary.
+2. Capture a [recovery point](recovery.md#prepare-a-recovery-point). Keep the
+   matching application build, key and configuration.
+3. Install the updated server and save the
+   [first inventory](#compare-the-recovery-inventory) of each organization.
+4. Run `gjallarhorn control migrate` with the operator connection.
+5. Reapply the [runtime grants](../examples/runtime-grants.sql) for each team login pair
+   with the same options as before. The script withdraws access to the organization report
+   unless you pass `-v organization_reports=true` again. Without `organization` and `team`,
+   both services stay locked. Reapply the [review](../examples/baseline-review-grants.sql)
+   and [operator read](../examples/operator-read-grants.sql) grants as well.
+6. [Compare the inventories](#compare-the-recovery-inventory) and save the new reference.
+7. Start both services. Retire the earlier shared operations login.
+
+Schema 35 adds the team integrity credential. Schema 36 records the peer generation list.
 Sync clients with additional teams before relying on rollout status.
 Schema 37 supports earlier expiry for budget approvals. Existing grants
 keep their previous deadlines. Schema 38 marks received confirmations that
@@ -38,12 +48,44 @@ the current organization policy no longer accepts. It also protects the
 history of baseline reviewers from changes by service logins.
 Schema 39 records monthly spending above the allocation when a new reserve
 grant is issued. Earlier tickets keep their original limits because past
-spending at issue is unknown. A server built for schema 38 refuses schema 39
-and the updated server refuses schema 38. Reapply the
-[review](../examples/baseline-review-grants.sql) and
-[operator read](../examples/operator-read-grants.sql) grants as well. Test both direct SQL visibility and the
+spending at issue is unknown. Schema 40 records how much of each reserve grant is used,
+so an expired grant no longer reduces the others. Grants from before the migration keep
+their earlier limits. For these grants, the migration sets `spent` in `budget_grants` to
+the amount that the earlier limit no longer permits. Expired grants and those of past
+months count as fully used. Do not read these values as actual consumption. The usage
+records in `judge_usage` are unchanged. The API login now needs to update this one column. Without the
+reapplied runtime grants, model calls that use a grant fail. A server built for schema 39
+refuses schema 40 and the updated server refuses schema 39. Test both direct SQL visibility and the
 team endpoints after the switch. Restore the complete backup and matching
 service versions if rollback is necessary.
+
+### Compare the recovery inventory
+
+Schema 40 adds a column to `budget_grants`. If an organization has reserve grants, their
+digest in the [recovery inventory](recovery.md#prepare-a-recovery-point) changes and an
+older reference no longer matches.
+
+Keep all writers stopped until the comparison is complete, because every model call changes
+the inventory. Create both inventories with the updated build. It can read databases
+from schema 34. For schema 20 or 31, check the inventory after the migration against your
+records. v0.5.0a5 and earlier sort by the locale of the database, so their
+inventories can differ without any change to the data.
+
+1. Before you install the updated build, compare an inventory from the previous build with
+   your last reference and resolve any difference.
+2. Before you migrate, run `gjallarhorn control inventory` of the updated build
+   for each organization and save the output.
+3. After the migration, run the command again before you start the servers.
+   Only `recovery_digests.budget_grants.sha256` may differ. Its `rows` value stays the same.
+4. Save this output as the new reference. Keep the old one with the backup from before
+   the migration.
+
+If you migrate the same backup again later, `spent` can differ for grants that have expired
+since the first migration or whose month has ended. The digest of `budget_grants` then
+differs from the reference of the first migration. Check the restored data against the
+inventory from before the migration.
+
+### Check earlier versions and capacity
 
 Schema 12 preserves previous organization
 policies in direct mode and adds [optional two-key review](organization-review.md).
@@ -106,8 +148,9 @@ migration rows to force a downgrade is unsupported.
 
 ## Return to v0.5.0a5
 
-The schema is the same, so the service can go back without a restore. Expect these limits
-until you update again:
+This applies to v0.5.0a6, which uses the same schema 39. A database on schema 40 needs the
+backup from before its migration. From v0.5.0a6 the service can go back without a restore.
+Expect these limits until you update again:
 
 - v0.5.0a5 accepts requests with model settings up to 256 KiB. A larger catalog stays active
   and readable, but a request above that size gets HTTP 413. A smaller replacement works.
@@ -121,9 +164,9 @@ until you update again:
 
 These releases use schema 37.
 
-1. Upload pending events and back up the database.
-2. Stop the old service, [migrate to schema 39](#upgrade-an-existing-pilot)
-   and reapply the runtime, baseline review and operator read grants.
+1. Upload pending events.
+2. Follow the [procedure above](#upgrade-an-existing-pilot) to stop the old service, back up
+   and migrate to schema 40, reapply all grants and compare the inventories.
 3. Start the central services and update export and receipt readers.
 4. Update reviewers together with their clients. The new service accepts events
    from these clients under the new confirmation defaults.
@@ -140,10 +183,9 @@ These releases use schema 20, 31 or 34.
    per team. At 10,000 archives the default limit rejects new deposits
    with HTTP 409. Adjust capacity before restarting writers.
    Retain the old binaries and a verified backup.
-2. Finish or abort active trials. Stop all API replicas and writers. Follow the [procedure above](#upgrade-an-existing-pilot)
-   as the migration owner to reach schema 39. Reapply the runtime grants
-   for each team pair and retire the shared operations login.
-   Check a denied cross-team read. Never grant the
+2. Finish or abort active trials. Follow the [procedure above](#upgrade-an-existing-pilot)
+   as the migration owner up to the inventory comparison. Keep both services stopped
+   and retire the shared operations login. Check a denied cross-team read. Never grant the
    API ownership to fix missing permissions.
 3. Start both central services. Verify TLS, readiness and an authenticated
    request. Enroll a pilot device and sync before generating hooks using

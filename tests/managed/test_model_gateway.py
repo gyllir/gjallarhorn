@@ -1,18 +1,25 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
+import calendar
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("psycopg")
+from fastapi import HTTPException
+
 from gjallarhorn.client import Client, Rejected
 from gjallarhorn.hook import assess
 from gjallarhorn.server.providers import Registry
 from gjallarhorn.server.store import enroll, publish_baseline
 from scripts.demo import running_server
 
-from .support import Team, publish, reject
+from .support import Team, one_month, publish, reject
 
 ROOT = "/v1/teams/A/models"
 PROFILE = {
@@ -1262,9 +1269,214 @@ def test_new_grant_after_spent_reserve_expires(database, tmp_path):
             check(11)
         assert budget.status(db, org, gateway._head(db, org))["rows"][1]["warning"] == 80
         # A second ticket adds only its own amount, even after more spending.
+        budget.charge(db, org, budget.check(db, org, "A", catalog, day, 5, 1))
         db.execute("UPDATE judge_usage SET units=55 WHERE organization=%s", (org,))
         gateway.grant(db, models, "A", grant.model_copy(update={"ticket": "next"}), "workflow")
         check(15)
         with pytest.raises(HTTPException, match="Monthly budget exhausted"):
             check(16)
     assert _reserve_left(database, org) == 30
+
+
+@contextmanager
+def _monthly_team(database, tmp_path, org, limit=100, allocation=20):
+    """One team with a monthly allocation. Every call costs 10."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import budget, gateway
+
+    one_month()
+    models = registry(org)
+    config = dict(
+        CONFIG,
+        monthly_micros=limit,
+        teams={"A": dict(CONFIG["teams"]["A"], monthly_micros=allocation)},
+    )
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+    catalog = gateway.Catalog.model_validate(config)
+    connect = partial(psycopg.connect, database, row_factory=dict_row)
+
+    def grant(ticket, amount, expires=False):
+        with connect() as db:
+            day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+            end = day.replace(day=calendar.monthrange(day.year, day.month)[1])
+            body = budget.Grant(
+                ticket=ticket,
+                generation=1,
+                month=day.strftime("%Y-%m"),
+                amount_micros=amount,
+                expires_at=f"{end}T23:59:59Z" if expires else None,
+            )
+            gateway.grant(db, models, "A", body, "workflow")
+
+    def expire(ticket):
+        with connect() as db:
+            db.execute(
+                """UPDATE budget_grants SET expires_at=clock_timestamp()
+                WHERE organization=%s AND ticket=%s""",
+                (org, ticket),
+            )
+
+    def spend(times=1):
+        """The number of calls that the budget permits."""
+        for count in range(times):
+            with connect() as db:
+                try:
+                    gateway._reserve(db, org, "A", 1, "primary", "live", catalog, None)
+                except HTTPException as exc:
+                    assert exc.status_code == 429
+                    return count
+        return times
+
+    yield SimpleNamespace(grant=grant, expire=expire, spend=spend, connect=connect, catalog=catalog)
+
+
+def test_expired_spent_grant_leaves_the_others(database, tmp_path):
+    org = "expired-spent"
+    with _monthly_team(database, tmp_path, org) as team:
+        team.grant("short", 30, expires=True)
+        team.grant("long", 10)
+        assert _reserve_left(database, org) == 40
+        # The allocation of 20 and the whole grant that expires first.
+        assert team.spend(5) == 5
+        team.expire("short")
+        # The unused 10 stay with the team and are not offered to others.
+        assert (_reserve_left(database, org), team.spend(2)) == (40, 1)
+        assert _reserve_left(database, org) == 40
+
+
+def test_expiry_releases_only_the_unused_part(database, tmp_path):
+    org = "expired-unused"
+    with _monthly_team(database, tmp_path, org) as team:
+        team.grant("long", 10)
+        assert team.spend(3) == 3
+        team.grant("short", 30, expires=True)
+        assert team.spend() == 1
+        # The first 10 came from the only grant at that time, the next 10 from the shorter one.
+        team.expire("short")
+        assert team.spend() == 0
+        assert _reserve_left(database, org) == 60
+        # A new grant adds its own amount above the spending so far.
+        team.grant("next", 20)
+        assert team.spend(5) == 2
+
+
+def _used(team, org):
+    with team.connect() as db:
+        rows = db.execute("SELECT ticket,spent FROM budget_grants WHERE organization=%s", (org,))
+        return {row["ticket"]: row["spent"] for row in rows}
+
+
+def test_parallel_calls_share_a_grant(database, tmp_path):
+    org = "parallel-grant"
+    with _monthly_team(database, tmp_path, org, allocation=0) as team:
+        team.grant("short", 15, expires=True)
+        team.grant("long", 15)
+        with ThreadPoolExecutor(5) as pool:
+            assert sum(pool.map(lambda _: team.spend(), range(5))) == 3
+        assert _used(team, org) == {"short": 15, "long": 15}
+
+
+def test_call_charges_many_grants_at_once(database, tmp_path, monkeypatch):
+    from gjallarhorn.server import gateway
+
+    org = "many-grants"
+    with _monthly_team(database, tmp_path, org, allocation=0) as team:
+
+        def statements():
+            calls = []
+            with team.connect() as db, monkeypatch.context() as patch:
+                execute = db.execute
+                patch.setattr(db, "execute", lambda *args: calls.append(args) or execute(*args))
+                gateway._reserve(db, org, "A", 1, "primary", "live", team.catalog, None)
+            return len(calls)
+
+        team.grant("one", 10)
+        single = statements()
+        for index in range(12):
+            team.grant(f"g{index:02}", 1)
+        # Other calls wait for the organization lock, so the round trips must not grow.
+        assert statements() == single
+        used = {f"g{index:02}": int(index < 10) for index in range(12)}
+        assert _used(team, org) == {"one": 10, **used}
+
+
+def test_grant_expires_during_a_call(database, tmp_path, monkeypatch):
+    from gjallarhorn.server import budget, gateway
+
+    org = "midway"
+    with _monthly_team(database, tmp_path, org, allocation=0) as team:
+        team.grant("one", 20, expires=True)
+        team.grant("two", 10)
+        charge = budget.charge
+
+        def late(*args):
+            team.expire("one")
+            charge(*args)
+
+        # The call was permitted before the deadline. It counts against that grant.
+        with monkeypatch.context() as patch:
+            patch.setattr(budget, "charge", late)
+            assert team.spend() == 1
+        assert _used(team, org) == {"one": 10, "two": 0}
+        assert team.spend(2) == 1
+        team.grant("three", 10, expires=True)
+        with ThreadPoolExecutor(1) as pool, team.connect() as db:
+            # A call that waits for another one sees the deadline that passed meanwhile.
+            gateway._lock(db, org)
+            waiting = pool.submit(team.spend)
+            blocked = """SELECT count(*) AS calls FROM pg_locks
+                WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))"""
+            deadline = time.monotonic() + 10
+            while not db.execute(blocked).fetchone()["calls"]:
+                assert not waiting.done() and time.monotonic() < deadline
+                time.sleep(0.01)
+            team.expire("three")
+            db.commit()
+            assert waiting.result() == 0
+        assert _used(team, org) == {"one": 10, "two": 10, "three": 0}
+
+
+def test_refused_call_uses_no_grant(database, tmp_path):
+    from gjallarhorn.server import gateway
+
+    org = "refused-grant"
+    with _monthly_team(database, tmp_path, org, allocation=0) as team:
+        team.grant("one", 10)
+        with team.connect() as db:
+            # The monthly limit permits this call, the daily one of the team does not.
+            with pytest.raises(HTTPException, match="Live budget"):
+                gateway._reserve(db, org, "A", 1, "primary", "live", team.catalog, 0)
+            db.commit()
+        assert _used(team, org) == {"one": 0}
+        assert team.spend() == 1
+
+
+def test_grants_end_with_the_utc_month(database, tmp_path):
+    from datetime import timedelta
+
+    from gjallarhorn.server import budget
+
+    org = "month-end"
+    with _monthly_team(database, tmp_path, org) as team:
+        team.grant("one", 20)
+        assert team.spend(3) == 3
+        with team.connect() as db:
+            today = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+            last = today.replace(day=1) - timedelta(days=1)
+            db.execute("UPDATE judge_usage SET day=%s WHERE organization=%s", (last, org))
+            db.execute(
+                "UPDATE budget_grants SET month=%s WHERE organization=%s",
+                (last.strftime("%Y-%m"), org),
+            )
+        # A call from just before midnight still counts in its own month.
+        with team.connect() as db:
+            assert budget.check(db, org, "A", team.catalog, last, 10, 1) == {"one": 10}
+            with pytest.raises(HTTPException, match="Monthly budget exhausted"):
+                budget.check(db, org, "A", team.catalog, last, 11, 1)
+        assert _reserve_left(database, org) == 80
+        assert team.spend(3) == 2
+        assert _used(team, org) == {"one": 10}

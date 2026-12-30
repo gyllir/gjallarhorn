@@ -18,10 +18,16 @@ def _minimum(db, org):
         return row[0] if row else 5
 
 
+# Observe mode lets an action continue except after some errors, for example with a mode
+# below the required minimum. Such a stop counts like any other. gj_org_signals in
+# examples/runtime-grants.sql repeats this condition.
+_COUNTED = """(event->>'mode'<>'observe' OR event->>'response'='block')
+        AND event->>'source'<>'kiro_replay'"""
+
 # Team metrics can be subtracted from organization totals. Count a residual
 # pool only when it independently reaches the threshold for the same day
 # and outcome. Keep ineligible rows for the unanimity check on suggestions.
-_LEARNING_CELLS = """
+_LEARNING_CELLS = f"""
 WITH raw AS (
     SELECT team,subject,event,(received_at AT TIME ZONE 'UTC')::date AS day,
         event->>'action_class' AS class,event->>'verdict' AS verdict,
@@ -30,7 +36,7 @@ WITH raw AS (
     FROM audit_events JOIN report_subjects USING(organization,team,device)
     WHERE organization=%s AND received_at >= %s AND received_at < %s
         AND event->>'verdict' IN ('deny','review','error')
-        AND event->>'source'<>'kiro_replay' AND event->>'mode'<>'observe'
+        AND {_COUNTED}
 ), named AS (
     -- Never pool a team that could be displayed at the minimum supported setting.
     -- Rows without a class are never displayed. They only count for unanimity.
@@ -245,7 +251,7 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
         raise ValueError("Unknown organization")
     minimum = _minimum(db, org)
     rows = db.execute(
-        """WITH recent AS (
+        f"""WITH recent AS (
             SELECT team,subject,event->>'action_class' AS class,event->>'verdict' AS verdict,
                    event->>'reason' AS reason,event->'confirmation'->>'outcome' AS answer,
                    event->>'revision' AS revision,event->>'rule_id' AS rule,
@@ -254,7 +260,7 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
             WHERE organization=%s AND (%s::text IS NULL OR team=%s)
               AND received_at >= date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') - interval '720 hours'
               AND received_at < date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00')
-              AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+              AND {_COUNTED}
               AND event->>'verdict' IN ('review','deny','error')
         ), named AS (
             SELECT team FROM recent GROUP BY team HAVING count(DISTINCT subject) >= %s
@@ -305,11 +311,11 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
     # Check unanimity before suppression. One dissent, denial or missing answer
     # must prevent a draft even when that cell is too small to display.
     votes = db.execute(
-        """SELECT event->>'action_class' AS name,count(*) AS attempts FROM audit_events JOIN report_subjects USING(organization,team,device)
+        f"""SELECT event->>'action_class' AS name,count(*) AS attempts FROM audit_events JOIN report_subjects USING(organization,team,device)
         WHERE organization=%s AND (%s::text IS NULL OR team=%s)
         AND received_at >= date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00') - interval '720 hours'
               AND received_at < date_bin(interval '720 hours', transaction_timestamp(), timestamptz '2026-01-01 00:00:00+00')
-        AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+        AND {_COUNTED}
         AND event->>'verdict' IN ('review','deny','error')
         GROUP BY 1 HAVING count(DISTINCT subject) >= %s
         AND bool_and(coalesce(event->>'verdict'='review' AND event->>'reason' IN ('no_match','judge_review')
@@ -389,12 +395,12 @@ def closed_signals(db, org: str, team: str | None = None, *, aggregate_views=Fal
 
 def _signal_rows(db, org, team, stamp, minimum):
     return db.execute(
-        """SELECT event->>'action_class' AS name,event->>'verdict' AS detail,
+        f"""SELECT event->>'action_class' AS name,event->>'verdict' AS detail,
           event->>'reason' AS basis,coalesce(event->'confirmation'->>'outcome','unanswered') AS outcome
         FROM audit_events JOIN report_subjects USING(organization,team,device)
         WHERE organization=%s AND (%s::text IS NULL OR team=%s)
           AND received_at >= %s::timestamptz - interval '720 hours' AND received_at < %s
-          AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+          AND {_COUNTED}
           AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
         GROUP BY 1,2,3,4 HAVING count(DISTINCT subject)>=%s
         ORDER BY 1,2,3,4 LIMIT 101""",

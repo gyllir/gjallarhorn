@@ -269,8 +269,8 @@ federated grants cannot be rotated this way.
 
 ## Rotate the signing key
 
-This procedure assumes the existing key is still trusted. Upgrade the
-server schema with `control migrate` before using the updated software.
+This procedure assumes the existing key is still trusted. For a new software
+version, complete the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot) first.
 
 1. Generate a fresh key in a private location with `control keygen --key
    "$state/next.key"`. Keep the old key active during preparation.

@@ -101,6 +101,7 @@
 !src/gjallarhorn/server/037.sql
 !src/gjallarhorn/server/038.sql
 !src/gjallarhorn/server/039.sql
+!src/gjallarhorn/server/040.sql
 !src/gjallarhorn/server/__init__.py
 !src/gjallarhorn/server/api.py
 !src/gjallarhorn/server/approvals.py

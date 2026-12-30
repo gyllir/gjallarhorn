@@ -15,7 +15,7 @@ from gjallarhorn.client import Client, upload
 from gjallarhorn.server.store import enroll, migrate
 from scripts.demo import running_server
 
-from .support import EXAMPLES, A, B, Team, docker, publish, reject, unpublished_counts
+from .support import EXAMPLES, A, B, Team, docker, one_month, publish, reject, unpublished_counts
 
 
 def test_restore_to_fresh_database(postgres, tmp_path):
@@ -226,6 +226,123 @@ def test_upgrade_preserves_existing_device_and_policy(postgres):
             migrate(old)
 
 
+def _schema39(dsn):
+    from importlib.resources import files
+
+    from gjallarhorn.server.store import MIGRATIONS
+
+    with psycopg.connect(dsn) as db:
+        db.execute("CREATE TABLE gjallarhorn_migrations (version int PRIMARY KEY)")
+        for i, name in enumerate(MIGRATIONS[:39], 1):
+            db.execute(files("gjallarhorn.server").joinpath(name).read_text())
+            db.execute("INSERT INTO gjallarhorn_migrations VALUES (%s)", (i,))
+
+
+def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
+    import random
+    from datetime import UTC, datetime
+
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+
+    from gjallarhorn.server import budget, gateway
+    from gjallarhorn.server.store import inventory
+
+    from .test_model_gateway import CONFIG
+
+    one_month()
+    url, container = postgres
+    old = url.rsplit("/", 1)[0] + "/schema39"
+    docker("exec", container, "createdb", "-U", "postgres", "-T", "template0", "schema39")
+    teams = [f"T{index:02}" for index in range(30)]
+    config = dict(
+        CONFIG,
+        monthly_micros=10**6,
+        teams={name: {"daily_micros": 1000, "monthly_micros": 20} for name in teams},
+    )
+    choose = random.Random(40)
+    # All bookings use one day, also if the test runs past midnight.
+    day = datetime.now(UTC).date()
+    month = day.strftime("%Y-%m")
+    insert = """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate,
+        expires_at,spent_at_issue) VALUES ('org',%s,%s,1,%s,%s,'x',
+        clock_timestamp()+%s*interval '1 hour',%s)"""
+    use = """INSERT INTO judge_usage(organization,generation,team,profile,day,purpose,calls,units)
+        VALUES ('org',1,%s,'primary',%s,'live',1,%s)
+        ON CONFLICT(organization,day,team,generation,profile,purpose)
+        DO UPDATE SET units=judge_usage.units+excluded.units"""
+    _schema39(old)
+    with psycopg.connect(old) as db:
+        db.execute("INSERT INTO organizations VALUES ('org')")
+        for team in teams:
+            db.execute("INSERT INTO teams VALUES ('org',%s)", (team,))
+        db.execute(
+            """INSERT INTO principals(organization,team,id,kind,token_digest)
+            VALUES ('org','T00','lead','admin',%s)""",
+            (secrets.token_bytes(32),),
+        )
+        db.execute("INSERT INTO judge_catalogs VALUES ('org',1,'T00','lead',%s)", (Jsonb(config),))
+        for team in teams:
+            spent = 0
+            # The last team has many grants. The migration must stay within its time limit.
+            for index in range(1000 if team == teams[-1] else choose.randint(1, 5)):
+                hours = choose.choice([None, None, -1, 1, 2, 3])
+                amount = choose.randint(1, 30)
+                db.execute(insert, (f"{team}-{index}", team, month, amount, hours, spent))
+                spent += choose.choice([0, 0, choose.randint(1, 25)])
+            db.execute(use, (team, day, spent + 20 if spent else choose.choice([0, 10, 20])))
+        db.execute("CREATE TABLE earlier_grants AS SELECT * FROM budget_grants")
+    # The ceiling of schema 39 above the allocation, from the grants before the migration.
+    earlier = """SELECT coalesce(max(ceiling),0) AS ceiling FROM (
+        SELECT spent_at_issue+sum(amount) OVER (ORDER BY spent_at_issue DESC) AS ceiling
+        FROM earlier_grants WHERE team=%s AND (expires_at IS NULL OR expires_at>now())) live"""
+    catalog = gateway.Catalog.model_validate(config)
+
+    def left(db, team):
+        spent = budget.totals(db, "org", day)[team]
+        before = max(0, 20 + db.execute(earlier, (team,)).fetchone()["ceiling"] - spent)
+        unused = budget.extra(db, "org", 1, day).get(team, 0) + max(0, 20 - spent)
+        return before, unused
+
+    before = inventory(old, "org")
+    migrate(old)
+    after = inventory(old, "org")
+    # A recovery reference from before the migration differs in this one digest.
+    grants = [state["recovery_digests"].pop("budget_grants") for state in (before, after)]
+    assert before == after and grants[0]["rows"] == grants[1]["rows"]
+    assert grants[0]["sha256"] != grants[1]["sha256"]
+    positive = 0
+    for team in teams:
+        for _ in range(8):
+            with psycopg.connect(old, row_factory=dict_row) as db:
+                expected, unused = left(db, team)
+                assert unused == expected
+                positive += expected > 0
+                cost = choose.randint(1, 12)
+                try:
+                    shares = budget.check(db, "org", team, catalog, day, cost, 1)
+                except HTTPException:
+                    assert cost > expected
+                else:
+                    assert cost <= expected
+                    budget.charge(db, "org", shares)
+                    db.execute(use, (team, day, cost))
+                if choose.random() < 0.4:
+                    ended = db.execute(
+                        """UPDATE earlier_grants SET expires_at=clock_timestamp() WHERE ticket=(
+                        SELECT ticket FROM earlier_grants WHERE team=%s AND expires_at>now()
+                        ORDER BY expires_at LIMIT 1) RETURNING ticket,expires_at""",
+                        (team,),
+                    ).fetchone()
+                    if ended:
+                        db.execute(
+                            "UPDATE budget_grants SET expires_at=%(expires_at)s WHERE ticket=%(ticket)s",
+                            ended,
+                        )
+    assert positive > 50
+
+
 def test_restricted_database_login(postgres, tmp_path):
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
@@ -347,6 +464,8 @@ def test_restricted_database_login(postgres, tmp_path):
         "UPDATE judge_catalogs SET config='{}' WHERE false",
         "DELETE FROM agent_registrations WHERE false",
         "UPDATE model_proposals SET config='{}' WHERE false",
+        "UPDATE budget_grants SET amount=1 WHERE false",
+        "DELETE FROM budget_grants WHERE false",
         "DELETE FROM model_decisions WHERE false",
         "UPDATE policy_proposals SET revision='other' WHERE false",
         "DELETE FROM policy_reviews WHERE false",
@@ -375,6 +494,7 @@ def test_restricted_database_login(postgres, tmp_path):
     with psycopg.connect(owner) as db:
         db.execute("GRANT UPDATE,DELETE,TRUNCATE ON audit_events TO pilot_runtime")
         db.execute("GRANT TRUNCATE ON policy_reviews,device_reports TO pilot_runtime")
+        db.execute("GRANT UPDATE,DELETE,TRUNCATE ON budget_grants TO pilot_runtime")
         db.execute("""GRANT UPDATE,DELETE,TRUNCATE ON baselines,baseline_settings,finding_updates,
                    decision_archives,decision_exports,decision_holds TO pilot_runtime""")
     for table in (
@@ -401,6 +521,9 @@ def test_restricted_database_login(postgres, tmp_path):
         "DELETE FROM audit_events WHERE false",
         "UPDATE audit_events SET event=NULL WHERE false",
         "TRUNCATE policy_reviews",
+        "UPDATE budget_grants SET expires_at=NULL WHERE false",
+        "UPDATE budget_grants SET spent=0,amount=1 WHERE false",
+        "DELETE FROM budget_grants WHERE false",
     ):
         with (
             pytest.raises(psycopg.errors.InsufficientPrivilege, match="Owner maintenance required"),
@@ -908,6 +1031,7 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
 def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
     from dataclasses import replace
 
+    from gjallarhorn.server import budget
     from gjallarhorn.server.providers import Registry
     from gjallarhorn.server.store import bind, revoke
 
@@ -971,6 +1095,19 @@ def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
                 ("A", "joint")
             ]
             assert not db.execute("SELECT id FROM principals WHERE team='A'").fetchall()
+        with psycopg.connect(owner) as db:
+            db.execute(
+                """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate)
+                VALUES ('split','own','B',1,'2026-01',10,'x'),('split','peer','A',1,'2026-01',10,'x')"""
+            )
+        # Each operations login counts only the use of its own team.
+        with psycopg.connect(b_dsn) as db:
+            budget.charge(db, "split", {"own": 5})
+            assert db.execute("SELECT spent FROM budget_grants WHERE ticket='own'").fetchone() == (
+                5,
+            )
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+                budget.charge(db, "split", {"peer": 5})
         second = peer.request(
             "POST", root + "/proposals", {"expected_generation": 1, "config": catalog}
         )["proposal"]
@@ -1003,20 +1140,27 @@ def _check_split_summary(owner, scoped, summary, key):
         team = "A" if i < 2 else "B"
         name = f"subject{i}"
         enroll(owner, "split", team, name, "device", subject=bytes([i]) * 32)
+        denied = {"verdict": "deny", "action_class": "git.clean", "length_band": "short"}
+        observed = denied | {"mode": "observe", "action_class": "git.status.plain"}
+        stopped = observed | {"verdict": "error", "reason": "minimum_mode", "response": "block"}
         with psycopg.connect(owner) as db:
-            db.execute(
-                """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
-              SELECT organization,team,%s,gen_random_uuid(),
-               event || jsonb_build_object('verdict','deny','action_class','git.clean','length_band','short'),
-               date_bin(interval '720 hours',transaction_timestamp(),timestamptz '2026-01-01 00:00:00+00')-interval '1 hour'
-               FROM audit_events WHERE organization='split' AND team=%s AND device='client'""",
-                (name, team),
-            )
+            for changes in (denied, observed, stopped):
+                db.execute(
+                    """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+                  SELECT organization,team,%s,gen_random_uuid(),event || %s::jsonb,
+                   date_bin(interval '720 hours',transaction_timestamp(),timestamptz '2026-01-01 00:00:00+00')-interval '1 hour'
+                   FROM audit_events WHERE organization='split' AND team=%s AND device='client'""",
+                    (name, json.dumps(changes), team),
+                )
         if i == 3:
             assert not read(summary)["actions"]
     with psycopg.connect(owner, row_factory=dict_row) as db:
         expected = learning.closed_signals(db, "split")
-    assert expected["actions"] and expected["length_estimates"]
+    assert [(row["name"], row["detail"]) for row in expected["actions"]] == [
+        ("git.clean", "deny"),
+        ("git.status.plain", "error"),
+    ]
+    assert expected["length_estimates"]
     assert read(summary) == expected
     with psycopg.connect(summary) as db:
         assert db.execute("SELECT DISTINCT team FROM audit_events").fetchall() == [("A",)]
@@ -1093,8 +1237,15 @@ def _check_integrity_exports(rows, root, tls_files):
 
 
 def test_inventory_is_independent_of_database_defaults(postgres):
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+
+    from gjallarhorn.server import budget, gateway
     from gjallarhorn.server.store import inventory, publish_baseline
 
+    from .test_model_gateway import CONFIG
+
+    one_month()
     url, container = postgres
     base = url.rsplit("/", 1)[0]
 
@@ -1105,11 +1256,30 @@ def test_inventory_is_independent_of_database_defaults(postgres):
 
     source = create("sorted_c")
     target = create("sorted_en", "--locale-provider", "icu", "--icu-locale", "en-US")
-    migrate(source)
+    _schema39(source)
     for team in ("Beta", "alpha"):
         for name in ("Beta", "alpha"):
             enroll(source, "order", team, name, "device", subject=name.encode().ljust(32))
     publish_baseline(source, "order", (EXAMPLES / "organization.toml").read_bytes(), 0)
+    config = dict(
+        CONFIG, monthly_micros=1000, teams={"Beta": {"daily_micros": 1000, "monthly_micros": 20}}
+    )
+    with psycopg.connect(source, row_factory=dict_row) as db:
+        day = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+        db.execute(
+            "INSERT INTO judge_catalogs VALUES ('order',1,'Beta','Beta',%s)", (Jsonb(config),)
+        )
+        for ticket in ("Beta", "alpha", "Gamma"):
+            db.execute(
+                """INSERT INTO budget_grants(organization,ticket,team,generation,month,amount,delegate)
+                VALUES ('order',%s,'Beta',1,%s,10,'x')""",
+                (ticket, day.strftime("%Y-%m")),
+            )
+        db.execute(
+            """INSERT INTO judge_usage(organization,generation,team,profile,day,purpose,calls,units)
+            VALUES ('order',1,'Beta','primary',%s,'live',1,30)""",
+            (day,),
+        )
     dump = ("exec", container, "pg_dump", "-U", "postgres", "-Fc", "-f", "/tmp/order.dump")
     docker(*dump, "sorted_c")
     restore = ("pg_restore", "-U", "postgres", "--no-owner", "--exit-on-error")
@@ -1119,6 +1289,14 @@ def test_inventory_is_independent_of_database_defaults(postgres):
         assert names == [("alpha",), ("Beta",)]
         db.execute("ALTER DATABASE sorted_en SET DateStyle TO 'German'")
         db.execute("ALTER DATABASE sorted_en SET TimeZone TO 'Asia/Tokyo'")
+    # The migration charges earlier spending to the same grants, and so do later calls.
+    catalog = gateway.Catalog.model_validate(config)
+    for database in (source, target):
+        migrate(database)
+        with psycopg.connect(database, row_factory=dict_row) as db:
+            used = db.execute("SELECT ticket FROM budget_grants WHERE spent>0").fetchall()
+            assert used == [{"ticket": "Beta"}]
+            assert budget.check(db, "order", "Beta", catalog, day, 10, 1) == {"Gamma": 10}
     expected = inventory(source, "order")
     assert expected["recovery_digests"]["report_subjects"]["rows"] == 4
     assert inventory(target, "order") == expected

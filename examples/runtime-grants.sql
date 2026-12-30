@@ -55,7 +55,7 @@ TO :"runtime_role";
 GRANT UPDATE (generation, baseline_generation, peer_generations, signer, expires_at, last_report)
 ON public.device_reports TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE ON public.audit_heads, public.audit_rates TO :"runtime_role";
-GRANT SELECT, INSERT ON public.budget_grants TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE (spent) ON public.budget_grants TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE (day,units) ON public.judge_device_usage TO :"runtime_role";
 GRANT INSERT ON public.judge_catalogs, public.judge_usage, public.judge_comparisons TO :"runtime_role";
 GRANT INSERT, UPDATE (failed_once, remaining) ON public.judge_failover TO :"runtime_role";
@@ -186,7 +186,7 @@ CREATE OR REPLACE VIEW public.gj_org_signals WITH (security_barrier=true) AS
  CROSS JOIN (SELECT date_bin(interval '720 hours',transaction_timestamp(),
     timestamptz '2026-01-01 00:00:00+00') AS stamp) w
  WHERE s.login=quote_ident(current_user)::regrole AND received_at>=stamp-interval '720 hours' AND received_at<stamp
-   AND event->>'mode'<>'observe' AND event->>'source'<>'kiro_replay'
+   AND (event->>'mode'<>'observe' OR event->>'response'='block') AND event->>'source'<>'kiro_replay'
    AND event->>'verdict' IN ('review','deny','error') AND event->>'action_class' IS NOT NULL
  GROUP BY 1,2,3,4,5,t.minimum HAVING count(DISTINCT subject)>=coalesce(t.minimum,5);
 CREATE OR REPLACE VIEW public.gj_org_lengths WITH (security_barrier=true) AS

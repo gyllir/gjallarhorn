@@ -2,6 +2,25 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## v0.5.0a7
+
+**This release needs a database migration.** Stop all servers and operator writers,
+take a recovery point, [migrate to schema 40](docs/upgrade.md#upgrade-an-existing-pilot)
+and reapply the [runtime grants](examples/runtime-grants.sql) with the same options as before.
+Without `-v organization_reports=true`, a reports login that had this option loses the
+organization report. Save a
+[new recovery inventory](docs/upgrade.md#compare-the-recovery-inventory), then start the
+new servers.
+
+- When a used reserve grant expires, the team keeps the unused part of its other grants.
+  Spending uses the grant that expires next first. Grants from before the migration are
+  used before newer ones, the last to expire first, and keep their earlier limits.
+- Reports count an action that stopped in observe mode, for example with `minimum_mode`,
+  `upgrade_required` or `judge_required`. Such a stop also prevents a 30-day draft for the
+  same action. Daily suggestions still follow explicit decisions only, and actions that
+  continued in observe mode still do not count.
+  The organization report of the split services follows once the runtime grants are reapplied.
+
 ## v0.5.0a6
 
 **Update the servers before the devices.** An older server can refuse records of a newer

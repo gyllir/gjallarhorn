@@ -1,7 +1,8 @@
 # Database roles
 
 Give each service only the database rights it needs. Apply these grants after
-every migration, restore and [upgrade](upgrade.md).
+every migration, restore and [upgrade](upgrade.md), with the same options as before
+and while the services are stopped.
 
 ## Separate the database roles
 
@@ -110,7 +111,7 @@ from the device's team. No other team's device directory is required.
 
 To enable [central reporting](audit-learning.md#central-security-console)
 add `-v organization_reports=true` to the grant command for the designated
-pair. Repeat the flag on rotation. Without it the organization endpoint
+pair. Repeat the flag on rotation, restore and upgrade. Without it the organization endpoint
 rejects the request even for an application security reader. The grants
 create owner-managed views and a private login binding table. Back up
 the grants and reapply them after restoring roles to refresh role IDs.

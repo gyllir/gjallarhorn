@@ -150,8 +150,8 @@ guarantee that the database retains the record indefinitely.
 
 ## Audit delivery and installation checks
 
-Upgrade operators, database, API replicas and readers to schema 39 and
-[refresh grants](../examples/runtime-grants.sql) before enrolling new
+Upgrade operators, database, API replicas and readers to schema 40 with the
+[upgrade procedure](upgrade.md#upgrade-an-existing-pilot) before enrolling new
 clients. Drain old queues first. Use a fresh managed audit path for
 `audit_chain = true`. Put `integrity_manifest = "pins.json"` beside
 that setting. The manifest must live in an independently protected

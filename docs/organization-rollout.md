@@ -499,8 +499,8 @@ of team, revision and rule ID. Historical checks use the original generation
 even after a new policy is published. From schema 36, a current installation
 and canary confirmation also require the ordered generations of all additional
 teams. A delayed installation report that lowers or omits a previously
-acknowledged generation returns HTTP 409. Reapply both grant files and
-any team scopes before starting services.
+acknowledged generation returns HTTP 409. After a migration, reapply all grants as in the
+[upgrade procedure](upgrade.md#upgrade-an-existing-pilot) before starting services.
 Older reports with multiple memberships remain behind until a new client
 syncs. A scoped database reader unable to verify another team sees unverified. To change membership revoke
 the previous credential and provision a fresh device ID and snapshot location.

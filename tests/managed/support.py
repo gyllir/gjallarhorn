@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,13 @@ EVENT = (EXAMPLES / "status.json").read_bytes()
 
 def docker(*args, **kwargs):
     return subprocess.check_output(["docker", *args], text=True, timeout=30, **kwargs).strip()
+
+
+def one_month():
+    """Skip a test that could cross the end of a UTC month."""
+    now = datetime.now(UTC)
+    if (now + timedelta(minutes=1)).month != now.month:
+        pytest.skip("UTC month rollover")
 
 
 def publish(admin, team, policy, generation=0):
