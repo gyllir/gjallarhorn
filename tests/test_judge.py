@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -1416,7 +1417,11 @@ def test_gateway_uses_the_certificate_of_the_pinned_collector(tmp_path, tls_file
             expected = {"status": "ok" if pinned else "error"}
             assert advise(config, request, Bash("git status")) == expected
             assert ("client_key" in jobs[0]) is pinned
-            key.chmod(0o644)
+            if sys.platform == "win32":
+                everyone = ["icacls", str(key), "/grant", "*S-1-1-0:(R)"]
+                subprocess.run(everyone, check=True, capture_output=True)
+            else:
+                key.chmod(0o644)
             assert advise(config, request, Bash("git status")) == {"status": "error"}
     finally:
         server.shutdown()
