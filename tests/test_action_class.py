@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from gjallarhorn.action_class import CLASSES, LITERALS, classify
-from gjallarhorn.actions import Bash, parse_action
-from gjallarhorn.catalog import CATALOG, describe
+from gjallarhorn.actions import Bash, FilePatch, parse_action
+from gjallarhorn.catalog import CATALOG, categories, describe
 from gjallarhorn.hook import assess
 from gjallarhorn.shell import parse
 
@@ -77,6 +77,27 @@ def test_no_incomplete_command_gets_a_class_the_server_rejects():
 )
 def test_non_shell_classes(data, expected):
     assert classify(parse_action(data)) == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/etc/hosts",
+        "/usr/lib/a.so",
+        "C:/Windows/System32/drivers/etc/hosts",
+        "/etc/gjallarhorn/policy.toml",
+        "/srv/app/.env",
+        "/srv/app/main.py",
+    ],
+)
+def test_no_file_action_gets_a_class_the_server_rejects(path):
+    digest = "0" * 64
+    for action in (
+        parse_action({"kind": "file.read", "path": path}),
+        parse_action({"kind": "file.write", "path": path, "sha256": digest}),
+        FilePatch((path,), digest),
+    ):
+        assert set(categories(action)) <= CLASSES[action.kind]
 
 
 @pytest.mark.parametrize("mode", ["observe", "enforce", "delegate"])

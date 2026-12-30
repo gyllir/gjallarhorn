@@ -66,7 +66,7 @@ CLASSES = {
     },
     "file.read": {"file.read", "file.secret", "file.ssh", "file.pipeline"},
     **{
-        kind: {kind, "file.secret", "file.ssh", "file.pipeline", "file.control"}
+        kind: {kind, "file.secret", "file.ssh", "file.pipeline", "file.control", "file.system"}
         for kind in ("file.write", "file.edit", "file.patch")
     },
     "http.request": {"http.get", "http.head"},

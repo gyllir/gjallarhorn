@@ -13,6 +13,9 @@ migration is needed.
   and patches.
 - A rule can deny or review an MCP tool, or every tool of a server, with any
   arguments. Leave out `arguments`, or `tool` and `arguments`.
+- A denied or reviewed change to a system file such as `/etc/hosts` with Write, Edit
+  or a patch can be confirmed again and no longer stops the audit upload. Records
+  already waiting are sent after the server and the device are updated.
 
 ## v0.5.0a4
 
