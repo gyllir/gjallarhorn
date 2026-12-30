@@ -12,6 +12,7 @@ file, HTTP or MCP review rule next to a class review.
   that an interpreter reads from a here-document, such as `python3 - <<EOF`, and switches
   such as `perl -ne` and `node -p`. If you deny this class, check how often your agents
   use that form.
+  `examples/guard-policy.toml` now reviews this class.
 - `network.execute` covers a downloaded file that a later step runs, downloads
   substituted into Python, Ruby, Perl, PHP or Node and `deno run -`.
 - SQL checks read text piped from `echo` or `printf`. An unpaired quote in a
