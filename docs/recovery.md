@@ -174,7 +174,9 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    compare the output of `gjallarhorn control inventory --org pilot` with the inventory
    saved with it. Then use the current build to run `gjallarhorn control
    migrate` and compare again with the latest independent reference. A migration to schema 40
-   [changes one digest](upgrade.md#compare-the-recovery-inventory). After a migration, reapply
+   [changes the digest of `budget_grants`](upgrade.md#compare-the-recovery-inventory). It can
+   also differ from an earlier migration of the same archive if grants have expired since.
+   For this table, rely on the comparison before the migration. After a migration, reapply
    the [runtime grants](../examples/runtime-grants.sql) for every login pair with the same
    options as before. Do this before you start any service.
 2. Reapply later revocations before accepting traffic. A credential created

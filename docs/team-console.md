@@ -104,9 +104,8 @@ gateway and may be sent to a configured provider. Use synthetic data.
 ## Use an existing API
 
 Stop older writers and follow the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot).
-Migration 010 adds review settings, proposals and decisions.
-Migration 011 adds staged distribution and rollback. Reapply the
-[runtime grants](../examples/runtime-grants.sql) as the operator. Run
+It includes reapplying the [runtime grants](../examples/runtime-grants.sql)
+with the same options as before. Run
 matching versions of the CLI and service. Existing teams start in direct
 mode. Standalone installations need no database.
 

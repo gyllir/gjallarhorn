@@ -6,8 +6,9 @@ of all denials. This setting is independent of team review. The default
 is direct publication. The runtime API has no baseline write grant.
 
 Use [schema 40](upgrade.md#upgrade-an-existing-pilot) and matching CLI
-versions. Reapply [runtime grants](../examples/runtime-grants.sql) to
-keep the new approval records outside the API login's read access.
+versions. Reapply [runtime grants](../examples/runtime-grants.sql)
+with the same options as before to keep the new approval records outside
+the API login's read access.
 Use the server extra for all commands below.
 
 ## Enroll reviewers

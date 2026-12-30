@@ -16,7 +16,7 @@ and Payments. All provider responses are simulated. Stop with Ctrl+C.
 
 ## Configure the collector
 
-1. Back up PostgreSQL and [migrate](upgrade.md) to schema 40. Start with
+1. Follow the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot) to schema 40. Start with
    no registry to keep the gateway disabled.
 2. Copy the [example registry](../examples/model-registry.toml) to a
    directory owned by root or the server user. Both the registry and its
@@ -482,7 +482,7 @@ contain team, catalog generation and profile identifiers. Commands, user
 IDs, tokens and provider responses stay out of these records.
 
 Schema 21 shares counters across replicas by organization, team, catalog
-generation and primary profile. Reapply the runtime grants after migration.
+generation and primary profile.
 Requests already in flight may finish while another replica changes routes.
 
 ### Require the configured judge on unmatched actions

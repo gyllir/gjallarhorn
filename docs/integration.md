@@ -95,7 +95,7 @@ invoke these commands directly.
   and unexpected device versions. Compare [team metrics](team-operations.md#monitor-one-team)
   with local status and host evidence. An installation report is a device claim.
 - Use matching service and operator builds. Check `api.database_schema`
-  before migration. Preserve device state on upgrades. Qualify changes on
+  before migration and follow the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot). Preserve device state on upgrades. Qualify changes on
   a test group and [rehearse recovery](recovery.md). Keep the previous
   environment and configuration together. Policy rollback requires a
   new revision. Restoring database state requires separate reconciliation.

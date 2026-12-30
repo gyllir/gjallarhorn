@@ -292,10 +292,11 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
                 db.execute(insert, (f"{team}-{index}", team, month, amount, hours, spent))
                 spent += choose.choice([0, 0, choose.randint(1, 25)])
             db.execute(use, (team, day, spent + 20 if spent else choose.choice([0, 10, 20])))
-    # The ceiling of schema 39 above the allocation.
+        db.execute("CREATE TABLE earlier_grants AS SELECT * FROM budget_grants")
+    # The ceiling of schema 39 above the allocation, from the grants before the migration.
     earlier = """SELECT coalesce(max(ceiling),0) AS ceiling FROM (
         SELECT spent_at_issue+sum(amount) OVER (ORDER BY spent_at_issue DESC) AS ceiling
-        FROM budget_grants WHERE team=%s AND (expires_at IS NULL OR expires_at>now())) live"""
+        FROM earlier_grants WHERE team=%s AND (expires_at IS NULL OR expires_at>now())) live"""
     catalog = gateway.Catalog.model_validate(config)
 
     def left(db, team):
@@ -328,12 +329,17 @@ def test_upgrade_keeps_the_ceiling_of_earlier_budget_grants(postgres):
                     budget.charge(db, "org", shares)
                     db.execute(use, (team, day, cost))
                 if choose.random() < 0.4:
-                    db.execute(
-                        """UPDATE budget_grants SET expires_at=clock_timestamp() WHERE ticket=(
-                        SELECT ticket FROM budget_grants WHERE team=%s AND expires_at>now()
-                        ORDER BY expires_at LIMIT 1)""",
+                    ended = db.execute(
+                        """UPDATE earlier_grants SET expires_at=clock_timestamp() WHERE ticket=(
+                        SELECT ticket FROM earlier_grants WHERE team=%s AND expires_at>now()
+                        ORDER BY expires_at LIMIT 1) RETURNING ticket,expires_at""",
                         (team,),
-                    )
+                    ).fetchone()
+                    if ended:
+                        db.execute(
+                            "UPDATE budget_grants SET expires_at=%(expires_at)s WHERE ticket=%(ticket)s",
+                            ended,
+                        )
     assert positive > 50
 
 
