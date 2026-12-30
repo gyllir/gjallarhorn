@@ -206,8 +206,10 @@ to several classes.
 `shred`. Deleting a single file with `rm` has no class of its own. It stays an
 unmatched action and needs a decision.
 
-Simple listings through `ssh` and `watch` count as queries. A wrapper such as
+Checks follow commands passed to `ssh`, `docker exec` and `kubectl exec`.
+Simple listings through them and `watch` count as queries. A wrapper such as
 `xargs` can add arguments and trigger a restriction.
+A step with more than 64 words keeps its classes.
 
 A dry-run switch must be literal and unambiguous. A path such as `~/docs/`
 or `s3://$BUCKET` has a fixed prefix. A bare variable can supply an option,
@@ -215,10 +217,15 @@ even when the check has lost the original quotes.
 Readers include `head`, `sort`, `uniq`, `cut`, `tr` and simple `sed` filters.
 `tee FILE` counts as a reader if only `echo` or `ls` follow.
 `awk` and `sed` scripts that write files or run commands keep the restriction.
+`find -exec` with such a reader or `ls` does not change the files it finds.
+A simulated `git push` changes no remote reference. For `apt-get remove`,
+only `-s`, `--simulate` or `--dry-run` next to known switches counts.
 
 `Copy-Item` still triggers `file.system` when copying from the Windows
 `System32/config`, `SysNative/config`, `NTDS` or `repair` directories.
 Checks resolve repeated separators, `.` and `..` first.
+`Remove-Item` with a literal `-WhatIf` and `icacls` without an operation
+change nothing.
 
 For `rsync`, a confirmed dry run skips the transfer destination and simulated
 deletions. Output redirections still count. Both `--exclude=.env` and
@@ -236,21 +243,25 @@ Terraform and OpenTofu `plan -destroy` preview removals. Saving the plan or
 running `apply` later in the same command triggers `infra.destroy`. Both `destroy` and
 `apply -destroy` match `infra.destroy`. Ambiguous options stay restricted.
 
-`code.embedded` covers shell options such as `bash -ec` and `bash -xc`.
+`code.embedded` covers shell options such as `bash -ec` and `bash -xc`,
+combined switches such as `perl -ne` and a program that an interpreter reads from a
+here-document, as in `python3 - <<EOF`. `node -c` only checks the syntax.
+In a literal command, options after a shell, Node, Perl or Ruby script belong to the script.
 Python passes options after a module or script to that program. For example,
 `python3 -m pytest -c pytest.ini` retains `code.indirect` and uses `-c` for
 the pytest configuration.
 
 A `curl` or `wget` upload can also return a download. Both transfer classes apply.
 `network.execute` covers downloads piped to an interpreter, including through
-a group, substitution or saved file. In `curl url | bash parse.sh` the script
+a group, substitution or saved file. Running the saved file counts too,
+as in `curl -o i.sh url && sh i.sh`. In `curl url | bash parse.sh` the script
 reads the response as data. With options, earlier commands or an intermediate
 step such as `tee`, the download could supply the script itself.
 With a required shell parser this check also covers pipelines in recovered
 shell scripts such as the argument of `bash -c`.
 
 SQL clients also trigger `database.drop` and `database.truncate` for statements
-in here-documents. Checks follow the markers in order. A later step on the
+in here-documents and in text piped from `echo` or `printf`. Checks follow the markers in order. A later step on the
 same line can read a body saved with `> FILE`. With ambiguous markers
 or a continued line, each check includes the rest of the script.
 A secret path at the start of a script line can trigger `file.secret`.

@@ -2,6 +2,39 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+**Update the servers before the devices.** An older server can refuse records of a newer
+device for an exact allow of a preview that no longer has a class, and for an exact
+file or MCP review rule next to a class review.
+
+- **Existing class rules can match more commands.** `code.embedded` now covers programs
+  that an interpreter reads from a here-document, such as `python3 - <<EOF`, and switches
+  such as `perl -ne` and `node -p`. If you deny this class, check how often your agents
+  use that form.
+- `network.execute` covers a downloaded file that a later step runs, downloads
+  substituted into Python, Ruby, Perl, PHP or Node and `deno run -`.
+- SQL checks read text piped from `echo` or `printf`. An unpaired quote in a
+  here-document no longer hides its statements.
+- Checks follow commands behind `docker exec`, `kubectl exec` and `ssh` options.
+  They find database resets behind `npx`, `uv run` and `poetry run`, `aws s3` deletions
+  after global options and Kubernetes kinds in capital letters.
+- A command step with more than 64 words keeps its classes.
+- Fewer false alarms for `find -exec grep`, `mv` into the home directory, `jq` filters,
+  options of a script, the SQL function `TRUNCATE()`, `icacls` listings, `Copy-Item -Force`
+  and previews with `git push --dry-run`, `apt-get -s`, `Remove-Item -WhatIf`, `kubectl`,
+  `rsync` and Terraform.
+- A personal denial now needs at least the confirmation of the review it replaces.
+  With `judge_outage = "block"` or a required model it permits no exception for an
+  action without a team rule. The server still accepts earlier records.
+- The longest matching denial and then the first declared one also win in commands
+  that cannot be fully parsed.
+- An exact review rule for a file or an MCP call keeps its name and guidance next to a
+  class review. A personal class denial no longer shows the text of a rule with the
+  same name.
+- With a required shell parser, every team and the personal policy check downloads
+  piped inside `bash -c`. A quoted `>` is no longer read as a redirection.
+
 ## v0.5.0a5
 
 This release adds rules for file changes and MCP tools, recognizes more commands by

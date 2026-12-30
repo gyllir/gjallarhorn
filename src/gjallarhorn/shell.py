@@ -79,7 +79,8 @@ class Chain:
             words.extend((self.operators[i - 1], self.steps[i]))
         return " ".join(words)
 
-    def fragments(self, order=None):
+    def spellings(self):
+        """Yield every contiguous part, longest first, with its equivalent spellings."""
         variants = [self]
         seen = {self.steps}
         for keep in (RUNNERS, frozenset()):
@@ -91,11 +92,22 @@ class Chain:
                 variants.append(Chain(steps, self.operators))
         for size in range(len(self.steps), 0, -1):
             for start in range(len(self.steps) - size + 1):
-                spellings = dict.fromkeys(Bash(v.render(start, start + size)) for v in variants)
-                if order and len(spellings) > 1:
-                    yield from sorted(spellings, key=lambda a: order.get(a, len(order)))
-                else:
-                    yield from spellings
+                yield (
+                    size,
+                    tuple(dict.fromkeys(Bash(v.render(start, start + size)) for v in variants)),
+                )
+
+    def fragments(self, order=None):
+        yield from ordered((same for _, same in self.spellings()), order)
+
+
+def ordered(groups, order=None):
+    """List the actions. Equivalent spellings follow the declaration order of the denials."""
+    for same in groups:
+        if order and len(same) > 1:
+            yield from sorted(same, key=lambda a: order.get(a, len(order)))
+        else:
+            yield from same
 
 
 def _valid_step(words: list) -> bool:
@@ -183,11 +195,16 @@ def _command_words(text: str) -> list[str]:
 
 def without_comments(command: str) -> str:
     """Only discard comments after plain words. Quotes and escapes can hide a literal hash."""
-    return re.sub(
-        r"(?<![^ \t\n])#[^\n]*",
-        lambda m: "" if re.fullmatch(r"[\w./:@+,= \t;|&#\n-]*", command[: m.start()]) else m[0],
-        command,
-    )
+    kept = []
+    end = 0
+    for match in re.finditer(r"(?<![^ \t\n])#[^\n]*", command):
+        # Text inside an earlier comment cannot open a quote.
+        before = command[end : match.start()]
+        if not re.fullmatch(r"[\w./:@+,= \t;|&#\n-]*", before):
+            break
+        kept.append(before)
+        end = match.end()
+    return "".join(kept) + command[end:]
 
 
 def _joined(command: str) -> str:
@@ -204,6 +221,9 @@ def analysis_text(command: str) -> str:
         value = match[0]
         if value == "\n":
             return " ; "
+        if value in (r"\;", "';'", '";"'):
+            # A literal semicolon can end `find -exec` instead of the command.
+            return r"'\;'"
         # Keep the quotes on a literal redirect so it cannot consume a target.
         if value[0] in ("'", '"') and re.fullmatch(r"[<>]+", value[1:-1]):
             return shlex.quote(value)
@@ -226,11 +246,13 @@ def segments(command: str) -> list[str]:
 
 
 @lru_cache(maxsize=16)
-def veto_fragments(command: str) -> tuple[Bash, ...]:
-    """List each recovered fragment once. Several policy layers check the same command."""
-    return tuple(
-        dict.fromkeys(part for window in veto_windows(command) for part in window.fragments())
-    )
+def veto_groups(command: str) -> tuple[tuple[Bash, ...], ...]:
+    """List each recovered part once, the longest of all windows first.
+
+    Several policy layers check the same command.
+    """
+    parts = dict.fromkeys(part for window in veto_windows(command) for part in window.spellings())
+    return tuple(same for _, same in sorted(parts, key=lambda part: -part[0]))
 
 
 def veto_windows(command: str):

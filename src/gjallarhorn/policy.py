@@ -13,7 +13,7 @@ from functools import cached_property
 from . import shell
 from .actions import Action, Bash, PowerShell, analyzed, label, parse_action
 from .agent import Agent
-from .catalog import CATALOG, categories, detect, recognized
+from .catalog import CATALOG, categories, detect, literal_redirects, recognized
 from .patterns import BroadRuleError, Pattern, parse_pattern
 
 
@@ -239,12 +239,12 @@ class Policy:
         return str((self.baseline and self.baseline.shell_check) or self.shell_check)
 
     @cached_property
-    def _recovered_fragments(self) -> tuple[Bash, ...]:
+    def _recovered_groups(self) -> tuple[tuple[Bash, ...], ...]:
         return tuple(
-            fragment
+            same
             for words in self.recovered
             if shell.literal(words)
-            for fragment in shell.Chain((" ".join(words),), ()).fragments()
+            for _, same in shell.Chain((" ".join(words),), ()).spellings()
         )
 
     @property
@@ -292,9 +292,9 @@ class Policy:
             if isinstance(action, Bash):
                 chain = shell.parse(action.command)
                 candidates.update(
-                    chain.fragments() if chain else shell.veto_fragments(action.command)
+                    chain.fragments() if chain else shell.ordered(shell.veto_groups(action.command))
                 )
-                candidates.update(self._recovered_fragments)
+                candidates.update(shell.ordered(self._recovered_groups))
         return [
             r.confirmation
             for r in restricted
@@ -343,9 +343,18 @@ class Policy:
         ]
         if reason == "judge_outage" and self.outage_mode == "block":
             raise ValueError("Judge assessment required")
-        # A denial never needs less than the review it replaced, whether a model rating
-        # or another team turned that review into a denial.
-        if reason in ("judge_outage", "judge_escalation") or (
+        if (
+            reason == "personal_deny"
+            and action
+            and self.may_escalate
+            and (self.outage_mode == "block" or (self.judge and self.judge.required))
+            and replace(self, personal=None).evaluate(action).unmatched
+        ):
+            # No model assessed the action before the personal rule stopped it.
+            raise ValueError("Judge assessment required")
+        # A denial never needs less than the review it replaced, whether a model rating,
+        # a personal rule or another team turned that review into a denial.
+        if reason in ("judge_outage", "judge_escalation", "personal_deny") or (
             verdict == "deny" and self.memberships
         ):
             levels.extend(
@@ -734,7 +743,13 @@ class Policy:
                 action, inherit_structure=self._structured_shell
             )
             if restriction.verdict is Verdict.DENY:
-                return Decision(Verdict.DENY, "personal_deny", restriction.rule_id)
+                name = restriction.rule_id
+                if restriction.reason == "class_rule" and any(
+                    rule.id == name for rule in self.personal.rules
+                ):
+                    # The guidance of a rule with the same name does not describe the class.
+                    name = None
+                return Decision(Verdict.DENY, "personal_deny", name)
         return result
 
     @property
@@ -745,8 +760,12 @@ class Policy:
         self, action: Action, *, inherit_structure: bool = False, escalates: bool = False
     ) -> Decision:
         size = len(action.command) if isinstance(action, Bash) else 0
+        # The PowerShell reader already quotes literal redirects. Its bare ones are real.
+        recovered: tuple[list[str], ...] = tuple(map(list, self.recovered))
         if isinstance(action, PowerShell):
             action = analyzed(action)
+        else:
+            recovered = tuple(map(literal_redirects, recovered))
         key: Action = action
         chain = None
         structured = inherit_structure or self._structured_shell
@@ -755,11 +774,13 @@ class Policy:
             if structured:
                 chain = shell.parse(action.command)
         partial = isinstance(action, Bash) and structured and not chain
-        fragments: tuple[Bash, ...] = ()
+        groups: tuple[tuple[Bash, ...], ...] = ()
         if isinstance(action, Bash) and partial:
-            fragments = shell.veto_fragments(action.command)
-        if structured and not chain:
-            fragments += self._recovered_fragments
+            groups = shell.veto_groups(action.command)
+        if structured:
+            if chain:
+                groups = tuple(same for _, same in chain.spellings())
+            groups += self._recovered_groups
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (
@@ -771,10 +792,11 @@ class Policy:
         if self.class_rules or (self.baseline and self.baseline.class_rules):
             classes.update(recognized(action) if structured else categories(action))
             if structured:
-                classes.update(name for words in self.recovered for name in detect(list(words)))
-                if self.recovered and self.requires_shell_check:
+                classes.update(name for words in recovered for name in detect(words))
+                if self.recovered:
                     from .shell_check import embedded_script
 
+                    # Another layer can require the parser. Its findings count for every layer.
                     for words in self.recovered:
                         script = embedded_script(list(words))
                         if (
@@ -808,9 +830,7 @@ class Policy:
                         review = Decision(effect, "class_rule", name)
             # Structured rules already store canonical words and operators.
             index = layer._index if layer.version >= 2 else layer._legacy_denials
-            if chain:
-                fragments = (*chain.fragments(layer._denial_order), *self._recovered_fragments)
-            for fragment in fragments:
+            for fragment in shell.ordered(groups, layer._denial_order):
                 veto = index.get(fragment)
                 if veto and veto.effect is Verdict.REVIEW:
                     review = Decision(Verdict.REVIEW, "review_rule", veto.id)
@@ -824,6 +844,9 @@ class Policy:
                     if broad.effect is Verdict.DENY:
                         return Decision(Verdict.DENY, reason, broad.id)
                     review = Decision(Verdict.REVIEW, "review_rule", broad.id)
+                if veto and veto.effect is Verdict.REVIEW:
+                    # The exact rule explains more than a class or a broad rule.
+                    review = Decision(Verdict.REVIEW, "review_rule", veto.id)
 
         # A broader class match must not replace escalation (including an
         # outage block) for actions without an explicit rule. Matched actions
