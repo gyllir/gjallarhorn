@@ -268,10 +268,12 @@ They also report an error if the queue is empty and the server lacks records.
 Older devices stop with HTTP 409 at a retired record and report success for an
 empty queue. Update them first or compare their head with a heartbeat from
 `control refresh`. If the last record itself is retired, the replay ends with 409 as
-well. Nothing is missing if the next refresh does not report `pending`. A compacted queue also works if
-its first record follows the restored position or lies before it. Otherwise the
-server lacks the records in between and keeps returning
-409. There is no command to skip that gap. Record the missing range, preserve
+well. Then run an allowed command through the hook and replay again. The server accepts
+the new record only if it knows all earlier ones, so a successful replay shows that
+nothing is missing. A failed request without a `pending` status proves nothing.
+
+A compacted queue also works if its first record follows the restored position or lies
+before it. Otherwise the server lacks the records in between and keeps returning 409. There is no command to skip that gap. Record the missing range, preserve
 queue, cursor and head, revoke the old device identity and enroll the
 workstation under a new name. Use a fresh private directory for configuration,
 signed cache, audit log and cursor, because the old cache belongs to the old

@@ -977,7 +977,10 @@ def remote(args):
             from .integrity import heartbeat
 
             if heartbeat(client, device, args.config)["status"] == "pending":
-                raise AuditGap
+                # A hook can have added a record in the meantime.
+                count = upload(client, device, batch_size=args.batch_size)
+                if not count:
+                    raise AuditGap
         return {"acknowledged": count}
     if args.cmd == "memberships":
         return client.request("GET", "/v1/memberships")

@@ -381,6 +381,20 @@ def test_spacing_separates_rules_of_version_one():
     assert not simulate(*plans, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
 
 
+@pytest.mark.parametrize("labeled", ["pwd && whoami", "pwd&&whoami"])
+def test_spacing_separates_rules_of_a_version_one_candidate(labeled):
+    from gjallarhorn.policy import Bash, Mode, Policy, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    texts = {"pwd && whoami": "wide", "pwd&&whoami": "short"}
+    current = _policy("a", Rule("ask", Bash("pwd && whoami"), Verdict.REVIEW))
+    rules = tuple(Rule(name, Bash(text), Verdict.ALLOW) for text, name in texts.items())
+    cases = [Case("one", Bash(labeled), Verdict.ALLOW)]
+    coverage = simulate(current, Policy("b", rules), cases, Mode.ENFORCE)["coverage"]
+    del texts[labeled]
+    assert coverage["uncovered_new_allows"] == list(texts.values())
+
+
 def test_coverage_includes_every_kind_of_file_change():
     from gjallarhorn.patterns import FileChange
     from gjallarhorn.policy import Bash, Mode, Rule, Verdict

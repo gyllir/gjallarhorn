@@ -110,7 +110,7 @@ The schema is the same, so the service can go back without a restore. Expect the
 until you update again:
 
 - v0.5.0a5 accepts requests with model settings up to 256 KiB. A larger catalog stays active
-  and readable, but every change gets HTTP 413. Reduce it before you go back.
+  and readable, but a request above that size gets HTTP 413. A smaller replacement works.
 - A stale model proposal that a newer one replaced is open again after the newer one is
   decided. A model administrator who is a different person from its author has to reject it.
   If there is none, add one to the registry.

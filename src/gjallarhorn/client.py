@@ -500,8 +500,11 @@ def upload(
                 break
         if incremental:
             _compact(config, stream, client.deadline)
-    if refused:
-        raise refused
+        elif refused:
+            raise refused
+        elif config.chain:
+            # The next refresh must not start at a retired record again.
+            atomic_write(cursor, encoded(_cursor(stream, client.origin)))
     return count
 
 
