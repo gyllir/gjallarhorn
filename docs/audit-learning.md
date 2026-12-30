@@ -70,9 +70,10 @@ The report counts attempts received during the previous complete UTC day for eac
 combination of [fixed action class](../src/gjallarhorn/action_class.py),
 verdict and response. Older rows without a class and retired rows drop
 out. A class like `git.status.other` groups multiple spellings. Unrecognized
-programs share `shell.other`. No argument values enter the report.
+programs share `shell.other`. In a chain, a leading Git inspection gives way
+to a specific effect such as `git.clean`. No argument values enter the report.
 
-A command that is not fully parsed reports the most specific class found in
+A command with incomplete syntax or an unknown wrapper option reports the most specific class found in
 any recognized step, for example `infra.destroy` for `terraform destroy` on a
 second line. Without one it stays `shell.unsupported` or `shell.dynamic`. It
 never reports a literal bucket such as `git.status.plain`, so no allow rule is
@@ -131,7 +132,9 @@ The operator gets a proposal only for unanimous explicit signed responses
 from at least five distinct people during the previous UTC day.
 Declines and confirmations count. Timeouts, observation, model scores and
 personal denials do not vote. A class rule uses the matching class as
-its grouping key. A known literal can nominate an argv rule. A broad
+its grouping key. Both the underlying reporting groups and each final
+proposal must independently meet the configured minimum of distinct people.
+A known literal can nominate an argv rule. A broad
 class can nominate a restriction or request more examples. No class can
 nominate a blanket allow. One person may own multiple devices. Pin
 reviewer keys in the organization baseline and check provenance.

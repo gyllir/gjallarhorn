@@ -79,8 +79,8 @@ class Chain:
             words.extend((self.operators[i - 1], self.steps[i]))
         return " ".join(words)
 
-    def fragments(self):
-        yield from self._literal_fragments()
+    def fragments(self, order=None):
+        variants = [self]
         seen = {self.steps}
         for keep in (RUNNERS, frozenset()):
             steps = tuple(
@@ -88,12 +88,14 @@ class Chain:
             )
             if steps not in seen:
                 seen.add(steps)
-                yield from Chain(steps, self.operators)._literal_fragments()
-
-    def _literal_fragments(self):
+                variants.append(Chain(steps, self.operators))
         for size in range(len(self.steps), 0, -1):
             for start in range(len(self.steps) - size + 1):
-                yield Bash(self.render(start, start + size))
+                spellings = dict.fromkeys(Bash(v.render(start, start + size)) for v in variants)
+                if order and len(spellings) > 1:
+                    yield from sorted(spellings, key=lambda a: order.get(a, len(order)))
+                else:
+                    yield from spellings
 
 
 def _valid_step(words: list) -> bool:
@@ -179,9 +181,35 @@ def _command_words(text: str) -> list[str]:
     return words
 
 
+def without_comments(command: str) -> str:
+    """Only discard comments after plain words. Quotes and escapes can hide a literal hash."""
+    return re.sub(
+        r"(?<![^ \t\n])#[^\n]*",
+        lambda m: "" if re.fullmatch(r"[\w./:@+,= \t;|&#\n-]*", command[: m.start()]) else m[0],
+        command,
+    )
+
+
 def _joined(command: str) -> str:
+    command = without_comments(command)
     command = _CONTINUATION.sub(lambda m: m[1] or "", command)
     return _OPEN_OPERATOR.sub(r"\1 ", command).replace("|&", "|")
+
+
+def analysis_text(command: str) -> str:
+    """Keep quoted operators literal and separate lines before shlex drops the spelling."""
+    import shlex
+
+    def protect(match: re.Match[str]) -> str:
+        value = match[0]
+        if value == "\n":
+            return " ; "
+        # Keep the quotes on a literal redirect so it cannot consume a target.
+        if value[0] in ("'", '"') and re.fullmatch(r"[<>]+", value[1:-1]):
+            return shlex.quote(value)
+        return value
+
+    return re.sub(rf"{_QUOTED}|\\.|\n", protect, _joined(command), flags=re.DOTALL)
 
 
 def segments(command: str) -> list[str]:

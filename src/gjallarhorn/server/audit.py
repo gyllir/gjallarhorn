@@ -7,7 +7,7 @@ from dataclasses import replace
 from fastapi import HTTPException
 
 from .. import shell
-from ..actions import Bash
+from ..actions import Bash, PowerShell
 from ..event import Event
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Verdict
@@ -37,24 +37,44 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
     expected = Decision(Verdict(event.verdict), event.reason, event.rule_id)
     mode = Mode(event.mode)
 
-    def wins(action):
-        # The device checks the original length. Try the shortest literal spelling
-        # of a structured chain, retaining word boundaries and every operator.
-        if (
-            isinstance(action, Bash)
-            and source.version >= 2
-            and policy.command_limit is not None
-            and len(action.command) > policy.command_limit
-            and (chain := shell.parse(action.command))
-        ):
-            command = chain.steps[0] + "".join(
-                op + step for op, step in zip(chain.operators, chain.steps[1:], strict=True)
-            )
-            action = Bash(command, action.cwd)
-        return policy.evaluate(action, mode) == expected
+    def decide(action):
+        actual = policy.evaluate(action, mode)
+        if actual.reason != "split_required" or not isinstance(action, Bash) or source.version < 2:
+            return actual
+        # The event omits the spelling. Try the same literal chain without optional spaces.
+        chain = shell.parse(action.command)
+        if not chain:
+            return actual
+        compact = chain.steps[0] + "".join(
+            op + step for op, step in zip(chain.operators, chain.steps[1:], strict=True)
+        )
+        actual = policy.evaluate(Bash(compact, action.cwd), mode)
+        if actual.reason == "split_required" and event.source in ("claude_powershell", "codex"):
+            # The device expands PowerShell aliases before matching rules.
+            aliases = {"get-content": "gc", "get-childitem": "ls", "remove-item": "ri"}
+            for name, alias in aliases.items():
+                if compact.startswith(name + " "):
+                    original = alias + compact[len(name) :]
+                    return policy.evaluate(PowerShell(original, action.cwd, compact), mode)
+        return actual
 
-    if wins(rule.action):
+    actual = decide(rule.action)
+    if actual == expected:
         return True
+    if (
+        rule.effect is Verdict.DENY
+        and event.verdict == "deny"
+        and actual.verdict is Verdict.DENY
+        and actual.reason == event.reason
+    ):
+        # Older devices selected the last identical denial in the same policy.
+        for layer in source.layers or (source,):
+            if rule in layer.rules:
+                same = [
+                    r for r in layer.rules if r.action == rule.action and r.effect is Verdict.DENY
+                ]
+                if len(same) > 1 and actual.rule_id == same[0].id and rule == same[-1]:
+                    return True
     # Another layer's allow can supply the missing cwd or the whole chain
     # containing a reviewed step. Require a witness that wins across all layers.
     if not team.layers or not isinstance(rule.action, Bash):
@@ -64,7 +84,7 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         other.effect is Verdict.ALLOW
         and isinstance(other.action, Bash)
         and command in other.action.command
-        and wins(other.action)
+        and decide(other.action) == expected
         for other in team.rules
     )
 

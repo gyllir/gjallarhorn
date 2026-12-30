@@ -105,3 +105,47 @@ def test_enterprise_baseline():
     assert not policy.needs_receipt("review", False)
     assert policy.exception_mode("unclassified") == "block"
     assert policy.evaluate(Bash("pwd" + " " * 254)).reason == "split_required"
+
+
+@pytest.mark.parametrize("command", ["nice", "env"])
+def test_standalone_wrapper(command):
+    cmd = Bash(command)
+    policy = Policy("a", (Rule("read", cmd, Verdict.ALLOW),), version=3)
+    assert policy.evaluate(cmd).verdict == Verdict.ALLOW
+    for partial in ("nice -n", "env -u", "timeout 1", "command -v git"):
+        assert policy.evaluate(Bash(partial)).reason == "unclassified"
+
+
+@pytest.mark.parametrize(
+    "command,first,second",
+    [
+        ("git push", "git push", "git push"),
+        ("pwd && /usr/bin/git status", "pwd && git status", "pwd"),
+        ("/usr/bin/git status && pwd", "git status && pwd", "pwd"),
+        ("/usr/bin/git status", "git status", "/usr/bin/git status"),
+    ],
+)
+def test_denial_precedence(command, first, second):
+    a = Rule("first", Bash(first), Verdict.DENY)
+    b = Rule("second", Bash(second), Verdict.DENY)
+    assert Policy("a", (a, b), version=3).evaluate(Bash(command)).rule_id == "first"
+
+
+def test_denial_ignores_only_comment_text():
+    rule = Rule("stop", Bash("git push"), Verdict.DENY)
+    policy = Policy("a", (), version=3, baseline=Policy("org", (rule,), version=3))
+    assert policy.evaluate(Bash("pwd # next steps: build && git push")).reason == "unclassified"
+    assert policy.evaluate(Bash("echo ok\npwd # build && git push")).reason == "unclassified"
+    for text in (
+        "pwd '#' && git push",
+        "pwd # next\ngit push",
+        "echo a#b && git push",
+        r"echo a\ # && git push",
+    ):
+        assert policy.evaluate(Bash(text)).reason == "organization_deny"
+
+
+def test_last_identical_allow():
+    earlier = Rule("first", Bash("pwd"), Verdict.ALLOW)
+    policy = Policy("a", (earlier, replace(earlier, id="last")), version=3)
+    assert policy.evaluate(Bash("pwd")).rule_id == "last"

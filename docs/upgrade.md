@@ -58,6 +58,12 @@ the approved policy process. Check legacy commands for hidden controls.
 Existing model catalogs remain readable. Remove invisible control characters
 from prompts before submitting updates and resubmit affected pending changes.
 
+Replace Windows short names such as `İSECRE~1` with long names before
+upgrading either server or devices. Send queued records first. The server
+rechecks exact rule matches and can reject an older device's allow record
+when a class denial now takes precedence. Class denials still use the same
+class names and event format.
+
 On installations with the decision vault, check capacity before migration.
 
 ```sql

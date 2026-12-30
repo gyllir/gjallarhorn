@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 
 pytest.importorskip("fastapi")
+from gjallarhorn.actions import Bash
 from gjallarhorn.event import Event
-from gjallarhorn.policy import Policy
+from gjallarhorn.layers import intersect
+from gjallarhorn.policy import Policy, Rule, Verdict
 from gjallarhorn.server.audit import matches
 
 TEAM = b'''revision = "both"
@@ -219,3 +222,55 @@ def test_historical_review_uses_recorded_mode(mode):
     assert team.evaluate(rule.action, Mode(mode)).rule_id == "ask"
     assert matches(event(**claim, mode=mode, response="continue"), team, None)
     assert not matches(event(**claim), team, None)
+
+
+def historical_match(policy, decision):
+    record = event(
+        **vars(decision), response="continue" if decision.verdict == "allow" else "block"
+    )
+    return matches(record, policy, None)
+
+
+def test_peer_fragment_audit():
+    chain = Bash("pwd && git status")
+    home = Policy("a", (Rule("ok", chain, Verdict.ALLOW),), version=3)
+    peer = Policy("b", (Rule("ask", Bash("pwd"), Verdict.REVIEW),), version=3)
+    policy = intersect(home, [("ops", 1, peer)])
+    decision = policy.evaluate(chain)
+    assert decision.reason == "review_rule"
+    assert historical_match(policy, decision)
+
+
+def test_compact_chain_audit():
+    rule = Rule("ok", Bash("git status && git diff --stat"), Verdict.ALLOW)
+    policy = Policy("a", (rule,), version=3, max_command_chars=28)
+    decision = policy.evaluate(Bash("git status&&git diff --stat"))
+    assert decision.verdict == Verdict.ALLOW
+    assert policy.evaluate(rule.action).reason == "split_required"
+    assert historical_match(policy, decision)
+    assert not historical_match(replace(policy, max_command_chars=26), decision)
+
+
+def test_powershell_alias_audit():
+    rule = Rule("ok", Bash("get-content README.md"), Verdict.ALLOW)
+    policy = Policy("a", (rule,), version=3, max_command_chars=16)
+    record = event(source="claude_powershell", rule_id="ok", verdict="allow", response="continue")
+    assert matches(record, policy, None)
+    assert not matches(record.model_copy(update={"source": "claude_code"}), policy, None)
+
+
+def test_legacy_identical_denial():
+    first = Rule("first", Bash("pwd"), Verdict.DENY)
+    last = replace(first, id="last")
+    policy = Policy("a", (first, last), version=3)
+    assert matches(event(rule_id="first"), policy, None)
+    assert matches(event(rule_id="last"), policy, None)
+    assert not matches(event(rule_id="last", verdict="allow", response="continue"), policy, None)
+
+
+@pytest.mark.parametrize("version", [1, 3])
+def test_deny_rule_cannot_authorize_allow(version):
+    stop = Rule("stop", Bash("git push"), Verdict.DENY)
+    policy = Policy("both", (stop,), version=version)
+    assert matches(event(rule_id="stop"), policy, None)
+    assert not matches(event(rule_id="stop", verdict="allow", response="continue"), policy, None)

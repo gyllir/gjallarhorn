@@ -11,7 +11,7 @@ from enum import StrEnum
 from functools import cached_property
 
 from . import shell
-from .actions import Action, Bash, analyzed, label, parse_action
+from .actions import Action, Bash, PowerShell, analyzed, label, parse_action
 from .agent import Agent
 from .catalog import CATALOG, categories, detect, recognized
 from .patterns import BroadRuleError, Pattern, parse_pattern
@@ -599,9 +599,15 @@ class Policy:
         index: dict[Action | Pattern, Rule] = {}
         for rule in self.rules:
             previous = index.get(rule.action)
+            if previous and previous.effect is Verdict.DENY and self.version >= 2:
+                continue
             if not previous or previous.effect is Verdict.ALLOW or rule.effect is Verdict.DENY:
                 index[rule.action] = rule
         return index
+
+    @cached_property
+    def _denial_order(self) -> dict[Action | Pattern, int]:
+        return {action: i for i, action in enumerate(self._legacy_denials)}
 
     @cached_property
     def _patterns(self) -> tuple[Rule, ...]:
@@ -704,6 +710,8 @@ class Policy:
                     return 3
                 if choice.unmatched and escalates:
                     return 2
+                if choice.reason == "review_rule" and not escalates:
+                    return 2
                 return int(choice.verdict is Verdict.REVIEW)
 
             result = max(
@@ -736,9 +744,9 @@ class Policy:
     def _evaluate(
         self, action: Action, *, inherit_structure: bool = False, escalates: bool = False
     ) -> Decision:
-        # PowerShell policy limits apply before aliases and separators are expanded.
-        length = len(action.command) if isinstance(action, Bash) else 0
-        action = analyzed(action)
+        size = len(action.command) if isinstance(action, Bash) else 0
+        if isinstance(action, PowerShell):
+            action = analyzed(action)
         key: Action = action
         chain = None
         structured = inherit_structure or self._structured_shell
@@ -748,22 +756,33 @@ class Policy:
                 chain = shell.parse(action.command)
         partial = isinstance(action, Bash) and structured and not chain
         fragments: tuple[Bash, ...] = ()
-        if chain:
-            fragments = tuple(chain.fragments())
-        elif isinstance(action, Bash) and partial:
+        if isinstance(action, Bash) and partial:
             fragments = shell.veto_fragments(action.command)
-        if structured:
+        if structured and not chain:
             fragments += self._recovered_fragments
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (
-            self.exception_mode("unclassified") != "review" or length > (self.command_limit or 4096)
+            self.exception_mode("unclassified") != "review"
+            or size > (self.command_limit or 4096)
+            or (isinstance(action, Bash) and len(action.command) > 4096)
         )
         classes: set[str] = set()
         if self.class_rules or (self.baseline and self.baseline.class_rules):
             classes.update(recognized(action) if structured else categories(action))
             if structured:
                 classes.update(name for words in self.recovered for name in detect(list(words)))
+                if self.recovered and self.requires_shell_check:
+                    from .shell_check import embedded_script
+
+                    for words in self.recovered:
+                        script = embedded_script(list(words))
+                        if (
+                            script
+                            and script.strip()
+                            and "network.execute" in recognized(Bash(script))
+                        ):
+                            classes.add("network.execute")
         review = None
         for layer, reason in ((self.baseline, "organization_deny"), (self, "matched")):
             if layer is None:
@@ -774,7 +793,7 @@ class Policy:
                 layer is self
                 and isinstance(action, Bash)
                 and (limit := self.command_limit) is not None
-                and length > limit
+                and size > limit
             ):
                 return Decision(Verdict.DENY, "split_required")
             for name, effect in layer.class_rules:
@@ -789,6 +808,8 @@ class Policy:
                         review = Decision(effect, "class_rule", name)
             # Structured rules already store canonical words and operators.
             index = layer._index if layer.version >= 2 else layer._legacy_denials
+            if chain:
+                fragments = (*chain.fragments(layer._denial_order), *self._recovered_fragments)
             for fragment in fragments:
                 veto = index.get(fragment)
                 if veto and veto.effect is Verdict.REVIEW:

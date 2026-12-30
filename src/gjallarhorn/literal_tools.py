@@ -149,7 +149,7 @@ def restrictive(words: list[str], keep: frozenset[str] = frozenset()) -> list[st
             i += 1
             continue
         tool = words[i].rsplit("/", 1)[-1]
-        if tool in keep:
+        if tool in keep or (tool in {"env", "nice"} and i + 1 == len(words)):
             break
         if tool == "eval":
             # The arguments are joined and read again as a command.

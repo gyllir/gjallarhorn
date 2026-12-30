@@ -1275,3 +1275,25 @@ def test_uncertain_prompt(tmp_path, stub, capsys, exceptional):
     text = capsys.readouterr().err
     assert "50%" in text and "uncertain" in text.splitlines()[-1] and "at your own risk" in text
     assert "No AI assessment is available" not in text
+
+
+@pytest.mark.parametrize(
+    "command,key,value",
+    [
+        ("ls > src/main.py", "operation", None),
+        ("ls -al", "operation", "list_directory_entries"),
+        ("git status -- --short", "format", None),
+        ("git status --short -- path", "format", "compact"),
+        ("terraform workspace select production", "environment_names", ["production"]),
+        ("terraform workspace new staging", "environment_names", ["staging"]),
+        ("terraform workspace delete dev", "environment_names", ["development"]),
+        ("git grep -e --hard", "option_names", None),
+        ("git grep -e --force", "option_names", None),
+        ("git reset --hard", "option_names", ["discard_changes"]),
+    ],
+)
+def test_hint_operands(command, key, value):
+    from gjallarhorn.analysis import analyze
+
+    tree = analyze(command, semantic_hints=True).tree
+    assert tree.get("hints", {}).get(key) == value

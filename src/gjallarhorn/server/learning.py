@@ -94,7 +94,7 @@ def proposals(dsn: str, org: str) -> dict:
         rows = db.execute(
             _LEARNING_CELLS
             + """, votes AS (
-            SELECT visible,CASE WHEN reason='class_rule' THEN event->>'rule_id'
+            SELECT visible,subject,CASE WHEN reason='class_rule' THEN event->>'rule_id'
             ELSE class END AS class,answer
             FROM marked WHERE verdict IN ('review','deny')
             AND (reason IN ('no_match','judge_review','judge_escalation','judge_outage','review_rule','class_rule','matched')
@@ -103,8 +103,9 @@ def proposals(dsn: str, org: str) -> dict:
         )
         SELECT class,min(answer),count(*) FROM votes
         GROUP BY class HAVING bool_and(visible) AND min(answer)=max(answer)
+            AND count(DISTINCT subject) >= %s
         ORDER BY class""",
-            _yesterday(db, org, minimum),
+            (*_yesterday(db, org, minimum), minimum),
         )
         for name, answer, count in rows:
             if name in names:

@@ -333,3 +333,25 @@ def test_legacy_whitespace_is_exact(separator):
     policy = Policy.parse(raw.encode())
     assert policy.evaluate(Bash(command)).verdict == Verdict.ALLOW
     assert policy.evaluate(Bash("echo demo")).verdict != Verdict.ALLOW
+
+
+@pytest.mark.parametrize("space", ["\u202f", "\u00a0"])
+def test_screenshot_path(space):
+    path = f"/Users/me/Desktop/Screenshot 2026-12-30 at 10.15.00{space}AM.png"
+    assert parse_action({"kind": "file.read", "path": path}).path == path
+    with pytest.raises(ValueError):
+        parse_action({"kind": "file.read", "path": path + "\n"})
+
+
+def test_tilde_in_long_windows_name():
+    path = "c:/work/quarterly-report~2025.txt"
+    assert parse_action({"kind": "file.read", "path": path}).path == path
+    for short in ("c:/work/SECRET~1.txt", "c:/SEC~1234/a"):
+        with pytest.raises(ValueError):
+            parse_action({"kind": "file.read", "path": short})
+
+
+@pytest.mark.parametrize("path", ["C:/x/İSECRE~1", "C:/x/SECRET~1.İAB", r"C:\x\İSECRE~1\a"])
+def test_windows_short_name_before_lowercasing(path):
+    with pytest.raises(ValueError, match="long file name"):
+        parse_action({"kind": "file.read", "path": path})

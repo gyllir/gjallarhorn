@@ -400,12 +400,12 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         layer = {"organization_deny": policy.baseline, "personal_deny": policy.personal}.get(
             decision.reason, policy
         )
-        if layer and (info := layer.guidance_for(decision.rule_id)):
-            description["guidance"] = info
-            description["revision"] = next(
-                (p.revision for p in layer.layers if p.guidance_for(decision.rule_id)),
-                layer.revision,
-            )
+        if layer:
+            for origin in layer.layers or (layer,):
+                if info := origin.guidance_for(decision.rule_id):
+                    description["guidance"] = info
+                    description["revision"] = origin.revision
+                    break
     if description and model_text:
         description["model"] = model_text
     elif description and (

@@ -222,6 +222,46 @@ max_cost_per_day_micros=0
     assert upload(team.device, team.config) == 2
 
 
+def test_suggestions_count_people_per_matching_class(database):
+    from psycopg.types.json import Jsonb
+
+    from gjallarhorn.server.store import enroll
+
+    org = "class-votes"
+
+    def vote(person, rule):
+        device = f"device{person}"
+        enroll(database, org, "A", device, "device", subject=bytes([person]) * 32)
+        event = {
+            "action_class": "git.status.plain",
+            "reason": "class_rule",
+            "rule_id": rule,
+            "source": "action_json",
+            "mode": "enforce",
+            "verdict": "review",
+            "response": "continue",
+            "confirmation": {"outcome": "confirmed"},
+        }
+        with psycopg.connect(database) as db:
+            db.execute(
+                """INSERT INTO audit_events(organization,team,device,request_id,event,received_at)
+                SELECT %s,'A',%s,gen_random_uuid(),%s,date_trunc('day',now(),'UTC') - interval '1h'
+                FROM generate_series(1,2)""",
+                (org, device, Jsonb(event)),
+            )
+
+    for i in range(5):
+        vote(i, "git.inspect" if i < 2 else "code.indirect")
+    assert not proposals(database, org)["proposals"]
+    with psycopg.connect(database) as db:
+        db.execute("INSERT INTO report_thresholds VALUES (%s,6)", (org,))
+    for i in range(5, 8):
+        vote(i, "git.inspect")
+    assert not proposals(database, org)["proposals"]
+    vote(8, "git.inspect")
+    assert [p["action_class"] for p in proposals(database, org)["proposals"]] == ["git.inspect"]
+
+
 def test_suggestions_and_minimized_syslog(database, server, tmp_path, monkeypatch):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 

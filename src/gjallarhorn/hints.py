@@ -101,9 +101,11 @@ def hints(words: list[str]) -> dict:
     if operation := _EXACT.get((tool, *args)):
         result["operation"] = operation
     if tool == "ls" and all(
-        not arg.startswith("-") or re.fullmatch(r"-[alh]+", arg) for arg in args
+        not re.search("[<>]", arg) and (not arg.startswith("-") or re.fullmatch(r"-[alh]+", arg))
+        for arg in args
     ):
         result["operation"] = "list_directory_entries"
+    switches = args[: args.index("--")] if "--" in args else args
     if tool == "git" and args:
         if args[0] == "restore":
             targets: set[str] = set()
@@ -121,7 +123,7 @@ def hints(words: list[str]) -> dict:
                 result["restore_targets"] = sorted(targets)
         if "operation" not in result and (operation := _GIT.get(args[0])):
             result["operation"] = operation
-        if args[0] == "status" and any(w in ("-s", "--short") for w in args[1:]):
+        if args[0] == "status" and any(w in ("-s", "--short") for w in switches[1:]):
             result["format"] = "compact"
         if args[0] == "reset":
             for word in args[1:]:
@@ -139,20 +141,18 @@ def hints(words: list[str]) -> dict:
                 "migrate": "migration",
             }[name.split(".")[0]]
     if tool in ("kubectl", "helm", "terraform"):
+        selectors = {"namespace", "ns", "-n", "--namespace", "--context", "--kube-context"}
         environments = set()
         for i, word in enumerate(args):
             if word.startswith(("--namespace=", "--context=", "--kube-context=", "--workspace=")):
                 target = word.split("=", 1)[1]
             elif word.startswith(("namespace/", "ns/")):
                 target = word.split("/", 1)[1]
-            elif i and args[i - 1] in (
-                "namespace",
-                "ns",
-                "-n",
-                "--namespace",
-                "--context",
-                "--kube-context",
-                "workspace",
+            elif (i and args[i - 1] in selectors) or (
+                tool == "terraform"
+                and i >= 2
+                and args[i - 2] == "workspace"
+                and args[i - 1] in ("select", "new", "delete")
             ):
                 target = word
             else:
@@ -163,9 +163,13 @@ def hints(words: list[str]) -> dict:
         if environments:
             result["environment_names"] = sorted(environments)
     options = set()
-    for arg in args:
-        if arg == "--":
-            break
+    tokens = iter(switches)
+    for arg in tokens:
+        if arg in {"-e", "--regexp"}:
+            next(tokens, None)
+            continue
+        if arg in {"--hard", "--soft", "--mixed"} and (tool != "git" or args[0] != "reset"):
+            continue
         if arg in _OPTIONS:
             options.add(_OPTIONS[arg])
     if options:
