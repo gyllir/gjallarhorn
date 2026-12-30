@@ -600,6 +600,10 @@ def test_normalized_windows_source(path):
         "rsync -avn --delete --exclude='*.tmp' src/ dst/",
         'rsync -avn --delete -e "ssh -p 2222" src/ nas:/backup/',
         "git clean -nd /srv/$APP",
+        "rsync -avn --delete --exclude='*.tar.gz' src/ dst/",
+        "git clean -nd | grep tee | head",
+        "tee -a notes.md <<EOF\nTraffic drop today\nEOF\npsql -a -c 'SELECT 1'",
+        "cat <<EOF > schema.sql\n-- DROP obsolete indexes\nEOF\npsql -f check_schema.sql",
         'git -C "$REPO" clean -nd',
         "aws s3 sync /srv/$APP s3://b --delete --dryrun",
         'ssh web1 "sudo iptables -nvL"',
@@ -698,6 +702,7 @@ def test_unsafe_preview_or_forwarding(command, name):
         ("cat <<EOF >> a.sql && psql -f ./a.sql\nDROP TABLE t;\nEOF", "database.drop"),
         ("cat <<EOF >| a.sql && psql -f a.sql\nDROP TABLE t;\nEOF", "database.drop"),
         ("tee a.sql <<EOF && psql < a.sql\nDROP TABLE t;\nEOF", "database.drop"),
+        ("tee -a a.sql <<EOF && psql -fa.sql\nDROP TABLE t;\nEOF", "database.drop"),
     ],
 )
 def test_saved_heredoc(command, name):

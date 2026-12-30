@@ -17,7 +17,7 @@ _PASSED_ON = re.compile(
     # A file that a later command can read.
     r"|>\|?(?:&(?!\d+\b))?\s*(?!/dev/(?:null|stdout|stderr|tty)\b)[^\s;&|<>()][^;&|\n]*+[;&|\n]\s*\S"
     # The same for a copy by `tee`, unless only messages follow.
-    r"|\btee\s(?:>&\d|[^;&|\n])*+(?:[;&|\n]+\s*(?:echo|ls)\b[^;&|\n]*+)*+[;&|\n]+\s*\S"
+    r"|(?:^|[;&|\n({])\s*tee\s(?:>&\d|[^;&|\n])*+(?:[;&|\n]+\s*(?:echo|ls)\b[^;&|\n]*+)*+[;&|\n]+\s*\S"
 )
 
 
@@ -72,10 +72,14 @@ def _heredocs(command: str, steps: list[list[str]]) -> dict[int, str]:
         # A later step on the header line can read the saved body.
         saved = [path for op, path in pairwise(steps[i]) if op in {">", ">>", ">|"}]
         if "tee" in steps[i]:
-            saved += [w for w in steps[i][1:] if w not in {"<<", marker}]
+            saved += [w for w in steps[i][1:] if w[:1] not in "-<" and w != marker]
         files = {name for path in saved if (name := path.rsplit("/", 1)[-1])}
         for j in range(i + 1, len(steps)):
-            if any(word.endswith(name) for word in steps[j] for name in files):
+            # `a.sql`, `./a.sql`, `--file=a.sql` and `-fa.sql` name the same file.
+            if any(
+                files & {w.rsplit("/", 1)[-1].rpartition("=")[2], w[2:] if w[:1] == "-" else ""}
+                for w in steps[j]
+            ):
                 bodies.setdefault(j, bodies[i])
         remaining = "\n".join(lines[stop + 1 :])
         count -= 1

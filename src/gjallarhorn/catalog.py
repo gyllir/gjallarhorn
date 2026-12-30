@@ -1225,7 +1225,7 @@ def detect(
             literal((tool, w))
             or re.fullmatch(
                 r"(?:[a-zA-Z/]|[.~]/)[\w ./:@+,=${}-]*"
-                r"|(?:--(?:exclude|include)=)?[*][.]\w+",
+                r"|(?:--(?:exclude|include)=)?[*](?:[.]\w+)+",
                 w,
             )
             or (before == "-C" and re.fullmatch(r"[$]\w+|[$][{]\w+[}]", w))
