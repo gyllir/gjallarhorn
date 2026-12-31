@@ -735,9 +735,9 @@ def format_reason(result: dict) -> str:
         )
     elif result.get("explanation", {}).get("unknown_reviewer"):
         reason += " · " + (
-            "Gesperrt. Der Schlüssel des Freigabedienstes ist für dieses Gerät nicht zugelassen. Er gehört in reviewer_keys der Organisationsrichtlinie, danach synchronisieren."
+            "Gesperrt. Der Schlüssel des Freigabedienstes ist für dieses Gerät nicht zugelassen. Er gehört in reviewer_keys der Organisationsrichtlinie, bei personal_review zusätzlich mit bind-reviewer dem Besitzer zugeordnet. Danach synchronisieren."
             if result["explanation"].get("language") == "de"
-            else "Blocked. The reviewer's key is not approved for this device. An administrator adds it to reviewer_keys in the organization baseline, then sync."
+            else "Blocked. The reviewer's key is not approved for this device. An administrator adds it to reviewer_keys in the organization baseline and with personal_review also binds it to the owner with bind-reviewer. Then sync."
         )
     elif result.get("explanation", {}).get("missing_review_factor"):
         reason += " · " + (

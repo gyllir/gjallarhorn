@@ -124,7 +124,8 @@ timeout = 20
 
 **On a device managed by an organization** this is not enough. The public key of the reviewer
 must also be in `reviewer_keys` of the [organization baseline](organization-rollout.md#4-verify-a-personal-review-before-testing-mfa),
-otherwise every request stays blocked.
+otherwise every request stays blocked. With `personal_review = true` it must also be
+[bound to the owner of the device](#bind-confirmation-keys-to-individual-accounts).
 
 **Confirm only dangerous commands.** `guard` asks about every command without an
 allow rule, which is a lot at the start. To be asked only about commands such as

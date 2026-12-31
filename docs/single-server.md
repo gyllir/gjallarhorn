@@ -1,9 +1,9 @@
 # Run the service on one Linux host
 
 This is the way without Kubernetes for one organization and one team: PostgreSQL 16, two
-services and nginx on one host. It replaces the start command in
-[Initialize the service](organization-rollout.md#initialize-the-service). Everything before and
-after it stays the same. A second team needs its own pair of logins, its own two services on
+services and nginx on one host. It replaces the part for the API operator in
+[Initialize the service](organization-rollout.md#initialize-the-service), with the signing key and
+the start command. The other steps stay the same. A second team needs its own pair of logins, its own two services on
 other ports and its own origin.
 
 ```text
@@ -36,14 +36,18 @@ python3 -I "$verifier" --package "$package" --commit "$approved_commit" "${trust
 1. Create the database, its logins and the first admins as described under
    [Initialize the service](organization-rollout.md#initialize-the-service). This guide calls
    the logins `pilot_runtime` and `pilot_reports_b`.
-2. Create the signing key and note the public key it prints.
+2. Create the signing key **once**. If you already have one, copy that file to
+   `/etc/gjallarhorn/signer.key` instead. Devices refuse policies signed with another key. Give
+   `signer.pub` to the person who sets up the devices.
 
    ```sh
-   /opt/gjallarhorn/venv/bin/gjallarhorn control keygen --key /etc/gjallarhorn/signer.key
+   /opt/gjallarhorn/venv/bin/gjallarhorn control keygen --key /etc/gjallarhorn/signer.key \
+     > /etc/gjallarhorn/signer.pub
    chown gjallarhorn: /etc/gjallarhorn/signer.key
+   chmod 600 /etc/gjallarhorn/signer.key
    ```
 
-3. Write one environment file per service with your passwords and the public key. systemd reads
+3. Write one environment file per service with your passwords and the public key from `signer.pub`. systemd reads
    them as root, the services do not need access.
 
    ```sh
