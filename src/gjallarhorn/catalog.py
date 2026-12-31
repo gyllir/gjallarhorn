@@ -849,8 +849,8 @@ def _truncates(sql: str) -> bool:
 
 
 _EVERY_ROW = re.compile(
-    r"""\bdelete\s+from\s+(?:only\s+)?[^\s;'"]+\s*(?:;|$)"""
-    r"""|\bupdate\s+[^\s;'"]+\s+set\s(?:(?!\bwhere\b)[^;])*(?:;|$)""",
+    r"""\bdelete\s+from\s+(?:only\s+)?(?:"[^"]*"|[^\s;'"])+\s*(?:;|$)"""
+    r"""|\bupdate\s+(?:only\s+)?(?:"[^"]*"|[^\s;'"])+\s+set\s(?:(?!\bwhere\b)[^;])*(?:;|$)""",
     re.IGNORECASE,
 )
 
@@ -1098,7 +1098,9 @@ def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> st
         after = args[args.index("down") + 1 :]
         if any(re.match(r"^-v|^--volumes(?!=(?:0|[fF]))", w) for w in after):
             return "docker.volume_remove"
-    if _removes_volumes(tool, args):
+    if _removes_volumes(tool, args) and not (
+        exempt and tool == "docker-compose" and _previews(tool, args)
+    ):
         return "docker.volume_remove"
     if tool in {"redis-cli", "valkey-cli"} and {"FLUSHALL", "FLUSHDB"} & {
         w.upper() for w in commands
@@ -1798,8 +1800,7 @@ def detect(
         )
     )
     preview = previewable and tool == "rsync" and _previews(tool, args)
-    if exempt and _asks_for_help(tool, args):
-        return dynamic
+    explains = exempt and _asks_for_help(tool, args)
     # From here on these count as the tool they imitate, without its exemption for a dry run.
     tool = _SAME_AS.get(tool, tool)
     flags = set(args)
@@ -1973,7 +1974,10 @@ def detect(
             result.append("git.clean")
         if verb == "reset" and abbreviates(args, "--hard", "--merge"):
             result.append("git.discard")
-        if _discards(verb, args, options):
+        untouched = verb == "rm" and (
+            previewable and any(re.fullmatch(r"--dry-run|-[rfqn]*n[rfqn]*", w) for w in options)
+        )
+        if _discards(verb, args, options) and not untouched:
             result.append("git.discard")
         if _rewrites(verb, args):
             result.append("git.delete_ref")
@@ -2206,6 +2210,8 @@ def detect(
         tool == "passwd" and listed and _account_status(args)
     ):
         result.append("account.modify")
+    if explains:
+        result = []  # Files that the command names still count below.
     changed = changed_paths(tool, args, displayed, preview)
     if any(map(_system_path, changed)) or (
         # Copying into a home directory is ordinary. Removing or changing all of it is not.
@@ -2251,6 +2257,28 @@ def forwarded_classes(action: Bash) -> set[str]:
             direct.update(detect(step.split(), forwarded=inner))
         inner.difference_update(direct)
     return inner
+
+
+def later_classes(action: Bash) -> set[str]:
+    """Classes that only detectors added after v0.5.0b2 contribute to the literal steps."""
+    from .shell import parse
+
+    later: set[str] = set()
+    known: set[str] = set()
+    if chain := parse(action.command):
+        for step in chain.steps:
+            words = step.split()
+            tool, *args = restrictive(words) or [""]
+            found = set(destroys(tool, args, False))
+            if tool in _SAME_AS or tool in {"k3s", "microk8s", "minikube"}:
+                found.update(detect(words))
+            if tool == "kubectl" and {"apply", "replace"} & set(args):
+                found.add("cluster.manifest")
+            if tool == "git" and ("update-ref" in args or "--prune" in args):
+                found.add("git.delete_ref")
+            later |= found
+            known.update(set(detect(words)) - found)
+    return later - known
 
 
 def _change_classes(path: str) -> set[str]:

@@ -42,11 +42,16 @@ from gjallarhorn.catalog import _GENERIC, recognized
         ("git push --prune origin", "git.delete_ref"),
         ("psql -c 'DELETE FROM users'", "database.truncate"),
         ("mysql -e 'UPDATE users SET active = 0' app", "database.truncate"),
+        ("psql -c 'DELETE FROM public.\"Users\";'", "database.truncate"),
+        ("psql -c 'UPDATE \"Users\" SET active=false;'", "database.truncate"),
         ("mongosh app --eval 'db.dropDatabase()'", "database.drop"),
         ("pg_restore --clean -d app backup.dump", "database.drop"),
         ("uv run python manage.py flush --noinput", "database.drop"),
         ("RAILS_ENV=production bundle exec rails db:drop", "database.drop"),
         ("php artisan migrate:fresh --seed", "database.drop"),
+        ("npx -p aws-cdk cdk destroy", "infra.destroy"),
+        ("yarn rimraf dist", "file.remove"),
+        ("python3 -m flask db downgrade base", "database.drop"),
         ("npm run db:reset", "database.drop"),
         ("terraform state rm aws_db_instance.main", "infra.destroy"),
         ("npx cdk destroy --all --force", "infra.destroy"),
@@ -54,6 +59,8 @@ from gjallarhorn.catalog import _GENERIC, recognized
         ("hcloud --context prod server delete web1", "cloud.delete"),
         ("gsutil -m rm -r gs://bucket/prefix", "cloud.delete"),
         ("aws kms schedule-key-deletion --key-id k", "cloud.delete"),
+        ("curl -X DELETE https://localhost.example.net/items", "cloud.delete"),
+        ("curl -X DELETE http://localhost/a https://api.example.com/b", "cloud.delete"),
         ("gh api -X DELETE repos/me/app", "cloud.delete"),
         ("curl -sXDELETE https://api.example.com/v1/projects/12", "cloud.delete"),
         ("rclone sync ./local remote:bucket", "cloud.delete"),
@@ -61,6 +68,7 @@ from gjallarhorn.catalog import _GENERIC, recognized
         ("borg delete /srv/borg::archive1", "file.remove"),
         ("sudo sgdisk --zap-all /dev/sdb", "disk.format"),
         ("sudo lvresize -L 10G /dev/vg0/data", "disk.format"),
+        ("sudo lvresize -L -10G /dev/vg0/data", "disk.format"),
         ("echo 'type=83' | sudo sfdisk /dev/sdb", "disk.format"),
         ("sudo cryptsetup luksFormat /dev/sdb1", "disk.format"),
         ("echo 'root:x' | sudo chpasswd", "account.modify"),
@@ -87,6 +95,12 @@ def test_deleting_commands_have_a_class(command, name):
         "hcloud server list",
         "npm run build",
         "npm remove serverless",
+        "npm install -D rimraf prettier",
+        "docker compose --dry-run rm -fv web",
+        "git rm -rf --dry-run build/",
+        "git rm -rn --force build/",
+        "sgdisk -O /dev/sdb",
+        "psql -c 'DELETE FROM \"Users\" WHERE id = 3'",
         "psql -c 'DELETE FROM users WHERE id = 3'",
         "psql -c 'UPDATE users SET active = false WHERE id = 3'",
         "sfdisk -l /dev/sdb",
@@ -101,6 +115,12 @@ def test_deleting_commands_have_a_class(command, name):
 def test_harmless_neighbors_stay_free(command):
     ordinary = _GENERIC | {"code.embedded", "network.download"}
     assert not set(recognized(Bash(command))) - ordinary
+
+
+def test_help_keeps_the_classes_of_named_files():
+    command = "kubectl --kubeconfig /home/user/.kube/config delete ns demo --help"
+    found = recognized(Bash(command))
+    assert "file.secret" in found and "cluster.namespace" not in found
 
 
 def test_help_as_the_value_of_an_option_does_not_hide_a_deletion():

@@ -2806,6 +2806,7 @@ def test_a_closed_window_frees_the_reviewer_socket(tmp_path, name):
     import tempfile
     import time
 
+    pytest.importorskip("cryptography")
     cli = Path(sys.executable).with_name("gjallarhorn")
     key = tmp_path / "review.key"
     subprocess.run([cli, "control", "keygen", "--key", key], check=True, capture_output=True)

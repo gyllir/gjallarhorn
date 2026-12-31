@@ -354,6 +354,14 @@ def test_deny_rule_cannot_authorize_allow(version):
         ("nft add rule inet filter input drop", "firewall.modify"),
         ("pacman -R foo", "package.remove"),
         ("dpkg -r nginx", "package.remove"),
+        ("pulumi destroy --yes", "infra.destroy"),
+        ("sudo helmfile -e prod destroy", "helm.uninstall"),
+        ("sgdisk --zap-all /dev/sdb", "disk.format"),
+        ("gpasswd -d demo wheel", "account.modify"),
+        ("git update-ref -d refs/heads/demo", "git.delete_ref"),
+        ("git push --prune origin", "git.delete_ref"),
+        ("kubectl replace --force -f app.yaml", "cluster.manifest"),
+        ("k delete -f app.yaml", "cluster.manifest"),
     ],
 )
 def test_historical_class_difference(command, name, caplog):
@@ -468,6 +476,10 @@ def test_historical_same_team_class(effect):
         ("ls | xargs aws s3 rm s3://b/x --dryrun", ("cloud.delete",), True),
         ("ls | xargs docker compose down -v --dry-run", ("docker.volume_remove",), True),
         ("git push --force && rm -rf /srv/data", ("file.remove", "git.force"), False),
+        ("pulumi destroy --yes && terraform destroy", ("infra.destroy",), False),
+        ("terraform destroy", ("infra.destroy",), False),
+        ("git branch -D demo", ("git.delete_ref",), False),
+        ("kubectl delete -f app.yaml", ("cluster.manifest",), False),
         # Older releases could not read these commands either and never allowed them.
         ("sudo -iu deploy git push --force", ("git.force",), False),
         ("sudo -u root sudo -S git push --force", ("git.force",), False),

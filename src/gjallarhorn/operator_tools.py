@@ -76,12 +76,12 @@ _ROWS = (
     ("flux", "cluster.workload", "delete|uninstall", ""),
     # Storage devices
     ("mke2fs blkdiscard lvremove vgremove pvremove lvreduce", "disk.format", "", ""),
-    ("sgdisk", "disk.format", "", "-[ZzdoO].*|--(?:zap|delete|clear).*"),
+    ("sgdisk", "disk.format", "", "-[Zzdo].*|--(?:zap|delete|clear).*"),
     ("parted", "disk.format", "mklabel|mktable|rm", ""),
     ("nvme", "disk.format", "format|sanitize", ""),
     ("hdparm", "disk.format", "", "--security-erase.*"),
     ("badblocks", "disk.format", "", "-[a-z]*w[a-z]*"),
-    ("lvresize", "disk.format", "", r"-[Ll] ?\d.*|--(?:size|extents)[= ]\d.*"),
+    ("lvresize", "disk.format", "", r"-[Ll] ?-?\d.*|--(?:size|extents)[= ]-?\d.*"),
     ("pvcreate", "disk.format", "", "-[a-z]*f[a-z]*|--force"),
     ("zpool", "disk.format", "create|labelclear", ""),
     ("btrfs", "disk.format", "sub[a-z]* del[a-z]*", ""),
@@ -119,13 +119,30 @@ _STARTERS = frozenset(
         "python3",
     ]
 )
+_RUNS = {
+    "npm": {"exec", "x", "run", "run-script"},
+    "pnpm": {"dlx", "exec", "run"},
+    "yarn": {"dlx", "exec", "run"},
+    "bun": {"x", "run"},
+    "pipx": {"run"},
+    "bundle": {"exec"},
+}
+_STARTER_VALUES = frozenset(
+    [
+        *("-p", "--package", "-w", "--workspace", "--prefix", "--filter", "-C", "--dir"),
+        *("--cwd", "--from", "--with", "--python", "-W", "-X"),
+    ]
+)
 _TASK_TOOLS = _STARTERS | {"artisan", "console", "sequelize", "sequelize-cli", "typeorm"}
 _TASK = re.compile(
     r"(?:\w+:)*(?:db|database|schema):(?:drop|reset|wipe|purge)(?::\w+)*"
     r"|db:(?:schema:load|migrate:(?:reset|undo:all))|migrate:(?:fresh|reset|refresh)"
 )
 _DELETE_REQUEST = re.compile(r"(?:-[a-zA-Z]*X|--(?:request|method))[ =]?DELETE", re.IGNORECASE)
-_LOCAL = re.compile(r"(?:https?://)?(?:localhost|127[.]|0[.]0[.]0[.]0|\[::1\])")
+_HOST = re.compile(r"\w+://|(?:localhost|[\w-]+(?:[.][\w-]+)+)(?::\d+)?(?:[/?]|$)")
+_LOCAL = re.compile(
+    r"(?:https?://)?(?:localhost|127(?:[.]\d+){3}|0[.]0[.]0[.]0|\[::1\])(?::[\w${}]+)?(?:[/?]|$)"
+)
 
 
 def _asks_only(args: list[str]) -> bool:
@@ -137,6 +154,26 @@ def _asks_only(args: list[str]) -> bool:
     )
 
 
+def _started(tool: str, args: list[str]) -> tuple[str, list[str]]:
+    """The program that a starter runs and its arguments. Names of packages do not count."""
+    words = _RUNS.get(tool)
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if tool.startswith("python") and word == "-m":
+            words = None
+        elif word.startswith("-"):
+            i += word in _STARTER_VALUES
+        elif words and word in words:
+            words = None
+        elif words and tool != "yarn":
+            break
+        else:
+            return word.rsplit("/", 1)[-1].partition("@")[0], args[i + 1 :]
+        i += 1
+    return "", []
+
+
 def _sends_delete(tool: str, args: list[str]) -> bool:
     if tool in {"xh", "http", "https"}:
         sends = "DELETE" in args[:4]
@@ -144,7 +181,9 @@ def _sends_delete(tool: str, args: list[str]) -> bool:
         sends = bool(_DELETE_REQUEST.search(" ".join(args)))
     else:
         return False
-    return sends and not any(_LOCAL.match(w) for w in args)
+    targets = [w.removeprefix("--url=") for w in args]
+    local = [bool(_LOCAL.match(w)) for w in targets if _HOST.match(w)]
+    return sends and not (local and all(local))
 
 
 def destroys(tool: str, args: list[str], literal: bool) -> list[str]:
@@ -154,9 +193,8 @@ def destroys(tool: str, args: list[str], literal: bool) -> list[str]:
     if tool in _TASK_TOOLS and any(_TASK.fullmatch(w) for w in args):
         return ["database.drop"]
     if tool in _STARTERS:
-        names = [w.rsplit("/", 1)[-1].partition("@")[0] for w in args]
-        start = next((i for i, name in enumerate(names) if name in _TOOLS), None)
-        return destroys(names[start], args[start + 1 :], literal) if start is not None else []
+        name, rest = _started(tool, args)
+        return destroys(name, rest, literal) if name in _TOOLS else []
     if _sends_delete(tool, args):
         return ["cloud.delete"]
     if tool not in _TOOLS:
