@@ -134,7 +134,10 @@ issuer scopes. Start a test instance against a disposable database first.
 - A policy author can submit team proposals and review another author's
   change. Direct publication is refused even if review was accidentally
   disabled. Device rollouts, general team reporting and broad audit
-  searches are unavailable in this mode.
+  searches are unavailable in this mode. For these sessions
+  `GET /v1/memberships` returns `review_only: true`: publishing answers 403,
+  so submit a proposal instead. This field, `synthetic_audit`,
+  `model_admin` and `security_reader` appear only when they are true.
 - Responders can investigate exact attempts and manage findings. Assign
   findings to active responders. Former admin owners appear unassigned.
 - Registry-listed admin grants become model-only sessions. Configure

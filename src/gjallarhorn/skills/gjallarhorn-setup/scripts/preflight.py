@@ -19,6 +19,7 @@ WARNINGS = (
     ("Dieses Konto kann die Audit-Datei nicht schreiben.", "audit_unavailable"),
     ("this device never requests it.", "judge_unused"),
     ("Dieses Gerät fragt die KI nie an.", "judge_unused"),
+    ("this device never sends one.", "judge_unused"),
     ("It is never asked.", "judge_unused"),
 )
 

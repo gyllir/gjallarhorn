@@ -398,6 +398,9 @@ const checks = {
     await monthly.fill("40");
     await monthly.fill("");
     await monthly.pressSequentially("1e");
+    // Another edit redraws the page. The unreadable amount stays.
+    await ui.click("Configure");
+    await ui.click("Keep in draft");
     await ui.click("Review changes");
     await ui.page.locator("#notice.failure").getByText(/Check the limits/).waitFor();
     await monthly.fill("40");

@@ -69,7 +69,8 @@ device for an exact allow of a command that no longer has a class.
   Projected budget warnings no longer start a little early.
 - Model sources accept an `https` address with IPv6 and no port.
 - `control model-check` reports `invalid_proposal` if the open proposal can no longer be
-  approved, for example after its canary device was revoked.
+  approved, for example after its canary device was revoked or because a prompt contains
+  an invisible character.
 - `control forward-findings` fails for an unknown organization or team.
 - Policy specialists see every open whole-team proposal, even behind many device rollouts.
 - `baseline-plan` counts a rule once if two spellings of it change in the same way.
@@ -82,7 +83,7 @@ device for an exact allow of a command that no longer has a class.
   audit chain, and the upgrade check with `--specialists-only`.
 - Team console: a decision trace leads back to the unsaved finding. A team assignment keeps
   a profile or source that is no longer available until you change it. Limits that are not
-  a number are refused. They used to remove the limit.
+  a number are refused, also after another edit. They used to remove the limit.
 - Team console: a failed evaluation keeps the earlier results and ratings. The text of an
   uncertain answer can be rated, also in `control model-assess`. **Test scope** accepts
   Windows directories.

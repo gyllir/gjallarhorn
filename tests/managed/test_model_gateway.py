@@ -1289,6 +1289,43 @@ def test_catalog_change_stops_evaluation_retry(database, tmp_path, monkeypatch):
         reject(409, team.admin.request, "POST", ROOT + "/evaluate", run)
 
 
+def test_model_check_reports_a_proposal_with_an_invisible_character(database, tmp_path):
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    from gjallarhorn.server.model_check import check
+
+    org = "proposed-prompt"
+    data = registry(org).model_dump()
+    data["admins"].append({"team": "A", "id": "peer"})
+    models = Registry.model_validate(dict(data, independent_review=True))
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        peer = Client(server[0], enroll(database, org, "A", "peer", "admin"))
+        body = {"expected_generation": 0, "config": CONFIG}
+        first = team.admin.request("POST", ROOT + "/proposals", body)["proposal"]
+        peer.request("POST", f"{ROOT}/proposals/{first}/decision", {"decision": "approved"})
+        config = dict(CONFIG, profiles={"primary": dict(PROFILE, prompt="Be brief.")})
+        body = {"expected_generation": 1, "config": config}
+        second = team.admin.request("POST", ROOT + "/proposals", body)["proposal"]
+        assert check(database, models)["issues"] == ["credentials_unavailable"]
+        # An earlier release stored such a prompt.
+        config["profiles"]["primary"]["prompt"] = "Be\u200bbrief."
+        with psycopg.connect(database) as db:
+            db.execute(
+                "UPDATE model_proposals SET config=%s WHERE id=%s",
+                (Jsonb(config), second),
+            )
+        reject(
+            409,
+            peer.request,
+            "POST",
+            f"{ROOT}/proposals/{second}/decision",
+            {"decision": "approved"},
+        )
+        assert check(database, models)["issues"] == ["credentials_unavailable", "invalid_proposal"]
+
+
 def test_model_check_reports_a_proposal_with_a_revoked_canary(database, tmp_path):
     from gjallarhorn.server.model_check import check
     from gjallarhorn.server.store import revoke

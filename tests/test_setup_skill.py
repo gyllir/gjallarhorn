@@ -145,6 +145,14 @@ def test_diagnosis_reports_a_warning_of_the_validation(tmp_path, language):
     audit.chmod(0o600)
     rules.write_text(rules.read_text() + '[judge]\nprofile="local"\nshare="command"\n')
     assert diagnose() == (1, {"configuration": "warning", "reason": "judge_unused"})
+    with config.open("a") as file:
+        file.write(
+            '[judge]\nprofile="local"\nprovider="ollama_chat"\nport=9\nmodel="m"\n'
+            "allow_command=true\nexplain=true\ntimeout_ms=1000\nmax_calls_per_day=9\n"
+            "cost_per_call_micros=2\nmax_cost_per_day_micros=1\n"
+        )
+    assert diagnose() == (1, {"configuration": "warning", "reason": "judge_unused"})
+    config.write_text(config.read_text().partition("[judge]")[0])
     # A note about an allow rule is no fault of the installation.
     rules.write_text(policy % "pytest")
     assert diagnose() == (0, {"configuration": "valid"})

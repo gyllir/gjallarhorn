@@ -1893,10 +1893,13 @@ async function models() {
       ),
     ];
   }
+  let cap, monthly;
   function draw() {
-    const cap = amount(draft.daily_micros),
-      monthly = monthlyField(draft.monthly_micros),
-      route = input(draft.route),
+    // A redraw would turn an unreadable amount into an empty field, which means no limit.
+    const kept = (field, fresh) => (field && !field.checkValidity() ? field : fresh);
+    cap = kept(cap, amount(draft.daily_micros));
+    monthly = kept(monthly, monthlyField(draft.monthly_micros));
+    const route = input(draft.route),
       def = pick(active(), draft.default, "Disabled");
     const save = btn(
       "Review changes",
