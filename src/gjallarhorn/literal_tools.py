@@ -170,7 +170,7 @@ def effective(words: list[str], keep: frozenset[str] = frozenset()) -> tuple[int
             break
         if tool == "eval":
             # The arguments are joined and read again as a command.
-            inner = effective(" ".join(words[i + 1 :]).split())
+            inner = effective(" ".join(words[i + 1 :]).split(), keep)
             return (i + 1 + inner[0], inner[1]) if inner else None
         if tool == "xargs":
             next_index = _after_xargs(words, i + 1)
@@ -200,3 +200,38 @@ def effective(words: list[str], keep: frozenset[str] = frozenset()) -> tuple[int
             return None
         return i, [tool, *words[start:]]
     return i, [tool, *words[i + 1 :]]
+
+
+# The sudo options that every release before 0.5.0a8 could skip.
+_OLD_SUDO = re.compile(
+    r"sudo(?: (?:-[ugDh]|--(?:user|group|chdir|host)) [^ ]+| -[ugDh][^ ]+"
+    r"| --(?:user|group|chdir|host)=[^ ]+| -[nEH]| --(?:non-interactive|preserve-env|set-home))*"
+    r"(?: --)?(?= [^-]|$)"
+)
+# Up to 0.5.0a8 a switch with a value, such as `--debug=true`, was an unknown option.
+_NEW_SWITCHES = {
+    name
+    for _, switches in (*_WRAPPERS.values(), *_GLOBAL.values())
+    for name in switches
+    if name.startswith("--")
+}
+
+
+def older(step: str) -> str:
+    """Make an option unreadable if older releases could not find the command behind it."""
+    words = step.split()
+    if not (command := effective(words)):
+        return step
+    prefix = range(len(words) - len(command[1]) + 1)
+    new = [i for i in prefix if "=" in words[i] and words[i].partition("=")[0] in _NEW_SWITCHES]
+    start = 0
+    while (found := effective(words[start:], frozenset({"sudo"}))) and found[1][0] == "sudo":
+        start += found[0]
+        match = _OLD_SUDO.match(" ".join(found[1]))
+        if not match:
+            new.append(start + 1)
+            break
+        start += len(match[0].split())
+    for i in new:
+        words[i] = "-" + "_" * (len(words[i]) - 1)
+    return " ".join(words)

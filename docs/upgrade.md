@@ -101,14 +101,20 @@ Existing model catalogs remain readable. Remove invisible control characters
 from prompts before submitting updates and resubmit affected pending changes.
 
 Send queued records before upgrading. The server
-rechecks exact matches against the cited policies. It accepts a different
-decision only if removing the classes expanded in a5 from all policies restores
-the reported match. The expanded classes include `git.clean`, `cloud.delete`,
-`docker.volume_remove` and `scheduler.modify`.
-For commands passed to `ssh`, `watch`, `find` and similar tools, the server
-also discounts classes that come only from the inner command. A separate
-local `git push --force` still counts. The server logs the request ID and
-class and keeps the original decision.
+rechecks exact matches against the cited policies. If the current detectors
+disagree, it repeats the check as an older device could have read the command:
+
+- Classes expanded since a5 do not count. They include `git.clean`,
+  `cloud.delete`, `docker.volume_remove` and `scheduler.modify`.
+- For commands passed to `ssh`, `watch`, `find` and similar tools, classes that
+  come only from the inner command do not count. A separate local
+  `git push --force` still counts.
+- A command behind an option that v0.5.0a8 could not skip stays unread, such as
+  `sudo --preserve-env=LANG git push` or `helm --debug=true uninstall demo`.
+
+The server logs `earlier_reading` with the request ID and keeps the original
+decision. A confirmation that waits for its release never gets this second
+check. It has to hold with the current detectors.
 For an expanded class such as `file.remove`, the server cannot tell that older
 devices already recognized a particular command such as `rm -rf /srv/data`.
 

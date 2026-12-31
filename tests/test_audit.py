@@ -331,6 +331,41 @@ def test_historical_peer_class_difference():
     assert matches(claim, intersect(team, [("B", 1, replace(peer, rules=(scoped,)))]), None)
 
 
+@pytest.mark.parametrize(
+    "command,name",
+    [
+        ("sudo -iu deploy git push --force", "git.force"),
+        ("sudo -u root sudo -S git push --force", "git.force"),
+        ("sudo --preserve-env=LANG git push --force", "git.force"),
+        ("helm --debug=true uninstall demo", "helm.uninstall"),
+        ("docker --debug=false system prune ; pwd", "docker.prune"),
+    ],
+)
+def test_older_devices_stopped_at_unknown_options(command, name):
+    """v0.5.0a8 and earlier matched only the text of these rules."""
+    team = Policy("a", (Rule("stop", Bash(command), Verdict.DENY),), version=3)
+    inner = Rule("no", Bash("git push --force"), Verdict.DENY)
+    for org in (
+        Policy("org", (), version=3, class_rules=((name, Verdict.DENY),)),
+        Policy("org", (inner,), version=3),
+    ):
+        claim = event(rule_id="stop", baseline_revision="org")
+        assert matches(claim, team, org)
+        same = replace(org, rules=(replace(team.rules[0], id="same"),))
+        assert not matches(claim, team, same)
+    # A waiting answer has to hold with the current reading.
+    assert not matches(
+        claim, team, Policy("org", (), version=3, class_rules=((name, Verdict.DENY),)), True
+    )
+
+
+@pytest.mark.parametrize("command", ["git push --force", "sudo -g sudo git push --force"])
+def test_a_class_that_every_release_knew_still_counts(command):
+    team = Policy("a", (Rule("stop", Bash(command), Verdict.DENY),), version=3)
+    org = Policy("org", (), version=3, class_rules=(("git.force", Verdict.DENY),))
+    assert not matches(event(rule_id="stop", baseline_revision="org"), team, org)
+
+
 @pytest.mark.parametrize("effect", [Verdict.DENY, Verdict.REVIEW])
 def test_historical_same_team_class(effect):
     allow = Rule("ok", Bash("python3.12 -m pip install demo"), Verdict.ALLOW)
@@ -360,8 +395,11 @@ def test_historical_same_team_class(effect):
         ("ls | xargs aws s3 rm s3://b/x --dryrun", ("cloud.delete",), True),
         ("ls | xargs docker compose down -v --dry-run", ("docker.volume_remove",), True),
         ("git push --force && rm -rf /srv/data", ("file.remove", "git.force"), False),
-        ("sudo -iu deploy git push --force", ("git.force",), True),
-        ("sudo -u root sudo -S git push --force", ("git.force",), True),
+        # Older releases could not read these commands either and never allowed them.
+        ("sudo -iu deploy git push --force", ("git.force",), False),
+        ("sudo -u root sudo -S git push --force", ("git.force",), False),
+        ("helm --debug=true uninstall demo", ("helm.uninstall",), False),
+        ("sudo -g sudo git push --force", ("git.force",), False),
         ("sudo -n -u deploy git push --force", ("git.force",), False),
         ("/usr/bin/sudo -udeploy -- git push --force", ("git.force",), False),
         ("sudo --user=deploy env A=1 git push --force", ("git.force",), False),
@@ -509,6 +547,89 @@ def test_powershell_alias_across_teams(swap):
     denied = Rule("no", Bash("get-content README.md"), Verdict.DENY)
     third = Policy("c", (denied,), version=3, judge=judge)
     assert not matches(claim, intersect(home, [("B", 1, peer), ("C", 1, third)]), None)
+
+
+def powershell_teams(*teams):
+    judge = JudgeRequest("p", "analysis", escalate=True)
+    home, *peers = (
+        Policy(
+            f"p{i}",
+            tuple(Rule(f"r{i}{n}", Bash(c), Verdict(e)) for n, (c, e) in enumerate(rules)),
+            version=3,
+            judge=judge,
+        )
+        for i, rules in enumerate(teams)
+    )
+    return intersect(home, [(f"T{i}", 1, peer) for i, peer in enumerate(peers)])
+
+
+def powershell_claim(team, command):
+    rule = next(r for r in team.rules if r.action.command == command and r.effect == "review")
+    return event(
+        verdict="review",
+        reason="review_rule",
+        rule_id=rule.id,
+        mode="guard",
+        source="claude_powershell",
+    )
+
+
+def test_two_cmdlets_with_the_same_arguments_are_no_alias():
+    for other in ("remove-item", "gci", "foo"):
+        team = powershell_teams(
+            [("get-content README.md", "allow")], [(f"{other} README.md", "review")]
+        )
+        assert not matches(powershell_claim(team, f"{other} README.md"), team, None)
+
+
+def test_a_denied_alias_is_no_evidence_for_an_allow():
+    denied = Rule("no", Bash("gc a"), Verdict.DENY)
+    team = Policy("a", (Rule("ok", denied.action, Verdict.ALLOW),), version=3)
+    org = Policy("org", (denied,), version=3)
+    claim = event(
+        rule_id="ok",
+        verdict="allow",
+        response="continue",
+        source="claude_powershell",
+        baseline_revision="org",
+    )
+    assert not matches(claim, team, org)
+
+
+def test_powershell_aliases_of_several_teams():
+    team = powershell_teams(
+        [("get-content a ; get-process b", "allow")], [("gc a", "review")], [("ps b", "review")]
+    )
+    commands = (("get-content", "a"), ("gc", "a"), ("get-process", "b"), ("ps", "b"))
+    reading = PowerShell("gc a ; ps b", None, "get-content a ; get-process b")
+    decision = replace(team, recovered=commands).evaluate(reading, Mode.GUARD)
+    claim = powershell_claim(team, "gc a")
+    assert decision == Decision(Verdict.REVIEW, "review_rule", claim.rule_id)
+    assert matches(claim, team, None)
+    # The second team has no review for this command, so its judge decides.
+    other = powershell_teams(
+        [("get-content a ; get-process b", "allow")], [("gc a", "review")], [("ps c", "review")]
+    )
+    assert not matches(powershell_claim(other, "gc a"), other, None)
+
+
+def test_powershell_review_of_a_chain_with_a_denied_alias():
+    command = "get-process b ; rm a"
+    team = powershell_teams([(command, "review"), ("rm a", "deny")], [(command, "allow")])
+    assert not matches(powershell_claim(team, command), team, None)
+
+
+def test_powershell_review_that_names_both_spellings():
+    # v0.5.0a8 reported the alias, later releases report the cmdlet.
+    both = [("get-content README.md", "review"), ("gc README.md", "review")]
+    team = powershell_teams([("get-content README.md", "allow")], both)
+    for command, _ in both:
+        assert matches(powershell_claim(team, command), team, None)
+    # A denial of an alias that was not submitted does not matter.
+    for name, accepted in (("cat", True), ("gc", False), ("get-content", False)):
+        denied = [("get-content README.md", "allow"), (f"{name} README.md", "deny")]
+        team = powershell_teams([("get-content README.md", "allow")], both, denied)
+        assert matches(powershell_claim(team, "gc README.md"), team, None) is accepted
 
 
 def test_legacy_denial_under_an_organization_length_limit():

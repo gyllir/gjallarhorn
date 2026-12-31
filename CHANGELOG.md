@@ -58,11 +58,12 @@ device for an exact allow of a command that no longer has a class.
 - The server accepts genuine records of older devices that it refused, which stopped their
   audit upload: exact rules for `nft`, `pacman -R`, `dpkg -r` or commands behind options such
   as `sudo -iu USER` next to a class that v0.5.0a8 added, version 1 denials under a length
-  limit of the organization, and PowerShell reviews of an additional team that name an alias.
+  limit of the organization, and PowerShell reviews of additional teams that name an alias.
 - An identical retry of a stored record stays valid after an update of the server. A used
   request ID is always reported as a conflict (409).
 - A confirmation that waits for another record of its device is checked against the policy
-  that the organization published in the meantime.
+  that the organization published in the meantime. It is refused if the device was revoked
+  while it waited, and always checked with the current detectors.
 - A shadow budget stays reserved for its team if another team's shadow budget is removed.
   An evaluation keeps its first measured attempt if the database is too busy for the retry.
   Projected budget warnings no longer start a little early.

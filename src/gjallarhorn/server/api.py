@@ -702,7 +702,7 @@ def create_app(
         scope = check(principal, team, "admin", "reader", "integrity")
         return integrity.fleet(db, scope, exact=principal["kind"] == "integrity")
 
-    def persist(event: Event, principal, db, *, release=False):
+    def persist(request: Request, event: Event, principal, db, *, release=False):
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
@@ -734,6 +734,9 @@ def create_app(
         # Waiting for another receipt of the device can take a while. Everything below
         # reads the policies of the organization after this wait.
         integrity.lock_device(db, key[:3])
+        # The device can have been revoked in the meantime.
+        if identity(request, grants(request, db)) != principal:
+            raise HTTPException(403, "Forbidden")
         previous = db.execute(
             "SELECT public.receipt_matches(%s,%s,%s,%s,%s) AS identical",
             (*key, Jsonb(payload)),
@@ -742,14 +745,14 @@ def create_app(
         if stored and not release:
             return event.request_id
         try:
-            superseded = validate_event(db, scope, event)
+            superseded = validate_event(db, scope, event, release=release)
+            if release and superseded:
+                raise HTTPException(422, "Approval no longer authorized")
         except HTTPException:
             # Current rules can judge an old record differently. A used ID stays a conflict.
             if not stored and not insert(None):
                 raise HTTPException(409, "Request ID already used") from None
             raise
-        if release and superseded:
-            raise HTTPException(422, "Approval no longer authorized")
         if stored:
             return event.request_id
         if not insert(superseded):
@@ -808,7 +811,7 @@ def create_app(
             request,
             principal,
             event,
-            {"request_id": persist(event, principal, db, release=release)},
+            {"request_id": persist(request, event, principal, db, release=release)},
         )
 
     @app.post("/v1/events/batch")
@@ -820,7 +823,7 @@ def create_app(
             request,
             principal,
             body,
-            {"request_ids": [persist(event, principal, db) for event in body.events]},
+            {"request_ids": [persist(request, event, principal, db) for event in body.events]},
         )
 
     def demo_reader(principal, team):
