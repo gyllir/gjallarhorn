@@ -239,18 +239,30 @@ def _printed(words: list[str]) -> str:
 
 
 def analyze(
-    command: str, *, semantic_hints: bool = False, nested: bool = False, depth: int = 0
+    command: str,
+    *,
+    semantic_hints: bool = False,
+    nested: bool = False,
+    depth: int = 0,
+    older: bool = False,
 ) -> Analysis:
-    """A `depth` above zero marks text that another shell reads again."""
+    """A `depth` above zero marks text that another shell reads again.
+
+    `older` leaves out forwarded commands and what `catalog.detect` found after v0.5.0b2.
+    """
     command = shell.without_written_text(command)
-    found = _analyze(command, semantic_hints=semantic_hints, nested=nested, depth=depth)
+    found = _analyze(
+        command, semantic_hints=semantic_hints, nested=nested, depth=depth, older=older
+    )
     if len(command) <= 4096 and _runs_download(shell.without_comments(command)):
         names = dict.fromkeys(("network.execute", *found.categories))
         return Analysis(tuple(names), found.tree, found.supported)
     return found
 
 
-def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) -> Analysis:
+def _analyze(
+    command: str, *, semantic_hints: bool, nested: bool, depth: int, older: bool
+) -> Analysis:
     unknown = Analysis(("shell.unsupported", "shell.exec"), {"type": "unknown"}, False)
     if len(command) > 4096:
         return unknown
@@ -345,6 +357,8 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
             displayed=shown(i),
             heredoc=heredoc,
             level=depth,
+            forwarded=set() if older else None,
+            older=older,
             # Only a filter or a message can name `apply` without doing it.
             later_apply=any(
                 "apply" in step

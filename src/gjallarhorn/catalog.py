@@ -5,12 +5,14 @@
 import posixpath
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from itertools import pairwise
 
 from .actions import Action, Bash, FileEdit, FilePatch, FileRead, FileWrite, HttpRequest
 from .literal_tools import effective, restrictive
+from .operator_tools import destroys
 from .shell import literal
 
 
@@ -115,7 +117,7 @@ CATALOG = {
         "Review a migration against a disposable copy",
     ),
     "database.truncate": Explanation(
-        "Empty a database table",
+        "Empty a database table or change all its rows",
         "Rows may be lost",
         "depends on transaction and backup",
         "Review affected rows in a read-only query",
@@ -772,11 +774,21 @@ def _discards(verb: str, args: list[str], options: list[str]) -> bool:
         return not index_only or "W" in short or abbreviates(args, "--worktree")
     if verb == "stash":
         return args[1:2] in (["drop"], ["clear"])
-    return (
-        verb == "worktree"
-        and args[1:2] == ["remove"]
-        and (abbreviates(args, "--force") or any(re.match(r"^-f", w) for w in options))
-    )
+    forced = abbreviates(args, "--force") or any(re.match(r"^-[a-zA-Z]*f", w) for w in options)
+    if verb == "submodule":
+        return forced and args[1:2] in (["deinit"], ["update"])
+    return forced and (verb == "rm" or (verb == "worktree" and args[1:2] == ["remove"]))
+
+
+def _keeps_files(args: list[str]) -> bool:
+    """Whether `git rm` only shows what it would remove. The last such option counts."""
+    dry = False
+    for word in args[: args.index("--")] if "--" in args else args:
+        if re.fullmatch(r"--dry-run|-[rfqn]*n[rfqn]*", word):
+            dry = True
+        elif word.startswith("--no-d"):
+            dry = False
+    return dry
 
 
 def _rewrites(verb: str, args: list[str]) -> bool:
@@ -788,6 +800,7 @@ def _rewrites(verb: str, args: list[str]) -> bool:
             verb == "gc"
             and any(w.endswith(("=now", "=all")) and abbreviates([w], "--prune") for w in args)
         )
+        or (verb == "update-ref" and bool({"-d", "--delete"} & set(args)))
     )
 
 
@@ -847,6 +860,26 @@ def _truncates(sql: str) -> bool:
     )
 
 
+_EVERY_ROW = re.compile(
+    r"""\bdelete\s+from\s+(?:only\s+)?(?:"[^"]*"|[^\s;'"])+\s*(?:;|$)"""
+    r"""|\bupdate\s+(?:only\s+)?(?:"[^"]*"|[^\s;'"])+\s+set\s(?:(?!\bwhere\b)[^;])*(?:;|$)""",
+    re.IGNORECASE,
+)
+
+
+def _changes_every_row(args: list[str], heredoc: str) -> bool:
+    """A DELETE or UPDATE without a condition."""
+    return any(_EVERY_ROW.search(_statements([text], "").strip()) for text in (*args, heredoc))
+
+
+def _mongo_drops(text: str) -> bool:
+    return bool(
+        re.search(
+            r"dropDatabase\s*\(|[.]drop\s*\(|(?:deleteMany|remove)\s*\(\s*(?:\{\s*\})?\s*\)", text
+        )
+    )
+
+
 def _installs(args: list[str]) -> bool:
     """Whether uv adds packages that the command line names."""
     args = args[_after_options(args, _RUN_VALUES) :]
@@ -858,7 +891,10 @@ def _installs(args: list[str]) -> bool:
 def _aws_deletes(args: list[str]) -> bool:
     """Whether the operation deletes. After another operation such a word is only a name."""
     for before, word in pairwise(["", *args]):
-        if word.startswith(("delete-", "terminate-")):
+        if word.startswith(("delete-", "terminate-", "batch-delete-", "purge-")) or word in {
+            "schedule-key-deletion",
+            "close-account",
+        }:
             return True
         if (not before.startswith("-") or "=" in before) and re.fullmatch(
             r"(?:get|list|describe|update|create|put|start|publish|add|tag)-.*|invoke", word
@@ -964,7 +1000,7 @@ def _kubectl_preview(args: list[str], modes: tuple[str, ...] = ("client",)) -> b
         or before[-1]
         in {
             *("--ignore-daemonsets", "--force", "--delete-emptydir-data", "--ignore-not-found"),
-            *("--all", "--all-namespaces", "-A", "--now", "--wait"),
+            *("--all", "--all-namespaces", "-A", "--now", "--wait", "--prune"),
         }
     )
 
@@ -1008,6 +1044,24 @@ def _kubectl_delete(args: list[str], previewable: bool) -> bool:
         if i < len(args) and args[i] in _KUBECTL_QUERIES.get(verb, set()):
             return False
     return not (previewable and _kubectl_preview(args))
+
+
+def _removes_volumes(tool: str, args: list[str]) -> bool:
+    """Other ways to remove container volumes than `volume rm` and `compose down`."""
+    words = [w for w in args if not w.startswith("-")]
+    if tool == "docker-compose":
+        return "rm" in _subcommands(args) and any(re.match(r"-[fs]*v|--volumes$", w) for w in args)
+    if tool != "docker":
+        return False
+    return (
+        words[:2] == ["volume", "prune"]
+        or (words[:2] == ["system", "prune"] and "--volumes" in args)
+        or words[:2] == ["system", "reset"]
+        or (
+            (words[:1] == ["rm"] or words[:2] == ["container", "rm"])
+            and any(re.match(r"-[fl]*v|--volumes$", w) for w in args)
+        )
+    )
 
 
 def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> str | None:
@@ -1056,12 +1110,24 @@ def _removal(tool: str, args: list[str], options: list[str], exempt: bool) -> st
         after = args[args.index("down") + 1 :]
         if any(re.match(r"^-v|^--volumes(?!=(?:0|[fF]))", w) for w in after):
             return "docker.volume_remove"
-    if tool == "redis-cli" and {"FLUSHALL", "FLUSHDB"} & {w.upper() for w in commands}:
+    if _removes_volumes(tool, args) and not (
+        exempt and tool == "docker-compose" and _previews(tool, args)
+    ):
+        return "docker.volume_remove"
+    if tool in {"redis-cli", "valkey-cli"} and {"FLUSHALL", "FLUSHDB"} & {
+        w.upper() for w in commands
+    }:
         return "database.truncate"
     if (
         tool == "restic"
-        and "forget" in commands
-        and any(re.match(r"^--prune(?!=(?:0|[fF]))", w) for w in options)
+        and (
+            "prune" in commands
+            or ("forget" in commands and not any(w.startswith("--keep-") for w in options))
+            or (
+                "forget" in commands
+                and any(re.match(r"--prune(?!=(?:0|[fF]))", w) for w in options)
+            )
+        )
         and not (exempt and _previews("restic", options))
     ):
         return "file.remove"
@@ -1393,7 +1459,7 @@ _READERS = frozenset(
 _COMPARED = re.compile(r">=|[|]{2}|>\s*[\d.]+(?=\s*(?:[{)]|&&|[|]{2}|$))")
 
 
-def only_displayed(followers: list[list[str]]) -> bool:
+def only_displayed(followers: Sequence[list[str]]) -> bool:
     """Whether a pipeline only displays its output. `substitutes` finds files read later."""
     return all(
         step[0] in _READERS | {"less", "jq"}
@@ -1536,6 +1602,29 @@ _SSH_VALUES = r"-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]"
 _EXEC_VALUES = r"-[ditT]*[euw]|--(?:env|env-file|user|workdir|detach-keys|index)"
 
 
+_RUN_CONTAINER_VALUES = (
+    r"-[a-zA-Z]*[aehlmpuvwcf]|--(?:name|network|net|volume|mount|env|env-file|user|workdir|entrypoint"
+    r"|platform|publish|label|hostname|memory|cpus|gpus|restart|add-host|device|cap-add|cap-drop"
+    r"|security-opt|shm-size|tmpfs|ulimit|pull|log-driver|log-opt|ipc|pid|volumes-from|link|dns"
+    r"|project-name|file|profile)"
+)
+_SHELL_TEXT = re.compile(r"(?:^|[\s/])(?:ba|da|z)?sh\s+(?:-\S+\s+)*-[a-z]*c\b")
+
+
+def _run_in_container(tool: str, args: list[str]) -> list[str]:
+    """The command of a new container that can reach data outside of it."""
+    if tool == "docker" and args[:1] in (["compose"], ["container"]):
+        tool, args = "docker-compose" if args[0] == "compose" else tool, args[1:]
+    if tool not in {"docker", "docker-compose"} or "run" not in _subcommands(args):
+        return []
+    args = args[args.index("run") + 1 :]
+    image = _after_options(args, _RUN_CONTAINER_VALUES)
+    mounted = tool == "docker-compose" or any(
+        re.match(r"-[a-z]*v|--(?:volume|mount|volumes-from)\b", w) for w in args[:image]
+    )
+    return args[image + 1 :] if mounted else []
+
+
 def _after_options(args: list[str], values: str) -> int:
     i = 0
     while i < len(args) and args[i].startswith("-") and args[i] != "-":
@@ -1543,6 +1632,27 @@ def _after_options(args: list[str], values: str) -> int:
             return i + 1
         i += 2 if re.fullmatch(values, args[i]) else 1
     return i
+
+
+_SAME_AS = {
+    "podman": "docker",
+    "nerdctl": "docker",
+    "podman-compose": "docker-compose",
+    "k": "kubectl",
+    "oc": "kubectl",
+}
+_HELPFUL = frozenset({"terraform", "tofu", "aws", "gcloud", "az", "kubectl", "helm", "usermod"})
+
+
+def _asks_for_help(tool: str, args: list[str]) -> bool:
+    """The last word asks for help and cannot be the value of an option."""
+    words = {"--help", "help"} if tool in {"aws", "gcloud"} else {"--help"}
+    return (
+        (tool in _HELPFUL or tool.startswith("mkfs"))
+        and args[-1:] != []
+        and args[-1] in words
+        and not (len(args) > 1 and args[-2].startswith("-"))
+    )
 
 
 _REREADS = frozenset({"ssh", "watch", "parallel", "cmd", "powershell", "pwsh"})
@@ -1561,6 +1671,16 @@ def _forwarded(tool: str, args: list[str]) -> list[list[str]]:
                     break
             commands.append(args[i + 1 : end])
         return commands
+    if tool in {"fd", "fdfind"}:
+        runs = {"-x", "-X", "--exec", "--exec-batch"}
+        return [args[i + 1 :] for i, w in enumerate(args) if w in runs][:1]
+    if tool == "git":
+        if args[:2] != ["submodule", "foreach"]:
+            return []
+        text = " ".join(args[2 + _after_options(args[2:], "(?!)") :])
+        return [part.split() for part in _SEPARATORS.split(text)]
+    if tool in {"k3s", "microk8s", "minikube"}:
+        return [args[args.index("kubectl") :]] if "kubectl" in _subcommands(args) else []
     if tool in _CONTAINERS:
         if tool == "docker" and args[:1] in (["compose"], ["container"]):
             args = args[1:]
@@ -1607,14 +1727,18 @@ def _runs(tool: str, args: list[str]) -> list[str]:
 
 
 def _reread(tool: str, args: list[str], evaluated: bool) -> str:
-    """The text of several commands that `eval` or a remote shell splits up."""
+    """The text of a shell's `-c` or of several commands that `eval` or `ssh` splits up."""
     text = ""
     if evaluated:
         text = " ".join([tool, *args])
     elif tool == "ssh":
         args = args[_after_options(args, _SSH_VALUES) + 1 :]
         text = " ".join(args[_after_options(args, _SSH_VALUES) :])
-    return text if _SEPARATORS.search(text) else ""
+    elif tool in {"sh", "bash", "zsh", "dash"}:
+        from .shell_check import embedded_script
+
+        return embedded_script([tool, *without_redirections(args)]) or ""
+    return text if _SEPARATORS.search(text) or _SHELL_TEXT.search(text) else ""
 
 
 def detect(
@@ -1628,8 +1752,12 @@ def detect(
     reread: bool = False,
     query: bool = True,
     forwarded: set[str] | None = None,
+    older: bool = False,
 ) -> list[str]:
-    """Only exempt a literal step whose arguments and output stay under its control."""
+    """Only exempt a literal step whose arguments and output stay under its control.
+
+    `older` leaves out detectors added after v0.5.0b2 whose class `server.audit` does not widen.
+    """
     start, normalized = effective(words) or (1, None)
     prefix = [word.rsplit("/", 1)[-1] for word in words[:start]]
     dynamic = ["shell.dynamic"] if {"eval", "exec", "xargs"} & set(prefix) else []
@@ -1688,6 +1816,9 @@ def detect(
         )
     )
     preview = previewable and tool == "rsync" and _previews(tool, args)
+    explains = exempt and not older and _asks_for_help(tool, args)
+    # From here on these count as the tool they imitate, without its exemption for a dry run.
+    tool = tool if older else _SAME_AS.get(tool, tool)
     flags = set(args)
     # Restrictive hints only. Keep operands, modes and attached values intact.
     options = args[: args.index("--")] if "--" in args else args
@@ -1706,6 +1837,8 @@ def detect(
             if closed:
                 inner = without_redirections(inner)
             if inner:
+                if tool in {"find", "fd", "fdfind"} and (restrictive(inner) or [""])[0] == "rm":
+                    result.append("file.remove")
                 result.extend(
                     detect(
                         inner,
@@ -1721,6 +1854,10 @@ def detect(
                         level=level + 1 if same else level,
                     )
                 )
+        if inner := _run_in_container(tool, args):
+            inside = detect(inner, displayed=displayed, depth=depth + 1, level=level)
+            lost = {"file.remove", "database.drop", "database.truncate"}
+            result.extend(name for name in inside if name in lost)
         if inner := _runs(tool, args):
             # The same command, so a preview stays a preview.
             result.extend(
@@ -1771,9 +1908,16 @@ def detect(
                 "ds",
                 "daemonset",
                 "daemonsets",
+                *("crd", "crds", "customresourcedefinition", "customresourcedefinitions"),
+                *("application", "applications", "applicationset", "applicationsets"),
+                *("kustomization", "kustomizations", "helmrelease", "helmreleases"),
+                *("node", "nodes", "postgresql", "postgresqls", "cluster"),
             },
-            "cluster.volume": {"pvc", "persistentvolumeclaim", "persistentvolumeclaims"},
-            "cluster.namespace": {"ns", "namespace", "namespaces"},
+            "cluster.volume": {
+                *("pvc", "persistentvolumeclaim", "persistentvolumeclaims"),
+                *("pv", "persistentvolume", "persistentvolumes"),
+            },
+            "cluster.namespace": {"ns", "namespace", "namespaces", "project", "projects"},
             "cluster.pod": {"all", "pod", "po", "pods"},
         }.items():
             if any(
@@ -1782,6 +1926,18 @@ def detect(
                 for kind in w.partition("/")[0].split(",")
             ):
                 result.append(cls)
+        if "xargs" in prefix and not any(name.startswith("cluster.") for name in result):
+            result.append("cluster.workload")  # The kind arrives on stdin.
+    if (
+        tool == "kubectl"
+        and (
+            ("replace" in flags and abbreviates(args, "--force"))
+            or ("apply" in flags and "--prune" in flags)
+        )
+        and not older
+        and not (exempt and _kubectl_preview(without_redirections(args), ("client", "server")))
+    ):
+        result.append("cluster.manifest")
     if (
         tool == "helm"
         and verb in {"uninstall", "delete", "un", "del"}
@@ -1790,6 +1946,8 @@ def detect(
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
         result.append("docker.volume_remove")
+    if not older:
+        result.extend(destroys(tool, without_redirections(args), previewable or exempt))
     if removal := _removal(tool, args, options, previewable):
         result.append(removal)
     if change := _macos(tool, args):
@@ -1816,6 +1974,7 @@ def detect(
                 (pushes or verb in {"branch", "tag"})
                 and ("-d" in flags or abbreviates(args, "--delete"))
             )
+            or (pushes and "--prune" in args and not older)
             or (verb == "branch" and "-D" in flags)
             or (pushes and any(w.startswith(":") and len(w) > 1 for w in args))
         ):
@@ -1831,11 +1990,12 @@ def detect(
             and not (previewable and _previews(tool, args))
         ):
             result.append("git.clean")
-        if verb == "reset" and abbreviates(args, "--hard"):
+        if verb == "reset" and abbreviates(args, "--hard", "--merge"):
             result.append("git.discard")
-        if _discards(verb, args, options):
+        untouched = verb == "rm" and previewable and _keeps_files(args)
+        if _discards(verb, args, options) and not untouched:
             result.append("git.discard")
-        if _rewrites(verb, args):
+        if _rewrites(verb, args) and not (older and verb == "update-ref"):
             result.append("git.delete_ref")
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
@@ -1898,7 +2058,11 @@ def detect(
         and not (fixed and _whatif(args))
         and (
             abbreviates(args, "--recursive")
-            or any(re.match(r"^-[^-]*[rR]|^-.*[{$*`?\[]", w) for w in args)
+            # Files on stdin are unknown. Those of a here-document stand among the arguments.
+            or ("xargs" in prefix and all(re.search(r"^-|[{%]", w) for w in args))
+            or any(
+                re.match(r"^-[^-]*[rR]|^-.*[{$*`?\[]|[^-].*[*?]|[*?]|.*\{.*,.*\}", w) for w in args
+            )
         )
     ):
         result.append("file.remove")
@@ -1935,12 +2099,16 @@ def detect(
         "duckdb",
         "clickhouse",
         "clickhouse-client",
+        "bq",
+        "wrangler",
     }:
         sql = _statements(args, heredoc)
         if _drops(sql):
             result.append("database.drop")
-        if _truncates(sql):
+        if _truncates(sql) or _changes_every_row(args, heredoc):
             result.append("database.truncate")
+    if tool in {"mongosh", "mongo"} and _mongo_drops(" ".join([*args, heredoc])):
+        result.append("database.drop")
     if tool in {"curl", "wget"}:
         # With `-G`, curl appends the data to the address. Only a file is an upload.
         query_only = (
@@ -2058,6 +2226,8 @@ def detect(
         tool == "passwd" and listed and _account_status(args)
     ):
         result.append("account.modify")
+    if explains:
+        result = []  # Files that the command names still count below.
     changed = changed_paths(tool, args, displayed, preview)
     if any(map(_system_path, changed)) or (
         # Copying into a home directory is ordinary. Removing or changing all of it is not.
@@ -2092,17 +2262,15 @@ def detect(
     return [*result, *dynamic]
 
 
-def forwarded_classes(action: Bash) -> set[str]:
-    """Classes contributed only by commands forwarded from literal rule steps."""
-    from .shell import parse
+def later_classes(action: Bash) -> set[str]:
+    """Classes that v0.5.0b2 did not find in the literal steps themselves.
 
-    inner: set[str] = set()
-    if chain := parse(action.command):
-        direct: set[str] = set()
-        for step in chain.steps:
-            direct.update(detect(step.split(), forwarded=inner))
-        inner.difference_update(direct)
-    return inner
+    They come from newer detectors or from a command that a step forwards.
+    """
+    from .analysis import analyze
+
+    known = analyze(action.command, older=True).categories
+    return set(analyze(action.command).categories).difference(known)
 
 
 def _change_classes(path: str) -> set[str]:

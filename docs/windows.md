@@ -35,7 +35,7 @@ the end from its approved release record instead. Take the newest tag from the
 [releases page](https://github.com/gyllir/gjallarhorn/releases).
 
 ```powershell
-$tag = "v0.5.0b2"
+$tag = "v0.5.0b3"
 $repo = "https://github.com/gyllir/gjallarhorn"
 $work = "$HOME\gjallarhorn-$tag"
 New-Item -ItemType Directory $work | Out-Null

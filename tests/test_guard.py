@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import io
 import json
+import os
 import socket
 import sys
 import threading
@@ -1723,7 +1724,7 @@ def test_parser_restrictions_reach_every_layer(monkeypatch):
     )
     policy = replace(Policy.parse((PARSER + POLICY).encode()), baseline=baseline)
     assert policy.requires_shell_check and policy.shell_parser == "external"
-    action = Bash("bash -c 'terraform destroy'")
+    action = Bash('bash -c "$STEP"')
     assert policy.evaluate(action).verdict == "review"
     seen = replace(policy, recovered=(("terraform", "destroy"),))
     assert policy.evaluate(action) != seen.evaluate(action)
@@ -2727,6 +2728,7 @@ def test_recovered_pipeline_reaches_every_layer():
         team = replace(intersect(home, [("ops", 1, peer)]), recovered=recovered)
         assert team.evaluate(command).reason == "class_rule"
     harmless = (("bash", "-c", "curl x && sh"), ("curl", "x"), ("sh",))
+    command = Bash("bash -c 'curl x && sh'")
     assert replace(personal, recovered=harmless).evaluate(command).reason == "unclassified"
 
 
@@ -2793,3 +2795,41 @@ def test_peer_review_keeps_its_name_next_to_class(effect, escalate):
         source="claude_read", kind="file.read", **vars(decision), response="block", mode="guard"
     )
     assert matches(record, policy, None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix terminal")
+@pytest.mark.parametrize("name", ["SIGHUP", "SIGTERM"])
+def test_a_closed_window_frees_the_reviewer_socket(tmp_path, name):
+    import pty
+    import signal
+    import subprocess
+    import tempfile
+    import time
+
+    pytest.importorskip("cryptography")
+    cli = Path(sys.executable).with_name("gjallarhorn")
+    key = tmp_path / "review.key"
+    subprocess.run([cli, "control", "keygen", "--key", key], check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as runtime:
+        path = Path(runtime) / "ask.sock"
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen(
+                [cli, "reviewer", "--socket", path, "--key", key],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+            ) as terminal:
+                try:
+                    deadline = monotonic() + 10
+                    while not path.exists():
+                        assert monotonic() < deadline and terminal.poll() is None
+                        time.sleep(0.01)
+                    terminal.send_signal(getattr(signal, name))
+                    assert terminal.wait(timeout=10) == 0
+                    assert not path.exists()
+                finally:
+                    terminal.kill()
+        finally:
+            os.close(master)
+            os.close(slave)

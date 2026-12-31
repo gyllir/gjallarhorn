@@ -2,6 +2,33 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## v0.5.0b3
+
+**Update the servers before the devices.** Existing class rules match more commands. An
+older server can also refuse records of a newer device for an exact allow of a help request
+such as `terraform destroy --help`, because it no longer has a class.
+
+- **Commands inside `bash -c`** and `sh -c` get the classes of the text they run, also
+  behind `ssh`, `docker exec` and `kubectl exec`. Until now only `code.embedded` matched.
+- Many more deleting commands have a class: `rm` with a pattern such as `rm data/*`,
+  `find -exec rm`, `xargs rm`, `rimraf` and backup tools as `file.remove`. Volumes that
+  `prune` or `docker rm -v` removes count as `docker.volume_remove`, and `podman` and
+  `nerdctl` count like `docker`. `DELETE` and `UPDATE` without `WHERE` count as
+  `database.truncate`, resets by Rails, Django, Laravel and other frameworks as
+  `database.drop`. Command line tools of more cloud providers, `curl -X DELETE` to another
+  host, Pulumi, CDK, partition tools, LVM and `cryptsetup` are recognized as well.
+- **Confirm only dangerous commands** also asks before `kubectl delete -f` and before
+  workloads are deleted. If you copied `rules.toml` from this section, take the new list
+  from the [guide](docs/guardrails.md#confirm-a-live-request).
+- **Create the hook settings again if you use a reviewer on Linux or macOS.** The host now
+  waits ten seconds longer. On a Mac an unanswered confirmation could outlast the old
+  limit, and a host can let the command run after that. In Codex trust the changed hook
+  again under `/hooks`.
+- The reviewer frees its socket when its window is closed.
+- The guides say how to get a newer Python on macOS and where Codex reads the hook.
+- `terraform`, `kubectl`, `helm`, `aws`, `gcloud`, `az`, `mkfs` and `usermod` with a final
+  `--help` no longer count as the command they explain.
+
 ## v0.5.0b2
 
 No migration. The program behaves as in v0.5.0b1, the guides and the setup skill change.

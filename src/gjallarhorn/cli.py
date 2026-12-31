@@ -5,6 +5,7 @@
 import argparse
 import errno
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -238,6 +239,10 @@ def main() -> int:
         try:
             from .confirmation import serve
 
+            # A closed window ends the reviewer like Ctrl+C, so that its socket goes away.
+            for name in ("SIGHUP", "SIGTERM"):
+                if number := getattr(signal, name, None):
+                    signal.signal(number, signal.default_int_handler)
             print("Requests appear here. Stop with Ctrl+C.", file=sys.stderr)
             serve(args.socket, args.key, browser_view=args.browser_view, credential=args.factor)
         except KeyboardInterrupt:

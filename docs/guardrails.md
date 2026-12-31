@@ -86,9 +86,17 @@ gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
 ```
 
 Use the printed absolute path and key in the device configuration. This socket
-is gone after a restart. For daily use on Linux keep the key and use your
-session's runtime directory. Create the key once and start the reviewer after each login.
-The commands work in a new terminal with the paths of the installation guide.
+is gone after a restart. For daily use on Linux or macOS keep the key and a fixed
+directory for the socket. Create the key once:
+
+```sh
+umask 077
+gj="$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn"
+"$gj" control keygen --key "$HOME/.config/gjallarhorn/review.key"
+```
+
+Start the reviewer after each login. The commands work in a new terminal with the paths
+of the installation guide and print the socket path first.
 
 ```sh
 umask 077
@@ -96,7 +104,6 @@ gj="$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn"
 state="$HOME/.config/gjallarhorn"
 runtime="${XDG_RUNTIME_DIR:-$state/run}/gjallarhorn"
 mkdir -p -m 700 "$runtime"
-"$gj" control keygen --key "$state/review.key"  # Only once.
 echo "$runtime/review.sock"
 "$gj" reviewer --socket "$runtime/review.sock" --key "$state/review.key"
 ```
@@ -131,8 +138,10 @@ rules = [
 [classes]
 "account.modify" = "deny"
 "cloud.delete" = "deny"
+"cluster.manifest" = "deny"
 "cluster.namespace" = "deny"
 "cluster.volume" = "deny"
+"cluster.workload" = "deny"
 "database.drop" = "deny"
 "database.truncate" = "deny"
 "disk.format" = "deny"
@@ -160,11 +169,12 @@ warning. A dangerous command that no class recognizes also continues, so keep ba
 Then [create the hook settings](install.md#try-one-claude-code-session) again
 because mode and timeout are part of them. Start a new session and ask for a
 command that your policy denies, for example `git status` with the policy from the
-installation guide. With the policy above send `mkfs.ext4 /dev/example` as a
+installation guide. Codex skips a changed hook until you trust it again, so open `/hooks`
+there first. With the policy above send `mkfs.ext4 /dev/example` as a
 [test event](install.md#check-the-installation) to the hook instead. It must stay blocked until you confirm both steps.
 
-Stop the reviewer with Ctrl+C. An abrupt termination can leave the socket
-path occupied. Check for a running listener first. If the previous session
+Stop the reviewer with Ctrl+C or close its window. An abrupt termination can leave the
+socket path occupied. Check for a running listener first. If the previous session
 has ended, choose a fresh private runtime directory, restart the reviewer
 with the same protected key and update `socket_path` to match. Do not
 remove an unknown socket or regenerate the key. Test a synthetic review
