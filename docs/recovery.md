@@ -189,8 +189,8 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    Team revisions, proposals and reviews need this API. Then reconcile both team and
    organization generations. Replay missing revisions in order with the original bytes
    and author identities. Changed content under a previously installed generation is
-   rejected. Compare the policy bytes of additional teams with your independent
-   records yourself. A device may compare only their generations.
+   rejected. Devices before v0.5.0a9 compare only the generations of additional teams, so
+   compare those policy bytes with your independent records yourself.
    A revoked author can no longer publish. Do not reactivate the account. Restore a later
    recovery point that contains the revision, or let another authorized author publish the
    same bytes and record the original author separately.

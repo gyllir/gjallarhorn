@@ -4,6 +4,29 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
 ## Unreleased
 
+**Update the servers before the devices.** An older server can refuse records of a newer
+device for an exact allow of a command that no longer has a class.
+
+- **Existing class rules can match more commands.** Checks now read both of two saved
+  here-documents, commands after `then` or `do`, a download that `uv run` starts, a nested
+  `kubectl drain`, commands behind `watch -n 5`, `parallel -j 4` and
+  `sudo --preserve-env=LIST`, directories from `install -d`, and volumes such as
+  `~/.aws:/root/.aws:ro`. `code.embedded` covers `php -r`, `bun -e` and `deno eval`.
+- Text that `cat` or `tee` only writes to a file no longer counts as commands, neither for
+  classes nor for literal denials.
+- Fewer false alarms: `jq . <(curl ...)`, the pattern of `grep` and `rg`, SQL comments and
+  a quoted `TRUNCATE`, `/dev/tcp`, `dd` to `/dev/shm`, `git clean -h`, a date in the name
+  of a pushed branch, AWS resources named `delete-...`, `npm prune` in a container,
+  `Set-Content -Value` and `rm -WhatIf` in PowerShell.
+- On Windows, options of programs such as `ssh-keygen` keep their case. An allow for
+  `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for
+  functions without a standard PowerShell verb, again.
+- If several PowerShell commands are denied, the leftmost one is reported, also for an alias.
+- File and folder names can contain an ideographic space or a zero-width joiner.
+- A policy preview names rules with a `confirmation` setting that now apply to another action,
+  and shows a lost allow that another spelling of the same command used to hide.
+- A policy with a number for `escalate` is refused, such as `escalate = 0.0`.
+- An explanation names the same class as the audit log for commands that are only partly read.
 - A device refuses changed rules of an additional team under a generation it already has,
   as it does for its own team and the organization.
 - `activate-hooks` refuses the audit log and other device files as output, and two hosts
@@ -65,29 +88,6 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   failed to load says **Not updated**, a corrected file can be loaded again under the same
   name, and an expired session is locked right after a suspend. On a service with
   `--specialists-only` the editor says when a team lacks the required review.
-**Update the servers before the devices.** An older server can refuse records of a newer
-device for an exact allow of a command that no longer has a class.
-
-- **Existing class rules can match more commands.** Checks now read both of two saved
-  here-documents, commands after `then` or `do`, a download that `uv run` starts, a nested
-  `kubectl drain`, commands behind `watch -n 5`, `parallel -j 4` and
-  `sudo --preserve-env=LIST`, directories from `install -d`, and volumes such as
-  `~/.aws:/root/.aws:ro`. `code.embedded` covers `php -r`, `bun -e` and `deno eval`.
-- Text that `cat` or `tee` only writes to a file no longer counts as commands, neither for
-  classes nor for literal denials.
-- Fewer false alarms: `jq . <(curl ...)`, the pattern of `grep` and `rg`, SQL comments and
-  a quoted `TRUNCATE`, `/dev/tcp`, `dd` to `/dev/shm`, `git clean -h`, a date in the name
-  of a pushed branch, AWS resources named `delete-...`, `npm prune` in a container,
-  `Set-Content -Value` and `rm -WhatIf` in PowerShell.
-- On Windows, options of programs such as `ssh-keygen` keep their case. An allow for
-  `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for
-  functions without a standard PowerShell verb, again.
-- If several PowerShell commands are denied, the leftmost one is reported, also for an alias.
-- File and folder names can contain an ideographic space or a zero-width joiner.
-- A policy preview names rules with a `confirmation` setting that now apply to another action,
-  and shows a lost allow that another spelling of the same command used to hide.
-- A policy with a number for `escalate` is refused, such as `escalate = 0.0`.
-- An explanation names the same class as the audit log for commands that are only partly read.
 
 ## v0.5.0a8
 
