@@ -117,6 +117,12 @@ def notable(changes: list[tuple[Decision, Decision]]) -> tuple[Decision, Decisio
     return max(changes, key=lambda change: change[1].verdict is Verdict.ALLOW)
 
 
+def _result(before: Decision, after: Decision) -> tuple[Verdict, Verdict]:
+    """What a labeled spelling stands for. An expected allow covers every way to it."""
+    allowed = after.verdict is Verdict.ALLOW
+    return (after if allowed else before).verdict, after.verdict
+
+
 def effective(policy: Policy) -> dict[Action, Decision]:
     return {action: policy.evaluate(action) for action in subjects(policy)}
 
@@ -193,7 +199,11 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     }
     for variants in subjects(current, candidate, cases=changed).values():
         # A case for one spelling also stands for another one with the same result.
-        known = {preview(candidate, action).verdict for action in variants if action in labeled}
+        known = {
+            _result(preview(current, action), preview(candidate, action))
+            for action in variants
+            if action in labeled
+        }
         changes = []
         for action in variants:
             before = preview(current, action)
@@ -206,7 +216,9 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
                 and action in candidate_inputs
                 and after.verdict is Verdict.ALLOW
             )
-            if (before.verdict != after.verdict or expanded) and after.verdict not in known:
+            if (before.verdict != after.verdict or expanded) and _result(
+                before, after
+            ) not in known:
                 changes.append((before, after))
         if changes:
             before, after = notable(changes)
@@ -238,6 +250,17 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     mismatches = [r for r in results if r["after"] != r["expected"]]
     previous, proposed = _review_settings(current), _review_settings(candidate)
+    earlier = {rule.id: rule for rule in current.rules}
+    moved = [
+        rule.id
+        for rule in candidate.rules
+        if (old := earlier.get(rule.id))
+        and old.action != rule.action
+        and (old.confirmation or rule.confirmation)
+    ]
+    if moved:
+        # The rules keep their names. Do not copy the commands.
+        previous["changed_actions"], proposed["changed_actions"] = [], moved
     return {
         **(
             {"classes": {"before": dict(current.class_rules), "after": dict(candidate.class_rules)}}

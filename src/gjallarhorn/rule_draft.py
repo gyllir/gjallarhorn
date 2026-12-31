@@ -93,7 +93,8 @@ def draft(command: str, *, allow: bool, cwd: str | None = None, powershell: bool
             notes += f"# A restriction of this class still wins.\n{about}"
     else:
         notes = (
-            "# Denies exactly these words in every folder, also as part of a chain of commands.\n"
+            "# Denies these words in every folder, also as part of a chain of commands, behind a\n"
+            "# wrapper such as sudo and with global options such as git -C.\n"
         )
         if name:
             notes += f'# To deny similar commands as well, add "{name}" = "deny" to [classes].\n'

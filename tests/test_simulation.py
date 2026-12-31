@@ -345,6 +345,38 @@ def test_coverage_includes_the_compact_spelling_near_the_length_limit():
     assert not changes((who, chain), (who,), 14)
 
 
+def test_changed_limit_never_hides_a_lost_allow():
+    from dataclasses import replace
+
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    chain = Rule("chain", Bash("pwd && git status"), Verdict.ALLOW)
+    before = _policy("a", chain, max_command_chars=15)
+    after = replace(before, revision="b", max_command_chars=14)
+    cases = [Case("chain", chain.action, Verdict.DENY)]
+    (row,) = simulate(before, after, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+    assert (row["before"], row["after"], row["before_rule"]) == ("allow", "deny", "chain")
+    cases.append(Case("short", Bash("pwd&&git status"), Verdict.DENY))
+    assert not simulate(before, after, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+
+
+def test_preview_names_a_restricted_rule_with_another_action():
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import simulate
+
+    def report(command, *, confirmation="block"):
+        rule = Rule("restricted", Bash(command), Verdict.REVIEW, confirmation=confirmation)
+        return simulate(old, _policy("b", rule), [], Mode.ENFORCE)
+
+    old = _policy("a", Rule("restricted", Bash("git status"), Verdict.REVIEW, confirmation="block"))
+    settings = report("git diff")["review_settings"]
+    assert settings["before"]["changed_actions"] == []
+    assert settings["after"]["changed_actions"] == ["restricted"]
+    assert "git diff" not in str(settings)
+    assert "review_settings" not in report("git status")
+
+
 def test_changed_limit_never_hides_a_new_allow():
     from gjallarhorn.policy import Bash, Mode, Rule, Verdict
     from gjallarhorn.simulation import Case, simulate

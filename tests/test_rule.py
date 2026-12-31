@@ -41,6 +41,8 @@ def test_deny_applies_everywhere_and_names_the_class():
         assert policy.evaluate(Bash(command, "/other")).verdict is Verdict.DENY
     assert case.expected is Verdict.DENY
     assert '"git.force" = "deny"' in text
+    assert policy.evaluate(Bash("sudo git -C x push --force origin main")).verdict is Verdict.DENY
+    assert "wrapper such as sudo" in text and "git -C" in text
 
 
 def test_deny_falls_back_to_a_class():
