@@ -309,8 +309,8 @@ def test_validate_warns_about_the_audit(tmp_path, monkeypatch, capsys):
     audit = Config.load(cfg).audit
     assert cli.main() == 0
     assert "audit" not in capsys.readouterr().err and not audit.exists()
-    audit.write_text("")
-    audit.chmod(0o644)
+    # A directory in its place fails on every system. Modes mean nothing on Windows.
+    audit.mkdir()
     assert cli.main() == 0
     assert "cannot write the audit file" in capsys.readouterr().err
 
