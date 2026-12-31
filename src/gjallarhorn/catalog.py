@@ -779,6 +779,17 @@ def _discards(verb: str, args: list[str], options: list[str]) -> bool:
     return forced and (verb == "rm" or (verb == "worktree" and args[1:2] == ["remove"]))
 
 
+def _keeps_files(args: list[str]) -> bool:
+    """Whether `git rm` only shows what it would remove. The last such option counts."""
+    dry = False
+    for word in args[: args.index("--")] if "--" in args else args:
+        if re.fullmatch(r"--dry-run|-[rfqn]*n[rfqn]*", word):
+            dry = True
+        elif word.startswith("--no-d"):
+            dry = False
+    return dry
+
+
 def _rewrites(verb: str, args: list[str]) -> bool:
     """Git commands that rewrite local history or remove the way back."""
     return (
@@ -1980,12 +1991,7 @@ def detect(
             result.append("git.clean")
         if verb == "reset" and abbreviates(args, "--hard", "--merge"):
             result.append("git.discard")
-        untouched = (
-            verb == "rm"
-            and previewable
-            and any(re.fullmatch(r"--dry-run|-[rfqn]*n[rfqn]*", w) for w in options)
-            and not any(w.startswith("--no-") for w in args)
-        )
+        untouched = verb == "rm" and previewable and _keeps_files(args)
         if _discards(verb, args, options) and not untouched:
             result.append("git.discard")
         if _rewrites(verb, args) and not (older and verb == "update-ref"):
@@ -2267,8 +2273,10 @@ def later_classes(action: Bash) -> set[str]:
     if chain := parse(action.command):
         for step in chain.steps:
             words = step.split()
-            found.update(detect(words, forwarded=found))
-            known.update(detect(words, forwarded=set(), older=True))
+            # Before a pipe a dry run counts. The rule does not show where a step stood.
+            for displayed in (True, False):
+                found.update(detect(words, displayed=displayed, forwarded=found))
+                known.update(detect(words, displayed=displayed, forwarded=set(), older=True))
     return found - known
 
 

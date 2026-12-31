@@ -140,7 +140,7 @@ _TASK = re.compile(
 )
 _DELETE_REQUEST = re.compile(r"(?:-[a-zA-Z]*X|--(?:request|method))[ =]?DELETE", re.IGNORECASE)
 _REQUEST_VALUE = re.compile(
-    r"-[a-zA-Z]*[oHduAbcFTweExKDmr]|--(?:output|header|user|user-agent|cookie|cookie-jar|form"
+    r"-[fsSLkiIvgGNjJaqnp#0-9]*[oHduAbcFTweExKDmrX]|--(?:output|header|user|user-agent|cookie|cookie-jar|form"
     r"|upload-file|write-out|referer|proxy|cert|key|cacert|config|dump-header|resolve|json"
     r"|connect-to|data(?:-[a-z]+)?)"
 )
