@@ -635,9 +635,9 @@ def test_direct_update_waits_for_the_revocation_of_a_canary_device(database):
 
     org = "ai-canary-revoked"
     enroll(database, org, "A", "lead", "admin")
-    enroll(database, org, "A", "client", "device")
+    enroll(database, org, "B", "client", "device")
     lead = {"organization": org, "team": "A", "id": "lead", "kind": "admin"}
-    routes = {"A": dict(CONFIG["teams"]["A"], candidate="primary", devices=["client"])}
+    routes = {"B": dict(CONFIG["teams"]["A"], candidate="primary", devices=["client"])}
     update = gateway.Update(expected_generation=0, config=dict(CONFIG, teams=routes))
 
     def save():
@@ -646,7 +646,7 @@ def test_direct_update_waits_for_the_revocation_of_a_canary_device(database):
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with psycopg.connect(database) as db:
-            lock_team(db, (org, "A"))
+            lock_team(db, (org, "B"))
             db.execute(
                 "UPDATE principals SET active=false WHERE organization=%s AND id='client'", (org,)
             )
