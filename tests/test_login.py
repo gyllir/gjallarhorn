@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import base64
 import hashlib
+import io
 import json
 from urllib.parse import urlencode
 
@@ -136,8 +137,9 @@ def test_only_verified_cancellation_ends_login():
     assert login._callback(query, "other", ISSUER) is None
 
 
+@pytest.mark.parametrize("answered", [True, False])
 @pytest.mark.parametrize("approval", [True, False])
-def test_login_expires_after_the_computer_slept(monkeypatch, approval):
+def test_login_expires_after_the_computer_slept(monkeypatch, approval, answered):
     from types import SimpleNamespace
 
     now, waits = [1000.0], []
@@ -145,8 +147,8 @@ def test_login_expires_after_the_computer_slept(monkeypatch, approval):
     class Server:
         server_port = 8800
 
-        def __init__(self, *_):
-            pass
+        def __init__(self, _, handler):
+            self.handler = handler
 
         def __enter__(self):
             return self
@@ -158,8 +160,20 @@ def test_login_expires_after_the_computer_slept(monkeypatch, approval):
             assert not waits, "Expired request still open"
             waits.append(self.timeout)
             now[0] += 200
+            if answered:
+                # The browser answered while the computer slept.
+                request = self.handler.__new__(self.handler)
+                request.path, request.headers = "/callback", Headers()
+                request.wfile = io.BytesIO()
+                request.request_version, request.requestline = "HTTP/1.1", ""
+                request.do_GET()
+
+    class Headers:
+        def get_all(self, _):
+            return ["127.0.0.1:8800"]
 
     monkeypatch.setattr(login, "HTTPServer", Server)
+    monkeypatch.setattr(login, "_callback", lambda *_: "code")
     # Only the wall clock advances during sleep.
     clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: 5.0)
     monkeypatch.setattr(login, "time", clock)

@@ -51,9 +51,10 @@ def _own_failures(state: dict, local: JudgeConfig) -> str:
     """Forget the failures of another model. Only a failing endpoint is ever recorded."""
     source = json.dumps([local.provider, local.host, local.port, local.model])
     name = hashlib.sha256(source.encode()).hexdigest()
-    if state.get("endpoint", name) != name:
+    if state.get("endpoint") != name:
+        # Earlier releases did not record which model failed.
         state["failures"] = state["until"] = 0
-        del state["endpoint"]
+        state.pop("endpoint", None)
     return name
 
 

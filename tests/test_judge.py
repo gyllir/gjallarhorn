@@ -1260,6 +1260,22 @@ def test_breaker_belongs_to_one_model(tmp_path):
     assert "endpoint" not in json.loads(healthy.advice_state.read_text())
 
 
+def test_failures_of_an_unknown_model_do_not_count(tmp_path):
+    from gjallarhorn.judge_state import lookup, stats, update
+
+    config = Config.load(
+        configure(tmp_path, SimpleNamespace(server_port=1), cache_seconds=600, breaker_seconds=3600)
+    )
+    update(config, "known", {"status": "ok", "verdict": "review"})
+    # The previous release did not record which model failed.
+    state = json.loads(config.advice_state.read_text())
+    state.update(failures=3, until=int(time.time()) + 3000)
+    config.advice_state.write_text(json.dumps(state))
+    assert lookup(config, "other") is None
+    assert stats(config)["failures"] == stats(config)["until"] == 0
+    assert lookup(config, "known")["status"] == "cached"
+
+
 def test_busy_state_keeps_a_valid_assessment(tmp_path, stub, monkeypatch, capsys):
     path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), breaker_seconds=60)
     stub.answer = '{"verdict":"deny","risk":"high","category":"shell.exec","confidence":85}'
