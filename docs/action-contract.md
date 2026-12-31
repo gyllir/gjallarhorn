@@ -114,8 +114,10 @@ Keep OS isolation and host controls in place.
 Default receipts exclude file paths, content, checksums, MCP names and arguments.
 [Optional incident capture](audit-learning.md) seals paths, file write
 digests, MCP names and argument digests for two custodians.
-A rule identifier may still reveal the action. The optional local judge
-receives only the action kind for these tools. Team policy files can
+A rule identifier may still reveal the action. For these tools the optional local judge
+receives the action kind. With `share = "analysis"` it also receives
+[fixed categories](judge.md#configure-a-local-judge) such as `file.secret`, and with explanations
+and `semantic_hints` their catalog description. It never receives a path, content or argument. Team policy files can
 contain sensitive literals. Only include appropriate data in them.
 
 ### Reproduce the tool checks

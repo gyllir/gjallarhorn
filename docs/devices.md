@@ -20,7 +20,9 @@ leaves a successfully installed policy in place. The private `.cursor` file besi
 acknowledgment. If a response is lost, the server recognizes an identical
 retry. Invalid lines stop delivery. Resolve the cause and preserve the log
 before attempting recovery. Use `upload` to replay the current file from
-the beginning without changing the cursor.
+the beginning. Without `audit_chain` it leaves the cursor unchanged. With
+`audit_chain = true` a complete replay moves the cursor to the end of the replayed
+records. Copy the cursor first if you need it as evidence.
 
 If the cached snapshot cannot be verified, sync identifies the file
 and preserves it. Stop the refresh timer and check the device scope,
@@ -98,7 +100,7 @@ single-event endpoint, except for a queued
 [receipt-bound approval](organization-rollout.md#late-records-after-a-policy-change).
 
 A refresh still processes at most 100 records. A full upload still starts
-at the beginning without changing the cursor. To narrow down a failure,
+at the beginning. To narrow down a failure,
 retry with the default batch size and preserve the log. The client never
 silently skips an invalid event. An old server can reject the batch
 endpoint. Update the server first or use the default. See the [local timing

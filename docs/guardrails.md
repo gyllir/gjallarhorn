@@ -50,7 +50,7 @@ permissions still apply. The original verdict stays in the receipt.
 Allowed actions produce no message in any mode. `gjallarhorn check` still returns the explanation. Explain runs
 before a tool call. Observation is silent and permits audit failure.
 A missing or invalid configuration blocks before the hook can trust a mode.
-Delegation is limited to the original Claude Bash and typed JSON interfaces.
+Delegation is limited to the Claude Bash and PowerShell tools and the typed JSON interface.
 
 ## Confirm a live request
 

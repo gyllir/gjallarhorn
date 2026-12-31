@@ -2,6 +2,36 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- A device refuses changed rules of an additional team under a generation it already has,
+  as it does for its own team and the organization.
+- `activate-hooks` refuses the audit log and other device files as output, and two hosts
+  with the same file. It accepts an existing identical registration in a folder that only an
+  administrator can write to.
+- Registration conflicts on Windows name a changed configuration path, and `login-sync`
+  names the plan setting `claude_profile`.
+- A configuration is refused if a gateway credential or CA path is also a state file.
+- A policy or assignment that expires or cannot be read during a review has its own
+  message. So do an exception without the required model explanation and an action that is
+  too large for a review or its archive. All of these named the reviewer before. Actions
+  too large for the archive no longer reach the reviewer.
+- The reviewer names a missing `--factor`, an unavailable security key or a cancelled MFA.
+  Ctrl+Z on Windows declines the request and no longer ends the reviewer.
+- On Windows, connecting to a busy reviewer and sending to it end with the review timeout.
+- A browser login or approval expires on time after the computer slept.
+- A failed `register-factor` no longer leaves a file that blocks the next attempt.
+- A busy judge state file no longer discards a valid rating. An older rating never returns
+  after the cache lifetime changed, and failures of one model no longer pause another one.
+- `validate` warns if one judge request costs more than the daily limit.
+- A refresh that fails halfway still frees the space of delivered records.
+- The check of `repair-audit` no longer blocks hooks while it reads a long queue.
+- Installation manifests can be signed on another operating system than the device.
+- `seal-installation`, `sign-installation`, `claude-settings` and `host-settings` name an
+  existing output file, a relative path and a tool that delegation does not support.
+- A malformed tool input is never repeated in the answer to the agent.
+- Decision reports mark a continuation that still depended on a central receipt.
+
 ## v0.5.0a8
 
 **Update the servers before the devices.** An older server can refuse records of a newer

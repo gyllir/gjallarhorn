@@ -115,7 +115,7 @@ backslash never matches.
 - **Nested code** in `powershell -Command` or in a script file is not analyzed.
   The first has class `code.embedded`.
 - **If the parser does not answer**, the command is blocked in every mode except
-  `observe`. That includes computers with constrained language mode.
+  `observe` and `explain`. That includes computers with constrained language mode.
 
 Bash commands from Git Bash are read as on Linux. Windows tools have the same
 [classes](reference.md#action-classes) in both shells. Changes below `HKLM` and

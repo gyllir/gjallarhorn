@@ -246,7 +246,8 @@ After reviewing the list, stop the agents on that device and add `--apply`.
 The command saves the complete previous queue beside the audit file as
 `*.interrupted-*`, sets the listed records aside and appends one record per
 interruption with the same request ID, the verdict `error` and the reason
-`engine_failure`. A matching delivery cursor carries over when the acknowledged
+`engine_failure`. An interrupted record that names no policy revision, for example
+`invalid_event`, keeps its reason. For these compare the request IDs with the saved list. A matching delivery cursor carries over when the acknowledged
 prefix is unchanged. The log and cursor are replaced separately. If repair
 itself is interrupted, check the cursor with `control status` before resuming
 delivery. The next refresh delivers pending records, so the central history
