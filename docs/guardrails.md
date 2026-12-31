@@ -118,14 +118,34 @@ timeout = 20
 **Confirm only dangerous commands.** `guard` asks about every command without an
 allow rule, which is a lot at the start. To be asked only about commands such as
 `mkfs` or `terraform destroy`, use `mode = "advise"` with the same `[reviewer]` table
-and copy `[classes]` from the [solo policy](../examples/solo-policy.toml) into a
-policy with `version = 3`. Those need two confirmations. Everything else without a rule
-continues with a short warning. A dangerous command that no class recognizes also continues.
+and this complete `rules.toml`:
+
+```toml
+version = 3
+revision = "L1"
+rules = [{ id = "location", effect = "allow", argv = ["pwd"] }]
+
+[classes]
+"account.modify" = "deny"
+"cluster.namespace" = "deny"
+"database.drop" = "deny"
+"disk.format" = "deny"
+"disk.write" = "deny"
+"file.system" = "deny"
+"firewall.clear" = "deny"
+"firewall.disable" = "deny"
+"infra.destroy" = "deny"
+"network.execute" = "deny"
+```
+
+These classes need two confirmations. Everything else without a rule continues with a
+short warning. A dangerous command that no class recognizes also continues.
 
 Then [create the hook settings](install.md#try-one-claude-code-session) again
 because mode and timeout are part of them. Start a new session and ask for a
 command that your policy denies, for example `git status` with the policy from the
-installation guide. It must stay blocked until you confirm both steps.
+installation guide. With the policy above send `mkfs.ext4 /dev/example` as a
+[test event](install.md#check-the-installation) to the hook instead. It must stay blocked until you confirm both steps.
 
 Stop the reviewer with Ctrl+C. An abrupt termination can leave the socket
 path occupied. Check for a running listener first. If the previous session

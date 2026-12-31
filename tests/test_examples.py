@@ -8,7 +8,7 @@ from pathlib import Path
 
 from gjallarhorn.claude import decode
 from gjallarhorn.local import Config
-from gjallarhorn.policy import Policy, Verdict
+from gjallarhorn.policy import Mode, Policy, Verdict
 
 ROOT = Path(__file__).parents[1]
 
@@ -32,6 +32,21 @@ def test_examples_and_links():
         for link in re.findall(r"\]\(([^)]+)\)", text):
             if not link.startswith(("https://", "http://", "#")):
                 assert (path.parent / link.partition("#")[0]).is_file(), link
+
+
+def test_guide_policy_confirms_dangerous_commands():
+    guide = (ROOT / "docs/guardrails.md").read_text()
+    section = guide.partition("**Confirm only dangerous commands.**")[2]
+    policy = Policy.parse(section.partition("```toml\n")[2].partition("```")[0].encode())
+    for command, response in (
+        ("pwd", "continue"),
+        ("ls /tmp", "continue"),
+        ("mkfs.ext4 /dev/example", "block"),
+        ("terraform destroy", "block"),
+    ):
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
+        action = decode(json.dumps({**event, "tool_input": {"command": command}}).encode())
+        assert policy.evaluate(action).response(Mode.ADVISE) == response, command
 
 
 def test_solo_example_explains_and_validates(tmp_path, monkeypatch, capsys):

@@ -146,7 +146,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=["standalone", "managed", "server"], required=True)
     windows = sys.platform == "win32"
-    app = Path.home() / ("AppData/Local" if windows else ".local/share") / "gjallarhorn"
+    local = os.environ.get("LOCALAPPDATA") if windows else None
+    app = Path(local or Path.home() / ".local/share") / "gjallarhorn"
     config = app / "state" if windows else Path.home() / ".config/gjallarhorn"
     parser.add_argument("--app", type=Path, default=app)
     parser.add_argument("--state", type=Path, default=config)

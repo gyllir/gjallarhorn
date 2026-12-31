@@ -18,9 +18,15 @@ Use this when the user owns the machine and no organization supplies a package.
 You run the commands. Write nothing before the user's yes to the plan. That yes
 covers steps 4 to 6 as shown. Ask again for anything else.
 
-1. Run the [preview](#preview) and name what is missing: uv, Git, curl or GitHub
-   CLI. `gh attestation trusted-root --help` must work, otherwise `gh` is too old.
-   Missing tools go into the plan: the user installs them or asks you to. If
+All `docs/` paths belong to a checkout of the newest release. If this skill was
+copied without one, ask the user before you clone that tag into a new directory.
+
+1. The preview needs Python 3.11 or newer. Look with `python3 --version`, on Windows
+   `python --version`. If it is missing or older, check the tools and directories by
+   hand and put Python into the plan. Use that interpreter for `python3` below.
+   Otherwise run the [preview](#preview) and name what is missing: uv, Git, curl or
+   GitHub CLI. `gh attestation trusted-root --help` must work, otherwise `gh` is too
+   old. Missing tools go into the plan: the user installs them or asks you to. If
    Gjallarhorn is already there, follow **Stop, upgrade or troubleshoot** in
    `docs/install.md` instead.
 2. Ask what they want: only watch (`observe`), have a local model explain commands
@@ -29,10 +35,9 @@ covers steps 4 to 6 as shown. Ask again for anything else.
    rule `guard`. Without an answer choose `observe` with `standalone`.
 3. Show the plan: release tag, missing tools, directories, downloads and how to
    remove it. Downloads come from GitHub, the trusted roots through `gh`, for
-   `managed` also packages from PyPI and Python itself if uv has none. Wait for a
-   yes.
-4. Follow **Get a release yourself** and **Install the CLI** in `docs/install.md` of
-   the checkout that contains this skill.
+   `managed` also packages from PyPI and Python itself if uv has none. The Windows
+   guide always installs `managed`. Wait for a yes.
+4. Follow **Get a release yourself** and **Install the CLI** in `docs/install.md`.
    On Windows follow **Install** in `docs/windows.md`. Set `tag` to the newest
    release. Run one command at a time and check its exit code, a pasted block runs
    on after an error. If your shell forgets variables between calls, set them again.
@@ -46,15 +51,24 @@ covers steps 4 to 6 as shown. Ask again for anything else.
    end of **Install**. Give the user the command to try them in a new session. For
    Codex or Copilot use `gjallarhorn host-settings` and **Host adapters** in
    `docs/action-contract.md`. Change their global agent settings only if they ask
-   for it after that, and show the difference first. This session keeps running without the hook.
+   for it after that, and show the difference first. This session keeps running
+   without the hook.
 
-For confirmations finish steps 4 and 5 in `observe` first. Then the user creates the
-reviewer key and runs the reviewer in a terminal of their own. Give them the commands
-from **Confirm a live request** in `docs/guardrails.md` and let them tell you the
-socket path and the public key. Add the `[reviewer]` table and the mode to
-`device.toml`, validate it and continue with step 6. Never create or read that key and
-never answer a confirmation. Say in the plan that an agent under the same account
-could read the key, so this protects against mistakes, not against a hostile agent.
+### Confirmations
+
+Say in the plan that an agent under the same account could read the reviewer key. This
+protects against mistakes, not against a hostile agent. Never create or read that key
+and never answer a confirmation. Finish steps 4 and 5 in `observe`, then:
+
+1. The user creates the key and runs the reviewer in a terminal of their own. Give them
+   the commands from **Confirm a live request** in `docs/guardrails.md`. On Windows use
+   **Confirm actions yourself** in `docs/windows.md` and set `$app`, `$gj` and `$state`
+   first. Let them tell you the socket path and the public key.
+2. Add the mode and the `[reviewer]` table to `device.toml`. To confirm only dangerous
+   commands replace the example rules with the `rules.toml` under **Confirm only
+   dangerous commands** in `docs/guardrails.md`. Validate.
+3. Send `mkfs.ext4 /dev/example` as a test event to `gjallarhorn hook` and let the user
+   decline it. The answer must be a denial. Nothing runs. Continue with step 6.
 
 ## Installation and upgrades
 
