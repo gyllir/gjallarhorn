@@ -21,8 +21,9 @@ covers steps 4 to 6 as shown. Ask again for anything else.
 All `docs/` paths belong to a checkout of the newest release. If this skill was
 copied without one, ask the user before you clone that tag into a new directory.
 Before you run a script from a checkout, verify its tag as in **Get a release
-yourself** and compare the key with the fingerprint in the README on GitHub. The
-installation must use the same commit.
+yourself** and compare the key with the fingerprint in the README on GitHub. `git
+rev-parse HEAD "TAG^{commit}"` must print the same commit twice and `git status
+--porcelain` nothing. The installation must use the same commit.
 
 1. The preview needs Python 3.11 or newer. Look with `python3 --version`, on Windows
    `python --version`. If it is missing or older, check the tools and directories by
@@ -75,9 +76,9 @@ and never answer a confirmation. Finish steps 4 and 5 in `observe`, then:
    under **Confirm only dangerous commands** in `docs/guardrails.md`. Validate.
 3. Send `mkfs.ext4 /dev/example` as a test event to `gjallarhorn hook` and let the
    user decline it. The user must have seen the request, and the last audit line
-   must show `"outcome": "declined"` under `confirmation`. With `unavailable` the
-   hook never reached the reviewer, although it blocks too. Nothing runs. Continue
-   with step 6.
+   must show `"outcome": "declined"` under `confirmation`. `unavailable` blocks too,
+   but means no usable answer: a wrong socket or key, or an answer after the
+   timeout. Nothing runs. Continue with step 6.
 
 ## Installation and upgrades
 
