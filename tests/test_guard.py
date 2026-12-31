@@ -683,12 +683,17 @@ def test_organization_chooses_the_exception_factor(deny, team):
     "change", ['share="shape"', "escalate=1", "escalate=0.0", 'escalate="false"']
 )
 def test_escalation_contract(change):
+    raw = ESCALATE.replace(
+        'share="analysis"' if change.startswith("share") else "escalate=true", change
+    ).encode()
     with pytest.raises(ValueError):
-        Policy.parse(
-            ESCALATE.replace(
-                'share="analysis"' if change.startswith("share") else "escalate=true", change
-            ).encode()
-        )
+        Policy.parse(raw, new=True)
+    if change == "escalate=0.0":
+        from gjallarhorn.policy import Mode
+
+        # Earlier releases published such policies. They stay readable and still escalate.
+        policy = Policy.parse(raw)
+        assert policy.escalates(Mode.GUARD) and not policy.escalates(Mode.ADVISE)
 
 
 def test_static_guidance_covers_later_danger(tmp_path):

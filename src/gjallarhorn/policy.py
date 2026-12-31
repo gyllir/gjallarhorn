@@ -144,7 +144,7 @@ class JudgeRequest:
             raise ValueError("Required judge needs escalation")
         if type(self.shadow) is not bool or (self.shadow and self.share != "analysis"):
             raise ValueError("Shadow comparisons require analysis")
-        if self.escalate is not None and type(self.escalate) is not bool:
+        if self.escalate not in (None, False, True) or type(self.escalate) is int:
             raise ValueError("Expected boolean")
         if self.escalate and self.share == "shape":
             raise ValueError("Escalation requires analysis or command")
@@ -397,7 +397,8 @@ class Policy:
         return key
 
     @classmethod
-    def parse(cls, raw: bytes, *, deny_only: bool = False) -> "Policy":
+    def parse(cls, raw: bytes, *, deny_only: bool = False, new: bool = False) -> "Policy":
+        """A `new` policy must also avoid what earlier releases accepted by mistake."""
         data = tomllib.loads(raw.decode("utf-8"))
         version = data.pop("version", 1)
         if type(version) is not int or version not in (1, 2, 3):
@@ -555,6 +556,8 @@ class Policy:
             # Version 2 has no setting to opt out, so it never escalates.
             if version == 2:
                 options["escalate"] = False
+            if new and type(options.get("escalate")) is float:
+                raise ValueError("Expected boolean")
             judge = JudgeRequest(**options)
         if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
             raise ValueError("Expected revision and rules")

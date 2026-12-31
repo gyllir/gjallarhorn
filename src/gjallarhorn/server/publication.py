@@ -90,7 +90,7 @@ def _parse(text):
         raw = text.encode()
         if len(raw) > 1024 * 1024 or "\x00" in text:
             raise ValueError
-        return Policy.parse(raw)
+        return Policy.parse(raw, new=True)
     except (ValueError, TypeError, RecursionError):
         raise HTTPException(422, "Invalid policy") from None
 

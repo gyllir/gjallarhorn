@@ -554,7 +554,7 @@ class Config:
         if self.trust:
             policy = self.snapshot().policy
         else:
-            policy = Policy.parse(read_limited(self.policy, trusted=True))
+            policy = Policy.parse(read_limited(self.policy, trusted=True), new=True)
         self.check_policy(policy)
         return replace(policy, personal=self.load_personal())
 

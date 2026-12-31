@@ -319,7 +319,7 @@ def compare_files(
     organization = Policy.parse(read_limited(baseline), deny_only=True) if baseline else None
     return simulate(
         replace(Policy.parse(read_limited(current)), baseline=organization),
-        replace(Policy.parse(read_limited(candidate)), baseline=organization),
+        replace(Policy.parse(read_limited(candidate), new=True), baseline=organization),
         load_cases(cases, typed=True),
         mode,
     )
