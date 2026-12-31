@@ -1894,9 +1894,10 @@ def test_missing_enrollment_is_named(tmp_path, language):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    socket = r"\\.\pipe\unused" if sys.platform == "win32" else "/unused.sock"
     path = config(
         tmp_path,
-        extra=f'language="{language}"\n[reviewer]\nsocket_path="/unused.sock"\npublic_key="{key}"',
+        extra=f"language='{language}'\n[reviewer]\nsocket_path='{socket}'\npublic_key='{key}'",
     )
     (tmp_path / "policy.toml").write_text('receipt_mode="all"\n' + POLICY)
     result = attempt(path, "git status")

@@ -637,6 +637,7 @@ def test_names_that_a_mac_does_not_distinguish(enrolled, monkeypatch):
         register(enrolled, audit.with_name(audit.name.upper()))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
 def test_an_unwritable_second_folder_leaves_nothing_behind(enrolled):
     if not os.getuid():
         pytest.skip("root writes everywhere")
