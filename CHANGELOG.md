@@ -32,7 +32,8 @@ device for an exact allow of a command that no longer has a class.
 - An allow for `Set-Content -Value a/b` in PowerShell no longer covers the text `a\b`.
 - `gjallarhorn rule` writes the test case with your spelling, so that it fits a length limit,
   and names the class of a PowerShell program with its extension, such as `docker.exe`.
-- A Codex patch can name up to 1024 paths instead of 64.
+- A Codex patch can name up to 1024 paths instead of 64. Upgrade the clients before you
+  [publish a rule](docs/upgrade.md#upgrade-an-existing-pilot) with more than 64 paths.
 - If several PowerShell commands are denied, the leftmost one is reported, also for an alias.
 - File and folder names can contain an ideographic space or a zero-width joiner, also those of
   the program and the configuration in a hook registration.
@@ -111,7 +112,8 @@ device for an exact allow of a command that no longer has a class.
 - `control model-check` reports `invalid_proposal` if the open proposal can no longer be
   approved, for example after its canary device was revoked, because a prompt contains
   an invisible character or because no other administrator may review it.
-- A model administrator who is revoked while an update waits can no longer publish it.
+- A model administrator who is revoked while an update waits can no longer publish it. An
+  update with a canary device that is revoked in the meantime is refused.
 - **Needs attention** lists findings whose owner is locked out by conflicting duties.
 - Policy intelligence no longer shows the revision of the home team for rules of an
   additional team.

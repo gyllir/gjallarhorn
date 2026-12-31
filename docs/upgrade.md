@@ -13,6 +13,10 @@ with a mandatory `block` for `minimum_mode`, `upgrade_required` or
 Restart the local reviewer with the updated version before upgrading the hook.
 Older reviewers reject fractional challenge expiration times.
 
+Before you publish a `file.patch` rule with more than 64 paths, upgrade all clients that
+receive it, also through an additional team. Clients up to v0.5.0a8 refuse the whole
+assignment and block once their cached one expires.
+
 Before deploying clients with [action classes or incident capture](audit-learning.md),
 replace all API replicas and update export and reconciliation tools.
 Older strict readers reject the optional fields and older team views can

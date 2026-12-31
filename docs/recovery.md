@@ -219,30 +219,41 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    and actor. Replay the abort on the isolated API and compare the resulting
    policy bytes before you publish later revisions. Do not infer a promotion from old
    installation reports. A verified promotion needs current reports, so let only the test
-   devices sync with the isolated API first.
+   devices sync with the isolated API first. This works only while none of them has installed
+   a later generation than the canary. Otherwise its sync fails with `Stale or conflicting
+   snapshot`, its report stays missing, and the open canary blocks the later revisions.
+   Restore a later recovery point that contains the promotion. If there is none, abort the
+   canary and record that the original was promoted. Then publish the later revisions with
+   their original bytes. They get a higher generation than before, so these devices accept
+   the last one.
    The [canary restore drill](../tests/managed/test_rollout_restore.py)
    covers this case and preservation of two organization signatures.
    Verify an existing client, a revoked identity and the last installed generations. Compare
    inventories again. Reopen access only after discrepancies are resolved.
-5. Reconcile [retired event payloads](audit-data.md#retire-older-server-event-payloads)
-   against the recovered data before granting access. Also compare the retained device
-   queues with your independent retirement records. An event that arrived **and** was retired
-   after the backup is new for the restored server. A replay stores its content again with
-   the current receipt time, and the original cutoff no longer covers it. Restore a later
-   recovery point that knows the retirement. If there is none, record these request IDs
-   and retire them again with a cutoff after the replay. That cutoff also covers every
-   older event of the team.
-6. Check event history separately. Replay retained files with `control
+5. Check event history separately. Replay retained files with `control
    upload`. Matching request IDs are idempotent. Local queues may already
    have removed acknowledged events newer than the backup. Record any
    gap. This logical backup exercise cannot establish zero data loss.
-7. Restore missing deposits in the [decision vault](decision-vault.md) after the events.
+6. Restore missing deposits in the [decision vault](decision-vault.md) after the events.
    `control archive-sync` sends only files with a pending marker, and a deposit that the
    server confirmed after the backup no longer has one. Send each retained `*.sealed` file
-   again. Its name without the suffix is the challenge. The event with the same
-   `confirmation.challenge` has the request ID. Repeating an existing deposit is
-   harmless. Compare the returned `sha256` with your delivery records. Then place
-   later holds again with `control archive-hold`.
+   again with the command below, except for deposits that were retired. Its name without the
+   suffix is the challenge. The event with the same `confirmation.challenge` has the
+   request ID. Repeating an existing deposit is harmless. Compare the returned `sha256` with
+   your delivery records. Then place later holds again with `control archive-hold`. Findings
+   opened after the backup are missing too. Set a hold for each receipt that an unresolved
+   one protected.
+7. Only then reconcile [retired event payloads](audit-data.md#retire-older-server-event-payloads),
+   before you grant access. A retirement permanently erases a receipt whose hold or
+   finding is still missing. The restored database again contains events that were retired
+   after the backup. An event that also arrived after the backup is new for this server. The
+   replay stored it with the current receipt time, and the original cutoff no longer covers
+   it. Restore a later recovery point that knows the retirement. If there is none, retire
+   these events again with a cutoff after the replay, which is the next UTC day at the
+   earliest. That cutoff also covers every older event of the team. The preview shows only
+   counts. Export the events up to the same cutoff and compare their request IDs with your
+   independent retirement records and holds before you apply the plan. If it would erase
+   other events, do not apply it, keep access closed and record the difference.
 
 ```sh
 gjallarhorn control archive-upload --url "$api" --config "$config" \
