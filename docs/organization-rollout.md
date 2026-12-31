@@ -426,7 +426,7 @@ is lost. Only independent host evidence can establish what actually ran.
 
 Organization policy can tighten while a device still holds unsent records.
 The server checks each confirmation against the policy it cites. A forged
-answer or one invalid under that policy is refused and stops the queue. A
+answer or one invalid under that policy is refused and [stops the queue](recovery.md#a-refused-audit-record). A
 confirmation that was valid then but fails the newest organization policy
 is stored and acknowledged. Its `superseded_by` field holds the newest
 generation at first receipt. Causes include a withdrawn reviewer key, a

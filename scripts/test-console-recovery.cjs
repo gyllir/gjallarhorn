@@ -536,6 +536,21 @@ const checks = {
     assert.equal(ui.count("apply"), 1);
     return ui;
   },
+  async "an intact device still shows refused records that were set aside"() {
+    const device = { active: true, status: "current", revision: "A7", generation: 1, baseline_generation: 1, last_report: stamp };
+    const ui = await open("admin", {
+      report: () => ({
+        ...report,
+        devices: [{ ...device, id: "laptop" }, { ...device, id: "desktop" }],
+        integrity: [{ id: "laptop", status: "intact", set_aside: [3, 9] }, { id: "desktop", status: "intact" }],
+      }),
+    });
+    await ui.click("Devices");
+    const row = (name) => ui.page.locator("tbody tr").filter({ hasText: name }).innerText();
+    assert.match(await row("laptop"), /intact\s+Refused records set aside: 2/i);
+    assert.doesNotMatch(await row("desktop"), /set aside/);
+    return ui;
+  },
   async "a submitted policy is acknowledged when the session ends"() {
     let ended = false;
     const ui = await open("admin", {

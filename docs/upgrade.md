@@ -125,7 +125,8 @@ server cannot tell that older devices already recognized a particular command
 such as `rm -rf /srv/data`. It can also refuse a genuine record, for example for
 a rule on `setsid -fw git status` from v0.5.0a7, or a PowerShell review if the
 same team denies an alias that was not used. A refused record gets HTTP 422 and
-stops the delivery of all later records of that device.
+[stops the delivery](recovery.md#a-refused-audit-record) of all later records of that
+device.
 
 On installations with the decision vault, check capacity before migration.
 

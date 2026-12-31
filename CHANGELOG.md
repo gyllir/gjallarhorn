@@ -60,6 +60,10 @@ device for an exact allow of a command that no longer has a class.
   audit upload: exact rules for `nft`, `pacman -R`, `dpkg -r` or commands behind options such
   as `sudo -iu USER` next to a class that v0.5.0a8 added, version 1 denials under a length
   limit of the organization, and PowerShell reviews of additional teams that name an alias.
+- `control refresh` and `control upload` name the audit record that the server refuses. The new
+  operator command `control set-aside` lets a device with an audit chain continue after it.
+  The gap stays visible in the team report. See
+  [A refused audit record](docs/recovery.md#a-refused-audit-record).
 - An identical retry of a stored record stays valid after an update of the server. A used
   request ID is always reported as a conflict (409).
 - A confirmation that waits for another record of its device is checked against the policy

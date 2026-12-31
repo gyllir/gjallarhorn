@@ -19,11 +19,10 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..actions import label
-from ..agent import Agent
 from ..bundle import LIFETIME, MAX_BUNDLE, encoded, issue
 from ..event import Event, Identifier
 from . import DEFAULT_EVENTS_PER_MINUTE, canary, findings, gateway, integrity, learning, reporting
-from .audit import validate_event
+from .audit import validate_agent, validate_event
 from .database import configure, connect_string
 from .federation import MAX_TOKEN, Federation
 from .providers import Registry
@@ -706,13 +705,7 @@ def create_app(
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
-        if event.verdict != "error":
-            agent = registration(db, scope, event.device)
-            outside = bool(agent and not Agent.parse(agent).permits(event.source, event.kind))
-            if outside != (event.reason == "agent_scope") or (
-                agent and event.mode not in ("guard", "enforce")
-            ):
-                raise HTTPException(422, "Invalid agent scope")
+        validate_agent(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         # Required nullable fields are part of the signed record. Never add
         # absent optional fields to a chain or a retry from an older client.

@@ -61,6 +61,17 @@ class AuditGap(Rejected):
         self.args = (text,)
 
 
+class RefusedRecord(Rejected):
+    def __init__(self, request_id: str):
+        super().__init__(422)
+        text = (
+            f"The server refused audit record {request_id} (HTTP 422). This record and all later "
+            "ones stay on this device. Keep the queue and see 'A refused audit record' in "
+            "docs/recovery.md."
+        )
+        self.args = (text,)
+
+
 def endpoint_origin(url: str) -> str:
     if not url.isascii() or not url.isprintable() or " " in url or "\\" in url:
         raise ValueError("Invalid origin")
@@ -307,6 +318,19 @@ def _send(client: Client, trust, events: list[dict], *, release: bool = False):
         raise ValueError("Invalid receipt")
 
 
+def _deliver(client: Client, trust, events: list[dict]) -> None:
+    """Send queued records and name the one that the server refuses."""
+    try:
+        _send(client, trust, events)
+    except Rejected as exc:
+        if exc.status != 422:
+            raise
+        if len(events) == 1:
+            raise RefusedRecord(events[0]["request_id"]) from None
+        for event in events:
+            _deliver(client, trust, [event])
+
+
 def _replay(client: Client, trust, events: list[dict]) -> tuple[int, Rejected | None]:
     """Step over retired records, whose content the server can no longer compare.
 
@@ -314,7 +338,7 @@ def _replay(client: Client, trust, events: list[dict]) -> tuple[int, Rejected | 
     So only the refusal of the last record counts.
     """
     try:
-        _send(client, trust, events)
+        _deliver(client, trust, events)
         return len(events), None
     except Rejected as exc:
         if exc.status != 409:
@@ -491,7 +515,7 @@ def upload(
                     if config.chain and not incremental:
                         accepted, refused = _replay(client, config.trust, events)
                     else:
-                        _send(client, config.trust, events)
+                        _deliver(client, config.trust, events)
                         accepted = len(events)
                 count += accepted
                 if incremental:

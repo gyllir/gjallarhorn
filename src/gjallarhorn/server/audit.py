@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from .. import shell
 from ..actions import Bash, PowerShell
+from ..agent import Agent
 from ..catalog import forwarded_classes
 from ..event import Event
 from ..literal_tools import older
@@ -19,6 +20,7 @@ from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Rule, Verdict
 from ..powershell import _bare
 from ..simulation import compact
+from .store import registration
 
 # Classes whose detectors gained matches since the 0.5.0a4 release.
 # Replay cannot tell which spelling an older device already recognized.
@@ -366,6 +368,18 @@ def authorize(
         raise ValueError("Verification required")
     if factor and dict(baseline.factors).get(reviewer) != factor[:66]:
         raise ValueError("Untrusted verification key")
+
+
+def validate_agent(db, scope, event: Event) -> None:
+    """Check a decision against the sources and kinds registered for its device."""
+    if event.verdict == "error":
+        return
+    agent = registration(db, scope, event.device)
+    outside = bool(agent and not Agent.parse(agent).permits(event.source, event.kind))
+    if outside != (event.reason == "agent_scope") or (
+        agent and event.mode not in ("guard", "enforce")
+    ):
+        raise HTTPException(422, "Invalid agent scope")
 
 
 def validate_event(db, scope, event: Event, *, release: bool = False) -> int | None:

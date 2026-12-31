@@ -154,6 +154,10 @@ class AuditMismatch(ValueError):
         )
 
 
+class RecordNotSetAside(ValueError):
+    """Fixed diagnostic for a record that an operator cannot set aside."""
+
+
 def _interrupted(record: dict) -> dict:
     """Describe a decision that never reached the host, without its unverified verdict."""
     from .policy import Decision, Mode, Verdict

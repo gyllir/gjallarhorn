@@ -886,7 +886,13 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
             reject(403, reader.request, "GET", "/v1/teams/A/" + path)
         with psycopg.connect(dsns[1]) as db:
             assert db.execute("SELECT count(*) FROM audit_events").fetchone() == (1,)
-        assert reader.request("GET", "/v1/teams/A/report")["events"] == []
+        with psycopg.connect(owner) as db:
+            db.execute(
+                """INSERT INTO audit_events(organization,team,device,request_id,superseded_by)
+                VALUES ('split','A','client',gen_random_uuid(),7)"""
+            )
+        report = reader.request("GET", "/v1/teams/A/report")
+        assert report["events"] == [] and report["integrity"][0]["set_aside"] == [7]
         reject(404, reader.request, "GET", "/v1/assignment")
         reject(404, publish, reader, "A", B, 1)
     from io import BytesIO

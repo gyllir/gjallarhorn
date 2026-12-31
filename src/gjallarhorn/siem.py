@@ -95,6 +95,7 @@ def signals(stream, org, team):
             "device": device,
             "last_heartbeat": at,
             "status": "unknown" if state in ("missing", "stale") else state,
+            **({"set_aside": len(row["set_aside"])} if row.get("set_aside") else {}),
         }
 
 

@@ -265,6 +265,59 @@ delivery. The next refresh delivers pending records, so the central history
 shows each interruption. The verdict in the saved copy is unverified. Keep
 that copy as evidence and check with the host whether the action ran.
 
+## A refused audit record
+
+If the server refuses a record with HTTP 422, the device keeps it and every later
+record. `control refresh` names the request ID. Delivery does not resume by itself.
+A full queue then blocks actions, and confirmations that need a central receipt fail
+on devices with an audit chain.
+
+First look for the cause. Update the server if it is older than the device. If the
+update of the server caused the refusal, a corrected release accepts the record again
+and nothing is lost. Otherwise stop the agents and the scheduled refresh on that
+device and copy queue, cursor and head. Keep the copy as evidence, because the server
+never stores the content of the refused record.
+
+**With `audit_chain = true`** an operator with the owner login of the database lets the
+server continue after this one record. Use the same release as the server.
+
+```sh
+gjallarhorn control set-aside --org demo --team Payments --device workstation \
+  --request-id "$request_id" --case case-7 --queue "$copy_of_audit_jsonl"
+```
+
+The preview changes nothing and shows the number of the record and the reason for the
+refusal. The command works only if this record is the next one in the chain on the server
+and the server still refuses it. It never changes stored records. Repeat it with `--apply`,
+then replay the queue once on the device and start agents and refresh again.
+
+```sh
+gjallarhorn control upload --url "$api" --config "$config" --token-file "$device_token"
+```
+
+If the refused record is the last one, the replay ends with 409. Run an allowed command
+through the hook and replay again. Devices up to v0.5.0a5 cannot step over the record.
+Update them first.
+
+The gap stays visible. The integrity list of the team report and the console show the
+numbers as `set_aside`, also while the status is `intact`. If
+[operations and reports](database-roles.md#split-audit-access-across-services) use separate
+logins, `control integrity` and its SIEM feed run on operations and **cannot** show the
+gap. Record it in the case. The table `decision_holds` keeps the case, the database login
+and the time. Exports count the ID as `retired`.
+
+**Without an audit chain** remove the record on the device. This keeps the original as
+evidence and must drop exactly one line.
+
+```sh
+cp -p "$audit" "$audit.refused"
+grep -vF "$request_id" "$audit.refused" > "$audit"
+diff "$audit.refused" "$audit"
+```
+
+Record the request ID in the case. The next refresh delivers the later records. The server
+cannot show this gap.
+
 ## Devices ahead of a restored database
 
 After restoring an older backup, a device with an audit chain can be ahead of

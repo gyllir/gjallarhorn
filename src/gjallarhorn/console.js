@@ -621,7 +621,10 @@ async function devices() {
                 txt("The operator supplied these labels at enrollment. They cannot verify the running model or repository.")))
             : d.id,
           badge(d.status),
-          health.has(d.id) ? badge(health.get(d.id).status) : "—",
+          health.has(d.id)
+            ? div("", badge(health.get(d.id).status), ...(health.get(d.id).set_aside
+                ? [small(" Refused records set aside: " + health.get(d.id).set_aside.length)] : []))
+            : "—",
           d.revision ?? "—",
           (d.generation ?? "—") + " / " + (d.target ?? "—"),
           (d.baseline_generation ?? "—") + " / " + (d.baseline_target ?? "—"),

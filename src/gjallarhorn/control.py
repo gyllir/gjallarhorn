@@ -225,6 +225,16 @@ def parser():
         retire.add_argument("--" + option, required=option != "before")
     retire.add_argument("--include-archives", action="store_true")
     retire.add_argument("--apply", metavar="PLAN", help="Apply a previously reviewed plan digest")
+    aside = sub.add_parser(
+        "set-aside", help="Preview how a device continues after one refused audit record"
+    )
+    for option in ("org", "team", "device", "case"):
+        aside.add_argument("--" + option, required=True)
+    aside.add_argument("--request-id", type=UUID, required=True)
+    aside.add_argument("--queue", type=Path, required=True, help="Copy of the device's audit file")
+    aside.add_argument(
+        "--apply", action="store_true", help="Reserve the ID and move the chain past the record"
+    )
     impact = sub.add_parser(
         "baseline-plan", help="Review the impact of an organization policy on every published team"
     )
@@ -698,6 +708,26 @@ def operator(args):
                 indent=2,
             )
         )
+    elif args.cmd == "set-aside":
+        from .server.integrity import set_aside
+
+        result = set_aside(
+            dsn,
+            args.org,
+            args.team,
+            args.device,
+            args.request_id,
+            args.case,
+            args.queue,
+            apply=args.apply,
+        )
+        print(json.dumps(result, indent=2))
+        if args.apply:
+            print(
+                "Run 'control upload' once on the device. The gap stays visible as set_aside in "
+                "the team report. A separate operations service cannot show it.",
+                file=sys.stderr,
+            )
     elif args.cmd == "baseline-review":
         from .server.approvals import configure
 
@@ -947,7 +977,11 @@ def remote(args):
                 try:
                     count = deliver()
                 except Exception as exc:  # noqa: BLE001 - never echo event contents
-                    print(f"Audit upload failed ({type(exc).__name__})", file=sys.stderr)
+                    from .client import Rejected
+
+                    known = isinstance(exc, Rejected)
+                    problem = str(exc) if known else f"Audit upload failed ({type(exc).__name__})"
+                    print(problem, file=sys.stderr)
                 else:
                     print(f"Audit events acknowledged: {count}", file=sys.stderr)
                 beat_after_failure()
@@ -1078,7 +1112,7 @@ def main(argv):
     try:
         from .activation import RegistrationConflict
         from .client import CachedSnapshotError, MissingEndpoint, Rejected
-        from .integrity import UNTRUSTED, AuditMismatch
+        from .integrity import UNTRUSTED, AuditMismatch, RecordNotSetAside
 
         if args.cmd == "login-sync":
             from .activation import login_sync
@@ -1178,6 +1212,7 @@ def main(argv):
         CachedSnapshotError,
         EndpointConflict,
         MissingEndpoint,
+        RecordNotSetAside,
         RegistrationConflict,
         Rejected,
     ) as exc:
