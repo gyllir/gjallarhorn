@@ -144,7 +144,7 @@ class JudgeRequest:
             raise ValueError("Required judge needs escalation")
         if type(self.shadow) is not bool or (self.shadow and self.share != "analysis"):
             raise ValueError("Shadow comparisons require analysis")
-        if self.escalate not in (None, False, True) or type(self.escalate) is int:
+        if self.escalate is not None and type(self.escalate) is not bool:
             raise ValueError("Expected boolean")
         if self.escalate and self.share == "shape":
             raise ValueError("Escalation requires analysis or command")

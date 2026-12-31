@@ -143,7 +143,7 @@ def hints(words: list[str]) -> dict:
     if tool in ("kubectl", "helm", "terraform"):
         selectors = {"namespace", "ns", "-n", "--namespace", "--context", "--kube-context"}
         environments = set()
-        for i, word in enumerate(args):
+        for i, word in enumerate(switches):
             if word.startswith(("--namespace=", "--context=", "--kube-context=", "--workspace=")):
                 target = word.split("=", 1)[1]
             elif word.startswith(("namespace/", "ns/")):

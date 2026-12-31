@@ -16,7 +16,8 @@ def label(value: object) -> str:
 
 
 def _printable_path(value: str) -> bool:
-    return value.replace("\u202f", " ").replace("\u00a0", " ").isprintable()
+    # Ordinary names can contain these spaces and joiners. The reviewer sees them escaped.
+    return re.sub("[\u00a0\u202f\u3000\u200c\u200d]", " ", value).isprintable()
 
 
 def _path(value: str) -> str:

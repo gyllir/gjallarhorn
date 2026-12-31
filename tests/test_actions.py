@@ -335,12 +335,14 @@ def test_legacy_whitespace_is_exact(separator):
     assert policy.evaluate(Bash("echo demo")).verdict != Verdict.ALLOW
 
 
-@pytest.mark.parametrize("space", ["\u202f", "\u00a0"])
+@pytest.mark.parametrize("space", ["\u202f", "\u00a0", "\u3000", "\u200c", "\u200d"])
 def test_screenshot_path(space):
     path = f"/Users/me/Desktop/Screenshot 2026-12-30 at 10.15.00{space}AM.png"
     assert parse_action({"kind": "file.read", "path": path}).path == path
-    with pytest.raises(ValueError):
-        parse_action({"kind": "file.read", "path": path + "\n"})
+    assert Bash("git status", f"/work/a{space}b").cwd == f"/work/a{space}b"
+    for other in ("\n", "\u202e", "\u200b"):
+        with pytest.raises(ValueError):
+            parse_action({"kind": "file.read", "path": path + other})
 
 
 def test_tilde_in_long_windows_name():

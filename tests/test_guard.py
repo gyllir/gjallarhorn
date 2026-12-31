@@ -679,7 +679,9 @@ def test_organization_chooses_the_exception_factor(deny, team):
             policy.verification(*arguments)
 
 
-@pytest.mark.parametrize("change", ['share="shape"', "escalate=1", 'escalate="false"'])
+@pytest.mark.parametrize(
+    "change", ['share="shape"', "escalate=1", "escalate=0.0", 'escalate="false"']
+)
 def test_escalation_contract(change):
     with pytest.raises(ValueError):
         Policy.parse(

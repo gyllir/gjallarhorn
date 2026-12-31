@@ -548,6 +548,7 @@ def test_opt_in_routing(tmp_path, stub, verdict, risk, confidence, expected):
     "command,field,expected",
     [
         ("kubectl delete ns private-prod-01", "environment_names", ["production"]),
+        ("kubectl exec -n prod app -- grep -n test a.txt", "environment_names", ["production"]),
         (
             "kubectl --context=private-staging get pods -n dev",
             "environment_names",
