@@ -3,18 +3,19 @@
 import json
 import socket
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 pytest.importorskip("psycopg")
 import psycopg
 
-from gjallarhorn.client import upload
+from gjallarhorn.client import RefusedRecord, upload
 from gjallarhorn.hook import assess
 from gjallarhorn.integrity import digest, heartbeat, repair, seal, verify
 from gjallarhorn.server.export import export_events
 from gjallarhorn.server.learning import proposals
-from gjallarhorn.server.store import publish_baseline
+from gjallarhorn.server.store import enroll, publish_baseline, revoke
 from gjallarhorn.siem import forward
 
 from .support import Team, backdate, publish, reject, superseded, unpublished_counts
@@ -174,6 +175,171 @@ def rewind(database, org, record):
         )
 
 
+@pytest.fixture
+def refused(database, server, tmp_path, monkeypatch):
+    """A device whose third of five records the server refuses."""
+    from gjallarhorn.server import audit
+
+    team = chained_team(database, server, tmp_path, f"aside{uuid4().hex[:8]}")
+    for command in ("git status", "whoami", "git status", "whoami", "git status"):
+        evaluate(team, command)
+    records = [json.loads(line) for line in team.config.audit.read_text().splitlines()]
+    uid = records[2]["request_id"]
+    accepts = audit.matches
+    monkeypatch.setattr(
+        audit, "matches", lambda event, *args: event.request_id != uid and accepts(event, *args)
+    )
+    return team, records
+
+
+def set_aside(team, uid, *extra, device="client", queue=None):
+    from gjallarhorn.control import main
+
+    options = {
+        "org": team.config.trust.organization,
+        "team": "A",
+        "device": device,
+        "case": "case-7",
+        "request-id": uid,
+        "queue": queue or team.config.audit,
+    }
+    return main(["set-aside", *(f"--{k}={v}" for k, v in options.items()), *extra])
+
+
+def server_state(database, org):
+    with psycopg.connect(database) as db:
+        return [
+            db.execute(query, (org,)).fetchall()
+            for query in (
+                "SELECT position,digest FROM audit_heads WHERE organization=%s",
+                """SELECT request_id::text,event,superseded_by FROM audit_events
+                WHERE organization=%s ORDER BY received_at""",
+                """SELECT request_id::text,case_id,placed_by,placed_at IS NOT NULL
+                FROM decision_holds WHERE organization=%s""",
+            )
+        ]
+
+
+@pytest.mark.parametrize("size", [1, 4])
+def test_records_arrive_after_one_is_set_aside(database, refused, monkeypatch, capsys, size):
+    team, records = refused
+    monkeypatch.setenv("GJALLARHORN_DATABASE_URL", database)
+    org = team.config.trust.organization
+    uid = records[2]["request_id"]
+    for incremental in (True, True, False):
+        with pytest.raises(RefusedRecord, match=uid):
+            upload(team.device, team.config, incremental=incremental, batch_size=size)
+    before = server_state(database, org)
+    assert [row[0] for row in before[1]] == [r["request_id"] for r in records[:2]]
+
+    assert set_aside(team, uid) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert (preview["number"], preview["refusal"]) == (3, "Invalid match")
+    assert not preview["applied"] and server_state(database, org) == before
+    assert set_aside(team, uid, "--apply") == 0
+    assert json.loads(capsys.readouterr().out) == preview | {"applied": True}
+    (head,), rows, holds = server_state(database, org)
+    assert head == (3, digest(records[2]))
+    assert rows == [*before[1], (uid, None, 3)]
+    assert holds == [(uid, "case-7", preview["login"], True)]
+
+    assert upload(team.device, team.config, batch_size=size) == 4
+    evaluate(team, "whoami")
+    assert upload(team.device, team.config, incremental=True, batch_size=size) == 1
+    stored = [row[1] for row in server_state(database, org)[1] if row[1]]
+    assert [event["chain"]["number"] for event in stored] == [1, 2, 4, 5, 6]
+    heartbeat(team.device, team.config, team.path)
+    # The gap stays visible although the local chain is complete.
+    (row,) = team.admin.request("GET", "/v1/teams/A/integrity")
+    assert row["set_aside"] == [3]
+    assert team.admin.request("GET", "/v1/teams/A/report")["integrity"] == [row]
+    from io import BytesIO
+
+    from gjallarhorn.siem import signals
+
+    (signal,) = signals(BytesIO(json.dumps([row]).encode()), org, "A")
+    assert signal["set_aside"] == 1
+    revoke(database, org, "A", "client")
+    report = team.admin.request("GET", "/v1/teams/A/report")
+    assert report["integrity"] == []
+    assert [(d["status"], d["set_aside"]) for d in report["devices"]] == [("revoked", [3])]
+
+
+def test_replay_after_the_last_record_is_set_aside(database, refused, monkeypatch):
+    team, records = refused
+    monkeypatch.setenv("GJALLARHORN_DATABASE_URL", database)
+    team.config.audit.write_text("".join(json.dumps(r) + "\n" for r in records[:3]))
+    team.config.anchor.write_text(json.dumps([3, digest(records[2])]))
+    with pytest.raises(RefusedRecord):
+        upload(team.device, team.config, incremental=True)
+    assert set_aside(team, records[2]["request_id"], "--apply") == 0
+    reject(409, upload, team.device, team.config)
+    evaluate(team, "whoami")
+    assert upload(team.device, team.config) == 3
+    assert upload(team.device, team.config, incremental=True) == 0
+
+
+def test_a_refused_record_is_removed_without_a_chain(database, server, tmp_path, monkeypatch):
+    """The steps of docs/recovery.md for a device without an audit chain."""
+    from gjallarhorn.server import audit
+
+    team = Team(database, server, tmp_path, "unchained", "A")
+    publish(team.admin, "A", POLICY)
+    team.sync()
+    for command in ("git status", "whoami", "git status"):
+        evaluate(team, command)
+    lines = team.config.audit.read_text().splitlines(keepends=True)
+    uid = json.loads(lines[1])["request_id"]
+    monkeypatch.setattr(audit, "matches", lambda event, *args: event.request_id != uid)
+    for _ in range(2):
+        with pytest.raises(RefusedRecord, match=uid):
+            upload(team.device, team.config, incremental=True)
+    team.config.audit.write_text("".join(line for line in lines if uid not in line))
+    assert upload(team.device, team.config, incremental=True) == 1
+
+
+def test_only_the_next_refused_record_can_be_set_aside(
+    database, refused, monkeypatch, capsys, tmp_path
+):
+    from gjallarhorn.server import audit
+
+    team, records = refused
+    monkeypatch.setenv("GJALLARHORN_DATABASE_URL", database)
+    org = team.config.trust.organization
+    ids = [record["request_id"] for record in records]
+    enroll(database, org, "A", "second", "device")
+    # Nothing arrived yet, so the refused record is not the next one.
+    assert set_aside(team, ids[2], "--apply") == 1
+    with pytest.raises(RefusedRecord):
+        upload(team.device, team.config, incremental=True)
+    capsys.readouterr()
+    before = server_state(database, org)
+
+    def refuse(message, *args, **options):
+        assert set_aside(team, *args, "--apply", **options) == 1
+        assert message in capsys.readouterr().err
+        assert server_state(database, org) == before
+
+    refuse("already has a record", ids[0])
+    refuse("not the next record", ids[3])
+    refuse("exactly one record", str(uuid4()))
+    refuse("another device", ids[2], device="second")
+    changed = tmp_path / "changed.jsonl"
+    changed.write_text(
+        json.dumps(dict(records[2], chain=records[2]["chain"] | {"previous": "a" * 64})) + "\n"
+    )
+    refuse("not the next record", ids[2], queue=changed)
+    changed.write_text(json.dumps({k: v for k, v in records[2].items() if k != "chain"}) + "\n")
+    refuse("no audit chain", ids[2], queue=changed)
+    with monkeypatch.context() as patch:
+        patch.setattr(audit, "matches", lambda *args: True)
+        refuse("accepts this record", ids[2])
+    assert set_aside(team, ids[2], "--apply") == 0
+    before = server_state(database, org)
+    refuse("already has a record", ids[2])
+    refuse("accepts this record", ids[3])
+
+
 @pytest.mark.parametrize("size", [1, 3, 10])
 def test_replay_continues_after_retired_records(database, server, tmp_path, size):
     org = f"retired{size}"
@@ -210,6 +376,25 @@ def test_replay_continues_after_retired_records(database, server, tmp_path, size
     reject(409, lambda: upload(team.device, team.config, batch_size=size))
     assert team.config.audit.read_bytes() == complete
     assert cursor.read_bytes() == position
+
+
+def test_replay_does_not_depend_on_current_detectors(database, server, tmp_path, monkeypatch):
+    team = chained_team(database, server, tmp_path, "newrules")
+    for _ in range(3):
+        evaluate(team, "whoami")
+    assert upload(team.device, team.config, incremental=True) == 3
+    records = [json.loads(line) for line in team.config.audit.read_text().splitlines()]
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_events SET event=NULL,superseded_by=NULL WHERE request_id=%s",
+            (records[0]["request_id"],),
+        )
+    # A later release can recognize a class in a command that it accepted before.
+    monkeypatch.setattr("gjallarhorn.server.audit.matches", lambda *args: False)
+    reject(409, team.device.request, "POST", "/v1/events", records[0])
+    assert upload(team.device, team.config) == 2
+    fresh = dict(records[2], request_id=str(uuid4()))
+    reject(422, team.device.request, "POST", "/v1/events", fresh)
 
 
 def test_replay_of_an_emptied_queue_reports_missing_records(

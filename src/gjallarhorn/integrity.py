@@ -7,8 +7,9 @@ import hmac
 import json
 import os
 import time
+from collections.abc import Iterable
 from contextlib import ExitStack
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -154,6 +155,10 @@ class AuditMismatch(ValueError):
         )
 
 
+class RecordNotSetAside(ValueError):
+    """Fixed diagnostic for a record that an operator cannot set aside."""
+
+
 def _interrupted(record: dict) -> dict:
     """Describe a decision that never reached the host, without its unverified verdict."""
     from .policy import Decision, Mode, Verdict
@@ -198,14 +203,17 @@ def _repair(config: "Config", apply: bool) -> dict:
         raise ValueError("Audit chain required")
     evidence = None
 
-    def scan() -> tuple[bytes, list[tuple[bytes, dict]], list[tuple[bytes, dict]]]:
-        linked, loose = [], []
-        position, expected = head(config)
+    def snapshot() -> tuple[bytes, int, str]:
         with (
             private_file(config.audit, os.O_RDONLY) as fd,
             os.fdopen(fd, "rb", closefd=False) as stream,
         ):
-            original = stream.read()
+            return stream.read(), *head(config)
+
+    def scan(
+        original: bytes, position: int, expected: str
+    ) -> tuple[list[tuple[bytes, dict]], list[tuple[bytes, dict]]]:
+        linked, loose = [], []
         if original and not original.endswith(b"\n"):
             raise AuditMismatch
         for line in reversed(original.splitlines(keepends=True)):
@@ -224,31 +232,32 @@ def _repair(config: "Config", apply: bool) -> dict:
                 raise AuditMismatch from None
         if position and not config.audit_queue_bytes:
             raise AuditMismatch
-        return original, linked[::-1], loose[::-1]
+        return linked[::-1], loose[::-1]
 
+    # Checking a long queue takes time. A hook waits only briefly for the lock.
     with config.guard_queue():
-        original, linked, loose = scan()
-        present = {record["request_id"] for _, record in linked}
-        # A stopped repair can leave its own note behind as another interrupted record.
-        lost = {record["request_id"]: record for _, record in loose}
-        notes = [_interrupted(record) for key, record in lost.items() if key not in present]
-        for note in notes:
-            Event.model_validate(note)
-        if apply and loose:
-            evidence = config.audit.with_name(
-                f"{config.audit.name}.interrupted-{secrets.token_hex(8)}"
-            )
-            with private_file(evidence, os.O_CREAT | os.O_WRONLY | os.O_EXCL) as out:
-                if os.write(out, original) != len(original):
-                    raise OSError("Evidence copy interrupted")
-                os.fsync(out)
+        original, position, expected = snapshot()
+    linked, loose = scan(original, position, expected)
+    present = {record["request_id"] for _, record in linked}
+    # A stopped repair can leave its own note behind as another interrupted record.
+    lost = {record["request_id"]: record for _, record in loose}
+    notes = [_interrupted(record) for key, record in lost.items() if key not in present]
+    for note in notes:
+        Event.model_validate(note)
+    if apply and loose:
+        evidence = config.audit.with_name(f"{config.audit.name}.interrupted-{secrets.token_hex(8)}")
+        with private_file(evidence, os.O_CREAT | os.O_WRONLY | os.O_EXCL) as out:
+            if os.write(out, original) != len(original):
+                raise OSError("Evidence copy interrupted")
+            os.fsync(out)
     if evidence:
         # Leave a trace in the chain before removing anything. A repair that stops in
         # between can run again.
         for note in notes:
             append_event(config, note, repairing=True)
         with config.guard_queue():
-            original, linked, remaining = scan()
+            original, position, expected = snapshot()
+            linked, remaining = scan(original, position, expected)
             if not {r["request_id"] for _, r in remaining} <= {r["request_id"] for _, r in linked}:
                 raise OSError("Another write was interrupted. Run the repair again.")
             repaired = b"".join(line for line, _ in linked)
@@ -298,6 +307,8 @@ def fingerprint(path: Path) -> str:
 def seal(manifest: Path, files: list[Path]):
     if len(set(files)) < 2 or manifest in files:
         raise ValueError("Include settings and configuration")
+    if not all(_canonical(str(path)) for path in files):
+        raise ValueError("Use absolute paths without ..")
     content = {str(path): fingerprint(path) for path in files}
     with manifest.open("x", encoding="utf-8") as target:
         json.dump(content, target, sort_keys=True, indent=2)
@@ -307,6 +318,14 @@ def _signed_bytes(payload):
     return (
         b"gjallarhorn:installation:v1\0"
         + json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    )
+
+
+def _canonical(name: str) -> bool:
+    """The signing host can run another system than the device."""
+    return any(
+        path.is_absolute() and ".." not in path.parts and str(path) == name
+        for path in (PurePosixPath(name), PureWindowsPath(name))
     )
 
 
@@ -327,9 +346,7 @@ def _validate(payload):
         raise ValueError("Missing monitored files")
     for path, digest in pins.items():
         if (
-            not Path(path).is_absolute()
-            or ".." in Path(path).parts
-            or str(Path(path)) != path
+            not _canonical(path)
             or not isinstance(digest, str)
             or len(digest) != 64
             or bytes.fromhex(digest).hex() != digest
@@ -342,16 +359,18 @@ def _validate(payload):
     return pins
 
 
-def sign_installation(source: Path, output: Path, registrations: list[Path], key_file: Path):
+def sign_installation(source: Path, output: Path, registrations: list[str], key_file: Path):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from .json_input import decode_json
     from .local import private_file, read_limited
 
+    files = decode_json(read_limited(source))
     payload = {
         "format": "gjallarhorn-installation-v1",
-        "files": decode_json(read_limited(source)),
-        "registrations": sorted(map(str, registrations)),
+        "files": files,
+        # A path of this system may be spelled differently, for example with a double slash.
+        "registrations": sorted(n if n in files else str(Path(n)) for n in map(str, registrations)),
     }
     _validate(payload)
     with private_file(key_file, os.O_RDONLY) as fd:
@@ -394,12 +413,17 @@ def _pins(manifest: Path, signer: str | None, registrations: set[str] | None = N
     return pins
 
 
+def names_file(names: Iterable[str], path: Path) -> bool:
+    """Windows ignores case, so another spelling can name the same file."""
+    return any(type(path)(name) == path for name in names)
+
+
 def registration_check(config, path, requirements):
     if not config.manifest or config.integrity_signer != requirements["signer"]:
         raise ValueError("Missing installation trust")
     registrations: set[str] = set()
     pins = _pins(config.manifest, config.integrity_signer, registrations)
-    if str(path) not in pins or str(path) in registrations:
+    if not names_file(pins, path) or names_file(registrations, path):
         raise ValueError("Missing installation configuration pin")
     changed = False
     for name, expected in pins.items():
@@ -419,7 +443,7 @@ def intact(manifest: Path, config_path: Path, signer: str | None = None) -> bool
     data = _pins(manifest, signer)
     return (
         len(data) >= 2
-        and str(config_path) in data
+        and names_file(data, config_path)
         and all(fingerprint(Path(path)) == expected for path, expected in data.items())
     )
 

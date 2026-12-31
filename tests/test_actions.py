@@ -25,6 +25,26 @@ def config(root):
     return path
 
 
+def test_patch_can_move_many_files():
+    from gjallarhorn import hosts
+
+    def patch(count, last="/w/new"):
+        body = "".join(
+            f"*** Update File: /w/a{i}\n*** Move to: {last if i == count - 1 else '/w/b'}{i}\n"
+            for i in range(count)
+        )
+        event = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "apply_patch",
+            "tool_input": {"command": f"*** Begin Patch\n{body}*** End Patch\n"},
+        }
+        return hosts.decode("codex", json.dumps(event).encode())
+
+    assert patch(33).paths[-1] == "/w/new32"
+    with pytest.raises(ValueError):
+        patch(513)
+
+
 def test_typed_simulation_matches_engine_and_requires_new_allows():
     cases = load_cases(EXAMPLES / "action-cases.toml", typed=True)
     current = Policy("empty", ())
@@ -335,12 +355,14 @@ def test_legacy_whitespace_is_exact(separator):
     assert policy.evaluate(Bash("echo demo")).verdict != Verdict.ALLOW
 
 
-@pytest.mark.parametrize("space", ["\u202f", "\u00a0"])
+@pytest.mark.parametrize("space", ["\u202f", "\u00a0", "\u3000", "\u200c", "\u200d"])
 def test_screenshot_path(space):
     path = f"/Users/me/Desktop/Screenshot 2026-12-30 at 10.15.00{space}AM.png"
     assert parse_action({"kind": "file.read", "path": path}).path == path
-    with pytest.raises(ValueError):
-        parse_action({"kind": "file.read", "path": path + "\n"})
+    assert Bash("git status", f"/work/a{space}b").cwd == f"/work/a{space}b"
+    for other in ("\n", "\u202e", "\u200b"):
+        with pytest.raises(ValueError):
+            parse_action({"kind": "file.read", "path": path + other})
 
 
 def test_tilde_in_long_windows_name():

@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+import os
 import secrets
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -715,6 +718,22 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
         assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Needs POSIX")
+def test_a_pipe_as_database_credentials_is_refused(tmp_path):
+    path = tmp_path / "credentials"
+    os.mkfifo(path, 0o600)
+    code = """
+import sys
+from pathlib import Path
+from gjallarhorn.server.database import connect_string
+connect_string("dbname=trial", Path(sys.argv[1]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, path], capture_output=True, text=True, timeout=15, check=False
+    )
+    assert "Unsafe credential file" in result.stderr
+
+
 def test_explicit_database_tls(tmp_path):
     from gjallarhorn.server.database import configure
 
@@ -762,9 +781,6 @@ def test_offboard_all_devices_and_block_delayed_grants(database, server, tmp_pat
 
 
 def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkeypatch):
-    import os
-    import subprocess
-
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
 
@@ -886,7 +902,13 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
             reject(403, reader.request, "GET", "/v1/teams/A/" + path)
         with psycopg.connect(dsns[1]) as db:
             assert db.execute("SELECT count(*) FROM audit_events").fetchone() == (1,)
-        assert reader.request("GET", "/v1/teams/A/report")["events"] == []
+        with psycopg.connect(owner) as db:
+            db.execute(
+                """INSERT INTO audit_events(organization,team,device,request_id,superseded_by)
+                VALUES ('split','A','client',gen_random_uuid(),7)"""
+            )
+        report = reader.request("GET", "/v1/teams/A/report")
+        assert report["events"] == [] and report["integrity"][0]["set_aside"] == [7]
         reject(404, reader.request, "GET", "/v1/assignment")
         reject(404, publish, reader, "A", B, 1)
     from io import BytesIO
@@ -1031,7 +1053,9 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
 def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
     from dataclasses import replace
 
-    from gjallarhorn.server import budget
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import budget, findings
     from gjallarhorn.server.providers import Registry
     from gjallarhorn.server.store import bind, revoke
 
@@ -1070,6 +1094,24 @@ def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
         reject(403, actor.request, "GET", "/v1/memberships")
         reader = Client(reports[0], actor.token)
         reject(403, reader.request, "GET", "/v1/memberships")
+        bind(owner, "split", "A", "triage", config.binding("triage"), "responder")
+        bind(owner, "split", "B", "triage-duty", config.binding("triage"), "policy")
+        with psycopg.connect(owner) as db:
+            db.execute(
+                """INSERT INTO finding_updates(organization,team,device,request_id,version,actor,owner,priority,state,note)
+                SELECT organization,team,device,request_id,1,'triage','triage','medium','open','Review'
+                FROM audit_events WHERE organization='split' AND team='A' AND device='client'
+                LIMIT 1"""
+            )
+
+        def attention():
+            with psycopg.connect(reports_dsn, row_factory=dict_row) as db:
+                queue = findings.queue(db, ("split", "A"), specialists_only=True, split=True)
+                return [(row["assigned"], row["attention"]) for row in queue["rows"]]
+
+        assert attention() == [(False, True)]
+        revoke(owner, "split", "B", "triage-duty")
+        assert attention() == [(True, False)]
         revoke(owner, "split", "B", "other-duty")
         assert reader.request("GET", "/v1/memberships")[0]["kind"] == "policy"
         assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"
@@ -1289,6 +1331,7 @@ def test_inventory_is_independent_of_database_defaults(postgres):
         assert names == [("alpha",), ("Beta",)]
         db.execute("ALTER DATABASE sorted_en SET DateStyle TO 'German'")
         db.execute("ALTER DATABASE sorted_en SET TimeZone TO 'Asia/Tokyo'")
+        db.execute("ALTER DATABASE sorted_en SET bytea_output TO 'escape'")
     # The migration charges earlier spending to the same grants, and so do later calls.
     catalog = gateway.Catalog.model_validate(config)
     for database in (source, target):

@@ -16,8 +16,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from gjallarhorn.bundle import issue
 from gjallarhorn.cli import run_hook
-from gjallarhorn.client import Client, activate, upload
-from gjallarhorn.local import Config
+from gjallarhorn.client import Client, RefusedRecord, Rejected, activate, upload
+from gjallarhorn.local import Config, validation_hint
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 EVENT = (EXAMPLES / "status.json").read_bytes()
@@ -120,6 +120,53 @@ def test_bounded_queue_full_then_drained(queue, monkeypatch):
         remaining -= batch
     assert sent == original + [new]
     assert upload(client, config, incremental=True) == 0
+
+
+@pytest.mark.parametrize("size", [1, 7])
+def test_failed_refresh_still_frees_confirmed_space(queue, monkeypatch, size):
+    path, config, client = queue
+    while not run_hook(path, EVENT):
+        pass
+    original = ids(config)
+    sent = []
+
+    def receive(method, url, body):
+        group = [e["request_id"] for e in body.get("events", [body])]
+        if len(sent) + len(group) > 90:
+            raise OSError("busy")
+        sent.extend(group)
+        return {"request_ids": group} if "events" in body else body
+
+    monkeypatch.setattr(client, "receipt", receive)
+    with pytest.raises(OSError, match="busy"):
+        upload(client, config, incremental=True, batch_size=size)
+    assert sent == original[: len(sent)] and len(sent) > 80
+    assert ids(config) == original[len(sent) :]
+    assert run_hook(path, EVENT) == ""
+
+
+def test_records_before_a_refused_one_are_delivered_once(queue, monkeypatch):
+    path, config, client = queue
+    while not run_hook(path, EVENT):
+        pass
+    original = ids(config)
+    refused = original[88]
+    sent = []
+
+    def receive(method, url, body):
+        group = [e["request_id"] for e in body.get("events", [body])]
+        if refused in group:
+            raise Rejected(422)
+        sent.extend(group)
+        return {"request_ids": group} if "events" in body else body
+
+    monkeypatch.setattr(client, "receipt", receive)
+    for _ in range(2):
+        with pytest.raises(RefusedRecord, match=refused):
+            upload(client, config, incremental=True, batch_size=10)
+        assert sent == original[:88]
+    assert ids(config) == original[88:]
+    assert run_hook(path, EVENT) == ""
 
 
 def test_append_during_network_and_interrupted_compaction(queue, monkeypatch):
@@ -415,6 +462,9 @@ def test_enrolled_endpoint_persists_and_rejects_conflicting_destinations(queue):
         endpoint.verify_url("http://127.0.0.1")
     with pytest.raises(ValueError):
         endpoint.options({"client_cert": path})
+    assert endpoint.options({"ca_file": path.parent / "sub/../ca.pem"})["ca_file"]
+    with pytest.raises(ValueError):
+        endpoint.options({"ca_file": path.parent / "other.pem"})
     with pytest.raises(ValueError, match="Untrusted"):
         upload(other, config)
     with pytest.raises(ValueError, match="Untrusted"):
@@ -628,6 +678,29 @@ def test_repair_after_interrupted_append(chain, monkeypatch, capsys, before, aft
     assert upload(client, config, incremental=True) == total
     assert run_hook(path, EVENT) == ""
     assert control(capsys, *command, "--apply")[1]["interrupted"] == []
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_repair_check_does_not_hold_up_a_hook(chain, monkeypatch, apply):
+    from gjallarhorn import client as module
+    from gjallarhorn.integrity import repair, verify
+
+    path, config, _ = chain
+    assert run_hook(path, EVENT) == ""
+    stop_after_write(path, monkeypatch)
+    check, results = module._event, []
+
+    def slow(*args):
+        if not results:
+            results.append("")
+            results.append(run_hook(path, EVENT))
+        return check(*args)
+
+    monkeypatch.setattr(module, "_event", slow)
+    lost = repair(config, apply=apply)["interrupted"]
+    assert results == ["", ""] and len(lost) == 1
+    if apply:
+        assert verify(config)[0] == 3
 
 
 def test_repair_refuses_anything_but_an_interrupted_append(chain, capsys):
@@ -1123,6 +1196,37 @@ def test_heartbeat_cannot_be_overtaken_by_release(release, chain, monkeypatch):
     assert len(server["seen"]) == 2
 
 
+def test_status_requires_the_link_of_a_chained_record(chain):
+    from gjallarhorn.client import status
+
+    path, config, client = chain
+    run_hook(path, EVENT)
+    assert status(config, client.origin)["queue"]["status"] == "ok"
+    record = json.loads(config.audit.read_text())
+    del record["chain"]
+    config.audit.write_text(json.dumps(record) + "\n")
+    report = status(config, client.origin)
+    assert not report["ok"] and report["queue"]["status"] == "invalid"
+
+
+@pytest.mark.parametrize("chained", [False, True])
+def test_only_a_chained_device_has_a_head(queue, monkeypatch, capsys, chained):
+    path, config, _ = queue
+    token = path.with_name("token")
+    token.write_text("secret")
+    token.chmod(0o600)
+    if chained:
+        path.write_text("audit_chain = true\n" + path.read_text())
+    config.anchor.write_text("{}")
+    config.anchor.chmod(0o600)
+    monkeypatch.setattr(Client, "sync", lambda self, config: config.snapshot())
+    monkeypatch.setattr("gjallarhorn.integrity.heartbeat", lambda *_: {})
+    options = ["--config", str(path), "--url", "http://127.0.0.1:8000", "--token-file", str(token)]
+    code, _, error = control(capsys, "refresh", *options)
+    assert (code != 0) is chained
+    assert ("not yet observed" in error) is not chained
+
+
 def test_delivery_lock_cannot_alias_the_policy(chain):
     path, _, _ = chain
     path.write_text(path.read_text().replace("snapshot.json", "events.jsonl.delivery.lock"))
@@ -1254,6 +1358,88 @@ def test_snapshot_replaced_while_opening(queue, monkeypatch):
 
     monkeypatch.setattr(local, "_trusted_file", refresh)
     assert config.load_policy().revision == "A1" and replaced
+
+
+@pytest.mark.parametrize("folder", ["C:\\Users\\me\\state", "/home/me/state"])
+def test_manifest_can_be_signed_on_another_system(tmp_path, folder):
+    from gjallarhorn.integrity import _pins, sign_installation
+
+    key = Ed25519PrivateKey.generate()
+    (tmp_path / "key").write_text(key.private_bytes_raw().hex())
+    (tmp_path / "key").chmod(0o600)
+    sep = "/" if folder.startswith("/") else "\\"
+
+    def sign(name, output):
+        files = {folder + sep + "device.toml": "ab" * 32, name: "cd" * 32}
+        (tmp_path / "pins").write_text(json.dumps(files))
+        sign_installation(tmp_path / "pins", tmp_path / output, [name], tmp_path / "key")
+        return files
+
+    files = sign(folder + sep + "hooks.json", "signed")
+    signer = key.public_key().public_bytes_raw().hex()
+    assert _pins(tmp_path / "signed", signer) == files
+    for bad in ("hooks.json", f"{folder}{sep}..{sep}hooks.json", f"{folder}{sep}{sep}hooks.json"):
+        with pytest.raises(ValueError, match="pin"):
+            sign(bad, "refused")
+
+
+def test_windows_ignores_the_case_of_a_pinned_path():
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    from gjallarhorn.integrity import names_file
+
+    pins = {"C:\\Users\\Alice\\state\\device.toml": "", "/home/alice/device.toml": ""}
+    assert names_file(pins, PureWindowsPath("c:\\users\\Alice\\state\\device.toml"))
+    assert not names_file(pins, PureWindowsPath("C:\\Users\\Bob\\state\\device.toml"))
+    assert names_file(pins, PurePosixPath("/home/alice/device.toml"))
+    assert not names_file(pins, PurePosixPath("/home/Alice/device.toml"))
+
+
+def test_sealing_refuses_a_path_that_signing_refuses(tmp_path):
+    from gjallarhorn.integrity import seal
+
+    (tmp_path / "state").mkdir()
+    files = [tmp_path / "device.toml", tmp_path / "hooks.json"]
+    for file in files:
+        file.write_text("{}")
+    seal(tmp_path / "pins", files)
+    for bad in (tmp_path / "state" / ".." / "hooks.json", Path("hooks.json")):
+        with pytest.raises(ValueError) as error:
+            seal(tmp_path / "other", [files[0], bad])
+        assert validation_hint(error.value).startswith("absolute_path:")
+    assert not (tmp_path / "other").exists()
+
+
+@pytest.mark.parametrize("system", ["PurePosixPath", "PureWindowsPath"])
+def test_signing_keeps_the_path_of_the_device(tmp_path, monkeypatch, system):
+    import pathlib
+
+    from gjallarhorn import cli, integrity
+
+    seen = []
+    monkeypatch.setattr(cli, "Path", getattr(pathlib, system))
+    monkeypatch.setattr(integrity, "sign_installation", lambda *args: seen.extend(args[2]))
+    names = ["/home/me/hooks.json", "C:\\Users\\me\\hooks.json"]
+    options = ["--input", "a", "--output", "b", "--key", "c"]
+    for name in names:
+        options += ["--registration", name]
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "sign-installation", *options])
+    assert cli.main() == 0
+    assert [str(name) for name in seen] == names
+
+
+def test_signing_accepts_another_spelling_on_the_same_system(tmp_path):
+    from gjallarhorn.integrity import sign_installation
+
+    (tmp_path / "key").write_text(Ed25519PrivateKey.generate().private_bytes_raw().hex())
+    (tmp_path / "key").chmod(0o600)
+    hooks = str(tmp_path / "hooks.json")
+    files = {str(tmp_path / "device.toml"): "ab" * 32, hooks: "cd" * 32}
+    (tmp_path / "pins").write_text(json.dumps(files))
+    spelled = f"{tmp_path}//hooks.json"
+    sign_installation(tmp_path / "pins", tmp_path / "signed", [spelled], tmp_path / "key")
+    signed = json.loads((tmp_path / "signed").read_text())
+    assert signed["payload"]["registrations"] == [hooks]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")

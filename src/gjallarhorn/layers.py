@@ -31,7 +31,11 @@ def intersect(primary: Policy, peers: list[tuple[str, int, Policy]]) -> Policy:
             seen.add(ref)
             rules.append(replace(rule, id=ref))
         layers.append(replace(policy, rules=tuple(rules)))
-    if any(p.version != 3 or p.judge != primary.judge for p in layers):
+    # Earlier releases compared the numbers, so 0.0 joins `false` in assignments they accepted.
+    judges = {
+        replace(p.judge, escalate=False) if p.judge and p.escalate_zero else p.judge for p in layers
+    }
+    if any(p.version != 3 for p in layers) or len(judges) > 1:
         raise ValueError("Multiple teams require version 3 and identical judge settings")
 
     def strongest(field, keys, levels):

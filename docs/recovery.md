@@ -185,9 +185,25 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    it securely. Check for reused names and unexpected active principals.
    If the current list is unavailable, keep access closed until all active
    identities have been independently confirmed.
-3. Reconcile both team and organization generations. Replay missing
-   revisions in order with the original bytes and author identities.
-   Changed content under a previously installed generation is rejected.
+3. Start the isolated API with the trusted signing key. Only operators may reach it.
+   Team revisions, proposals and reviews need this API. Then reconcile both team and
+   organization generations. Replay missing revisions in order with the original bytes
+   and author identities. While a canary is active, the server refuses every other
+   revision of that team, so decide each rollout as described in step 4 when its turn
+   comes. An abort creates the next generation itself. Repeat a canary that started after
+   the backup with its original devices and rollback file. Changed content under a
+   previously installed generation is rejected. Devices before v0.5.0a9 compare only the
+   generations of additional teams, so
+   compare those policy bytes with your independent records yourself.
+   The current build refuses a new revision with a number for `escalate`, which releases up to
+   v0.5.0a8 accepted. Look for one before the migration in step 1. Replay these revisions
+   and all before them with the build that matches the archive, then migrate. Without that
+   build, publish the rules with `true` or without `escalate` until the generation is higher
+   than on any device. Devices refuse other content under a generation that they already
+   have, so they keep their last assignment until then and block once it expires.
+   A revoked author can no longer publish. Do not reactivate the account. Restore a later
+   recovery point that contains the revision, or let another authorized author publish the
+   same bytes and record the original author separately.
    Preserve existing client caches during recovery. Reconcile the independent
    review setting, proposal IDs and decisions. A restored open proposal
    might have been rejected after backup. Close disputed items and request
@@ -197,22 +213,73 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    the impact plan and obtain fresh approvals on the recovery target.
    Keep the original and recovery records together. Host, port or database
    changes invalidate the old plan and the new evidence will differ.
-4. Start the isolated API with the trusted signing key. Reconcile every
-   rollout ID before making decisions or accepting syncs. A restored
+4. Reconcile every rollout ID before making decisions or accepting syncs. A restored
    canary can report `ready` even after an abort on the original service.
    For a verified later abort, check the exact fallback hash, generation
    and actor. Replay the abort on the isolated API and compare the resulting
-   policy bytes. Do not infer a promotion from old installation reports.
+   policy bytes before you publish later revisions. Do not infer a promotion from old
+   installation reports. A verified promotion needs current reports, so let only the test
+   devices sync with the isolated API first. This works only while none of them has installed
+   a later generation than the canary. Otherwise its sync fails with `Stale or conflicting
+   snapshot`, its report stays missing, and the open canary blocks the later revisions.
+   Restore a later recovery point that contains the promotion. This keeps all queued
+   records. If there is none, see [a promotion that cannot be repeated](#a-promotion-that-cannot-be-repeated).
    The [canary restore drill](../tests/managed/test_rollout_restore.py)
    covers this case and preservation of two organization signatures.
    Verify an existing client, a revoked identity and the last installed generations. Compare
    inventories again. Reopen access only after discrepancies are resolved.
-5. Reconcile [retired event payloads](audit-data.md#retire-older-server-event-payloads)
-   against the recovered data before granting access.
-6. Check event history separately. Replay retained files with `control
+5. Check event history separately. Replay retained files with `control
    upload`. Matching request IDs are idempotent. Local queues may already
    have removed acknowledged events newer than the backup. Record any
    gap. This logical backup exercise cannot establish zero data loss.
+6. Restore missing deposits in the [decision vault](decision-vault.md) after the events.
+   `control archive-sync` sends only files with a pending marker, and a deposit that the
+   server confirmed after the backup no longer has one. Send each retained `*.sealed` file
+   again with the command below, except for deposits that were retired. Its name without the
+   suffix is the challenge. The event with the same `confirmation.challenge` has the
+   request ID. Repeating an existing deposit is harmless. Compare the returned `sha256` with
+   your delivery records. Then place later holds again with `control archive-hold`. Findings
+   opened after the backup are missing too. Set a hold for each receipt that an unresolved
+   one protected.
+7. Only then reconcile [retired event payloads](audit-data.md#retire-older-server-event-payloads),
+   before you grant access. A retirement permanently erases a receipt whose hold or
+   finding is still missing. The restored database again contains events that were retired
+   after the backup. An event that also arrived after the backup is new for this server. The
+   replay stored it with the current receipt time, and the original cutoff no longer covers
+   it. Restore a later recovery point that knows the retirement. If there is none, retire
+   these events again with a cutoff after the replay, which is the next UTC day at the
+   earliest. That cutoff also covers every older event of the team. The preview shows only
+   counts. Export the events up to the same cutoff and compare their request IDs with your
+   independent retirement records and holds before you apply the plan. If it would erase
+   other events, do not apply it, keep access closed and record the difference.
+
+```sh
+gjallarhorn control archive-upload --url "$api" --config "$config" \
+  --token-file "$device_token" --request-id "$request_id" --challenge "$challenge"
+```
+
+### A promotion that cannot be repeated
+
+Use this only without a recovery point that contains the promotion, because audit history
+is lost. Abort the canary and record that the original was promoted. Then publish the later
+revisions with their original bytes. Each gets a generation one higher than before, so the
+devices accept the last one.
+
+The server now limits the promoted revision to the test devices for good, and its ID cannot
+be published again. This affects queued records that it has not stored yet.
+
+| Records | Result |
+| --- | --- |
+| Other devices of the team, under the promoted revision | Refused with HTTP 422 |
+| Devices with this team as an additional team, under the generation of the canary | Refused with HTTP 422 |
+| The same devices, under a later generation | Checked against the revision before it, because the numbers moved. Refused with HTTP 422 if they do not fit, otherwise stored with the wrong revision of this team. |
+| Test devices, and all devices of the team under later revisions | Accepted |
+
+Each refused record stops the queue of its device. Handle one after the other as
+[a refused audit record](#a-refused-audit-record) with `control set-aside`, or remove it on a
+device without an audit chain. The server never stores their content, so keep the copies of the
+queues with the case. Note the affected generations there as well, because nothing marks
+the records with a wrong revision.
 
 ## Interrupted device activation
 
@@ -242,16 +309,86 @@ exits 1 if anything else is wrong, for example a changed, missing or foreign
 record. Preserve queue, cursor and head in that case and investigate. This
 command never repairs them.
 
+With `audit_queue_bytes` the queue drops delivered records from its start. The
+preview therefore cannot tell whether records are missing there, for example after a
+partial restore. Compare the lowest `chain.number` in the queue with `position`
+of the device in the server table `audit_heads`. If it is more than one higher, the
+server lacks the records in between.
+
 After reviewing the list, stop the agents on that device and add `--apply`.
 The command saves the complete previous queue beside the audit file as
 `*.interrupted-*`, sets the listed records aside and appends one record per
 interruption with the same request ID, the verdict `error` and the reason
-`engine_failure`. A matching delivery cursor carries over when the acknowledged
+`engine_failure`. An interrupted record that names no policy revision, for example
+`invalid_event`, keeps its reason. For these compare the request IDs with the saved list. A matching delivery cursor carries over when the acknowledged
 prefix is unchanged. The log and cursor are replaced separately. If repair
 itself is interrupted, check the cursor with `control status` before resuming
 delivery. The next refresh delivers pending records, so the central history
 shows each interruption. The verdict in the saved copy is unverified. Keep
 that copy as evidence and check with the host whether the action ran.
+
+## A refused audit record
+
+If the server refuses a record with HTTP 422, the device keeps it and every later
+record. `control refresh` names the request ID. Delivery does not resume by itself.
+A full queue then blocks actions, and confirmations that need a central receipt fail
+on devices with an audit chain.
+
+First look for the cause. Update the server if it is older than the device. If the
+update of the server caused the refusal, a corrected release accepts the record again
+and nothing is lost. Otherwise stop the agents and the scheduled refresh on that
+device and copy queue, cursor and head. Keep the copy as evidence, because the server
+never stores the content of the refused record.
+
+**With `audit_chain = true`** an operator with the owner login of the database lets the
+server continue after this one record. Use the same release as the server.
+
+```sh
+gjallarhorn control set-aside --org demo --team Payments --device workstation \
+  --request-id "$request_id" --case case-7 --queue "$copy_of_audit_jsonl"
+```
+
+The preview changes nothing and shows the number of the record and the reason for the
+refusal. The command works only if this record is the next one in the chain on the server
+and the server still refuses it. It never changes stored records. Repeat it with `--apply`,
+then replay the queue once on the device and start agents and refresh again.
+
+```sh
+gjallarhorn control upload --url "$api" --config "$config" --token-file "$device_token"
+```
+
+If the refused record is the last one, the replay ends with 409. Run an allowed command
+through the hook and replay again. Devices up to v0.5.0a5 cannot step over the record.
+Update them first.
+
+The gap stays visible. The team report and the **Devices** page of the console show the
+record numbers, also while the status is `intact` and after the device is revoked. The
+report calls them `set_aside`. If
+[operations and reports](database-roles.md#split-audit-access-across-services) use separate
+logins, `control integrity` and its SIEM feed run on operations and **cannot** show the
+gap. Record it in the case. The table `decision_holds` keeps the case, the database login
+and the time. Exports count the ID as `retired`.
+
+**Without an audit chain** remove the record on the device. Keep a separate copy of the
+queue for each refused record, because the server never stores its content.
+
+```sh
+umask 077
+copy="$audit.refused-$request_id"
+test ! -e "$copy" && cp -p "$audit" "$copy" &&
+  grep -vF "$request_id" "$copy" > "$audit.new"
+diff "$audit" "$audit.new"
+```
+
+Continue only if `diff` shows exactly this one record as removed. Write into the existing
+file, so the delivery cursor stays valid.
+
+```sh
+cat "$audit.new" > "$audit" && rm "$audit.new"
+```
+
+Record the request ID in the case. The next refresh delivers the later records. The server
+cannot show this gap.
 
 ## Devices ahead of a restored database
 
@@ -278,8 +415,20 @@ well. Then run an allowed command through the hook and replay again. The server 
 the new record only if it knows all earlier ones, so a successful replay shows that
 nothing is missing. A failed request without a `pending` status proves nothing.
 
-A compacted queue also works if its first record follows the restored position or lies
-before it. Otherwise the server lacks the records in between and keeps returning 409. There is no command to skip that gap. Record the missing range, preserve
+Devices **without** an audit chain need the same steps before their refresh runs
+again. Stop it, copy queue and cursor and replay the whole queue once. Their refresh
+cannot notice the gap. It continues at its cursor, reports success and can later
+remove the missing records. The replay stops with 409 at a retired record. In that
+case [separate the records](audit-data.md#retire-older-server-event-payloads) that the
+server already had and keep the copy.
+
+With an audit chain, a compacted queue also works if its first record follows the restored
+position or lies before it. Otherwise the server lacks the records in between and keeps
+returning 409. **Without** an audit chain the server accepts the remaining records and
+nothing reports the gap. Compare them with an independent export or SIEM copy and record
+what is missing. Such a device can keep its identity.
+
+For the gap in a chain there is no command to skip it. Record the missing range, preserve
 queue, cursor and head, revoke the old device identity and enroll the
 workstation under a new name. Use a fresh private directory for configuration,
 signed cache, audit log and cursor, because the old cache belongs to the old

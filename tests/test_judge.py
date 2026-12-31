@@ -548,6 +548,7 @@ def test_opt_in_routing(tmp_path, stub, verdict, risk, confidence, expected):
     "command,field,expected",
     [
         ("kubectl delete ns private-prod-01", "environment_names", ["production"]),
+        ("kubectl exec -n prod app -- grep -n test a.txt", "environment_names", ["production"]),
         (
             "kubectl --context=private-staging get pods -n dev",
             "environment_names",
@@ -594,6 +595,8 @@ def test_local_semantic_hints(command, field, expected):
         "python3 -V -h",
         "docker build --help",
         "touch --version",
+        "git clean -h",
+        "git reset --help",
     ],
 )
 def test_inspection_hints_require_recognized_arguments(command):
@@ -1234,6 +1237,91 @@ def test_backtick_command_is_not_prose():
     assert _prose(json.loads(explanation(effect=command)), command) is None
 
 
+def test_breaker_belongs_to_one_model(tmp_path):
+    from gjallarhorn.judge_state import lookup, stats, update
+
+    def load(port):
+        return Config.load(
+            configure(tmp_path, SimpleNamespace(server_port=port), breaker_seconds=3600)
+        )
+
+    broken = load(1)
+    for _ in range(3):
+        update(broken, "action", {"status": "error"})
+    assert lookup(broken, "action") == {"status": "circuit_open"}
+    healthy = load(2)
+    assert lookup(healthy, "action") is None
+    assert stats(healthy)["failures"] == stats(healthy)["until"] == 0
+    for _ in range(2):
+        update(healthy, "action", {"status": "error"})
+    assert lookup(healthy, "action") is None
+    update(healthy, "action", {"status": "error"})
+    assert lookup(healthy, "action") == {"status": "circuit_open"}
+    update(healthy, "action", {"status": "uncertain"})
+    # A release without this field can still read the state after a success.
+    assert "endpoint" not in json.loads(healthy.advice_state.read_text())
+
+
+@pytest.mark.parametrize("missing", ["token", "budget"])
+def test_local_failures_do_not_pause_the_model(tmp_path, monkeypatch, missing):
+    from gjallarhorn import judge
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.judge_state import stats
+
+    token = tmp_path / "token"
+    path = configure(
+        tmp_path,
+        SimpleNamespace(server_port=1),
+        policy=POLICY.replace("shape", "analysis"),
+        provider="gateway",
+        host="example.org",
+        explain=True,
+        gateway_token_file=token.as_posix(),
+        breaker_seconds=3600,
+        max_calls_per_day=50,
+        cost_per_call_micros=0,
+    )
+    config = replace(Config.load(path), trust=object())
+    request = Policy.parse(config.policy.read_bytes()).judge
+    if missing == "budget":
+        token.write_text("secret")
+        token.chmod(0o600)
+        config.budget.write_text("damaged")
+        config.budget.chmod(0o600)
+    for _ in range(4):
+        assert judge.advise(config, request, Bash("pwd")) == {"status": "error"}
+    assert stats(config)["failures"] == stats(config)["until"] == 0
+
+
+def test_failures_of_an_unknown_model_do_not_count(tmp_path):
+    from gjallarhorn.judge_state import lookup, stats, update
+
+    config = Config.load(
+        configure(tmp_path, SimpleNamespace(server_port=1), cache_seconds=600, breaker_seconds=3600)
+    )
+    update(config, "known", {"status": "ok", "verdict": "review"})
+    # The previous release did not record which model failed.
+    state = json.loads(config.advice_state.read_text())
+    state.update(failures=3, until=int(time.time()) + 3000)
+    config.advice_state.write_text(json.dumps(state))
+    assert lookup(config, "other") is None
+    assert stats(config)["failures"] == stats(config)["until"] == 0
+    assert lookup(config, "known")["status"] == "cached"
+
+
+def test_busy_state_keeps_a_valid_assessment(tmp_path, stub, monkeypatch, capsys):
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), breaker_seconds=60)
+    stub.answer = '{"verdict":"deny","risk":"high","category":"shell.exec","confidence":85}'
+
+    def busy(*_):
+        raise BlockingIOError
+
+    monkeypatch.setattr("gjallarhorn.judge_state.update", busy)
+    advice = assess(path, RAW, source="action_json")["advice"]
+    assert advice == {"status": "ok", "verdict": "deny", "risk": "high"}
+    assert "judge_state_unavailable" in capsys.readouterr().err
+
+
 def test_uncertain_breaks_consecutive_failures(tmp_path):
     from gjallarhorn.judge_state import stats, update
 
@@ -1332,6 +1420,12 @@ def test_shorter_cache_lifetime_never_revives_an_older_assessment(tmp_path, stub
     assert [run(3600, 3600), run(3610, 3600)] == ["ok", "cached"]
     assert [run(3620, 0), run(3630, 3600), run(3640, 3600)] == ["ok", "ok", "cached"]
     assert [run(3700, 60), run(3761, 60)] == ["ok", "ok"]
+    # Even if no newer assessment replaced it.
+    assert run(4000, 3600) == "ok"
+    stub.status = 500
+    assert run(4010, 60) == "error"
+    stub.status = 200
+    assert [run(4020, 3600), run(4030, 3600)] == ["ok", "cached"]
 
 
 @pytest.mark.parametrize("pinned", [True, False])

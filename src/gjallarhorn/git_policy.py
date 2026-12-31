@@ -125,7 +125,7 @@ def offline(args):
     proposed = read(args.repo, args.commit, args.org, args.team)
     previous = read(args.repo, args.base_commit, args.org, args.team) if args.base_commit else None
     current = Policy.parse(previous.policy) if previous else Policy("", ())
-    policy = Policy.parse(proposed.policy)
+    policy = Policy.parse(proposed.policy, new=True)
     if previous and current.revision == policy.revision and previous.policy != proposed.policy:
         raise ValueError("Reuse of a revision")
     layer = (

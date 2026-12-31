@@ -4,13 +4,14 @@
 
 import json
 import re
+import shlex
 from hashlib import sha256
 
 from . import shell
-from .actions import Action, Bash, analyzed
+from .actions import Action, Bash, analyzed, stores_backslash
 from .catalog import _GENERIC, category_text, describe
 from .policy import Policy, Verdict
-from .simulation import parse_cases
+from .simulation import compact, parse_cases
 
 
 def _toml(value: str | list[str]) -> str:
@@ -24,12 +25,13 @@ def _verdict(document: str, action: Action) -> Verdict:
     return Policy.parse((header + document).encode()).evaluate(action).verdict
 
 
-def _class(action: Bash) -> str | None:
-    name = describe(action)["category"]
-    document = f'rules = []\n[classes]\n"{name}" = "deny"\n'
-    if name in _GENERIC or _verdict(document, action) is not Verdict.DENY:
-        return None
-    return name
+def _class(actions: list[Bash]) -> str | None:
+    for action in actions:
+        name = describe(action)["category"]
+        document = f'rules = []\n[classes]\n"{name}" = "deny"\n'
+        if name not in _GENERIC and _verdict(document, action) is Verdict.DENY:
+            return name
+    return None
 
 
 def _obstacle(command: str) -> str:
@@ -42,13 +44,15 @@ def _obstacle(command: str) -> str:
 def draft(command: str, *, allow: bool, cwd: str | None = None, powershell: bool = False) -> str:
     """Return TOML with comments. Raise ValueError if no rule can match the command."""
     action = Bash(command, cwd if allow else None)
+    recovered: tuple[tuple[str, ...], ...] = ()
     if powershell:
         from .powershell import read
 
-        action = read(action)[0]
+        action, recovered = read(action)
     view = analyzed(action)
-    chain = shell.parse(view.command)
-    name = _class(view)
+    chain = None if allow and stores_backslash(action) else shell.parse(view.command)
+    # The live check also reads each PowerShell program without its folder and extension.
+    name = _class([view, *(Bash(shlex.join(words)) for words in recovered)])
     about = f"# {name}: {category_text(name, 'en')['action']}\n" if name else ""
     if not chain:
         reason = (
@@ -78,9 +82,12 @@ def draft(command: str, *, allow: bool, cwd: str | None = None, powershell: bool
     if view.cwd:
         fields.append(("cwd", _toml(view.cwd)))
     rule = "[[rules]]\n" + "".join(f"{key} = {value}\n" for key, value in fields)
+    # Previews accept the canonical spelling and the shortest one. The latter fits every length
+    # limit that the submitted command fits.
+    shown = text if len(text) <= len(view.command) else compact(Bash(text)).command
     case = (
         f"[[cases]]\nid = {_toml(label)}\nexpected = {_toml(effect)}\n"
-        f'action = {{ kind = "shell.exec", {place}command = {_toml(text)} }}\n'
+        f'action = {{ kind = "shell.exec", {place}command = {_toml(shown)} }}\n'
     )
     # Ask the real engine before anyone relies on the draft.
     if _verdict(rule, parse_cases(case.encode(), typed=True)[0].action) is not effect:
@@ -93,7 +100,8 @@ def draft(command: str, *, allow: bool, cwd: str | None = None, powershell: bool
             notes += f"# A restriction of this class still wins.\n{about}"
     else:
         notes = (
-            "# Denies exactly these words in every folder, also as part of a chain of commands.\n"
+            "# Denies these words in every folder, also as part of a chain of commands, behind a\n"
+            "# wrapper such as sudo and with global options such as git -C.\n"
         )
         if name:
             notes += f'# To deny similar commands as well, add "{name}" = "deny" to [classes].\n'

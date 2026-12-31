@@ -19,11 +19,10 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..actions import label
-from ..agent import Agent
 from ..bundle import LIFETIME, MAX_BUNDLE, encoded, issue
 from ..event import Event, Identifier
 from . import DEFAULT_EVENTS_PER_MINUTE, canary, findings, gateway, integrity, learning, reporting
-from .audit import validate_event
+from .audit import validate_agent, validate_event
 from .database import configure, connect_string
 from .federation import MAX_TOKEN, Federation
 from .providers import Registry
@@ -263,6 +262,7 @@ def create_app(
                     if synthetic_audit and row["kind"] in ("reader", "admin")
                     else {}
                 ),
+                **({"review_only": True} if specialists_only and row["kind"] == "policy" else {}),
                 **({"model_admin": True} if models and models.manages(row) else {}),
                 **({"security_reader": True} if security_reader(row) else {}),
             }
@@ -329,6 +329,7 @@ def create_app(
             before,
             view,
             specialists_only=specialists_only,
+            split=service != "combined",
         )
 
     @app.get("/v1/teams/{team}/findings/{device}/{request_id}")
@@ -515,8 +516,8 @@ def create_app(
 
     @app.get("/v1/teams/{team}/proposals")
     def queue(team: str, principal=authenticated, db=connection):
-        rows = proposals(db, check(principal, team, "admin", "policy"))
-        return [r for r in rows if not r["staged"]] if principal["kind"] == "policy" else rows
+        scope = check(principal, team, "admin", "policy")
+        return proposals(db, scope, staged=principal["kind"] != "policy")
 
     @app.get("/v1/teams/{team}/proposals/{key}")
     def detail(team: str, key: UUID, principal=authenticated, db=connection):
@@ -633,8 +634,11 @@ def create_app(
     def team_report(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
         devices = reporting.devices(db, scope, public_key)
+        gaps = integrity.gaps(db, scope)
         for device in devices:
             device.pop("signer", None)
+            if device["id"] in gaps:
+                device["set_aside"] = gaps[device["id"]]
         return {
             "organization": scope[0],
             "team": team,
@@ -701,20 +705,10 @@ def create_app(
         scope = check(principal, team, "admin", "reader", "integrity")
         return integrity.fleet(db, scope, exact=principal["kind"] == "integrity")
 
-    def persist(event: Event, principal, db, *, release=False):
+    def persist(request: Request, event: Event, principal, db, *, release=False):
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
-        if event.verdict != "error":
-            agent = registration(db, scope, event.device)
-            outside = bool(agent and not Agent.parse(agent).permits(event.source, event.kind))
-            if outside != (event.reason == "agent_scope") or (
-                agent and event.mode not in ("guard", "enforce")
-            ):
-                raise HTTPException(422, "Invalid agent scope")
-        superseded = validate_event(db, scope, event)
-        if release and superseded:
-            raise HTTPException(422, "Approval no longer authorized")
         key = (*scope, principal["id"], event.request_id)
         # Required nullable fields are part of the signed record. Never add
         # absent optional fields to a chain or a retry from an older client.
@@ -725,23 +719,44 @@ def create_app(
                 if not field.is_required() and getattr(event, name) is None
             }
         )
+
+        def insert(superseded):
+            return db.execute(
+                """INSERT INTO audit_events (organization,team,device,request_id,event,superseded_by,received_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
+                (*key, Jsonb(payload), superseded),
+            ).rowcount
+
+        # Waiting for another receipt of the device can take a while. Everything below
+        # reads the policies of the organization after this wait.
         integrity.lock_device(db, key[:3])
-        result = db.execute(
-            """INSERT INTO audit_events (organization,team,device,request_id,event,superseded_by,received_at)
-               VALUES (%s,%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
-            (*key, Jsonb(payload), superseded),
-        )
-        if result.rowcount:
-            if events_per_minute:
-                integrity.reserve_event(db, key[:3], events_per_minute)
-            integrity.advance(db, key[:3], payload)
-        else:
-            previous = db.execute(
-                "SELECT public.receipt_matches(%s,%s,%s,%s,%s) AS identical",
-                (*key, Jsonb(payload)),
-            ).fetchone()
-            if not previous or not previous["identical"]:
-                raise HTTPException(409, "Request ID already used")
+        # The device can have been revoked in the meantime.
+        if identity(request, grants(request, db)) != principal:
+            raise HTTPException(403, "Forbidden")
+        previous = db.execute(
+            "SELECT public.receipt_matches(%s,%s,%s,%s,%s) AS identical",
+            (*key, Jsonb(payload)),
+        ).fetchone()
+        stored = bool(previous and previous["identical"])
+        if stored and not release:
+            return event.request_id
+        try:
+            validate_agent(db, scope, event)
+            superseded = validate_event(db, scope, event, release=release)
+            if release and superseded:
+                raise HTTPException(422, "Approval no longer authorized")
+        except HTTPException:
+            # Current rules can judge an old record differently. A used ID stays a conflict.
+            if not stored and not insert(None):
+                raise HTTPException(409, "Request ID already used") from None
+            raise
+        if stored:
+            return event.request_id
+        if not insert(superseded):
+            raise HTTPException(409, "Request ID already used")
+        if events_per_minute:
+            integrity.reserve_event(db, key[:3], events_per_minute)
+        integrity.advance(db, key[:3], payload)
         return event.request_id
 
     def acknowledge(request, principal, body, result):
@@ -793,7 +808,7 @@ def create_app(
             request,
             principal,
             event,
-            {"request_id": persist(event, principal, db, release=release)},
+            {"request_id": persist(request, event, principal, db, release=release)},
         )
 
     @app.post("/v1/events/batch")
@@ -805,7 +820,7 @@ def create_app(
             request,
             principal,
             body,
-            {"request_ids": [persist(event, principal, db) for event in body.events]},
+            {"request_ids": [persist(request, event, principal, db) for event in body.events]},
         )
 
     def demo_reader(principal, team):

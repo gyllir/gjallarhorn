@@ -219,6 +219,30 @@ def test_invalid_cohorts_and_permissions(database, server, tmp_path):
     assert other.sync(config).policy.revision == "B1"
 
 
+def test_rollback_keeps_the_escalation_of_a_stored_number():
+    from gjallarhorn.layers import intersect
+    from gjallarhorn.policy import Policy
+
+    judge = '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate='
+    stable = Policy.parse(
+        (
+            'version=3\nrevision="B1"\nrules=[{id="x",effect="allow",argv=["pwd"]}]' + judge + "0.0"
+        ).encode()
+    )
+    changed = 'version=3\nrevision="B3"\nrules=[{id="x",effect="allow",argv=["pwd"]}]' + judge
+    absent = changed.removesuffix("escalate=")
+    for text in (changed + "false", changed + "true", absent):
+        with pytest.raises(ValueError):
+            Canary(devices=["client"], rollback=text).verify(stable, "B2")
+    same = changed + "0.0"
+    assert Canary(devices=["client"], rollback=same).verify(stable, "B2")
+    # Devices with an additional team keep working after the rollback.
+    peer = Policy.parse((changed + "false").encode())
+    assert intersect(Policy.parse(same.encode()), [("B", 1, peer)])
+    with pytest.raises(ValueError):
+        Canary(devices=["client"], rollback=same).verify(Policy.parse(absent.encode()), "B2")
+
+
 def test_independent_canary_review(database, server, tmp_path):
     org = "canary-review"
     team, other, config = setup(database, server, tmp_path, org)

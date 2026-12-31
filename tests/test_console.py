@@ -185,6 +185,44 @@ def test_terminal_code_claimed_once(unclaimed):
     assert request(unclaimed, body, headers={"X-Console-Session": session})[0] == 200
 
 
+def test_default_port_has_no_suffix(monkeypatch):
+    bind = Console.server_bind
+
+    def on_80(self):
+        bind(self)
+        self.server_port = 80
+
+    monkeypatch.setattr(Console, "server_bind", on_80)
+    with Console(Local()) as server:
+        assert server.origin == "http://127.0.0.1"
+
+
+@pytest.mark.parametrize("layer", ["team", "organization", "rule"])
+def test_summary_names_no_exception_that_a_confirmation_forbids(layer):
+    from gjallarhorn.console import review_settings
+
+    block = '[confirmation]\ndeny="block"\n'
+    judge = '[command_judge]\nprofile="ai"\nprovider="ollama_chat"\nport=1\nmodel="m"\n'
+
+    def shown(place):
+        extra = ',confirmation="block"' if place == "rule" else ""
+        team = (
+            f'version=3\nrevision="t"\nrules=[{{id="r",effect="deny",argv=["pwd"]{extra}}}]\n'
+            + '[judge]\nprofile="ai"\nshare="command"\n'
+            + (block if place == "team" else "")
+        )
+        organization = (
+            'version=3\nrevision="o"\nrules=[]\n[exceptions]\nsplit_required="explained"\n'
+            + judge
+            + (block if place == "organization" else "")
+        )
+        state = {"generation": 1, "policy": team, "baseline": {"policy": organization}}
+        return review_settings(state)["exceptions"]
+
+    assert shown(None) == {"unclassified": "review", "split_required": "explained"}
+    assert shown(layer) == {"unclassified": "review", "split_required": "block"}
+
+
 def test_suspend_cannot_extend_console_session(console):
     console.wall_deadline = 0
     assert request(console, b'{"op":"teams"}')[0] == 403

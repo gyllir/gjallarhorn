@@ -87,7 +87,7 @@ def plan_bytes(
         action = "approve"
     if raw is None or len(raw) > 1024 * 1024:
         raise ValueError("Expected bounded policy")
-    proposed = Policy.parse(raw)
+    proposed = Policy.parse(raw, new=True)
     if current.revision == proposed.revision:
         raise ValueError("Choose a fresh revision")
     corpus = parse_cases(cases, typed=True)

@@ -47,7 +47,10 @@ def _json(
     url: str, context: ssl.SSLContext, form: dict | None = None, *, timeout: float = 8
 ) -> dict:
     endpoint = urlsplit(url)
-    conn = HTTPSConnection(endpoint.hostname or "", endpoint.port, context=context, timeout=timeout)
+    # Without a port the last part of an IPv6 address would count as one.
+    conn = HTTPSConnection(
+        endpoint.hostname or "", endpoint.port or 443, context=context, timeout=timeout
+    )
     try:
         if form is None:
             conn.request("GET", endpoint.path)
@@ -162,15 +165,19 @@ def _authorize(
             file=sys.stderr,
             flush=True,
         )
-        end = time.monotonic() + (max(0, approval[1] - time.time()) if approval else 180)
-        while code is None:
-            server.timeout = end - time.monotonic()
-            if server.timeout <= 0:
+        expires = approval[1] if approval else time.time() + 180
+        end = time.monotonic() + expires - time.time()
+        while True:
+            # The monotonic clock can stand still while the computer sleeps.
+            remaining = min(end - time.monotonic(), expires - time.time())
+            if remaining <= 0:
                 raise TimeoutError("Login expired")
+            if code is not None:
+                return redirect, code
+            server.timeout = min(remaining, 1)
             server.handle_request()
             if denied:
                 raise PermissionError("Authorization cancelled")
-        return redirect, code
 
 
 def login(

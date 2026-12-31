@@ -15,8 +15,9 @@ def label(value: object) -> str:
     return value
 
 
-def _printable_path(value: str) -> bool:
-    return value.replace("\u202f", " ").replace("\u00a0", " ").isprintable()
+def printable_path(value: str) -> bool:
+    # Ordinary names can contain these spaces and joiners. The reviewer sees them escaped.
+    return re.sub("[\u00a0\u202f\u3000\u200c\u200d]", " ", value).isprintable()
 
 
 def _path(value: str) -> str:
@@ -25,7 +26,7 @@ def _path(value: str) -> str:
         # spaces, and a colon opens another stream of the same file.
         value = value.replace("\\", "/").lower()
         parts = value[3:].split("/") if len(value) > 3 else []
-        if not _printable_path(value) or any(
+        if not printable_path(value) or any(
             part.endswith((".", " ")) or not part or ":" in part for part in parts
         ):
             raise ValueError("Expected a literal absolute path")
@@ -33,7 +34,7 @@ def _path(value: str) -> str:
     if (
         not isinstance(value, str)
         or not value.startswith("/")
-        or not _printable_path(value)
+        or not printable_path(value)
         or (value != "/" and any(part in ("", ".", "..") for part in value.split("/")[1:]))
     ):
         raise ValueError("Expected a literal absolute path")
@@ -58,12 +59,20 @@ class Bash:
 class PowerShell(Bash):
     """The original command with its normalized reading. Rules and classes use the reading."""
 
+    # A value that a cmdlet stores keeps its backslashes. Only an allow has to notice them.
     reading: str = ""
 
 
 def analyzed(action):
     """The text that rules and classes apply to."""
-    return Bash(action.reading, action.cwd) if isinstance(action, PowerShell) else action
+    if not isinstance(action, PowerShell):
+        return action
+    return Bash(action.reading.replace("\\", "/"), action.cwd)
+
+
+def stores_backslash(action) -> bool:
+    """Whether `analyzed` shows a stored value differently, so that no allow rule can match."""
+    return isinstance(action, PowerShell) and "\\" in action.reading
 
 
 def _file(value: str) -> str:
@@ -152,7 +161,7 @@ def parse_action(data: object) -> Action:
         digest = data["sha256"]
         if (
             isinstance(paths, list)
-            and 1 <= len(paths) <= 64
+            and 1 <= len(paths) <= 1024
             and isinstance(digest, str)
             and re.fullmatch(r"[a-f0-9]{64}", digest)
         ):

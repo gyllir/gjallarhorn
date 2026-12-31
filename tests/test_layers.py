@@ -34,6 +34,20 @@ def test_order_independent_memberships():
         intersect(a, [("X", 3, replace(b, version=2))])
 
 
+def test_published_escalation_settings_stay_combinable():
+    text = 'version=3\nrevision="{}"\njudge={{profile="p",share="analysis"{}}}\nrules=[{{id="r",effect="deny",argv=["pwd"]}}]\n'
+    number, off, unset = (
+        Policy.parse(text.format(name, setting).encode())
+        for name, setting in (("a", ",escalate=0.0"), ("b", ",escalate=false"), ("c", ""))
+    )
+    # Earlier releases compared the values, but only `false` turned the escalation off.
+    assert intersect(number, [("T", 1, off)]).may_escalate
+    assert not intersect(off, [("T", 1, number)]).may_escalate
+    for first, second in ((number, unset), (off, unset)):
+        with pytest.raises(ValueError):
+            intersect(first, [("T", 1, second)])
+
+
 def test_another_team_denial_keeps_the_review_factor():
     from gjallarhorn.policy import MissingReviewFactor
 
@@ -143,6 +157,22 @@ def test_denial_ignores_only_comment_text():
         r"echo a\ # && git push",
     ):
         assert policy.evaluate(Bash(text)).reason == "organization_deny"
+
+
+def test_denial_ignores_text_that_only_goes_into_a_file():
+    rule = Rule("stop", Bash("git clean -fd"), Verdict.DENY)
+    policy = Policy("a", (rule,), version=3)
+    text = "<<'END'\ngit clean -fd\nEND"
+    assert policy.evaluate(Bash(f"cat > examples.txt {text}")).reason == "unclassified"
+    assert policy.evaluate(Bash(f"cat >| examples.txt {text}")).reason == "unclassified"
+    for command in (
+        f"bash {text}",
+        f"cat > a.sh {text}\nsh a.sh",
+        f"cat >| a.sh {text}\nsh a.sh",
+        f"cat > a.txt {text}\ngit clean -fd",
+        "cat > a.txt <<END\n$(\ngit clean -fd\n)\nEND",
+    ):
+        assert policy.evaluate(Bash(command)).rule_id == "stop"
 
 
 def test_last_identical_allow():

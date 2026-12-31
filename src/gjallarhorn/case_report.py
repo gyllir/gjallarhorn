@@ -72,6 +72,17 @@ def _factor(value: str | None) -> tuple[str, str]:
     return "FIDO2 assertion", "Verified" if value else "None"
 
 
+def _response(event: dict) -> tuple[str, str]:
+    value = event["response"]
+    if event.get("receipt_required") and value == "continue":
+        # The hook blocks if the acknowledgement of this very record does not arrive.
+        value = (
+            "continue, only after a central receipt. "
+            "This record cannot show whether the device received it."
+        )
+    return "Reported hook response", value
+
+
 def report(args):
     from .confirmation import verify_receipt
     from .event import Receipt
@@ -142,7 +153,7 @@ def report(args):
         ("Enrolled account", account or "Unverified"),
         ("Reviewer decision", proof["outcome"]),
         _factor(proof.get("factor")),
-        ("Reported hook response", event["response"]),
+        _response(event),
         *host,
         ("Received", receipt.received_at),
         *(

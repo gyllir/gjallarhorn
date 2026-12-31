@@ -13,6 +13,10 @@ with a mandatory `block` for `minimum_mode`, `upgrade_required` or
 Restart the local reviewer with the updated version before upgrading the hook.
 Older reviewers reject fractional challenge expiration times.
 
+Before you publish a `file.patch` rule with more than 64 paths, upgrade all clients that
+receive it, also through an additional team. Clients up to v0.5.0a8 refuse the whole
+assignment and block once their cached one expires.
+
 Before deploying clients with [action classes or incident capture](audit-learning.md),
 replace all API replicas and update export and reconciliation tools.
 Older strict readers reject the optional fields and older team views can
@@ -100,17 +104,38 @@ the approved policy process. Check legacy commands for hidden controls.
 Existing model catalogs remain readable. Remove invisible control characters
 from prompts before submitting updates and resubmit affected pending changes.
 
-Send queued records before upgrading. The server
-rechecks exact matches against the cited policies. It accepts a different
-decision only if removing the classes expanded in a5 from all policies restores
-the reported match. The expanded classes include `git.clean`, `cloud.delete`,
-`docker.volume_remove` and `scheduler.modify`.
-For commands passed to `ssh`, `watch`, `find` and similar tools, the server
-also discounts classes that come only from the inner command. A separate
-local `git push --force` still counts. The server logs the request ID and
-class and keeps the original decision.
-For an expanded class such as `file.remove`, the server cannot tell that older
-devices already recognized a particular command such as `rm -rf /srv/data`.
+**Send all queued records before upgrading the server.** The server
+rechecks exact matches against the cited policies. If the current detectors
+disagree, it repeats the check as an older device could have read the command:
+
+- Classes expanded since a5 do not count. They include `git.clean`,
+  `cloud.delete`, `docker.volume_remove` and `scheduler.modify`.
+- For commands passed to `ssh`, `watch`, `find` and similar tools, classes that
+  come only from the inner command do not count. A separate local
+  `git push --force` still counts.
+- A command behind an option that the older release could not skip stays unread.
+  For v0.5.0a8 these are switches with a value, such as
+  `helm --debug=true uninstall demo`. Earlier releases also stopped at most
+  `sudo` options, such as `sudo -i`.
+- A denied chain counts only if one spelling fits all its steps, with or without
+  wrappers and global options. A denial of
+  `git status && sudo systemctl status app` therefore does not contradict an allowed
+  `git -C app status && sudo systemctl status app`. PowerShell names without
+  a directory or extension are compared after the submitted ones.
+
+The server logs `earlier_reading` with the request ID and keeps the original
+decision. A confirmation that waits for its release never gets this second
+check. It has to hold with the current detectors.
+
+This check is an approximation, because a record contains neither the command
+nor the classes that the device found. It can accept a decision that an older
+device would not have made. For an expanded class such as `file.remove`, the
+server cannot tell that older devices already recognized a particular command
+such as `rm -rf /srv/data`. It can also refuse a genuine record, for example for
+a rule on `setsid -fw git status` from v0.5.0a7, or a PowerShell review if the
+same team denies an alias that was not used. A refused record gets HTTP 422 and
+[stops the delivery](recovery.md#a-refused-audit-record) of all later records of that
+device.
 
 On installations with the decision vault, check capacity before migration.
 
@@ -128,13 +153,20 @@ Migration connections use a timeout of at most five seconds. A shorter
 explicit DSN timeout is preserved. If the advisory lock times out (normally
 1.5 seconds), wait for the other migration to finish before retrying.
 
-Check `GET /health/ready` on loopback. A 200 response means PostgreSQL is
+Check `GET /health/ready` at the address that the service listens on, with a host name
+from its certificate and your CA file. A service on a private address does not answer
+on loopback. A 200 response means PostgreSQL is
 reachable and the recorded migration versions match the running build.
-The endpoint requires no credentials and returns only a readiness flag.
+The endpoint requires no token and returns only a readiness flag. With
+`--client-ca-file` the connection still needs a client certificate and key.
 A connection failure or version mismatch yields 503. Requests to the team
 and device endpoints use the same schema check. A successful readiness
 probe cannot verify the actual table definitions, grants or issuer setup.
 Check a real client sync and an authenticated history read before rollout.
+With `--specialists-only` the history read returns 403. Run `control show` with a policy
+credential instead. With separate services also run
+[`control finding-status`](findings.md#check-the-queue-from-a-trusted-admin-session)
+with a responder credential against Reports.
 
 The [upgrade test](../tests/managed/test_database.py) starts at schema 2 with
 a policy, two principals and an installation report. It checks refusal

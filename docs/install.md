@@ -66,7 +66,9 @@ the environment. Protect these directories from modification by agents.
 
 ```sh
 umask 077
-gj="$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn"
+profile=standalone  # The profile you installed.
+app="$HOME/.local/share/gjallarhorn"
+gj="$app/venv/bin/gjallarhorn"
 state="$HOME/.config/gjallarhorn"
 ```
 
@@ -168,10 +170,11 @@ Then [create the hook settings](#try-one-claude-code-session) with
 `--config "$state/solo.toml"`. The full command goes to the local service and can
 contain secrets. Check what that service stores or forwards.
 
-**To confirm each command yourself**, install the `managed` profile, follow the
+**To confirm commands yourself**, install the `managed` profile, follow the
 [reviewer setup](guardrails.md#confirm-a-live-request) and change `mode` to
-`guard`. You then confirm once, or twice if the model rates high risk, is unsure or
-does not answer. [Choose a local model](judge.md#choose-a-local-model) lists what
+`guard`. You then confirm each command without an allow rule once, or twice if the
+model rates high risk, is unsure or does not answer. The sample policy allows `pwd`.
+Set `rules = []` to confirm this command as well. [Choose a local model](judge.md#choose-a-local-model) lists what
 to look for, and the [reference](reference.md) every setting and class.
 
 ## On macOS
@@ -339,7 +342,8 @@ the difference between inspection and a refresh that can upload evidence.
   **Expired snapshot** requires a successful sync. Keep the previous
   files for diagnosis. See [device status](devices.md#inspect-a-device-offline).
 - **Enforcement** needs [separate acceptance](pilot-readiness.md). In
-  `enforce`, unknown actions routed to review are blocked. Only a
+  `enforce`, unknown actions routed to review are blocked unless an authorized
+  reviewer confirms them and the policy permits it. Only a
   validated observation configuration leaves denials to the host.
 
 ## Local trust files
@@ -357,11 +361,14 @@ administrator control and give the device a separate writable state directory.
 After the provisioning operator delivers the endpoint settings, trust
 material, device token and configuration, the workstation login workflow
 can run the following command. Set `token_file` in `[managed.endpoint]`.
-Use a dedicated absolute path inside a trusted directory.
+Use a dedicated absolute path inside a trusted directory. The file must not
+exist yet. A `session.json` from an earlier trial without `token_file` has a
+shorter timeout and counts as a conflict. Let the host load the new file
+instead, so that the hook is registered only once.
 
 ```sh
 "$gj" control activate-hooks --config "$state/device.toml" --host claude --profile standard \
-  --output "$state/session.json"
+  --output "$state/claude.json"
 ```
 
 The client performs a fresh HTTPS sync and validates the signed assignment

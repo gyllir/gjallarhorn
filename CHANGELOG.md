@@ -2,6 +2,158 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## v0.5.0a9
+
+**Update the servers before the devices.** An older server can refuse records of a newer
+device for an exact allow of a command that no longer has a class.
+
+- **Existing class rules can match more commands.** Checks now read both of two saved
+  here-documents, commands after `then` or `do`, a download that `uv run` starts, a nested
+  `kubectl drain`, commands behind `watch -n 5`, `parallel -j 4` and
+  `sudo --preserve-env=LIST`, directories from `install -d`, and volumes such as
+  `~/.aws:/root/.aws:ro`. `code.embedded` covers `php -r`, `bun -e` and `deno eval`.
+  `git checkout HEAD FILE` counts as `git.discard`, `systemctl disable --now` also as
+  `service.stop`, a PowerShell request that sends data also as `network.download`, and
+  `-OutFile` into a Windows folder as `file.system`. A download that runs through
+  `python3 /dev/stdin` or after `wget -qOsetup.py` counts as `network.execute`, also after
+  `Invoke-WebRequest -OutFile setup.py`.
+- A denied chain also matches if only some of its steps have options such as `git -C DIR`
+  or a wrapper such as `sudo`.
+- Text that `cat` or `tee` only writes to a file no longer counts as commands, neither for
+  classes nor for literal denials.
+- Fewer false alarms: `jq . <(curl ...)`, the pattern of `grep` and `rg`, SQL comments and a
+  quoted `TRUNCATE`, a literal preview behind `watch`, `/dev/tcp`, `dd` to `/dev/shm`,
+  `git clean -h`, `kill -l`, `passwd -S`, `helm uninstall --dry-run`, `wipefs --no-act`,
+  `rsync --exclude .env` with paths such as `~/project/`, turning Defender protection on again,
+  a date in the name of a pushed branch, AWS resources named `delete-...`,
+  `npm prune` in a container, `Set-Content -Value` and `rm -WhatIf` in PowerShell.
+- On Windows, options of programs such as `ssh-keygen` keep their case. An allow for
+  `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for
+  functions without a standard PowerShell verb, again.
+- An allow for `Set-Content -Value a/b` in PowerShell no longer covers the text `a\b`,
+  also in `Set-Content FILE a/b`.
+- `gjallarhorn rule` writes a test case that fits the length limit your spelling fits,
+  and names the class of a PowerShell program with its extension, such as `docker.exe`.
+- A Codex patch can name up to 1024 paths instead of 64. Upgrade the clients before you
+  [publish a rule](docs/upgrade.md#upgrade-an-existing-pilot) with more than 64 paths.
+- If several PowerShell commands are denied, the leftmost one is reported, also for an alias.
+- File and folder names can contain an ideographic space or a zero-width joiner, also those of
+  the program and the configuration in a hook registration.
+- A policy preview names rules with a `confirmation` setting that now apply to another action,
+  and shows a lost allow that another spelling of the same command used to hide. It also
+  shows a removed restriction of a whole server or folder if a case only covers a narrower rule,
+  and spacing near the length limit that only the new version of a rule allows.
+- A new or local policy with a number for `escalate` is refused, such as `escalate = 0.0`,
+  also by `control git-check`.
+  Policies that are already published keep working until you replace them.
+- An explanation names the same class as the audit log for commands that are only partly read,
+  and the denied class if a personal rule stopped the action.
+- A model no longer gets the hint that `git clean -h` deletes files.
+- A canary rollback must keep `escalate = 0.0` of a published policy. It could switch
+  escalation off.
+- A device refuses changed rules of an additional team under a generation it already has,
+  as it does for its own team and the organization.
+- `activate-hooks` refuses the audit log, sockets and other device files as output, and two hosts
+  with the same file, on macOS also if the names differ only in case. It accepts an existing
+  identical registration in a folder that only an administrator can write to, and creates none
+  of several files if one folder is not writable.
+- Registration conflicts on Windows name a changed configuration path, and `login-sync`
+  names the plan setting `claude_profile`.
+- A configuration is refused if a gateway credential, CA path or socket is also a state file, or
+  if two settings name one file with different capitalization. Such an audit log could damage
+  the policy on macOS.
+- On Windows, another capitalization of the configuration path no longer blocks a signed
+  installation.
+- A policy or assignment that expires or cannot be read during a review has its own
+  message. So do an exception without the required model explanation, a device without the
+  endpoint or token for a central confirmation, and an action that is too large for a review
+  or its archive. All of these named the reviewer before. Actions
+  too large for the archive no longer reach the reviewer.
+- The reviewer names a missing `--factor`, an unavailable security key or a cancelled MFA.
+  Ctrl+Z on Windows declines the request and no longer ends the reviewer.
+- On Windows, connecting to a busy reviewer and sending to it end with the review timeout.
+- A browser login or approval expires on time after the computer slept.
+- A failed `register-factor` no longer leaves a file that blocks the next attempt.
+- A busy judge state file no longer discards a valid rating. An older rating never returns
+  after the cache lifetime changed, and failures of one model no longer pause another one.
+  A missing gateway token or damaged budget file no longer pauses a healthy model.
+- `validate` warns if one judge request costs more than the daily limit or if `model` cannot be
+  a gateway route. In observe mode it no longer says that a missing shell parser blocks.
+- A refresh that fails halfway still frees the space of delivered records. If the server
+  refuses one record of a batch, the records before it still arrive.
+- The check of `repair-audit` no longer blocks hooks while it reads a long queue.
+- Installation manifests can be signed on another operating system than the device.
+- `seal-installation`, `sign-installation`, `claude-settings` and `host-settings` name an
+  existing output file, a relative path and a tool that delegation does not support.
+  `seal-installation` refuses a path with `..`, which signing refused later.
+- A malformed tool input is never repeated in the answer to the agent.
+- Decision reports and SIEM records mark a continuation that still depended on a central receipt.
+- `control status` reports a record without its link as invalid on a device with an audit chain.
+  `control refresh` ignores an unrelated `.head` file on a device without one.
+- `decision-release` refuses a damaged reviewer key before it writes the grant.
+- A browser login accepts an issuer with an IPv6 address and no port.
+- The server accepts genuine records of older devices that it refused, which stopped their
+  audit upload: exact rules for `nft`, `pacman -R`, `dpkg -r` or commands behind options such
+  as `sudo -iu USER` next to a class that v0.5.0a8 added, version 1 denials under a length
+  limit of the organization, PowerShell reviews of additional teams that name an alias, and
+  denied PowerShell commands of a bound agent from v0.5.0a3 or earlier.
+- `control refresh` and `control upload` name the audit record that the server refuses. The new
+  operator command `control set-aside` lets a device with an audit chain continue after it.
+  The gap stays visible in the team report. See
+  [A refused audit record](docs/recovery.md#a-refused-audit-record).
+- An identical retry of a stored record stays valid after an update of the server. A used
+  request ID is always reported as a conflict (409).
+- A confirmation that waits for another record of its device is checked against the policy
+  that the organization published in the meantime. It is refused if the device was revoked
+  while it waited, and always checked with the current detectors.
+- A shadow budget stays reserved for its team if another team's shadow budget is removed.
+  An evaluation keeps its first measured attempt if the database is too busy for the retry.
+  Projected budget warnings no longer start a little early.
+- Model sources accept an `https` address with IPv6 and no port.
+- `control model-check` reports `invalid_proposal` if the open proposal can no longer be
+  approved, for example after its canary device was revoked, because a prompt contains
+  an invisible character or because no other administrator may review it.
+- A model administrator who is revoked while an update waits can no longer publish it. An
+  update with a canary device that is revoked in the meantime is refused.
+- **Needs attention** lists findings whose owner is locked out by conflicting duties.
+- Policy intelligence no longer shows the revision of the home team for rules of an
+  additional team.
+- A named pipe in place of the database credential file is answered with 503 and no longer
+  blocks requests.
+- `control provision` accepts Keycloak realm names with dots.
+- The organization report names recorded responses and says that an exception depends on
+  the policy.
+- `control forward-findings` fails for an unknown organization or team.
+- Policy specialists see every open whole-team proposal, even behind many device rollouts.
+- `baseline-plan` counts a rule once if two spellings of it change in the same way.
+- The recovery inventory no longer depends on the `bytea_output` setting of the database.
+- The diagnosis of the setup skill reports an audit file that cannot be written, or a
+  model that is never asked, as a warning with exit code 1.
+- `scripts/package.py` keeps its output directory private as documented.
+- Corrected instructions for local confirmation, managed activation, signed installations
+  with a reviewer, recovery with team revisions, active canaries, later retirements, vault
+  deposits, revoked authors or devices without an audit chain, retiring a device, and the
+  upgrade check with `--specialists-only`, a private address or client certificates.
+- The setup skill diagnoses a managed device with a relative path.
+  `scripts/judge_stability.py` works with a group-writable umask.
+- Team console: a decision trace leads back to the unsaved finding. A team assignment keeps
+  a profile or source that is no longer available until you change it. Limits that are not
+  a number are refused, also after another edit. They used to remove the limit.
+- Team console: the summary of the active controls shows an exception as blocked if a
+  confirmation setting forbids it. The console works on port 80.
+- The team dashboard counts **No usable approval** instead of **Reviewer unavailable**. The
+  number also contains approvals that a policy change discarded.
+- Team console: a failed evaluation keeps the earlier results and ratings. The text of an
+  uncertain answer can be rated, also in `control model-assess`. **Test scope** accepts
+  Windows directories.
+- Team console: errors name a wrong request ID, filter or a used revision ID. A page that
+  failed to load says **Not updated**, a corrected file can be loaded again under the same
+  name, and an expired session is locked right after a suspend. A finding cannot be edited
+  while it is saved, and a revoked owner can be replaced without losing the entries. A
+  canary with additional teams can be promoted on separate services. The Evaluation Lab
+  names the team that pays. On a service with `--specialists-only` the editor says when a
+  team lacks the required review.
+
 ## v0.5.0a8
 
 **Update the servers before the devices.** An older server can refuse records of a newer

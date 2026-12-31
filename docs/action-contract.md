@@ -104,7 +104,7 @@ changes, validate the prior file or establish which bytes reached disk.
 For Edit, compute SHA-256 over Python's ASCII JSON encoding of
 `[old_string,new_string,replace_all]` with compact separators and default
 false. For Codex `file.patch`, hash the exact UTF-8 patch and list the
-absolute paths in header order including move destinations. Relative names
+absolute paths in header order including move destinations, at most 1024. Relative names
 are prefixed by the host cwd. An allow must match the digest and paths. A
 [restriction](policy.md#restrict-a-path-or-an-mcp-tool) can name only a path.
 Read ranges, pages and the host's size limit retain whole-path authorization. The audit record does not attest to individual lines.
@@ -114,8 +114,10 @@ Keep OS isolation and host controls in place.
 Default receipts exclude file paths, content, checksums, MCP names and arguments.
 [Optional incident capture](audit-learning.md) seals paths, file write
 digests, MCP names and argument digests for two custodians.
-A rule identifier may still reveal the action. The optional local judge
-receives only the action kind for these tools. Team policy files can
+A rule identifier may still reveal the action. For these tools the optional local judge
+receives the action kind. With `share = "analysis"` it also receives
+[fixed categories](judge.md#configure-a-local-judge) such as `file.secret`, and with explanations
+and `semantic_hints` their catalog description. It never receives a path, content or argument. Team policy files can
 contain sensitive literals. Only include appropriate data in them.
 
 ### Reproduce the tool checks
@@ -257,7 +259,7 @@ request without a receipt as unchecked.
 Use an absolute config path in the hook command. Relative policy and audit
 paths resolve from that file. Keep the executable, configuration, policy and
 audit directory outside the agent's writable workspace. Use an existing
-private directory on a local filesystem. Config, policy, audit and sync state need distinct paths.
+private directory on a local filesystem. Config, policy, audit, sockets and sync state need distinct paths.
 The log writer creates a file with
 mode 0600 and rejects symlinks, multiple links, other owners and access by
 group or others. The log is append-only by convention. A user who controls

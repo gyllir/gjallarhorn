@@ -450,6 +450,7 @@ def inventory(dsn: str, org: str) -> dict:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         conn.execute("SET LOCAL TIME ZONE 'UTC'")
         conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
+        conn.execute("SET LOCAL bytea_output TO 'hex'")
         settings_lifecycle = conn.execute(
             """SELECT retention_days,device_token_days,team_archive_limit
                 FROM organizations WHERE id=%s""",

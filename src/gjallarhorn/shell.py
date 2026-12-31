@@ -3,6 +3,7 @@
 """Recognize a bounded language of literal words and foreground operators."""
 
 import re
+from collections.abc import Container
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -79,35 +80,55 @@ class Chain:
             words.extend((self.operators[i - 1], self.steps[i]))
         return " ".join(words)
 
-    def spellings(self):
-        """Yield every contiguous part, longest first, with its equivalent spellings."""
-        variants = [self]
-        seen = {self.steps}
-        for keep in (RUNNERS, frozenset()):
-            steps = tuple(
-                " ".join(restrictive(step.split(), keep) or step.split()) for step in self.steps
-            )
-            if steps not in seen:
-                seen.add(steps)
-                variants.append(Chain(steps, self.operators))
+    def parts(self):
+        """Yield every contiguous part, longest first."""
+        readings = [
+            self.steps,
+            *(
+                tuple(
+                    " ".join(restrictive(step.split(), keep) or step.split()) for step in self.steps
+                )
+                for keep in (RUNNERS, frozenset())
+            ),
+        ]
         for size in range(len(self.steps), 0, -1):
             for start in range(len(self.steps) - size + 1):
-                yield (
-                    size,
-                    tuple(dict.fromkeys(Bash(v.render(start, start + size)) for v in variants)),
-                )
+                part = slice(start, start + size)
+                same = dict.fromkeys(steps[part] for steps in readings)
+                yield Part(tuple(same), self.operators[start : start + size - 1])
 
-    def fragments(self, order=None):
-        yield from ordered((same for _, same in self.spellings()), order)
+    def covers(self, action, uniform: bool) -> bool:
+        """Whether the action spells a contiguous part of this chain."""
+        known = leading(action.command) if isinstance(action, Bash) else ()
+        return any(action in part.among(known, uniform) for part in self.parts())
 
 
-def ordered(groups, order=None):
-    """List the actions. Equivalent spellings follow the declaration order of the denials."""
-    for same in groups:
-        if order and len(same) > 1:
-            yield from sorted(same, key=lambda a: order.get(a, len(order)))
-        else:
-            yield from same
+@dataclass(frozen=True)
+class Part:
+    """A contiguous part of a chain in equivalent readings, the submitted one first."""
+
+    readings: tuple[tuple[str, ...], ...]
+    operators: tuple[str, ...]
+
+    def among(self, known: Container[str], uniform: bool = False) -> list[Bash]:
+        """Compare step by step with the `leading` steps of the known commands.
+
+        Each step can have any of its spellings. With `uniform`, all steps come from one
+        reading, as in the releases up to v0.5.0a8.
+        """
+        if uniform:
+            return [Bash(Chain(steps, self.operators).render()) for steps in self.readings]
+        first, *later = (dict.fromkeys(same) for same in zip(*self.readings, strict=True))
+        found = [step for step in first if step in known]
+        for operator, same in zip(self.operators, later, strict=True):
+            longer = (f"{start} {operator} {step}" for start in found for step in same)
+            found = [text for text in longer if text in known]
+        return [Bash(text) for text in found]
+
+
+def leading(command: str) -> set[str]:
+    """The command of a rule and the steps it starts with."""
+    return {command, *(command[: m.start()].rstrip() for m in _OPERATOR.finditer(command))}
 
 
 def _valid_step(words: list) -> bool:
@@ -136,6 +157,10 @@ def parse(command: str) -> Chain | None:
             return None
         steps.append(" ".join(words))
     return Chain(tuple(steps), tuple(parts[1::2]))
+
+
+def is_step(command: str) -> bool:
+    return not _OPERATOR.search(command)
 
 
 def literal_prefix(command: str) -> Chain | None:
@@ -178,6 +203,14 @@ def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     return Bash(command, cwd)
 
 
+def without_keywords(words: list[str]) -> list[str]:
+    """The command after leading keywords such as `then`. Keep at least one word."""
+    start = 0
+    while start < len(words) - 1 and words[start] in _LEADERS - {"time", "function"}:
+        start += 1
+    return words[start:]
+
+
 def _command_words(text: str) -> list[str]:
     """Tokenize without leading keywords, assignments, redirections or a comment.
 
@@ -207,8 +240,70 @@ def without_comments(command: str) -> str:
     return "".join(kept) + command[end:]
 
 
+_FILE = r"[\"']?(?![-]|/dev/)[\w./~${}@+:,-]+[\"']?"
+_MARKER = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([\w.-]+)\2(?![^\s;&|<>])")
+_WRITES = re.compile(rf"cat >>? ?{_FILE}|(?:sudo )?tee(?: -a)?(?: {_FILE})+(?: ?> ?/dev/null)?")
+# None of these runs a file.
+_INERT = frozenset(
+    {"cat", "cd", "chmod", "echo", "head", "ls", "mkdir", "pwd", "stat", "tail", "true", "wc"}
+)
+
+
+def _inert(parts: list[str]) -> bool:
+    return all(
+        _valid_step(words := part.split()) and words[0] in _INERT for part in parts if part.strip()
+    )
+
+
+def _writes_text(line: str) -> bool:
+    """Whether a line with one marker, now a NUL, only sends the text to a file."""
+    parts = _OPERATOR.split(line.replace(">|", ">"))
+    i = next(i for i, part in enumerate(parts) if "\0" in part)
+    writer = " ".join(parts[i].replace("\0", " ").split())
+    rest = parts[i + 1 :]
+    if writer == "cat" and rest[:1] == ["|"]:
+        writer, rest = " ".join(rest[1].split()), rest[2:]
+    return (
+        bool(_WRITES.fullmatch(writer))
+        and rest[:1] != ["|"]
+        and _inert([*parts[:i:2], *rest[1::2]])
+    )
+
+
+def without_written_text(command: str) -> str:
+    """Drop the text of here-documents that this command only writes to files.
+
+    Keep everything if another step could run a file or if the shell expands the text.
+    """
+    if "<<" not in command or len(command) > 4096:
+        return command
+    lines = command.split("\n")
+    kept = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        if "<<" not in line:
+            if not _inert(_OPERATOR.split(line)[::2]):
+                return command
+            continue
+        header, count = _MARKER.subn("\0", line)
+        if count != 1 or not (match := _MARKER.search(line)) or not _writes_text(header):
+            return command
+        start = i
+        while i < len(lines) and (lines[i].lstrip("\t") if match[1] else lines[i]) != match[3]:
+            i += 1
+        text = "\n".join(lines[start:i])
+        if i == len(lines) or (not match[2] and re.search(r"[`\\]|[$][(]", text)):
+            return command
+        kept.append(lines[i])
+        i += 1
+    return "\n".join(kept)
+
+
 def _joined(command: str) -> str:
-    command = without_comments(command)
+    command = without_comments(without_written_text(command))
     command = _CONTINUATION.sub(lambda m: m[1] or "", command)
     return _OPEN_OPERATOR.sub(r"\1 ", command).replace("|&", "|")
 
@@ -246,13 +341,13 @@ def segments(command: str) -> list[str]:
 
 
 @lru_cache(maxsize=16)
-def veto_groups(command: str) -> tuple[tuple[Bash, ...], ...]:
+def veto_parts(command: str) -> tuple[Part, ...]:
     """List each recovered part once, the longest of all windows first.
 
     Several policy layers check the same command.
     """
-    parts = dict.fromkeys(part for window in veto_windows(command) for part in window.spellings())
-    return tuple(same for _, same in sorted(parts, key=lambda part: -part[0]))
+    parts = dict.fromkeys(part for window in veto_windows(command) for part in window.parts())
+    return tuple(sorted(parts, key=lambda part: -len(part.operators)))
 
 
 def veto_windows(command: str):

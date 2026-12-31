@@ -154,9 +154,15 @@ def register(path: Path) -> str:
         raise ValueError("Missing security key registration")
     pin = _credential(data)
     with private_file(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY) as fd:
-        if os.write(fd, data) != len(data):
-            raise OSError("Short credential write")
-        os.fsync(fd)
+        try:
+            if os.write(fd, data) != len(data):
+                raise OSError("Short credential write")
+            os.fsync(fd)
+        except OSError:
+            # Nobody has seen the public key yet. Free the path for the next attempt.
+            if os.path.samestat(path.lstat(), os.fstat(fd)):
+                path.unlink()
+            raise
     return pin
 
 

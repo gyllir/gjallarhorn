@@ -4,14 +4,15 @@
 
 import sys
 import tomllib
+from dataclasses import replace
 
 import pytest
 
 from gjallarhorn import cli
 from gjallarhorn.actions import Bash
-from gjallarhorn.policy import Policy, Verdict
+from gjallarhorn.policy import Mode, Policy, Verdict
 from gjallarhorn.rule_draft import draft
-from gjallarhorn.simulation import parse_cases
+from gjallarhorn.simulation import parse_cases, simulate
 
 
 def split(text):
@@ -41,6 +42,8 @@ def test_deny_applies_everywhere_and_names_the_class():
         assert policy.evaluate(Bash(command, "/other")).verdict is Verdict.DENY
     assert case.expected is Verdict.DENY
     assert '"git.force" = "deny"' in text
+    assert policy.evaluate(Bash("sudo git -C x push --force origin main")).verdict is Verdict.DENY
+    assert "wrapper such as sudo" in text and "git -C" in text
 
 
 def test_deny_falls_back_to_a_class():
@@ -83,6 +86,38 @@ def test_cli(monkeypatch, capsys, tmp_path):
     assert not list(tmp_path.iterdir())
     with pytest.raises(SystemExit):
         run("--allow", "a", "--deny", "b")
+
+
+@pytest.mark.parametrize(
+    "command,shown",
+    [
+        ("pwd&&git status", "pwd&&git status"),
+        ("pwd&& git status", "pwd&&git status"),
+        ("git  status", "git status"),
+    ],
+)
+def test_case_fits_the_length_and_covers_the_rule(command, shown):
+    policy, case = split(draft(command, allow=True))
+    assert case.action.command == shown
+    limited = replace(policy, max_command_chars=len(command))
+    assert limited.evaluate(case.action).verdict == "allow"
+    # A first policy and a migration from version 1 need a case for each allow.
+    old = Policy("old", policy.rules)
+    for current in (Policy("empty", (), version=3), old):
+        report = simulate(current, policy, [case], Mode.ENFORCE)
+        assert not report["coverage"]["uncovered_changes"]
+
+
+def test_powershell_draft_names_the_class_of_a_program_with_its_extension(monkeypatch):
+    from gjallarhorn import powershell
+    from gjallarhorn.actions import PowerShell
+
+    text = "docker.exe volume rm cache"
+    bare = ("docker", "volume", "rm", "cache")
+    monkeypatch.setattr(
+        powershell, "read", lambda action: (PowerShell(text, action.cwd, text), (bare,))
+    )
+    assert '"docker.volume_remove" = "deny"' in draft(text, allow=False, powershell=True)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Needs the parser of Windows")

@@ -85,6 +85,30 @@ def test_team_authority_and_independent_approval(database, server, tmp_path):
     assert "git status" not in json.dumps(receipt)
 
 
+def test_device_rollouts_do_not_hide_a_proposal_from_a_policy_specialist(
+    database, server, tmp_path
+):
+    import psycopg
+
+    org = "crowded"
+    team = Team(database, server, tmp_path, org, "A")
+    set_review(database, org, "A", 0, True)
+    row = propose(team.admin)
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO policy_proposals(organization,team,id,author,revision,policy,base_digest,
+                                            canary,created_at)
+            SELECT organization,team,gen_random_uuid(),author,revision||n,policy,base_digest,
+                   '{"devices":["client"]}',created_at+n*interval '1 second'
+            FROM policy_proposals,generate_series(1,100) n WHERE organization=%s""",
+            (org,),
+        )
+    author = other(database, server, org, "author", "policy")
+    assert [r["id"] for r in author.request("GET", ROOT + "/proposals")] == [row["id"]]
+    listed = team.admin.request("GET", ROOT + "/proposals")
+    assert len(listed) == 100 and all(r["staged"] for r in listed)
+
+
 @pytest.mark.parametrize(
     "change", ["baseline", "disable", "author", "withdrawn", "rejected", "other"]
 )

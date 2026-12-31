@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MPL-2.0
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
+import re
 import tomllib
-from collections.abc import Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -78,6 +78,13 @@ def compact(action: Bash) -> Bash:
     return Bash(chain.steps[0] + "".join(op + step for op, step in steps), action.cwd)
 
 
+def _spaced(action: Action) -> Action:
+    """The shortest spelling of a chain that differs from the compact one."""
+    if not isinstance(action, Bash):
+        return action
+    return Bash(re.sub(r"&&|\|\||[|;]", r"\g<0> ", action.command, count=1), action.cwd)
+
+
 def _variants(action: Action | Pattern, version: int) -> tuple[Action, ...]:
     """Inputs of one rule that limits and classes can decide differently."""
     if isinstance(action, Pattern):
@@ -90,24 +97,26 @@ def _variants(action: Action | Pattern, version: int) -> tuple[Action, ...]:
     return (action, compact(action)) if isinstance(action, Bash) and version >= 2 else (action,)
 
 
-def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, tuple[Action, ...]]:
-    """One input per rule with its variants. Report a change of the rule only once.
-
-    A broad rule gives examples unless a given case stands for it.
-    """
+def subjects(*policies: Policy) -> dict[Action, tuple[Action, ...]]:
+    """One input per rule with its variants. Report a change of the rule only once."""
     found: dict[Action, tuple[Action, ...]] = {}
     for policy in policies:
         for layer in filter(None, (policy, policy.baseline)):
             for rule in layer.rules:
-                if isinstance(rule.action, Pattern) and any(map(rule.action.covers, cases)):
-                    continue
                 variants = _variants(rule.action, layer.version)
                 # Policies of both versions can contain the same command. Keep every spelling.
                 if len(variants) > len(found.get(variants[0], ())):
                     found[variants[0]] = variants
-    # A spelling with a rule of its own does not stand for another rule.
+    # A spelling with a rule of its own does not stand for another rule. One more space does.
     return {
-        action: (action, *(v for v in variants[1:] if v not in found))
+        action: (
+            action,
+            *(
+                v
+                for own in variants[1:]
+                if (v := _spaced(own) if own in found else own) not in found
+            ),
+        )
         for action, variants in found.items()
     }
 
@@ -115,6 +124,12 @@ def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, 
 def notable(changes: list[tuple[Decision, Decision]]) -> tuple[Decision, Decision]:
     """One change stands for a rule. Never let a stricter one hide a new allow."""
     return max(changes, key=lambda change: change[1].verdict is Verdict.ALLOW)
+
+
+def _result(before: Decision, after: Decision) -> tuple[Verdict, Verdict]:
+    """What a labeled spelling stands for. An expected allow covers every way to it."""
+    allowed = after.verdict is Verdict.ALLOW
+    return (after if allowed else before).verdict, after.verdict
 
 
 def effective(policy: Policy) -> dict[Action, Decision]:
@@ -185,15 +200,17 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     labeled = {case.action for case in cases}
     candidate_inputs = {rule.action for rule in candidate.rules}
     uncovered = []
-    # A case with the same verdict before and after says nothing about a wider rule.
-    changed = {
-        action
-        for action in labeled
-        if preview(current, action).verdict != preview(candidate, action).verdict
-    }
-    for variants in subjects(current, candidate, cases=changed).values():
+    # A case stands for a wider rule only if the same rules decide it before and after.
+    shown = {(preview(current, action), preview(candidate, action)) for action in labeled}
+    layers = [p for policy in (current, candidate) for p in (policy, policy.baseline) if p]
+    exact = {rule.action for p in layers for rule in p.rules}
+    for subject, variants in subjects(current, candidate).items():
         # A case for one spelling also stands for another one with the same result.
-        known = {preview(candidate, action).verdict for action in variants if action in labeled}
+        known = {
+            _result(preview(current, action), preview(candidate, action))
+            for action in variants
+            if action in labeled
+        }
         changes = []
         for action in variants:
             before = preview(current, action)
@@ -206,7 +223,11 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
                 and action in candidate_inputs
                 and after.verdict is Verdict.ALLOW
             )
-            if (before.verdict != after.verdict or expanded) and after.verdict not in known:
+            if (
+                (before.verdict != after.verdict or expanded)
+                and _result(before, after) not in known
+                and (subject in exact or (before, after) not in shown)
+            ):
                 changes.append((before, after))
         if changes:
             before, after = notable(changes)
@@ -238,6 +259,17 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
 
     mismatches = [r for r in results if r["after"] != r["expected"]]
     previous, proposed = _review_settings(current), _review_settings(candidate)
+    earlier = {rule.id: rule for rule in current.rules}
+    moved = [
+        rule.id
+        for rule in candidate.rules
+        if (old := earlier.get(rule.id))
+        and old.action != rule.action
+        and (old.confirmation or rule.confirmation)
+    ]
+    if moved:
+        # The rules keep their names. Do not copy the commands.
+        previous["changed_actions"], proposed["changed_actions"] = [], moved
     return {
         **(
             {"classes": {"before": dict(current.class_rules), "after": dict(candidate.class_rules)}}
@@ -296,7 +328,7 @@ def compare_files(
     organization = Policy.parse(read_limited(baseline), deny_only=True) if baseline else None
     return simulate(
         replace(Policy.parse(read_limited(current)), baseline=organization),
-        replace(Policy.parse(read_limited(candidate)), baseline=organization),
+        replace(Policy.parse(read_limited(candidate), new=True), baseline=organization),
         load_cases(cases, typed=True),
         mode,
     )

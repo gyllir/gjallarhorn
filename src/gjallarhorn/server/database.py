@@ -37,7 +37,9 @@ def connect_string(base: str, credentials: Path | None):
         return base
     # Kubernetes projects each Secret version through a directory symlink.
     # The entire mount and its parents must be under administrator control.
-    with credentials.open("rb") as stream:
+    # A pipe without a writer must not block the request before the check below.
+    fd = os.open(credentials, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    with open(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (
             not stat.S_ISREG(info.st_mode)

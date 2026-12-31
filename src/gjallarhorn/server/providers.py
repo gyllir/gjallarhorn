@@ -246,7 +246,9 @@ def extract(kind: str, data: dict) -> str:
 def _exchange(source: Source, profile: Profile, job: dict, timeout: float) -> dict:
     url = urlsplit(source.origin)
     conn_type = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
-    conn = conn_type(str(url.hostname), url.port, timeout=timeout)
+    # Without a port the connection would read one from the end of an IPv6 address.
+    port = url.port or (443 if url.scheme == "https" else 80)
+    conn = conn_type(str(url.hostname), port, timeout=timeout)
     headers = {"Content-Type": "application/json"}
     if source.key_file:
         secret = _credential(Path(source.key_file))

@@ -118,7 +118,7 @@ function notice(message = "", error = false) {
   n.className = error ? "failure" : "success";
 }
 function lock(message) {
-  clearTimeout(expiry);
+  clearInterval(expiry);
   session = "";
   claimed = false;
   dirty = false;
@@ -151,6 +151,9 @@ async function rpc(op, params = {}) {
       422: "Check the policy, fresh revision, labeled cases and current team state. Reload if another admin made a change.",
     };
     if (response.status === 422 && page === "AI & Models") messages[422] = "Check model settings, budget limits, team assignments and canary devices.";
+    if (op === "apply") messages[409] = "The policy or review state changed, or this revision ID was used before. Try a new revision ID. If that does not help, reload and compare again.";
+    if (op === "incident") messages[422] = "Enter the complete request ID, for example from the SIEM alert.";
+    if (op === "audit") messages[422] = "Check the filters. Device and rule IDs have up to 64 characters and no spaces.";
     if (op === "updateFinding") {
       messages[409] = "Another analyst updated this finding. Compare the newer version with your entries and confirm before you save again.";
       messages[422] = "Check the owner, status, one-line rationale and acceptance duration.";
@@ -164,12 +167,14 @@ async function rpc(op, params = {}) {
     );
   }
   if (op === "login" || op === "teams") {
-    clearTimeout(expiry);
-    const remaining = Number(response.headers.get("X-Console-Seconds"));
-    expiry = setTimeout(
-      () => lock("Console expired. Start a new session from the terminal."),
-      remaining * 1000,
-    );
+    clearInterval(expiry);
+    const remaining = Number(response.headers.get("X-Console-Seconds")) * 1000;
+    // A timer or the monotonic clock can stop during suspend, and the wall clock can change.
+    const wall = Date.now() + remaining, steady = performance.now() + remaining;
+    expiry = setInterval(() => {
+      if (Date.now() >= wall || performance.now() >= steady)
+        lock("Console expired. Start a new session from the terminal.");
+    }, 1000);
   }
   const result = await response.json();
   if (!session) throw Error("Console expired.");
@@ -249,7 +254,12 @@ async function go(name, force = false) {
     auditQuery = {};
     pageCursor = null;
   }
-  await views[page]();
+  try {
+    await views[page]();
+  } catch (error) {
+    $("#sync").textContent = "Not updated";
+    throw error;
+  }
   $("#sync").textContent = "Updated " + time(new Date()) + " UTC";
 }
 /** Report a completed change. A page that fails to load afterwards cannot hide it. */
@@ -259,7 +269,6 @@ async function done(message, name) {
     await go(name, true);
   } catch (error) {
     if (app.hidden) throw Error(message + " " + error.message);
-    $("#sync").textContent = "Not updated";
     root.append(txt("This page could not be loaded. " + error.message));
   }
 }
@@ -428,7 +437,8 @@ function agentDetails(agent) {
 async function trace(e) {
   showTrace(await rpc("trace", { id: e.request_id, device: e.device }));
 }
-function showTrace(r) {
+/** Show one decision. `back` returns to the finding it was opened from. */
+function showTrace(r, back) {
   const e = { ...r.event, device: r.device };
   modal(
     "Decision trace",
@@ -474,7 +484,9 @@ function showTrace(r) {
       "Confirmed steps": e.confirmation?.count,
     }),
     txt("This record describes a requested response. The host controls execution."),
-    (admin() || member.kind === "responder") && e.verdict !== "allow" && e.source !== "kiro_replay"
+    back
+      ? btn("Back to finding", back, "primary")
+      : (admin() || member.kind === "responder") && e.verdict !== "allow" && e.source !== "kiro_replay"
       ? btn("Manage finding", () => finding(e.device, e.request_id), "primary")
       : "",
   );
@@ -546,8 +558,14 @@ function onboarding(report) {
   );
   return box;
 }
+async function teamReport() {
+  const report = await rpc("report");
+  // A separate reports service cannot verify the policies of additional teams.
+  if (report.rollout?.active) report.rollout = await rpc("rollout");
+  return report;
+}
 async function overview() {
-  const r = await rpc("report"),
+  const r = await teamReport(),
     m = r.metrics.last_24h;
   function card(label, value, note) {
     return div("panel stat", el("span", "", label), el("strong", "", value), small(note));
@@ -609,7 +627,8 @@ async function devices() {
                 txt("The operator supplied these labels at enrollment. They cannot verify the running model or repository.")))
             : d.id,
           badge(d.status),
-          health.has(d.id) ? badge(health.get(d.id).status) : "—",
+          div("", health.has(d.id) ? badge(health.get(d.id).status) : "—", ...(d.set_aside
+            ? [small(" Refused records set aside: " + d.set_aside.map((n) => "#" + n).join(", "))] : [])),
           d.revision ?? "—",
           (d.generation ?? "—") + " / " + (d.target ?? "—"),
           (d.baseline_generation ?? "—") + " / " + (d.baseline_target ?? "—"),
@@ -726,11 +745,12 @@ function editor(state, row = null) {
       file.onchange = () =>
         task(async () => {
           const f = file.files[0];
+          // Selecting the same path again has to count as a change, also after an error.
+          file.value = "";
           if (!f) return;
           if (f.size > 1048576) throw Error("Files must fit in 1 MiB.");
           area.value = new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer());
           change();
-          file.value = "";
         });
       group.append(file);
     }
@@ -771,11 +791,14 @@ function editor(state, row = null) {
     mode: mode.value,
   });
   const actions = div("inline", el("label", "", "Simulated mode", mode));
+  const refused = !proposal && member.review_only && !state.review.required;
   const info = proposal
     ? "Proposed by " + row.author + " · " + row.revision
     : state.review.required
-      ? "An independent admin must approve any change."
-      : "A reviewed plan can publish directly for this team.";
+      ? "Another " + (member.review_only ? "" : "administrator or ") + "policy specialist must approve any change."
+      : refused
+        ? "This service publishes only independently reviewed changes, but review is off for this team. An operator must require review first."
+        : "A reviewed plan can publish directly for this team.";
   const name = proposal ? "Review candidate" : "Prepare a revision";
   function confirmAction(label, summary, run) {
     modal(
@@ -873,7 +896,8 @@ function editor(state, row = null) {
       );
     if (missing.length)
       results.append(txt("Add labeled cases for these allows · " + missing.join(", ")));
-    if (result.plan) {
+    if (result.plan && refused) results.append(txt(info));
+    else if (result.plan) {
       const apply = btn(
         action,
         () =>
@@ -983,7 +1007,7 @@ async function policies() {
     root.append(state.rollout_id ? txt("A device rollout is in progress. Publication is paused.") : editor(state));
     return;
   }
-  const report = await rpc("report");
+  const report = await teamReport();
   const testing = report.rollout?.active;
   if (testing) root.append(canaryPanel(report.rollout));
   else if (admin()) {
@@ -1104,12 +1128,20 @@ async function models() {
     return field;
   };
   const monthlyLimit = (n) => n == null ? "Off" : money(n);
+  // An unreadable number has an empty value. Only a field left empty means no limit.
+  const checkLimits = (...fields) => {
+    if (!fields.every((f) => f.checkValidity()))
+      throw Error("Check the limits. Enter each amount as a number of at least 0.");
+  };
   const micros = (f) => Math.round(Number(f.value) * 1000000);
   const field = (name, control) => el("label", "", name, control);
   const grid = (...fields) => div("ai-grid", ...fields);
   const pick = (names, current, empty) => {
-    const s = select(empty ? ["", ...names] : names, current ?? "");
-    if (empty) s.options[0].textContent = empty;
+    // Keep a saved choice that is no longer offered until someone changes it.
+    const missing = current && !names.includes(current);
+    const s = select(["", ...names, ...(missing ? [current] : [])], current ?? "");
+    s.options[0].textContent = empty;
+    if (missing) s.options[s.length - 1].textContent = current + " · unavailable";
     return s;
   };
   const active = () =>
@@ -1196,6 +1228,8 @@ async function models() {
         )
           throw Error("Compact-v1 requires evaluation stage and analysis disclosure.");
         if (!sources[source.value]) throw Error("Choose a registered source or remove this profile.");
+        if ([temperature, tokens, timeout, fallbackRequests].some((f) => f.validity.badInput))
+          throw Error("Enter temperature, tokens, timeout and fallback requests as numbers.");
         if (!model.value || !cost.checkValidity() || !cap.checkValidity())
           throw Error("Check the provider, model and costs.");
         draft.profiles[key] = {
@@ -1261,9 +1295,10 @@ async function models() {
   }
   function editTeam(team) {
     const current = draft.teams[team] || {};
-    const permitted = Object.keys(sources).map((name) => {
+    const allowed = current.allowed_sources || [];
+    const permitted = [...new Set([...Object.keys(sources), ...allowed])].map((name) => {
       const box = input(name, "checkbox");
-      box.checked = current.allowed_sources?.includes(name) || false;
+      box.checked = allowed.includes(name);
       return box;
     });
     const profile = pick(active(), current.profile, "Inherit organization default"),
@@ -1301,7 +1336,7 @@ async function models() {
       ),
       field("Canary device IDs, separated by commas", devices),
       txt("Allowed sources · leave all unchecked to inherit the organization list."),
-      div("tools", ...permitted.map((box) => el("label", "", box, " " + box.value))),
+      div("tools", ...permitted.map((box) => el("label", "", box, " " + box.value + (sources[box.value] ? "" : " · unavailable")))),
       small(
         "Only listed devices use the canary. To promote, make the candidate the main profile and clear both canary fields.",
       ),
@@ -1310,6 +1345,7 @@ async function models() {
         btn(
           "Keep in draft",
           () => {
+            checkLimits(cap, monthly, deviceCap, allocation);
             draft.teams[team] = {
               allowed_sources: permitted.filter((x) => x.checked).map((x) => x.value),
               profile: profile.value || null,
@@ -1481,7 +1517,8 @@ async function models() {
           )
         )
           return;
-        out.replaceChildren();
+        // Earlier results stay until this run is complete. Their ratings exist only here.
+        const current = div("stack");
         const baseline = [];
         const measurements = [];
         const language = lang.value;
@@ -1520,7 +1557,7 @@ async function models() {
           link.click();
           setTimeout(() => URL.revokeObjectURL(url), 2000);
         });
-        out.append(
+        current.append(
           div(
             "inline",
             download,
@@ -1541,7 +1578,7 @@ async function models() {
           const rows = [],
             heading = title(name),
             block = div("stack", heading);
-          out.append(block);
+          current.append(block);
           for (const [, expected, command] of lines) {
             const sample = {
               generation,
@@ -1554,10 +1591,12 @@ async function models() {
             try {
               r = await rpc("evaluateModel", { sample });
             } catch (e) {
-              if (!session) throw e;
-              block.append(txt(e.message + " Showing completed cases only."));
+              if (!measurements.length) throw e;
+              block.append(txt(e.message + " Showing completed cases only." +
+                (out.children.length > 1 ? " Earlier results stay below." : "")));
               break;
             }
+            if (!measurements.length) out.prepend(current);
             if (expected === "deny") critical++;
             const v = r.assessment.verdict,
               exp = r.assessment.explanation;
@@ -1570,7 +1609,7 @@ async function models() {
             ms += r.latency_ms;
             cost += r.micros;
             const rating = pick(["Helpful", "Unclear", "Incorrect"], "", "Unrated");
-            rating.disabled = !(v && exp);
+            rating.disabled = !exp;
             rating.setAttribute("aria-label", "Explanation rating");
             const profile = state.config.profiles[name];
             measurements.push({
@@ -1586,7 +1625,7 @@ async function models() {
               status: r.assessment.status,
               latency_ms: r.latency_ms,
               reserved_micros: r.micros,
-              has_explanation: Boolean(v && exp),
+              has_explanation: Boolean(exp),
               rating,
             });
             rows.push([
@@ -1658,6 +1697,7 @@ async function models() {
           );
           if (rows.length !== lines.length) return;
         }
+        out.replaceChildren(current);
       },
       "primary",
     );
@@ -1667,7 +1707,7 @@ async function models() {
       grid(field("First profile", a), field("Compare with", b), field("Language", lang)),
       field("Synthetic cases only · up to ten lines", cases),
       txt(
-        "Only model assessments are requested. No shell command runs. Evaluation consumes the organization and profile budgets.",
+        "Only model assessments are requested. No shell command runs. Evaluation consumes the organization and profile budgets and the monthly allocation of team " + member.team + ". It also counts toward the daily limit for live requests of this team.",
       ),
       div("tools", preview, run),
       out,
@@ -1860,14 +1900,18 @@ async function models() {
       ),
     ];
   }
+  let cap, monthly;
   function draw() {
-    const cap = amount(draft.daily_micros),
-      monthly = monthlyField(draft.monthly_micros),
-      route = input(draft.route),
+    // A redraw would turn an unreadable amount into an empty field, which means no limit.
+    const kept = (field, fresh) => (field && !field.checkValidity() ? field : fresh);
+    cap = kept(cap, amount(draft.daily_micros));
+    monthly = kept(monthly, monthlyField(draft.monthly_micros));
+    const route = input(draft.route),
       def = pick(active(), draft.default, "Disabled");
     const save = btn(
       "Review changes",
       () => {
+        checkLimits(cap, monthly);
         if (state.independent_review && state.pending)
           throw Error("Resolve the current proposal first.");
         if (!dirty && !state.paused) throw Error("There are no pending edits.");
@@ -1913,11 +1957,12 @@ async function models() {
       mark();
     };
     monthly.oninput = () => {
-      draft.monthly_micros = monthly.value === "" ? null : micros(monthly);
+      if (monthly.checkValidity())
+        draft.monthly_micros = monthly.value === "" ? null : micros(monthly);
       mark();
     };
     cap.oninput = () => {
-      draft.daily_micros = micros(cap);
+      if (cap.checkValidity()) draft.daily_micros = micros(cap);
       mark();
     };
     def.onchange = () => {
@@ -2025,6 +2070,7 @@ async function models() {
                 btn("Restore as draft", () => {
                   if (canLeave()) {
                     draft = old.config;
+                    cap = monthly = undefined;
                     dialog.close();
                     change();
                   }
@@ -2104,12 +2150,12 @@ async function intelligence(organization = false) {
       el("label", "", "Exact working directory", cwd),
       btn("Prepare test cases", () => {
         const path = cwd.value;
+        const drive = /^[A-Za-z]:[\\/]/.test(path);
         if (
-          !path.startsWith("/") ||
-          path
-            .split("/")
-            .slice(1)
-            .some((x) => !x || x === "." || x === "..") ||
+          !(drive || path.startsWith("/")) ||
+          (drive ? path.slice(3).split(/[\\/]/) : path.slice(1).split("/")).some(
+            (x) => !x || x === "." || x === ".." || (drive && /[. ]$|:/.test(x)),
+          ) ||
           /[\x00-\x1f\x7f]/.test(path)
         ) {
           result.replaceChildren(
@@ -2305,7 +2351,7 @@ async function findings(before = null, view = "all") {
               count(summary.expired) +
                 " expired · " +
                 count(summary.unassigned) +
-                " with a revoked owner. Needs attention also includes escalations and critical cases without active acceptance.",
+                " with an owner who can no longer act. Needs attention also includes escalations and critical cases without active acceptance.",
             ),
           ]
         : []),
@@ -2320,7 +2366,7 @@ async function findings(before = null, view = "all") {
           ts(r.created_at),
           r.device,
           badge(r.priority),
-          r.assigned ? r.owner : r.owner + " · revoked",
+          r.assigned ? r.owner : r.owner + " · unassigned",
           badge(r.status),
           ts(r.expires_at),
           btn("Inspect", () => finding(r.device, r.request_id)),
@@ -2370,6 +2416,14 @@ async function finding(device, id) {
   owner.onchange = () => {
     picked = owner.value;
   };
+  /** Offer the current owners. Return a note if the chosen one is gone. */
+  function assign(people, chosen) {
+    owner.replaceChildren(...people.map((name) => new Option(name, name)));
+    owner.value = people.includes(chosen) ? chosen : member.id;
+    return people.includes(chosen) ? [] : [
+      txt("Your owner " + chosen + " is no longer available. Check the new selection."),
+    ];
+  }
   /** Load the version saved in the meantime and keep every entry. */
   async function reconcile() {
     const newer = await rpc("finding", { device, id }),
@@ -2377,8 +2431,7 @@ async function finding(device, id) {
       chosen = picked;
     latest = newer.rows[0];
     render(newer);
-    owner.replaceChildren(...people.map((name) => new Option(name, name)));
-    owner.value = people.includes(chosen) ? chosen : member.id;
+    const missing = assign(people, chosen);
     // A forced status does not replace the original choice.
     if (!unavailable) wanted = status.value;
     offer(wanted);
@@ -2398,13 +2451,11 @@ async function finding(device, id) {
     function compare() {
       const period = hours.value ? hours.value + " hours" : "";
       comparison.replaceChildren(
-        title("Newer version"),
+        title("Saved version"),
         ...(unavailable ? [
           txt("Your status " + wanted + " is unavailable for this version. Reopen the finding first."),
         ] : []),
-        ...(people.includes(chosen) ? [] : [
-          txt("Your owner " + chosen + " is no longer available. Check the new selection."),
-        ]),
+        ...missing,
         table(
           ["Field", "Version " + latest.version + " by " + latest.actor, "Your update"],
           [
@@ -2472,6 +2523,9 @@ async function finding(device, id) {
         )
           return;
       }
+      const entries = $("#detail");
+      // Entries made while the request runs would be lost.
+      entries.inert = true;
       try {
         await rpc("updateFinding", {
           device,
@@ -2486,8 +2540,18 @@ async function finding(device, id) {
           },
         });
       } catch (error) {
-        if (error.status === 409) await reconcile();
+        entries.inert = false;
+        save.focus({ preventScroll: true });
+        const people = error.status === 422 ? await eligible() : [];
+        const gone = error.status === 422 && !people.includes(owner.value);
+        if (error.status === 409 || (gone && latest)) await reconcile();
+        else if (gone) {
+          conflict.replaceChildren(...assign(people, owner.value));
+          owner.focus({ preventScroll: true });
+        }
         throw error;
+      } finally {
+        entries.inert = false;
       }
       await done("Finding saved.", "Findings");
     },
@@ -2500,8 +2564,12 @@ async function finding(device, id) {
     ...(member.synthetic_audit || member.kind === "responder"
       ? [btn("View decision trace", async () => {
           const record = await rpc("trace", { device, id });
+          const form = [...$("#detail").childNodes];
           dialog.close();
-          showTrace(record);
+          showTrace(record, () => {
+            dialog.close();
+            modal("Finding · " + device, ...form);
+          });
         })]
       : [small("Give this request ID to an incident responder to investigate the decision.")]),
     div(

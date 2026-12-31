@@ -105,7 +105,7 @@ def assess(report: Path, criteria: Path, cases: Path):
             or m.expected != lines[m.index - 1][0]
             or m.language != limits.language
             or (m.status == "ok") != (m.actual is not None)
-            or (m.has_explanation and m.actual is None)
+            or (m.has_explanation and m.actual is None and m.status != "uncertain")
             or (m.rating and not m.has_explanation)
         ):
             raise ValueError("Inconsistent measurement")

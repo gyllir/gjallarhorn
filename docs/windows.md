@@ -91,8 +91,11 @@ The result is a normalized reading. Rules and classes apply to it, while the
 audit and the confirmation window keep the original. The size limit counts
 the submitted characters. Structured policies also block a normalized reading
 over 4096 characters, even when aliases made the original shorter.
-Cmdlet parameter names are lowercased. Quoted values
+Cmdlet parameter names are lowercased. A cmdlet starts with a PowerShell verb such as
+`Get` or `Remove`. Options of other programs such as `ssh-keygen -F` and quoted values
 such as `'-Release'` keep their case.
+Backslashes become slashes in every word, except in the `-Value` of a cmdlet.
+A text with a backslash there never matches an allow rule.
 
 | In the command | In the reading |
 | --- | --- |
@@ -115,7 +118,7 @@ backslash never matches.
 - **Nested code** in `powershell -Command` or in a script file is not analyzed.
   The first has class `code.embedded`.
 - **If the parser does not answer**, the command is blocked in every mode except
-  `observe`. That includes computers with constrained language mode.
+  `observe` and `explain`. That includes computers with constrained language mode.
 
 Bash commands from Git Bash are read as on Linux. Windows tools have the same
 [classes](reference.md#action-classes) in both shells. Changes below `HKLM` and

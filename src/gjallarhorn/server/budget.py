@@ -65,13 +65,13 @@ def status(db, org, record):
     days = calendar.monthrange(day.year, day.month)[1]
 
     def row(team, limit, amount):
-        def threshold(total):
-            return next((x for x in (100, 95, 80) if total * 100 >= limit * x), 0)
+        def threshold(total, share=1):
+            return next((x for x in (100, 95, 80) if total * 100 >= limit * x * share), 0)
 
         return {
             "team": team,
             "warning": threshold(amount),
-            "projected_warning": threshold((amount * days + day.day - 1) // day.day),
+            "projected_warning": threshold(amount * days, day.day),
         }
 
     teams = catalog["teams"]

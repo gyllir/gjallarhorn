@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import claude, kiro
-from .actions import Action, Bash, parse_action
+from .actions import Action, Bash, parse_action, printable_path
 from .json_input import MAX_EVENT, decode_json
 from .policy import Mode, Response
 
@@ -119,7 +119,7 @@ def settings(host: str, binary: Path, path: Path, mode: Mode, timeout: int) -> d
     if (
         mode is Mode.DELEGATE
         or not path.is_absolute()
-        or any(not str(p).isprintable() for p in (binary, path))
+        or any(not printable_path(str(p)) for p in (binary, path))
     ):
         raise ValueError("Unsupported host settings")
     args = [str(binary), "host-hook", "--host", host, "--config", str(path)]

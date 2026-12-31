@@ -82,7 +82,9 @@ model name, port, timeout or spending limit on the device.
   `.advice` sidecar stores up to 128 hashed keys and verdicts. Identical
   actions under the same team and baseline revisions, profile and model
   job can return `cached`. Treat the hashes as sensitive. Three consecutive
-  provider errors or timeouts activate `circuit_open`. A valid uncertain answer
+  provider errors or timeouts activate `circuit_open`. Another provider, host, port or
+  model starts with a new count. A missing gateway token or a damaged budget file on the
+  device does not count. A valid uncertain answer
   resets the failure count and stays out of the cache. Inspect counters
   with `gjallarhorn judge-stats --config /absolute/config.toml`. If both settings
   are off, the next model request removes this file with its counters. No
@@ -223,8 +225,8 @@ The client validates risk and explanation separately from one response.
 Missing or unusable text falls back to the catalog and rule guidance.
 A valid high-risk verdict still escalates when its prose is unusable.
 The client rejects duplicate fields of prose, nonprintable text, values
-outside 8–360 characters, HTTP links, backticks and verbatim copies of
-commands at least eight characters long. These checks cannot guarantee
+outside 8–360 characters, HTTP links and, with `share = "command"`,
+verbatim copies of commands at least eight characters long. It removes backticks and keeps the text. These checks cannot guarantee
 accuracy, plain language or removal of sensitive fragments. An invalid
 risk pair leaves the assessment unavailable. The person sees the model's own
 confidence as a percentage. Below 70 the assessment counts as `uncertain`. Its

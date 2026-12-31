@@ -173,7 +173,7 @@ def keycloak_entry(federation, directory: Directory, entry: Entry, token: str, c
     issuer = urlsplit(federation.issuer)
     if (
         federation.profile != "keycloak"
-        or not re.fullmatch(r"/realms/[a-zA-Z0-9_-]+", issuer.path)
+        or not re.fullmatch(r"/realms/[a-zA-Z0-9_-][a-zA-Z0-9._-]*", issuer.path)
         or str(UUID(entry.subject)) != entry.subject
         or entry.groups
         or federation.organization != directory.organization

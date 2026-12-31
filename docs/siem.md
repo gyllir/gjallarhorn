@@ -74,7 +74,9 @@ sourcetype="gjallarhorn:audit" product=gjallarhorn verdict=deny confirmation=con
 Wazuh gets one JSON object per line. Splunk receives that object under
 event. Alert on `superseded_by`. It marks a confirmation that the newest
 [organization policy](organization-rollout.md#late-records-after-a-policy-change)
-no longer accepted on receipt. Both destinations omit the action, operator,
+no longer accepted on receipt. A `response` of `continue` with `receipt_required`
+was [conditional on a central receipt](organization-rollout.md). The host can still have
+blocked that action. Both destinations omit the action, operator,
 device, model text, signatures and case evidence. Treat request IDs,
 timestamps, team and revision names as
 correlatable. Keep names neutral. Limit access and retention accordingly.

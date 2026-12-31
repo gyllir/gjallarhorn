@@ -4,6 +4,8 @@
 
 import hashlib
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -192,6 +194,91 @@ public_key="{approver}"
         # The route itself refuses, so an older client cannot be released either.
         reject(422, device.request, "POST", "/v1/events", event)
         assert upload(device, config, incremental=True) == 2
+
+
+def release_request(database, server, tmp_path, org, approver):
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    team.path.write_text(
+        team.path.read_text()
+        + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
+    )
+    organization(database, org, 0, approver)
+    team.sync()
+    evaluate(team, "git status")
+    event = last(team) | {"request_id": str(uuid4()), "receipt_required": True}
+    del event["confirmation"]
+    event["confirmation"] = Reviewer.ask(None, event, None, None, 1)
+    return team, event
+
+
+@pytest.mark.parametrize("revoked", ["reviewer", "device"])
+def test_revocation_while_a_release_waits_for_its_device(
+    database, server, tmp_path, approver, revoked
+):
+    import psycopg
+
+    from gjallarhorn.server.integrity import lock_device
+    from gjallarhorn.server.store import revoke
+
+    org = "latewait-" + revoked
+    team, event = release_request(database, server, tmp_path, org, approver)
+    with ThreadPoolExecutor(1) as pool, psycopg.connect(database) as blocker:
+        lock_device(blocker, (org, "A", "client"))
+        waiting = pool.submit(team.device.request, "POST", "/v1/events", event)
+        deadline = time.monotonic() + 1
+        with psycopg.connect(database, autocommit=True) as db:
+            while not db.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted"
+            ).fetchone()[0]:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        if revoked == "device":
+            revoke(database, org, "A", "client")
+        else:
+            organization(database, org, 1, approver, keys=False)
+        blocker.commit()
+        with pytest.raises(Rejected, match="401" if revoked == "device" else "422"):
+            waiting.result()
+    if revoked == "reviewer":
+        assert upload(team.device, team.config) == 1
+    assert event["request_id"] not in superseded(database, org)
+
+
+def test_a_retired_release_stays_a_conflict(database, server, tmp_path, approver):
+    import psycopg
+
+    org = "retired-release"
+    team, event = release_request(database, server, tmp_path, org, approver)
+    assert team.device.request("POST", "/v1/events", event)["request_id"] == event["request_id"]
+    organization(database, org, 1, approver, keys=False)
+    # The stored answer is known, but it no longer releases the action.
+    reject(422, team.device.request, "POST", "/v1/events", event)
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_events SET event=NULL,superseded_by=NULL WHERE request_id=%s",
+            (event["request_id"],),
+        )
+    reject(409, team.device.request, "POST", "/v1/events", event)
+
+
+def test_records_of_a_policy_with_a_number_for_escalate(database, server, tmp_path):
+    import psycopg
+
+    org = "number"
+    team = Team(database, server, tmp_path, org, "A")
+    judge = JUDGE.replace("escalate=true", "escalate=0.0")
+    reject(422, lambda: publish(team.admin, "A", POLICY + judge))
+    publish(team.admin, "A", POLICY + judge.replace("0.0", "false"))
+    team.sync()
+    evaluate(team, "git status")
+    # An earlier release accepted the number.
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE revisions SET policy=replace(policy,'escalate=false','escalate=0.0') WHERE organization=%s",
+            (org,),
+        )
+    assert upload(team.device, team.config) == 1
 
 
 def test_escalated_denial_from_a_previous_client_does_not_stop_the_queue(

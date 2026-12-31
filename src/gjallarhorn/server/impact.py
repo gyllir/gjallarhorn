@@ -104,7 +104,11 @@ def impact(dsn: str, org: str, raw: bytes) -> dict:
                         freezes += 1
                     else:
                         reviews += 1
-                new_allows += len(allows) + len(resumed)
+                # Two spellings of one rule can change alike. Count the rule once.
+                allows, stops, resumed, suspended = (
+                    list(dict.fromkeys(found)) for found in (allows, stops, resumed, suspended)
+                )
+                new_allows += len({*allows, *resumed})
                 teams.append(
                     {
                         "team": team,

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+from uuid import uuid4
 
 import pytest
 
@@ -73,14 +74,16 @@ max_cost_per_day_micros=0
         dict(events["review"], advice={"status": "ok", "verdict": "allow", "risk": "high"}),
         dict(events["review"], advice={"status": "error", "raw": "secret"}),
     ):
+        # A new ID, because the server reports a used one as a conflict in any case.
+        forged["request_id"] = str(uuid4())
         reject(422, team.device.request, "POST", "/v1/events", forged)
+    forged = dict(events["allow"], kind="file.write")
+    reject(409, team.device.request, "POST", "/v1/events", forged)
     release = impact(database, org, b'version=2\nrevision="org2"\nrules=[]')
     assert release["new_allows"] == 1 and release["teams"][0]["deny_to_allow"] == ["inspect"]
 
 
 def test_path_and_tool_rules_reach_the_server(database, server, tmp_path):
-    from uuid import uuid4
-
     from .support import publish
 
     team = Team(database, server, tmp_path, "patterns", "A")

@@ -12,6 +12,19 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Known texts of `gjallarhorn validate` and the safe reason reported for each.
+WARNINGS = (
+    ("The required shell parser does not answer.", "shell_parser_unavailable"),
+    ("This account cannot write the audit file.", "audit_unavailable"),
+    ("Dieses Konto kann die Audit-Datei nicht schreiben.", "audit_unavailable"),
+    ("this device never requests it.", "judge_unused"),
+    ("Dieses Gerät fragt die KI nie an.", "judge_unused"),
+    ("this device never sends one.", "judge_unused"),
+    ("It is never asked.", "judge_unused"),
+    ("The gateway refuses every request of this device.", "judge_unused"),
+    ("Das Gateway lehnt jede Anfrage dieses Geräts ab.", "judge_unused"),
+)
+
 
 def state(path: Path) -> str:
     try:
@@ -76,8 +89,9 @@ def diagnose(cli: Path, config: Path, profile: str, url: str | None) -> tuple[di
             return {"error": "cli_failed"}, 2
         if profile == "standalone":
             if not result.returncode:
-                if b"Every shell command is blocked." in result.stderr:
-                    return {"configuration": "warning", "reason": "shell_parser_unavailable"}, 1
+                for text, reason in WARNINGS:
+                    if text.encode() in result.stderr:
+                        return {"configuration": "warning", "reason": reason}, 1
                 return {"configuration": "valid"}, 0
             failure = {"configuration": "validation_failed"}
             # Older clients may have no category. Never forward arbitrary CLI text.
@@ -148,7 +162,7 @@ def main() -> int:
         if args.profile == "server":
             parser.error("Use the service readiness procedure in references/operations.md")
         report, code = diagnose(
-            cli, args.config or args.state / "device.toml", args.profile, args.url
+            cli, (args.config or args.state / "device.toml").absolute(), args.profile, args.url
         )
         print(json.dumps(report))
         return code

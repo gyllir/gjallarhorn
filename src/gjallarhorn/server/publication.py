@@ -90,7 +90,7 @@ def _parse(text):
         raw = text.encode()
         if len(raw) > 1024 * 1024 or "\x00" in text:
             raise ValueError
-        return Policy.parse(raw)
+        return Policy.parse(raw, new=True)
     except (ValueError, TypeError, RecursionError):
         raise HTTPException(422, "Invalid policy") from None
 
@@ -148,12 +148,12 @@ def submit(db, scope, author, body: Publish, *, propose: bool):
     return {"revision": policy.revision, "id": key, "status": "pending"}
 
 
-def proposals(db, scope, *, key: UUID | None = None, state=None):
+def proposals(db, scope, *, key: UUID | None = None, state=None, staged=True):
     if state is None:
         state = policy_state(db, scope)
     digest = state_digest(state)
     fields = ",p.policy,p.canary" if key else ""
-    clause = "AND p.id=%s" if key else ""
+    clause = "AND p.id=%s" if key else "" if staged else "AND p.canary IS NULL"
     rows = db.execute(
         f"""SELECT p.id,p.author,p.revision,p.created_at,p.base_digest,p.canary->'devices' AS cohort,
           r.reviewer,r.created_at AS resolved_at,r.generation,

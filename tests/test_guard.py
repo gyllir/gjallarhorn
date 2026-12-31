@@ -17,6 +17,7 @@ from gjallarhorn.analysis import analyze
 from gjallarhorn.catalog import categories
 from gjallarhorn.hook import assess, format_reason
 from gjallarhorn.policy import Policy
+from gjallarhorn.shell import leading, parse
 
 POLICY = """version = 3
 revision = "guard1"
@@ -181,10 +182,13 @@ def test_live_confirmation(tmp_path, command, answers, passed):
     assert command not in (tmp_path / "events").read_text()
 
 
-@pytest.mark.parametrize("wrong", [False, True])
-def test_changed_policy_or_wrong_key(tmp_path, wrong):
+@pytest.mark.parametrize("case", ["changed", "unreadable", "wrong key"])
+def test_changed_policy_or_wrong_key(tmp_path, case):
+    wrong = case == "wrong key"
+
     def change():
-        (tmp_path / "policy.toml").write_text(POLICY.replace("guard1", "guard2"))
+        text = POLICY.replace("guard1", "guard2") if case == "changed" else "revision ="
+        (tmp_path / "policy.toml").write_text(text)
 
     with interactive(
         tmp_path, "git status", [True], wrong=wrong, change=None if wrong else change
@@ -192,7 +196,69 @@ def test_changed_policy_or_wrong_key(tmp_path, wrong):
         result = attempt(cfg, "git status")
         assert result["response"] == "block"
         assert result["confirmation"]["outcome"] == "unavailable"
-        assert ("changed during the review" in format_reason(result)) is not wrong
+        reason = format_reason(result)
+        assert ("changed or expired during the review" in reason) is not wrong
+        assert ("Check the reviewer" in reason) is wrong
+
+
+def test_console_end_of_input_declines_on_windows(monkeypatch):
+    pytest.importorskip("cryptography")
+    from types import SimpleNamespace
+
+    from gjallarhorn import confirmation
+
+    def end(deadline):
+        raise EOFError
+
+    console = SimpleNamespace(discard_input=lambda: None, read_line=end)
+    monkeypatch.setattr(confirmation.sys, "platform", "win32")
+    monkeypatch.setattr(confirmation, "windows", console, raising=False)
+    prompt = confirmation._terminal_prompt(monotonic() + 5)
+    assert confirmation._confirm(2, False, prompt) == "declined"
+
+
+@pytest.mark.parametrize("problem", ["missing", "cancelled", "expired"])
+def test_factor_problem_is_not_an_invalid_request(tmp_path, monkeypatch, problem):
+    pytest.importorskip("cryptography")
+    pytest.importorskip("fido2")
+    import time
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn import confirmation, stepup
+
+    cfg = config(tmp_path)
+    action = Bash("git status")
+    details = attempt(cfg, action.command)["explanation"]
+    event = json.loads((tmp_path / "events").read_text())
+    expires = time.time() + 10
+    raw = confirmation.encoded(
+        {
+            "event": event,
+            "action": {"command": action.command, "cwd": None},
+            "details": {**details, "security_key": "ff" + "ab" * 32},
+            "count": 1,
+            "nonce": "ab" * 32,
+            "expires": expires,
+        }
+    )
+
+    def refuse(*_):
+        if problem == "expired":
+            monkeypatch.setattr(time, "time", lambda: expires + 1)
+        raise PermissionError("private detail")
+
+    monkeypatch.setattr(stepup, "approve", refuse)
+    with pytest.raises((confirmation.FactorUnavailable, TimeoutError)) as error:
+        confirmation.respond(
+            raw,
+            Ed25519PrivateKey.generate(),
+            lambda text: text.split("  Code     ")[1][:6],
+            credential=None if problem == "missing" else tmp_path / "factor",
+        )
+    assert isinstance(error.value, TimeoutError) == (problem == "expired")
+    assert "private" not in str(error.value)
+    assert ("--factor" in str(error.value)) == (problem != "expired")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a pseudo terminal")
@@ -614,14 +680,21 @@ def test_organization_chooses_the_exception_factor(deny, team):
             policy.verification(*arguments)
 
 
-@pytest.mark.parametrize("change", ['share="shape"', "escalate=1", 'escalate="false"'])
+@pytest.mark.parametrize(
+    "change", ['share="shape"', "escalate=1", "escalate=0.0", 'escalate="false"']
+)
 def test_escalation_contract(change):
+    raw = ESCALATE.replace(
+        'share="analysis"' if change.startswith("share") else "escalate=true", change
+    ).encode()
     with pytest.raises(ValueError):
-        Policy.parse(
-            ESCALATE.replace(
-                'share="analysis"' if change.startswith("share") else "escalate=true", change
-            ).encode()
-        )
+        Policy.parse(raw, new=True)
+    if change == "escalate=0.0":
+        from gjallarhorn.policy import Mode
+
+        # Earlier releases published such policies. They stay readable and still escalate.
+        policy = Policy.parse(raw)
+        assert policy.escalates(Mode.GUARD) and not policy.escalates(Mode.ADVISE)
 
 
 def test_static_guidance_covers_later_danger(tmp_path):
@@ -869,21 +942,20 @@ def test_sealed_steps_and_case_scope(tmp_path, confirm, monkeypatch):
     def run(*items):
         return main([str(i) for i in items])
 
-    assert (
-        run(
-            "decision-release",
-            *common,
-            "--key",
-            tmp_path / "first",
-            "--release-key",
-            tmp_path / "signer",
-            "--input",
-            sealed,
-            "--output",
-            grant,
-        )
-        == 0
-    )
+    release = [
+        "--key",
+        tmp_path / "first",
+        "--release-key",
+        tmp_path / "signer",
+        "--input",
+        sealed,
+        "--output",
+        grant,
+    ]
+    for damaged in (proof["reviewer"][:62], "0" * 64):
+        assert run("decision-release", *common, *release, "--reviewer", damaged) == 1
+    assert not grant.exists() and not (tmp_path / "access").exists()
+    assert run("decision-release", *common, *release) == 0
     assert cmd not in grant.read_text()
     options = [
         "--release-public",
@@ -928,6 +1000,70 @@ def test_archive_unavailable_blocks_confirmation(tmp_path):
         result = attempt(cfg, "git status")
         assert result["response"] == "block"
         assert result["confirmation"]["outcome"] == "unavailable"
+
+
+def test_unarchivable_request_never_reaches_the_reviewer(tmp_path, monkeypatch):
+    pytest.importorskip("cryptography")
+    pytest.importorskip("pydantic")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    from gjallarhorn import confirmation
+
+    if sys.platform == "win32":
+        pytest.skip("No archive on Windows")
+    reviewer, *keys = [
+        key.generate().public_key().public_bytes_raw().hex()
+        for key in (Ed25519PrivateKey, X25519PrivateKey, X25519PrivateKey)
+    ]
+    path = config(
+        tmp_path,
+        extra=f'[reviewer]\nsocket_path="{tmp_path}/review"\npublic_key="{reviewer}"\n'
+        f'[reviewer.archive]\ndirectory="{tmp_path}"\nfirst="{keys[0]}"\nsecond="{keys[1]}"\n',
+    )
+    asked = []
+
+    def connect(*_):
+        asked.append(True)
+        raise OSError
+
+    monkeypatch.setattr(confirmation, "_connect", connect)
+    for size, reached in ((1000, True), (320000, False)):
+        call = {"kind": "mcp.call", "server": "demo", "tool": "x", "arguments": {"a": "漢" * size}}
+        raw = json.dumps(call, ensure_ascii=False).encode()
+        asked.clear()
+        result = assess(path, raw, source="action_json")
+        assert result["response"] == "block" and bool(asked) is reached
+        assert ("Too large for a review" in format_reason(result)) is not reached
+
+
+def test_missing_explanation_is_not_a_reviewer_failure(tmp_path, monkeypatch):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from scripts import judge_stability
+
+    issue = judge_stability.issue
+
+    def explained(key, payload):
+        layer = payload["baseline"]
+        text = layer["policy"] + '[exceptions]\nunclassified="explained"\n'
+        return issue(key, {**payload, "baseline": {**layer, "policy": text}})
+
+    monkeypatch.setattr(judge_stability, "issue", explained)
+    monkeypatch.setattr("gjallarhorn.judge._call", lambda *_: {"status": "timeout"})
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    cfg = judge_stability.configure(tmp_path, 8080, "fake", reviewers=(key,))
+    cfg.write_text(
+        cfg.read_text().replace('language="de"', 'language="en"')
+        + f'\n[reviewer]\nsocket_path="{tmp_path.as_posix()}/review"\npublic_key="{key}"\n'
+    )
+    result = attempt(cfg, 'echo "$HOME"')
+    assert (result["reason"], result["response"]) == ("unclassified", "block")
+    reason = format_reason(result)
+    assert "needs a usable AI explanation" in reason and "Check the reviewer" not in reason
+    event = json.loads((tmp_path / "events").read_text())
+    assert event["denial_explanation"] == "timeout" and "confirmation" not in event
 
 
 @pytest.mark.parametrize("status", ["timeout", "error", "budget", "uncertain"])
@@ -1036,6 +1172,60 @@ def test_partial_analysis_keeps_chain_vetoes(command):
     )
     assert policy.evaluate(Bash(command)).rule_id == "pair"
     assert policy.evaluate(Bash(command.replace("&&", ";"))).verdict == "review"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -C /srv/app status && sudo systemctl restart app",
+        "git -C /srv/app status && sudo systemctl restart app 2>/dev/null",
+        "cd /srv && git -C app status && sudo systemctl restart app && pwd",
+        "git status && sudo systemctl restart app",
+    ],
+)
+def test_a_denied_chain_compares_each_step_in_both_spellings(command):
+    policy = Policy.parse(
+        b'version=3\nrevision="r"\nrules=[{id="pair",effect="deny",operators=["&&"],'
+        b'steps=[["git","status"],["sudo","systemctl","restart","app"]]}]'
+    )
+    assert policy.evaluate(Bash(command)).rule_id == "pair"
+    # The denial names `sudo`, and the command has to use it.
+    assert policy.evaluate(Bash(command.replace("sudo ", ""))).verdict == "review"
+
+
+@pytest.mark.parametrize("wrapped", range(8))
+def test_a_long_denied_chain_keeps_the_wrapper_of_one_step(wrapped):
+    submitted = " && ".join(["sudo git status"] * 8)
+    steps = [["git", "status"]] * 8
+    steps[wrapped] = ["sudo", *steps[wrapped]]
+    text = f"""version=3
+revision="r"
+[[rules]]
+id="ok"
+effect="allow"
+operators={["&&"] * 7}
+steps={[["sudo", "git", "status"]] * 8}
+[[rules]]
+id="all"
+effect="deny"
+confirmation="block"
+operators={["&&"] * 7}
+steps={steps}
+"""
+    policy = Policy.parse(text.encode())
+    assert policy.evaluate(Bash(submitted)).rule_id == "all"
+    assert policy.rule_requirements("personal_deny", None, Bash(submitted)) == ["block"]
+    # A redirection leaves only the recovered parts to compare.
+    redirected = Bash(submitted + " 2>/dev/null")
+    assert policy.evaluate(redirected).rule_id == "all"
+    assert policy.rule_requirements("personal_deny", None, redirected) == ["block"]
+
+
+def test_a_chain_of_wrappers_compares_only_steps_that_a_rule_names():
+    chain = parse(" && ".join(["eval sudo git -C a status"] * 8))
+    known = leading("git status && git status && git diff")
+    found = [action.command for part in chain.parts() for action in part.among(known)]
+    assert found == ["git status && git status"] * 7 + ["git status"] * 8
 
 
 @pytest.mark.parametrize(
@@ -1698,6 +1888,26 @@ def test_missing_factor_hint_is_local_and_blocks(tmp_path):
     assert "missing_review_factor" not in (tmp_path / "events").read_text()
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_missing_enrollment_is_named(tmp_path, language):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    socket = r"\\.\pipe\unused" if sys.platform == "win32" else "/unused.sock"
+    path = config(
+        tmp_path,
+        extra=f"language='{language}'\n[reviewer]\nsocket_path='{socket}'\npublic_key='{key}'",
+    )
+    (tmp_path / "policy.toml").write_text('receipt_mode="all"\n' + POLICY)
+    result = attempt(path, "git status")
+    assert result["response"] == "block"
+    assert result["confirmation"] == {"outcome": "unavailable", "count": 0}
+    text = format_reason(result)
+    assert "managed.endpoint" in text and "token_file" in text
+    assert "timeout" not in text and "Zeitlimit" not in text
+
+
 @pytest.mark.parametrize(
     ("command", "category"),
     [
@@ -1887,6 +2097,113 @@ def test_gateway_requirements(tmp_path, managed, share, expected):
     assert "Das Gateway benötigt" in setup_warnings(replace(cfg, language="de"), policy)[0]
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_gateway_route_warning(tmp_path, language):
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    cfg = Config.load(
+        config(
+            tmp_path,
+            extra=LOCAL_JUDGE.replace("openai_chat", "gateway")
+            + f'host="example.org"\nexplain=true\ngateway_token_file="{tmp_path.as_posix()}/token"',
+        )
+    )
+    policy = Policy.parse(ESCALATE.encode())
+
+    def warned(model):
+        device = replace(
+            cfg, trust=object(), language=language, judge=replace(cfg.judge, model=model)
+        )
+        return any("route" in text.lower() for text in setup_warnings(device, policy))
+
+    assert warned("llama3:8b") and warned("org/model") and not warned("team-default")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+@pytest.mark.parametrize("mode", ["observe", "advise", "guard"])
+def test_parser_warning_matches_the_mode(tmp_path, mode):
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    path = config(tmp_path, mode, f'shell_parser_socket="{tmp_path}/absent"\n')
+    raw = 'shell_check="external"\n' + POLICY
+    (tmp_path / "policy.toml").write_text(raw)
+    (text,) = setup_warnings(Config.load(path), Policy.parse(raw.encode()))
+    blocked = attempt(path, "whoami")["response"] == "block"
+    assert ("Every Bash command is blocked." in text) is blocked
+    assert ("continue unchecked" in text) is not blocked
+
+
+@pytest.mark.parametrize("field", ["gateway_token_file", "gateway_ca_file"])
+@pytest.mark.parametrize("name", ["events", "events.advice", "events.budget", "policy.toml"])
+def test_gateway_credentials_stay_apart_from_state(tmp_path, field, name):
+    from gjallarhorn.local import Config
+
+    root = tmp_path.as_posix()
+    files = {"gateway_token_file": f"{root}/token", "gateway_ca_file": f"{root}/ca.pem"}
+    extra = LOCAL_JUDGE.replace("openai_chat", "gateway") + 'host="example.org"\nexplain=true\n'
+
+    def load(names):
+        return Config.load(
+            config(tmp_path, extra=extra + "".join(f'{k}="{v}"\n' for k, v in names.items()))
+        )
+
+    assert load(files).judge
+    with pytest.raises(ValueError, match="distinct"):
+        load({**files, field: f"{root}/{name}"})
+
+
+def test_one_file_under_two_names_is_refused(tmp_path):
+    from gjallarhorn.local import Config
+
+    path = config(tmp_path)
+    path.write_text(path.read_text().replace('"events"', '"Policy.toml"'))
+    if not (tmp_path / "Policy.toml").exists():
+        assert Config.load(path)
+        # A second link looks like the other name on a file system that ignores case.
+        (tmp_path / "Policy.toml").hardlink_to(tmp_path / "policy.toml")
+    with pytest.raises(ValueError, match="distinct"):
+        Config.load(path)
+
+
+@pytest.mark.parametrize("platform,same", [("darwin", True), ("linux", False)])
+def test_missing_files_with_one_name_on_a_mac(tmp_path, monkeypatch, platform, same):
+    from types import SimpleNamespace
+
+    from gjallarhorn import local
+
+    if sys.platform == "win32":
+        pytest.skip("Windows paths ignore case")
+    monkeypatch.setattr(local, "sys", SimpleNamespace(platform=platform))
+    names = {local._identity(tmp_path / name) for name in ("Events", "events")}
+    assert (len(names) == 1) is same
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+@pytest.mark.parametrize("name", ["events.advice", "events", "review.sock"])
+@pytest.mark.parametrize("setting", ["reviewer", "parser"])
+def test_sockets_stay_apart_from_state(tmp_path, name, setting):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.local import Config
+
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    address = f'"{tmp_path}/{name}"\n'
+    extra = LOCAL_JUDGE
+    if setting == "parser":
+        extra = f"shell_parser_socket={address}{extra}"
+    else:
+        extra += f'\n[reviewer]\nsocket_path={address}public_key="{key}"\n'
+    path = config(tmp_path, extra=extra)
+    if name == "review.sock":
+        assert Config.load(path)
+    else:
+        with pytest.raises(ValueError, match="distinct"):
+            Config.load(path)
+
+
 def test_shape_warning(tmp_path):
     from gjallarhorn.hook import setup_warnings
     from gjallarhorn.local import Config
@@ -1909,6 +2226,36 @@ def test_audit_warning(tmp_path, broken):
     assert not any("audit file" in text for text in setup_warnings(cfg, policy))
     cfg.audit.with_name(broken).touch(0o644)
     assert any("audit file" in text for text in setup_warnings(cfg, policy))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_audit_warning_checks_the_access_of_the_lock(tmp_path):
+    import os
+
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    if not os.getuid():
+        pytest.skip("root reads everything")
+    cfg = replace(Config.load(config(tmp_path)), audit_queue_bytes=65536)
+    cfg.guard.touch(0o200)
+    assert any("audit file" in text for text in setup_warnings(cfg, Policy.parse(POLICY.encode())))
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_budget_warning(tmp_path, language):
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    cfg = Config.load(config(tmp_path, extra=LOCAL_JUDGE))
+    policy = Policy.parse(ESCALATE.encode())
+
+    def warned(cost, limit):
+        judge = replace(cfg.judge, cost_per_call_micros=cost, max_cost_per_day_micros=limit)
+        found = setup_warnings(replace(cfg, judge=judge, language=language), policy)
+        return any("cost_per_call_micros" in text for text in found)
+
+    assert warned(100, 50) and not warned(100, 100) and not warned(0, 0)
 
 
 @pytest.mark.parametrize(
@@ -2202,6 +2549,72 @@ def test_personal_denial_keeps_outage_block():
     assert policy.verification("deny", "key", "personal_deny", action=Bash("pwd")) == ""
     relaxed = replace(policy, judge_outage="elevated")
     assert relaxed.verification("deny", "key", "personal_deny", action=Bash("git push")) == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+@pytest.mark.parametrize(
+    "rules", ["", '{id="file.secret",effect="deny",argv=["pwd"],description="Payroll"}']
+)
+def test_personal_class_denial_explains_its_class(tmp_path, rules):
+    with interactive(tmp_path, "git diff .env", [True, True]) as (cfg, _):
+        cfg.write_text('personal="local.toml"\n' + cfg.read_text())
+        (tmp_path / "policy.toml").write_text(POLICY.replace('"file.secret" = "deny"', ""))
+        (tmp_path / "local.toml").write_text(
+            f'version=3\nrevision="mine"\nrules=[{rules}]\n[classes]\n"file.secret"="deny"\n'
+        )
+        result = attempt(cfg, "git diff .env")
+    assert result["reason"] == "personal_deny" and result["rule_id"] is None
+    assert result["explanation"]["category"] == "file.secret"
+    assert "Payroll" not in str(result["explanation"])
+    assert result["response"] == "continue"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+def test_reviewer_accepts_only_a_class_of_the_action(tmp_path):
+    pytest.importorskip("cryptography")
+    from time import time
+
+    from gjallarhorn.catalog import describe
+    from gjallarhorn.confirmation import _validate_request, encoded
+
+    path = config(tmp_path, extra='personal="local.toml"\n')
+    (tmp_path / "local.toml").write_text(
+        'version=3\nrevision="mine"\nrules=[]\n[classes]\n"git.discard"="deny"\n'
+    )
+    command = "git status && git reset --hard"
+    assert attempt(path, command)["reason"] == "personal_deny"
+
+    def request(name):
+        return encoded(
+            {
+                "event": json.loads((tmp_path / "events").read_text()),
+                "action": {"command": command, "cwd": None},
+                "nonce": "ab" * 32,
+                "count": 2,
+                "details": describe(Bash(command), name),
+                "expires": time() + 15,
+            }
+        )
+
+    for name in ("git.discard", "git.inspect", None):
+        assert _validate_request(request(name))
+    for name in ("package.remove", "git.clean"):
+        with pytest.raises(ValueError, match="Explanation mismatch"):
+            _validate_request(request(name))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+def test_personal_rule_with_the_name_of_a_class_explains_the_action(tmp_path):
+    command = "pwd && git status -s"
+    with interactive(tmp_path, command, [True, True]) as (cfg, _):
+        cfg.write_text('personal="local.toml"\n' + cfg.read_text())
+        (tmp_path / "local.toml").write_text(
+            'version=3\nrevision="mine"\n'
+            'rules=[{id="file.remove",effect="deny",argv=["git","status","-s"]}]\n'
+        )
+        result = attempt(cfg, command)
+    assert result["reason"] == "personal_deny" and result["response"] == "continue"
+    assert result["explanation"]["category"] != "file.remove"
 
 
 def test_personal_class_denial_has_no_literal_guidance():

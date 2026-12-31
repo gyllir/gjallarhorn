@@ -50,7 +50,9 @@ def review_settings(state: dict) -> dict | None:
         else "elevated"
         if policy.needs_receipt("deny", True)
         else "offline",
-        "exceptions": {k: policy.exception_mode(k) for k in ("unclassified", "split_required")},
+        "exceptions": {
+            k: policy.permitted_exception(k) for k in ("unclassified", "split_required")
+        },
     }
 
 
@@ -111,7 +113,14 @@ def dispatch(client: Client, data: dict):
             f"{root}/rollout/{UUID(data['id'])}",
             {"decision": "promoted" if operation == "promote" else "aborted"},
         )
-    if operation in ("report", "members", "proposals", "intelligence", "organization-intelligence"):
+    if operation in (
+        "report",
+        "rollout",
+        "members",
+        "proposals",
+        "intelligence",
+        "organization-intelligence",
+    ):
         return client.request("GET", root + "/" + operation)
     if operation == "policy":
         state = client.request("GET", root + "/policy/context")
@@ -180,7 +189,9 @@ class Console(ThreadingHTTPServer):
     def __init__(self, client: Client, port: int = 0):
         super().__init__(("127.0.0.1", port), Handler)
         self.client = client
-        self.origin = f"http://127.0.0.1:{self.server_port}"
+        # Browsers leave out the default port.
+        suffix = "" if self.server_port == 80 else f":{self.server_port}"
+        self.origin = f"http://127.0.0.1{suffix}"
         self.key = secrets.token_urlsafe(24)
         self.session = secrets.token_urlsafe(32)
         self.exchange = Lock()

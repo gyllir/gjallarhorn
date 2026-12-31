@@ -43,6 +43,9 @@ def records(stream, org: str, team: str):
         safe.update(organization=org, team=team, received_at=receipt.received_at)
         if event.confirmation:
             safe["confirmation"] = event.confirmation.outcome
+        if event.receipt_required and event.response == "continue":
+            # The host waited for the receipt. This record alone does not show that it continued.
+            safe["receipt_required"] = True
         if receipt.superseded_by:
             safe["superseded_by"] = receipt.superseded_by
         safe["product"] = "gjallarhorn"
@@ -95,6 +98,7 @@ def signals(stream, org, team):
             "device": device,
             "last_heartbeat": at,
             "status": "unknown" if state in ("missing", "stale") else state,
+            **({"set_aside": len(row["set_aside"])} if row.get("set_aside") else {}),
         }
 
 

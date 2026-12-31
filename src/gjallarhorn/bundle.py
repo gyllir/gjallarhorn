@@ -52,6 +52,8 @@ class Snapshot:
     signer: str
     baseline_generation: int = 0
     baseline_text: str | None = None
+    # Generation and signed text of each additional team, in the order of the memberships.
+    peers: tuple[tuple[int, str], ...] = ()
 
     def supersedes(self, old: "Snapshot", next_key: str | None) -> bool:
         return (
@@ -68,8 +70,8 @@ class Snapshot:
             )
             and dict(self.policy.memberships).keys() == dict(old.policy.memberships).keys()
             and all(
-                dict(self.policy.memberships)[name] >= generation
-                for name, generation in old.policy.memberships
+                new[0] > previous[0] or new == previous
+                for new, previous in zip(self.peers, old.peers, strict=True)
             )
             and self.policy.agent == old.policy.agent
             and self.expires >= old.expires
@@ -178,8 +180,12 @@ class Trust:
                 "the device clock is fast. Correct it and retry."
             )
         team = _parse_layer(p)
+        peers: tuple[tuple[int, str], ...] = ()
         if "peers" in p:
             team = with_peers(team, self.team, p["peers"])
+            peers = tuple(
+                (row["generation"], row["policy"]) for _, row in sorted(p["peers"].items())
+            )
         if "agent" in p:
             team = replace(team, agent=Agent.parse(p["agent"]))
         if self.agent and team.agent != self.agent:
@@ -187,7 +193,7 @@ class Trust:
         if "baseline" not in p:
             if "assigned_reviewers" in p:
                 raise ValueError("Unscoped reviewers")
-            return Snapshot(p["generation"], p["expires"], team, p["policy"], signer)
+            return Snapshot(p["generation"], p["expires"], team, p["policy"], signer, peers=peers)
         layer = p["baseline"]
         if not isinstance(layer, dict) or set(layer) != {"generation", "revision", "policy"}:
             raise ValueError("Invalid organization baseline")
@@ -211,6 +217,7 @@ class Trust:
             signer,
             layer["generation"],
             layer["policy"],
+            peers,
         )
 
 

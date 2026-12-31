@@ -121,7 +121,8 @@ def hints(words: list[str]) -> dict:
                     targets.add("working_files")
             if targets:
                 result["restore_targets"] = sorted(targets)
-        if "operation" not in result and (operation := _GIT.get(args[0])):
+        shows_help = args[1:] in (["-h"], ["--help"])
+        if "operation" not in result and not shows_help and (operation := _GIT.get(args[0])):
             result["operation"] = operation
         if args[0] == "status" and any(w in ("-s", "--short") for w in switches[1:]):
             result["format"] = "compact"
@@ -143,7 +144,7 @@ def hints(words: list[str]) -> dict:
     if tool in ("kubectl", "helm", "terraform"):
         selectors = {"namespace", "ns", "-n", "--namespace", "--context", "--kube-context"}
         environments = set()
-        for i, word in enumerate(args):
+        for i, word in enumerate(switches):
             if word.startswith(("--namespace=", "--context=", "--kube-context=", "--workspace=")):
                 target = word.split("=", 1)[1]
             elif word.startswith(("namespace/", "ns/")):

@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MPL-2.0
 import base64
 import hashlib
+import io
 import json
+import ssl
 from urllib.parse import urlencode
 
 import pytest
@@ -136,6 +138,59 @@ def test_only_verified_cancellation_ends_login():
     assert login._callback(query, "other", ISSUER) is None
 
 
+@pytest.mark.parametrize("answered", [True, False])
+@pytest.mark.parametrize("approval", [True, False])
+def test_login_expires_after_the_computer_slept(monkeypatch, approval, answered):
+    from types import SimpleNamespace
+
+    now, waits = [1000.0], []
+
+    class Server:
+        server_port = 8800
+
+        def __init__(self, _, handler):
+            self.handler = handler
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def handle_request(self):
+            assert not waits, "Expired request still open"
+            waits.append(self.timeout)
+            now[0] += 200
+            if answered:
+                # The browser answered while the computer slept.
+                request = self.handler.__new__(self.handler)
+                request.path, request.headers = "/callback", Headers()
+                request.wfile = io.BytesIO()
+                request.request_version, request.requestline = "HTTP/1.1", ""
+                request.do_GET()
+
+    class Headers:
+        def get_all(self, _):
+            return ["127.0.0.1:8800"]
+
+    monkeypatch.setattr(login, "HTTPServer", Server)
+    monkeypatch.setattr(login, "_callback", lambda *_: "code")
+    # Only the wall clock advances during sleep.
+    clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: 5.0)
+    monkeypatch.setattr(login, "time", clock)
+    with pytest.raises(TimeoutError):
+        login._authorize(
+            "https://issuer.test",
+            ISSUER,
+            "client",
+            "openid",
+            "challenge",
+            0,
+            approval=("nonce", 1050.0, "acr") if approval else None,
+        )
+    assert waits == [1]
+
+
 def test_console_login_without_token_file(issuer, monkeypatch, tmp_path, capsys):
     from gjallarhorn import console
 
@@ -196,6 +251,21 @@ def test_budget_login_needs_a_mapped_team_before_browser(issuer, monkeypatch):
     for scope, team in (("budget", None), ("budget", "missing"), ("read", "A")):
         with pytest.raises(ValueError, match="mapped team"):
             login.login(cfg, scope, budget_team=team)
+
+
+@pytest.mark.parametrize("port", ["", ":8443"])
+def test_ipv6_issuer(monkeypatch, port):
+    seen = []
+
+    class Connection(login.HTTPSConnection):
+        def request(self, *_):
+            seen.append((self.host, self.port))
+            raise ConnectionError
+
+    monkeypatch.setattr(login, "HTTPSConnection", Connection)
+    with pytest.raises(ConnectionError):
+        login._json(f"https://[2001:db8::ab]{port}/realms/staff", ssl.create_default_context())
+    assert seen == [("2001:db8::ab", int(port[1:] or 443))]
 
 
 def test_equivalent_origin():

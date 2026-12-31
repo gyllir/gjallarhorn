@@ -33,7 +33,7 @@ your own before rolling it out.
 |---|---|---|---|---|---|
 | explain | Continue | Continue | Continue | Continue | Off, standalone only |
 | observe | Continue | Continue | Continue | Continue | Attempt |
-| advise | Continue | Warn and continue | Two steps | Block | Required |
+| advise | Continue | Warn and continue, except with `escalate = true` | Two steps | Block | Required |
 | guard | Continue | One step | Two steps | Block | Required |
 | enforce | Continue | One step | Two steps | Block | Required |
 | delegate | Approve | Block | Block | Block | Required |
@@ -50,7 +50,7 @@ permissions still apply. The original verdict stays in the receipt.
 Allowed actions produce no message in any mode. `gjallarhorn check` still returns the explanation. Explain runs
 before a tool call. Observation is silent and permits audit failure.
 A missing or invalid configuration blocks before the hook can trust a mode.
-Delegation is limited to the original Claude Bash and typed JSON interfaces.
+Delegation is limited to the Claude Bash and PowerShell tools and the typed JSON interface.
 
 ## Confirm a live request
 
@@ -87,14 +87,24 @@ gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
 
 Use the printed absolute path and key in the device configuration. For
 persistent deployments provision a durable protected key and a private
-runtime directory. Regenerate host settings when the timeout changes.
+runtime directory. Set the top-level `mode` to `guard` or `enforce`. In
+`observe` the hook never asks the reviewer. `advise` asks for denials, and with an
+explicit [`escalate = true`](judge.md#escalate-unknown-actions) also for every action
+without a rule.
 
 ```toml
+mode = "guard"
+
 [reviewer]
 socket_path = "/absolute/private/directory/review.sock"
 public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
 timeout = 20
 ```
+
+Then [create the hook settings](install.md#try-one-claude-code-session) again
+because mode and timeout are part of them. Start a new session and ask for a
+command that your policy denies, for example `git status` with the policy from the
+installation guide. It must stay blocked until you confirm both steps.
 
 Stop the reviewer with Ctrl+C. An abrupt termination can leave the socket
 path occupied. Check for a running listener first. If the previous session

@@ -10,7 +10,7 @@ import ssl
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -57,6 +57,17 @@ class AuditGap(Rejected):
         text = (
             "The server lacks audit records that are no longer in the local queue. "
             "Preserve queue, cursor and head and reconcile them with the central receipts."
+        )
+        self.args = (text,)
+
+
+class RefusedRecord(Rejected):
+    def __init__(self, request_id: str):
+        super().__init__(422)
+        text = (
+            f"The server refused audit record {request_id} (HTTP 422). This record and all later "
+            "ones stay on this device. Keep the queue and see 'A refused audit record' in "
+            "docs/recovery.md."
         )
         self.args = (text,)
 
@@ -291,6 +302,8 @@ def _event(config: Config, line: bytes):
         trust.device,
     ):
         raise ValueError("Unexpected event scope")
+    if config.chain and not event.chain:
+        raise ValueError("Missing sequence")
     return event
 
 
@@ -307,6 +320,16 @@ def _send(client: Client, trust, events: list[dict], *, release: bool = False):
         raise ValueError("Invalid receipt")
 
 
+def _deliver(client: Client, trust, events: list[dict]) -> None:
+    """Send queued records. If the server refuses a single one, name it."""
+    try:
+        _send(client, trust, events)
+    except Rejected as exc:
+        if exc.status == 422 and len(events) == 1:
+            raise RefusedRecord(events[0]["request_id"]) from None
+        raise
+
+
 def _replay(client: Client, trust, events: list[dict]) -> tuple[int, Rejected | None]:
     """Step over retired records, whose content the server can no longer compare.
 
@@ -314,7 +337,7 @@ def _replay(client: Client, trust, events: list[dict]) -> tuple[int, Rejected | 
     So only the refusal of the last record counts.
     """
     try:
-        _send(client, trust, events)
+        _deliver(client, trust, events)
         return len(events), None
     except Rejected as exc:
         if exc.status != 409:
@@ -475,29 +498,48 @@ def upload(
             end = os.fstat(fd).st_size
         if incremental:
             _resume(stream, cursor, client.origin)
-        while stream.tell() < end:
-            events: list[dict] = []
-            size = min(UPLOAD_LIMIT - count, batch_size) if incremental else batch_size
-            while stream.tell() < end and len(events) < size:
-                event = _event(config, stream.readline(4097)).model_dump(exclude_unset=True)
-                if through and event["chain"]["number"] > through:
-                    return count
-                events.append(event)
-                if through and event["chain"]["number"] == through:
+        confirmed = stream.tell()
+        try:
+            while stream.tell() < end:
+                events: list[dict] = []
+                start = stream.tell()
+                size = min(UPLOAD_LIMIT - count, batch_size) if incremental else batch_size
+                while stream.tell() < end and len(events) < size:
+                    event = _event(config, stream.readline(4097)).model_dump(exclude_unset=True)
+                    if through and event["chain"]["number"] > through:
+                        return count
+                    events.append(event)
+                    if through and event["chain"]["number"] == through:
+                        break
+                try:
+                    with delivery(config, client.remaining(LOCK_SECONDS)):
+                        if config.chain and not incremental:
+                            accepted, refused = _replay(client, config.trust, events)
+                        else:
+                            _deliver(client, config.trust, events)
+                            accepted = len(events)
+                except Rejected as exc:
+                    if exc.status != 422 or isinstance(exc, RefusedRecord):
+                        raise
+                    # Repeat one by one. This keeps what arrives before the refused record.
+                    batch_size = 1
+                    stream.seek(start)
+                    continue
+                count += accepted
+                if incremental:
+                    atomic_write(cursor, encoded(_cursor(stream, client.origin)))
+                    confirmed = stream.tell()
+                    if count == UPLOAD_LIMIT:
+                        break
+                if through and events[-1]["chain"]["number"] == through:
                     break
-            with delivery(config, client.remaining(LOCK_SECONDS)):
-                if config.chain and not incremental:
-                    accepted, refused = _replay(client, config.trust, events)
-                else:
-                    _send(client, config.trust, events)
-                    accepted = len(events)
-            count += accepted
+        except Exception:
+            # Free the space of everything that arrived before the failure.
             if incremental:
-                atomic_write(cursor, encoded(_cursor(stream, client.origin)))
-                if count == UPLOAD_LIMIT:
-                    break
-            if through and events[-1]["chain"]["number"] == through:
-                break
+                stream.seek(confirmed)
+                with suppress(OSError, ValueError):
+                    _compact(config, stream, client.deadline)
+            raise
         if incremental:
             _compact(config, stream, client.deadline)
         elif refused:

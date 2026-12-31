@@ -314,6 +314,26 @@ def _policy(revision, *rules, **options):
     return Policy(revision, rules, version=3, **options)
 
 
+def test_a_migration_shows_spacing_that_only_the_new_version_allows():
+    from gjallarhorn.policy import Bash, Mode, Policy, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    old = Policy("a", (Rule("chain", Bash("pwd&&git status"), Verdict.ALLOW),))
+    cases = [Case("short", Bash("pwd&&git status"), Verdict.ALLOW)]
+
+    def missing(limit):
+        new = _policy(
+            "b", Rule("chain", Bash("pwd && git status"), Verdict.ALLOW), max_command_chars=limit
+        )
+        return simulate(old, new, cases, Mode.ENFORCE)["coverage"]["uncovered_new_allows"]
+
+    assert missing(16) == ["chain"]
+    # The old rule already allowed the only spelling that fits here.
+    assert not missing(15)
+    cases.append(Case("space", Bash("pwd&& git status"), Verdict.ALLOW))
+    assert not missing(16)
+
+
 def test_coverage_includes_the_compact_spelling_near_the_length_limit():
     from gjallarhorn.policy import Bash, Mode, Rule, Verdict
     from gjallarhorn.simulation import Case, simulate
@@ -343,6 +363,38 @@ def test_coverage_includes_the_compact_spelling_near_the_length_limit():
     del cases[1:]
     # No spelling of the chain fits here.
     assert not changes((who, chain), (who,), 14)
+
+
+def test_changed_limit_never_hides_a_lost_allow():
+    from dataclasses import replace
+
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    chain = Rule("chain", Bash("pwd && git status"), Verdict.ALLOW)
+    before = _policy("a", chain, max_command_chars=15)
+    after = replace(before, revision="b", max_command_chars=14)
+    cases = [Case("chain", chain.action, Verdict.DENY)]
+    (row,) = simulate(before, after, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+    assert (row["before"], row["after"], row["before_rule"]) == ("allow", "deny", "chain")
+    cases.append(Case("short", Bash("pwd&&git status"), Verdict.DENY))
+    assert not simulate(before, after, cases, Mode.ENFORCE)["coverage"]["uncovered_changes"]
+
+
+def test_preview_names_a_restricted_rule_with_another_action():
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import simulate
+
+    def report(command, *, confirmation="block"):
+        rule = Rule("restricted", Bash(command), Verdict.REVIEW, confirmation=confirmation)
+        return simulate(old, _policy("b", rule), [], Mode.ENFORCE)
+
+    old = _policy("a", Rule("restricted", Bash("git status"), Verdict.REVIEW, confirmation="block"))
+    settings = report("git diff")["review_settings"]
+    assert settings["before"]["changed_actions"] == []
+    assert settings["after"]["changed_actions"] == ["restricted"]
+    assert "git diff" not in str(settings)
+    assert "review_settings" not in report("git status")
 
 
 def test_changed_limit_never_hides_a_new_allow():
@@ -393,6 +445,40 @@ def test_spacing_separates_rules_of_a_version_one_candidate(labeled):
     coverage = simulate(current, Policy("b", rules), cases, Mode.ENFORCE)["coverage"]
     del texts[labeled]
     assert coverage["uncovered_new_allows"] == list(texts.values())
+
+
+@pytest.mark.parametrize("wide_first", [False, True])
+def test_a_case_stands_only_for_the_rule_that_decided_it(wide_first):
+    from gjallarhorn.actions import McpCall
+    from gjallarhorn.patterns import parse_pattern
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    tool, server = (
+        Rule(name, parse_pattern({"kind": "mcp.call", "server": "mail", **extra}), Verdict.DENY)
+        for name, extra in (("tool", {"tool": "send"}), ("server", {}))
+    )
+    who = Rule("who", Bash("whoami"), Verdict.ALLOW)
+    rules = (server, tool) if wide_first else (tool, server)
+    cases = [Case("send", McpCall("mail", "send", '{"to":"x"}'), Verdict.REVIEW)]
+    report = simulate(_policy("a", who, *rules), _policy("b", who), cases, Mode.ENFORCE)
+    # The first matching rule decides the case. It says nothing about the other tools.
+    assert [row["before_rule"] for row in report["coverage"]["uncovered_changes"]] == (
+        [] if wide_first else ["server"]
+    )
+
+
+def test_a_case_in_one_folder_does_not_cover_an_allow_everywhere():
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    who = Rule("who", Bash("whoami"), Verdict.ALLOW)
+    status = Rule("status", Bash("git status"), Verdict.ALLOW)
+    policies = _policy("a", who), _policy("b", who, status)
+    for cwd, missing in (("/workspace", ["status"]), (None, [])):
+        cases = [Case("status", Bash("git status", cwd), Verdict.ALLOW)]
+        report = simulate(*policies, cases, Mode.ENFORCE)
+        assert report["coverage"]["uncovered_new_allows"] == missing
 
 
 def test_coverage_includes_every_kind_of_file_change():

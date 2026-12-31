@@ -314,6 +314,12 @@ def view(db, registry, principal, generation=None):
     }
 
 
+def _lock_teams(db, org, teams, config: Catalog):
+    """Hold back revocations of the administrators and of the selected canary devices."""
+    for team in sorted(teams | {t for t, a in config.teams.items() if a.devices}):
+        lock_team(db, (org, team))
+
+
 def _validate(db, registry: Registry, update: Update):
     org = registry.organization
     _lock(db, org)
@@ -356,6 +362,15 @@ def save(db, registry, principal, update, *, propose=False):
     if propose != registry.independent_review:
         raise HTTPException(409, "Reload model review requirements")
     org = registry.organization
+    _lock(db, org)
+    _lock_teams(db, org, {principal["team"]}, update.config)
+    # A revocation may have committed while this writer waited for the locks.
+    if not db.execute(
+        """SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s
+        AND active AND kind='admin'""",
+        (org, principal["team"], principal["id"]),
+    ).fetchone():
+        raise HTTPException(403, "Forbidden")
     gen = _validate(db, registry, update)
     if not propose:
         return _publish(db, org, principal, update.config.model_dump(), gen)
@@ -396,11 +411,7 @@ def decide(db, registry, principal, proposal, decision):
             update = Update(expected_generation=gen, config=row["config"])
         except ValueError:
             raise HTTPException(409, "Proposal needs resubmission") from None
-        for team in sorted(
-            {principal["team"], row["team"]}
-            | {t for t, a in update.config.teams.items() if a.devices}
-        ):
-            lock_team(db, (org, team))
+        _lock_teams(db, org, {principal["team"], row["team"]}, update.config)
         checked = _pending(db, registry, principal, gen)
         if (
             not checked
@@ -444,23 +455,32 @@ def _reserve(
     spent = db.execute(
         """SELECT coalesce(sum(units),0) AS org,
         coalesce(sum(units) FILTER(WHERE team=%s),0) AS team,
-        coalesce(sum(units) FILTER(WHERE profile=%s),0) AS profile,
-        coalesce(sum(units) FILTER(WHERE purpose='shadow'),0) AS shadow_org,
-        coalesce(sum(units) FILTER(WHERE purpose='shadow' AND team=%s),0) AS shadow_team
+        coalesce(sum(units) FILTER(WHERE profile=%s),0) AS profile
         FROM judge_usage WHERE organization=%s AND day=%s""",
-        (team, name, team, org, day),
+        (team, name, org, day),
     ).fetchone()
+    shadow = {
+        row["team"]: row["units"]
+        for row in db.execute(
+            """SELECT team,sum(units) AS units FROM judge_usage
+            WHERE organization=%s AND day=%s AND purpose='shadow' GROUP BY team""",
+            (org, day),
+        )
+    }
     p = catalog.profiles[name]
     shares = budget.check(db, org, team, catalog, day, p.cost_micros, generation)
     allocation = catalog.teams[team].shadow_daily_micros if team in catalog.teams else 0
     if purpose == "shadow":
-        if spent["shadow_team"] + p.cost_micros > allocation:
+        if shadow.get(team, 0) + p.cost_micros > allocation:
             raise HTTPException(429, "Shadow budget exhausted")
     else:
-        reserved = sum(a.shadow_daily_micros for a in catalog.teams.values())
-        if spent["org"] - spent["shadow_org"] + p.cost_micros > catalog.daily_micros - reserved or (
-            team_cap is not None
-            and spent["team"] - spent["shadow_team"] + p.cost_micros > team_cap - allocation
+        # Keep what each team can still spend on comparisons.
+        kept = {
+            key: max(0, a.shadow_daily_micros - shadow.get(key, 0))
+            for key, a in catalog.teams.items()
+        }
+        if spent["org"] + p.cost_micros > catalog.daily_micros - sum(kept.values()) or (
+            team_cap is not None and spent["team"] + p.cost_micros > team_cap - kept.get(team, 0)
         ):
             raise HTTPException(429, "Live budget exhausted")
     if (
@@ -799,6 +819,12 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             if fallback and attempts == [fallback] and exc.status_code == 429:
                 db.commit()
             raise
+        except psycopg.OperationalError:
+            if purpose != "evaluation" or not charged:
+                raise
+            # The database refused the retry in time. The measured failure stays.
+            db.rollback()
+            break
         if fallback:
             reason = "primary" if target == name else ("window" if len(attempts) == 1 else "retry")
             logging.getLogger("gjallarhorn.routing").info(

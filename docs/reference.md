@@ -206,6 +206,9 @@ to several classes.
 `shred`. Deleting a single file with `rm` has no class of its own. It stays an
 unmatched action and needs a decision.
 
+`git checkout NAME` can select a branch or a file, so it has no class. With a revision
+and a path, as in `git checkout HEAD src/app.py`, it matches `git.discard`.
+
 Checks follow commands passed to `ssh`, `docker exec` and `kubectl exec`.
 Simple listings through them and `watch` count as queries. A wrapper such as
 `xargs` can add arguments and trigger a restriction.
@@ -214,6 +217,7 @@ A step with more than 64 words keeps its classes.
 A dry-run switch must be literal and unambiguous. A path such as `~/docs/`
 or `s3://$BUCKET` has a fixed prefix. A bare variable can supply an option,
 even when the check has lost the original quotes.
+A fully literal preview stays a preview behind `watch`.
 Readers include `head`, `sort`, `uniq`, `cut`, `tr` and simple `sed` filters.
 `tee FILE` counts as a reader if only `echo` or `ls` follow.
 `awk` and `sed` scripts that write files or run commands keep the restriction.
@@ -246,6 +250,7 @@ running `apply` later in the same command triggers `infra.destroy`. Both `destro
 `code.embedded` covers shell options such as `bash -ec` and `bash -xc`,
 combined switches such as `perl -ne` and a program that an interpreter reads from a
 here-document, as in `python3 - <<EOF`. `node -c` only checks the syntax.
+The class also covers `php -r`, `bun -e` and `deno eval`.
 `docker exec` and `kubectl exec` pass a here-document on only with an option such as `-i`.
 `docker compose exec` always does.
 In a literal command, options after a shell, Node, Perl or Ruby script belong to the script.
@@ -267,6 +272,15 @@ SQL clients also trigger `database.drop` and `database.truncate` for statements
 in here-documents and in text piped from `echo` or `printf`. Checks follow the markers in order. A later step on the
 same line can read a body saved with `> FILE`. With ambiguous markers
 or a continued line, each check includes the rest of the script.
+SQL comments do not count up to the first quote, backtick, `$` or backslash in them. Neither
+does the word `truncate` alone in quotes.
+
+The text of a here-document does not count as commands if `cat` or `tee` only writes it to
+files, as in `cat > notes.md <<'EOF'`. This also applies to literal denials. Everything counts
+if another step could run the file or if an unquoted marker lets the shell expand
+a substitution in the text. Only simple steps such as `echo`, `ls`, `mkdir` or `chmod`
+may stand next to it.
+The pattern of `grep` or `rg` is text and does not trigger `file.secret`. The searched files do.
 A secret path at the start of a script line can trigger `file.secret`.
 
 ## Reason codes

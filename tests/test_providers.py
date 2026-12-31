@@ -81,6 +81,29 @@ def test_protocol(tmp_path, monkeypatch, kind, endpoint, header):
         providers._exchange(source, profile, job, 1)
 
 
+@pytest.mark.parametrize(
+    ("origin", "host", "port"),
+    [
+        ("https://[2001:db8::abcd]", "2001:db8::abcd", 443),
+        ("https://[2001:db8::abcd]:8443", "2001:db8::abcd", 8443),
+        ("http://127.0.0.1", "127.0.0.1", 80),
+    ],
+)
+def test_ipv6_origin(monkeypatch, origin, host, port):
+    source = Source(kind="ollama", origin=origin, models=["small"], region="eu", minimum_micros=1)
+    profile = Profile(source="east", model="small", cost_micros=1, daily_micros=10)
+    reached = []
+
+    def connect(address, *args):
+        reached.append(address)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr("socket.create_connection", connect)
+    with pytest.raises(ConnectionRefusedError):
+        providers._exchange(source, profile, _sample("pwd", "en", "analysis"), 1)
+    assert reached == [(host, port)]
+
+
 def test_restricted_routes():
     source = Source(
         kind="ollama",

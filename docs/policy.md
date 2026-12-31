@@ -205,7 +205,8 @@ cwd = "/home/me/project"
 - An allow applies to the current folder. `--anywhere` removes this limit. The
   folder must be spelled as the host reports it, which matters with symbolic
   links.
-- A denial applies in every folder. If an [action class](reference.md#action-classes)
+- A denial applies in every folder, in a chain of commands, behind a wrapper such as
+  `sudo` and with global options such as `git -C`. If an [action class](reference.md#action-classes)
   covers similar commands, the output names it.
 - A command with variables, quotes or redirections gets no rule. For a denial you
   get the class instead, if there is one.
@@ -525,6 +526,9 @@ preview applies the same outage routing to labeled and uncovered inputs
 without a model call. An escalating judge defaults to `elevated` (deny).
 The judge summary omits `escalate` for the default guard and enforce
 behavior. Explicit `true` also escalates in advise mode.
+
+`review_settings` appears when requirements for a review change. Its `changed_actions`
+names rules with a `confirmation` setting that now apply to another action.
 
 The summary counts labeled cases. The separate `coverage` section lists
 effective verdict changes for rule inputs outside the corpus, including

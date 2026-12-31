@@ -49,7 +49,8 @@ def main() -> int:
     signing = sub.add_parser("sign-installation", help="Sign reviewed installation pins offline")
     for item in ("input", "output", "key"):
         signing.add_argument("--" + item, type=Path, required=True)
-    signing.add_argument("--registration", type=Path, action="append", required=True)
+    # A path on the device, which can run another system.
+    signing.add_argument("--registration", action="append", required=True)
     recovery = sub.add_parser(
         "restore-settings", help="Restore a private settings file matching a trusted manifest"
     )
@@ -283,6 +284,9 @@ def main() -> int:
             return hosts.emit(args.host, Response.BLOCK, "hook_failure", False)
     if args.command in ("validate", "claude-settings", "host-settings"):
         stage = "configuration"
+        if args.command != "validate" and not args.config.is_absolute():
+            print("Use an absolute path for --config", file=sys.stderr)
+            return 1
         try:
             path = args.config.absolute() if args.command == "validate" else args.config
             config = Config.load(path)
@@ -291,6 +295,7 @@ def main() -> int:
             if args.command != "validate":
                 from .activation import fragment
 
+                stage = "registration"
                 settings_doc = fragment(
                     config,
                     args.config,
@@ -303,6 +308,9 @@ def main() -> int:
         except (OSError, ValueError, TypeError, RecursionError) as exc:
             if args.command == "validate":
                 print(f"Invalid {stage} [{validation_hint(exc)}]", file=sys.stderr)
+            elif stage == "registration":
+                # Fixed texts about the options and the mode.
+                print(f"No registration. {exc}", file=sys.stderr)
             else:
                 print("Invalid config or policy", file=sys.stderr)
             return 1

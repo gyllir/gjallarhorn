@@ -20,7 +20,9 @@ leaves a successfully installed policy in place. The private `.cursor` file besi
 acknowledgment. If a response is lost, the server recognizes an identical
 retry. Invalid lines stop delivery. Resolve the cause and preserve the log
 before attempting recovery. Use `upload` to replay the current file from
-the beginning without changing the cursor.
+the beginning. Without `audit_chain` it leaves the cursor unchanged. With
+`audit_chain = true` a complete replay moves the cursor to the end of the replayed
+records. Copy the cursor first if you need it as evidence.
 
 If the cached snapshot cannot be verified, sync identifies the file
 and preserves it. Stop the refresh timer and check the device scope,
@@ -90,7 +92,9 @@ gjallarhorn control refresh --url http://127.0.0.1:8765 --config "$state/device.
 The client validates each local record before sending a group. The server
 checks team, device, historical revisions and request IDs for every item
 in one transaction. A rejected record rolls back all new inserts in that
-group. Existing receipts from earlier calls remain intact. The response
+group. If the server refuses the content of a record (HTTP 422), the client sends
+the group again one by one, so the records before the refused one still arrive.
+Existing receipts from earlier calls remain intact. The response
 must acknowledge every ID in input order. A lost or inconsistent response
 leaves the cursor at the previous confirmed boundary. Replaying a group
 with identical payloads is safe. A final single record uses the original
@@ -98,7 +102,7 @@ single-event endpoint, except for a queued
 [receipt-bound approval](organization-rollout.md#late-records-after-a-policy-change).
 
 A refresh still processes at most 100 records. A full upload still starts
-at the beginning without changing the cursor. To narrow down a failure,
+at the beginning. To narrow down a failure,
 retry with the default batch size and preserve the log. The client never
 silently skips an invalid event. An old server can reject the batch
 endpoint. Update the server first or use the default. See the [local timing
@@ -198,6 +202,7 @@ a manifest reports `unchecked`. Inspect the following states.
 | pending | Drain the queue and check again. Investigate persistent lag. |
 | missing or stale | Check enrollment, independent scheduler and connectivity. The default stale threshold is ten minutes. |
 | changed | Investigate pins and settings. Preserve evidence before recovery. |
+| any state with `set_aside` | An operator [set refused records aside](recovery.md#a-refused-audit-record). The numbers are gaps in the central history. |
 | broken, rollback or mismatch | Isolate the client. Preserve queue, cursor, head and server receipts. Reconcile before re-enrollment. |
 
 A managed endpoint task may opt into repair of **one private settings

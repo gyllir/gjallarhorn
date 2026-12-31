@@ -205,6 +205,23 @@ def test_only_local_pipes(path):
         confirmation._connect(path, 1)
 
 
+def test_busy_pipe_ends_at_the_deadline(monkeypatch):
+    class Stuck:
+        def send_bytes(self, data):
+            time.sleep(3)
+
+    monkeypatch.setattr(windows, "Client", lambda *_: time.sleep(3))
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        windows.Pipe.connect(r"\\.\pipe\busy", 0.1)
+    monkeypatch.setattr(windows, "Client", lambda *_: Stuck())
+    channel = windows.Pipe.connect(r"\\.\pipe\busy", 0.1)
+    for send in (lambda: channel.sendall(b"action"), lambda: channel.shutdown(1)):
+        with pytest.raises(TimeoutError):
+            send()
+    assert time.monotonic() - start < 2
+
+
 def test_line_input(monkeypatch):
     keys = iter("ax\bb\xe0H1\r")
     monkeypatch.setattr(windows.msvcrt, "kbhit", lambda: True)
