@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import ssl
 from urllib.parse import urlencode
 
 import pytest
@@ -250,6 +251,21 @@ def test_budget_login_needs_a_mapped_team_before_browser(issuer, monkeypatch):
     for scope, team in (("budget", None), ("budget", "missing"), ("read", "A")):
         with pytest.raises(ValueError, match="mapped team"):
             login.login(cfg, scope, budget_team=team)
+
+
+@pytest.mark.parametrize("port", ["", ":8443"])
+def test_ipv6_issuer(monkeypatch, port):
+    seen = []
+
+    class Connection(login.HTTPSConnection):
+        def request(self, *_):
+            seen.append((self.host, self.port))
+            raise ConnectionError
+
+    monkeypatch.setattr(login, "HTTPSConnection", Connection)
+    with pytest.raises(ConnectionError):
+        login._json(f"https://[2001:db8::ab]{port}/realms/staff", ssl.create_default_context())
+    assert seen == [("2001:db8::ab", int(port[1:] or 443))]
 
 
 def test_equivalent_origin():

@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from gjallarhorn.bundle import issue
 from gjallarhorn.cli import run_hook
 from gjallarhorn.client import Client, activate, upload
-from gjallarhorn.local import Config
+from gjallarhorn.local import Config, validation_hint
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 EVENT = (EXAMPLES / "status.json").read_bytes()
@@ -1172,6 +1172,37 @@ def test_heartbeat_cannot_be_overtaken_by_release(release, chain, monkeypatch):
     assert len(server["seen"]) == 2
 
 
+def test_status_requires_the_link_of_a_chained_record(chain):
+    from gjallarhorn.client import status
+
+    path, config, client = chain
+    run_hook(path, EVENT)
+    assert status(config, client.origin)["queue"]["status"] == "ok"
+    record = json.loads(config.audit.read_text())
+    del record["chain"]
+    config.audit.write_text(json.dumps(record) + "\n")
+    report = status(config, client.origin)
+    assert not report["ok"] and report["queue"]["status"] == "invalid"
+
+
+@pytest.mark.parametrize("chained", [False, True])
+def test_only_a_chained_device_has_a_head(queue, monkeypatch, capsys, chained):
+    path, config, _ = queue
+    token = path.with_name("token")
+    token.write_text("secret")
+    token.chmod(0o600)
+    if chained:
+        path.write_text("audit_chain = true\n" + path.read_text())
+    config.anchor.write_text("{}")
+    config.anchor.chmod(0o600)
+    monkeypatch.setattr(Client, "sync", lambda self, config: config.snapshot())
+    monkeypatch.setattr("gjallarhorn.integrity.heartbeat", lambda *_: {})
+    options = ["--config", str(path), "--url", "http://127.0.0.1:8000", "--token-file", str(token)]
+    code, _, error = control(capsys, "refresh", *options)
+    assert (code != 0) is chained
+    assert ("not yet observed" in error) is not chained
+
+
 def test_delivery_lock_cannot_alias_the_policy(chain):
     path, _, _ = chain
     path.write_text(path.read_text().replace("snapshot.json", "events.jsonl.delivery.lock"))
@@ -1326,6 +1357,33 @@ def test_manifest_can_be_signed_on_another_system(tmp_path, folder):
     for bad in ("hooks.json", f"{folder}{sep}..{sep}hooks.json", f"{folder}{sep}{sep}hooks.json"):
         with pytest.raises(ValueError, match="pin"):
             sign(bad, "refused")
+
+
+def test_windows_ignores_the_case_of_a_pinned_path():
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    from gjallarhorn.integrity import names_file
+
+    pins = {"C:\\Users\\Alice\\state\\device.toml": "", "/home/alice/device.toml": ""}
+    assert names_file(pins, PureWindowsPath("c:\\users\\Alice\\state\\device.toml"))
+    assert not names_file(pins, PureWindowsPath("C:\\Users\\Bob\\state\\device.toml"))
+    assert names_file(pins, PurePosixPath("/home/alice/device.toml"))
+    assert not names_file(pins, PurePosixPath("/home/Alice/device.toml"))
+
+
+def test_sealing_refuses_a_path_that_signing_refuses(tmp_path):
+    from gjallarhorn.integrity import seal
+
+    (tmp_path / "state").mkdir()
+    files = [tmp_path / "device.toml", tmp_path / "hooks.json"]
+    for file in files:
+        file.write_text("{}")
+    seal(tmp_path / "pins", files)
+    for bad in (tmp_path / "state" / ".." / "hooks.json", Path("hooks.json")):
+        with pytest.raises(ValueError) as error:
+            seal(tmp_path / "other", [files[0], bad])
+        assert validation_hint(error.value).startswith("absolute_path:")
+    assert not (tmp_path / "other").exists()
 
 
 @pytest.mark.parametrize("system", ["PurePosixPath", "PureWindowsPath"])

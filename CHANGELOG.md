@@ -29,25 +29,38 @@ device for an exact allow of a command that no longer has a class.
 - On Windows, options of programs such as `ssh-keygen` keep their case. An allow for
   `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for
   functions without a standard PowerShell verb, again.
+- An allow for `Set-Content -Value a/b` in PowerShell no longer covers the text `a\b`.
+- `gjallarhorn rule` writes the test case with your spelling, so that it fits a length limit,
+  and names the class of a PowerShell program with its extension, such as `docker.exe`.
+- A Codex patch can name up to 1024 paths instead of 64.
 - If several PowerShell commands are denied, the leftmost one is reported, also for an alias.
-- File and folder names can contain an ideographic space or a zero-width joiner.
+- File and folder names can contain an ideographic space or a zero-width joiner, also those of
+  the program and the configuration in a hook registration.
 - A policy preview names rules with a `confirmation` setting that now apply to another action,
-  and shows a lost allow that another spelling of the same command used to hide.
+  and shows a lost allow that another spelling of the same command used to hide. It also
+  shows a removed restriction of a whole server or folder if a case only covers a narrower rule.
 - A new or local policy with a number for `escalate` is refused, such as `escalate = 0.0`,
   also by `control git-check`.
   Policies that are already published keep working until you replace them.
-- An explanation names the same class as the audit log for commands that are only partly read.
+- An explanation names the same class as the audit log for commands that are only partly read,
+  and the denied class if a personal rule stopped the action.
+- A model no longer gets the hint that `git clean -h` deletes files.
 - A device refuses changed rules of an additional team under a generation it already has,
   as it does for its own team and the organization.
 - `activate-hooks` refuses the audit log, sockets and other device files as output, and two hosts
   with the same file. It accepts an existing identical registration in a folder that only an
-  administrator can write to.
+  administrator can write to, and creates none of several files if one folder is not writable.
 - Registration conflicts on Windows name a changed configuration path, and `login-sync`
   names the plan setting `claude_profile`.
-- A configuration is refused if a gateway credential or CA path is also a state file.
+- A configuration is refused if a gateway credential, CA path or socket is also a state file, or
+  if two settings name one file with different capitalization. Such an audit log could damage
+  the policy on macOS.
+- On Windows, another capitalization of the configuration path no longer blocks a signed
+  installation.
 - A policy or assignment that expires or cannot be read during a review has its own
-  message. So do an exception without the required model explanation and an action that is
-  too large for a review or its archive. All of these named the reviewer before. Actions
+  message. So do an exception without the required model explanation, a device without the
+  endpoint or token for a central confirmation, and an action that is too large for a review
+  or its archive. All of these named the reviewer before. Actions
   too large for the archive no longer reach the reviewer.
 - The reviewer names a missing `--factor`, an unavailable security key or a cancelled MFA.
   Ctrl+Z on Windows declines the request and no longer ends the reviewer.
@@ -56,14 +69,21 @@ device for an exact allow of a command that no longer has a class.
 - A failed `register-factor` no longer leaves a file that blocks the next attempt.
 - A busy judge state file no longer discards a valid rating. An older rating never returns
   after the cache lifetime changed, and failures of one model no longer pause another one.
-- `validate` warns if one judge request costs more than the daily limit.
+  A missing gateway token or damaged budget file no longer pauses a healthy model.
+- `validate` warns if one judge request costs more than the daily limit or if `model` cannot be
+  a gateway route. In observe mode it no longer says that a missing shell parser blocks.
 - A refresh that fails halfway still frees the space of delivered records.
 - The check of `repair-audit` no longer blocks hooks while it reads a long queue.
 - Installation manifests can be signed on another operating system than the device.
 - `seal-installation`, `sign-installation`, `claude-settings` and `host-settings` name an
   existing output file, a relative path and a tool that delegation does not support.
+  `seal-installation` refuses a path with `..`, which signing refused later.
 - A malformed tool input is never repeated in the answer to the agent.
-- Decision reports mark a continuation that still depended on a central receipt.
+- Decision reports and SIEM records mark a continuation that still depended on a central receipt.
+- `control status` reports a record without its link as invalid on a device with an audit chain.
+  `control refresh` ignores an unrelated `.head` file on a device without one.
+- `decision-release` refuses a damaged reviewer key before it writes the grant.
+- A browser login accepts an issuer with an IPv6 address and no port.
 - The server accepts genuine records of older devices that it refused, which stopped their
   audit upload: exact rules for `nft`, `pacman -R`, `dpkg -r` or commands behind options such
   as `sudo -iu USER` next to a class that v0.5.0a8 added, version 1 denials under a length
@@ -97,6 +117,10 @@ device for an exact allow of a command that no longer has a class.
 - Team console: a decision trace leads back to the unsaved finding. A team assignment keeps
   a profile or source that is no longer available until you change it. Limits that are not
   a number are refused, also after another edit. They used to remove the limit.
+- Team console: the summary of the active controls shows an exception as blocked if a
+  confirmation setting forbids it. The console works on port 80.
+- The team dashboard counts **No usable approval** instead of **Reviewer unavailable**. The
+  number also contains approvals that a policy change discarded.
 - Team console: a failed evaluation keeps the earlier results and ratings. The text of an
   uncertain answer can be rated, also in `control model-assess`. **Test scope** accepts
   Windows directories.

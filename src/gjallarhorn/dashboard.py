@@ -183,7 +183,7 @@ def render(team: str, report: dict) -> str:
                         ("confirmed", "Confirmed"),
                         ("exceptions", "Of those, confirmed twice"),
                         ("declined", "Declined"),
-                        ("unavailable", "Reviewer unavailable"),
+                        ("unavailable", "No usable approval"),
                         ("assessed", "Valid hook assessments including cache hits"),
                         ("fallback", "No usable assessment"),
                         ("escalations", "High-risk escalations"),

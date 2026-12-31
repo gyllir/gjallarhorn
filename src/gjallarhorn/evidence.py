@@ -192,6 +192,10 @@ def case_action(args):
     opening = args.cmd == "decision-open"
     if not opening:
         paths.append(args.release_key)
+        public = bytes.fromhex(args.reviewer)
+        verification_key(public)
+        if public.hex() != args.reviewer:
+            raise ValueError("Expected a lowercase reviewer key")
     if len({p.resolve() for p in paths}) != len(paths) or os.path.lexists(args.output):
         raise ValueError("Use separate private files")
     context(args.challenge)

@@ -302,6 +302,8 @@ def _event(config: Config, line: bytes):
         trust.device,
     ):
         raise ValueError("Unexpected event scope")
+    if config.chain and not event.chain:
+        raise ValueError("Missing sequence")
     return event
 
 

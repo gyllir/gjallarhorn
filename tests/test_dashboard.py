@@ -151,6 +151,7 @@ def test_human_review_breakdown():
     }
     html = render("Platform", report)
     assert "High-risk escalations" in html and "Of those, confirmed twice" in html
+    assert "No usable approval" in html and "Reviewer unavailable" not in html
     assert "hidden-signature" not in html
     assert 'data-label="Human review">confirmed' in html
 

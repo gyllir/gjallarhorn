@@ -284,6 +284,43 @@ def test_legacy_identical_denial():
     assert not matches(event(rule_id="last", verdict="allow", response="continue"), policy, None)
 
 
+@pytest.mark.parametrize(
+    "outcome,response,conditional",
+    [("confirmed", "continue", True), ("confirmed", "continue", None), ("declined", "block", True)],
+)
+def test_forwarded_record_marks_a_continuation_that_needed_a_receipt(
+    outcome, response, conditional
+):
+    pytest.importorskip("fcntl")
+    import io
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.confirmation import statement
+    from gjallarhorn.event import Receipt
+    from gjallarhorn.siem import records
+
+    key = Ed25519PrivateKey.generate()
+    asked = event(**({"receipt_required": True} if conditional else {})).model_dump()
+    count = 2 if outcome == "confirmed" else 0
+    proof = {
+        "outcome": outcome,
+        "count": count,
+        "reviewer": key.public_key().public_bytes_raw().hex(),
+        "challenge": "b" * 64,
+        "signature": key.sign(statement(b"\xbb" * 32, asked, outcome, 2)).hex(),
+    }
+    changed = {k: v for k, v in asked.items() if v is not None}
+    record = event(**{**changed, "response": response, "confirmation": proof})
+    receipt = Receipt(
+        schema="gjallarhorn.audit.v1", received_at=datetime.now(UTC).isoformat(), event=record
+    )
+    line = receipt.model_dump_json(by_alias=True, exclude_unset=True).encode() + b"\n"
+    (sent,) = records(io.BytesIO(line), "demo", "A")
+    assert sent["response"] == response
+    assert sent.get("receipt_required") == (conditional if response == "continue" else None)
+
+
 @pytest.mark.parametrize("version", [1, 3])
 def test_deny_rule_cannot_authorize_allow(version):
     stop = Rule("stop", Bash("git push"), Verdict.DENY)

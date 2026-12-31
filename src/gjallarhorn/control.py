@@ -963,7 +963,8 @@ def remote(args):
         def deliver():
             if not config.audit.exists():
                 cursor = config.audit.with_name(config.audit.name + ".cursor")
-                if any(os.path.lexists(file) for file in (cursor, config.anchor, config.audit)):
+                traces = [cursor, config.audit, *([config.anchor] if config.chain else [])]
+                if any(map(os.path.lexists, traces)):
                     raise FileNotFoundError("Audit log missing after prior use")
                 print("Audit log not yet observed", file=sys.stderr)
                 return 0

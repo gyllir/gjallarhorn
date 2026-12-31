@@ -47,7 +47,10 @@ def _json(
     url: str, context: ssl.SSLContext, form: dict | None = None, *, timeout: float = 8
 ) -> dict:
     endpoint = urlsplit(url)
-    conn = HTTPSConnection(endpoint.hostname or "", endpoint.port, context=context, timeout=timeout)
+    # Without a port the last part of an IPv6 address would count as one.
+    conn = HTTPSConnection(
+        endpoint.hostname or "", endpoint.port or 443, context=context, timeout=timeout
+    )
     try:
         if form is None:
             conn.request("GET", endpoint.path)
