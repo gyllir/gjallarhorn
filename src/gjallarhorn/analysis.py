@@ -214,14 +214,23 @@ def _lexical(command: str) -> str:
     return text
 
 
-def _prints_one_line(words: list[str]) -> bool:
-    """Whether a printf format such as `'%s %s\\n'` is used once and joins all values."""
-    text = " ".join(words)
-    return bool(
-        words
-        and re.fullmatch(r"(?:[\w ,.:;=]*%s)+[\w ,.:;=]*(?:\\n)?", words[0])
-        and words[0].count("%s") >= len(words) - 1
-        and not re.search(r"[$`]", text)
+def _printed(words: list[str]) -> str:
+    """What printf prints. If the format has more than `%s` and `\\n`, only list the words."""
+    text, *values = words or [""]
+    count = text.count("%s")
+    if (
+        not count
+        or not re.fullmatch(r"(?:[^%\\]|%s|\\n)+", text)
+        or re.search(r"[$`]", " ".join(words))
+        or len(text) * len(values) > 65536
+    ):
+        return "\n".join(words)
+    # The format repeats until it has used every value. A missing value is empty.
+    parts = text.replace("\\n", "\n").split("%s")
+    values += [""] * (-len(values) % count or (0 if values else count))
+    rounds = (values[i : i + count] for i in range(0, len(values), count))
+    return "".join(
+        "".join(a + b for a, b in zip(parts, [*given, ""], strict=True)) for given in rounds
     )
 
 
@@ -359,8 +368,7 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
         if command_words[0] in {"echo", "printf"}:
             # Visible text for the next command of the pipeline. `printf` can print several lines.
             words = without_redirections(command_words[1:])
-            lines = command_words[0] == "printf" and not _prints_one_line(words)
-            heredoc = ("\n" if lines else " ").join(words)
+            heredoc = _printed(words) if command_words[0] == "printf" else " ".join(words)
         for group in flags:
             if group == "network.execute":
                 classes.insert(0, group)

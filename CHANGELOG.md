@@ -12,13 +12,19 @@ device for an exact allow of a command that no longer has a class.
   `kubectl drain`, commands behind `watch -n 5`, `parallel -j 4` and
   `sudo --preserve-env=LIST`, directories from `install -d`, and volumes such as
   `~/.aws:/root/.aws:ro`. `code.embedded` covers `php -r`, `bun -e` and `deno eval`.
+  `git checkout HEAD FILE` counts as `git.discard`, `systemctl disable --now` also as
+  `service.stop`, a PowerShell request that sends data also as `network.download`, and
+  `-OutFile` into a Windows folder as `file.system`. A download that runs through
+  `python3 /dev/stdin` or after `wget -qOsetup.py` counts as `network.execute`.
 - A denied chain also matches if only some of its steps have options such as `git -C DIR`
   or a wrapper such as `sudo`.
 - Text that `cat` or `tee` only writes to a file no longer counts as commands, neither for
   classes nor for literal denials.
 - Fewer false alarms: `jq . <(curl ...)`, the pattern of `grep` and `rg`, SQL comments and a
   quoted `TRUNCATE`, a literal preview behind `watch`, `/dev/tcp`, `dd` to `/dev/shm`,
-  `git clean -h`, a date in the name of a pushed branch, AWS resources named `delete-...`,
+  `git clean -h`, `kill -l`, `passwd -S`, `helm uninstall --dry-run`, `wipefs --no-act`,
+  `rsync --exclude .env` with paths such as `~/project/`, turning Defender protection on again,
+  a date in the name of a pushed branch, AWS resources named `delete-...`,
   `npm prune` in a container, `Set-Content -Value` and `rm -WhatIf` in PowerShell.
 - On Windows, options of programs such as `ssh-keygen` keep their case. An allow for
   `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for

@@ -604,7 +604,12 @@ def changed_paths(
         long = "" if tool == "curl" else r"|--output-document|--directory-prefix"
         _, given = _operands(words, names + long)
         letters = "o" if tool == "curl" else "OP"
-        found = [m[1] for w in words if (m := re.fullmatch(rf"-[A-Za-z]*[{letters}](/.*)", w))]
+        # Before a relative name, only switches can stand. Another option takes the rest.
+        switches = (
+            "[#0-9BfgGijJklLMnNOpqRsSvVZ]" if tool == "curl" else "(?:n[cdvHp]|[cdEFHkKmNpqrSvx46])"
+        )
+        joined = rf"-[A-Za-z]*[{letters}](/.*)|-{switches}*[{letters}](.+)"
+        found = [m[1] or m[2] for w in words if (m := re.fullmatch(joined, w))]
         found += [w for values in given.values() for w in values]
         return changed + [w for w in found if w not in _SINKS]
     return changed
@@ -697,6 +702,8 @@ def _previews(tool: str, words: list[str]) -> bool:
             ),
         ),
         "docker-compose": ("(?!)", "--dry-run", r"-v|--(volumes|remove-orphans)|--[a-z-]+=.*"),
+        "helm": ("(?!)", "--dry-run", r"--(no-hooks|keep-history|wait|debug)|--[a-z-]+=.*"),
+        "wipefs": (r"-[afq]*n[afnq]*", "--no-act", r"-[afq]+|--(all|force|quiet)|--[a-z-]+=.*"),
         "restic": ("-n", "--dry-run", r"--[a-z-]+=.*|--(prune|verbose|quiet|json|compact)|-[vqc]"),
         "aws": (
             "(?!)",
@@ -721,6 +728,20 @@ def _previews(tool: str, words: list[str]) -> bool:
     )
 
 
+def _names_path(args: list[str]) -> bool:
+    """Whether `git checkout` has an operand after the revision, without creating a branch."""
+    words = []
+    for word in without_redirections(args):
+        if re.fullmatch(r"[;&|()]+", word):
+            break
+        words.append(word)
+        if "`" in word or word.endswith("$"):
+            break  # The lexer splits a substitution into words.
+    operands, _ = _operands(words, r"--(?:conflict|unified|inter-hunk-context)|-U")
+    creates = abbreviates(words, "--orphan") or any(re.match(r"-[a-zA-Z]*[bB]", w) for w in words)
+    return len(operands) > 1 and not creates
+
+
 def _discards(verb: str, args: list[str], options: list[str]) -> bool:
     """Git commands that drop uncommitted or stashed work. Ambiguous operands stay unmatched."""
     if verb in {"checkout", "switch"}:
@@ -733,6 +754,7 @@ def _discards(verb: str, args: list[str], options: list[str]) -> bool:
                 and (
                     ("--" in args and args[-1] != "--")
                     or any(w.startswith((".", ":")) for w in args)
+                    or _names_path(args[1:])
                 )
             )
         )
@@ -884,6 +906,22 @@ def _probes_only(args: list[str]) -> bool:
         re.fullmatch(r"%?[0-9]+|[$](?:[!$?]|\w+|[{]\w+[}])|[<>&|]*[<>][<>&|]*", word)
         or word in _SINKS
         for word in targets
+    )
+
+
+def _lists_signals(args: list[str]) -> bool:
+    """`kill -l` only prints the names of signals."""
+    first, *names = without_redirections(args) or [""]
+    listing = first in {"-l", "-L", "--list", "--table"}
+    return listing and all(re.fullmatch(r"\w+", w) for w in names)
+
+
+def _account_status(args: list[str]) -> bool:
+    """`passwd -S` only prints the state of a password."""
+    words = without_redirections(args)
+    options = [w for w in words if re.fullmatch(r"-a?Sa?|--status", w)]
+    return bool(options) and all(
+        w in options or re.fullmatch(r"-a|--all|[\w.][\w.-]*", w) for w in words
     )
 
 
@@ -1181,7 +1219,11 @@ def _windows(tool: str, args: list[str], fixed: bool) -> list[str]:
     ):
         found.append("service.disable")
     if (
-        (tool == "set-mppreference" and "-disable" in text)
+        (
+            tool == "set-mppreference"
+            # `$false` turns this protection on again.
+            and re.search(r"-disable\w*+(?!(?: ?: ?| )(?:[$]false|0)(?: |$))", text)
+        )
         or (tool in {"set-mppreference", "add-mppreference"} and "-exclusion" in text)
         or tool == "set-executionpolicy"
     ):
@@ -1207,14 +1249,24 @@ def _windows(tool: str, args: list[str], fixed: bool) -> list[str]:
         tool == "msiexec" and any(re.match(r"//?(x|uninstall)", w) for w in words)
     ):
         found.append("package.remove")
+    saved: list[str] = []
     if tool in {"invoke-webrequest", "invoke-restmethod", "start-bitstransfer", "iwr", "irm"}:
-        sends = (
-            option("body", 3)
+        uploads = re.search(r"-t[a-z]*[ :]upload", text)
+        if (
+            uploads
+            or option("body", 3)
             or option("infile", 4)
             or option("form", 3)
-            or re.search(r"-me?t?h?o?d?[ :](post|put|patch)|-t[a-z]*[ :]upload", text)
-        )
-        found.append("network.upload" if sends else "network.download")
+            or re.search(r"-me?t?h?o?d?[ :](post|put|patch)", text)
+        ):
+            found.append("network.upload")
+        # A web request that sends data still returns an answer.
+        if not (uploads and tool == "start-bitstransfer"):
+            found.append("network.download")
+        output = re.compile(r"-(?:outf|dest)[a-z]*(?::(.+))?")
+        saved = [
+            m[1] or w for before, w in pairwise([*words, ""]) if (m := output.fullmatch(before))
+        ]
     if tool in {"cmd", "powershell", "pwsh"} and any(
         re.match(r"-[ce]|-file|//?[ckr]$", w) for w in words
     ):
@@ -1255,7 +1307,7 @@ def _windows(tool: str, args: list[str], fixed: bool) -> list[str]:
             # A drive alone is no file. `if a > b:` in a script only looks like one.
             and not re.fullmatch(r"[a-z]:", w)
         )
-    ]
+    ] + saved
     if (
         tool == "copy-item"
         and fixed
@@ -1395,6 +1447,8 @@ def script_operand(tool: str, args: list[str]) -> str | None:
     code, values = spec
     operands, _ = _operands(words, values)
     script = operands[0] if operands else "-"
+    if re.fullmatch(r"/dev/(?:stdin|fd/0)|/proc/self/fd/0", script):
+        script = "-"
     own = _own_options(tool, words)
     if any(re.match(code, w) or w in {"--version", "--help"} for w in own):
         return None
@@ -1723,7 +1777,11 @@ def detect(
                 for kind in w.partition("/")[0].split(",")
             ):
                 result.append(cls)
-    if tool == "helm" and verb in {"uninstall", "delete", "un", "del"}:
+    if (
+        tool == "helm"
+        and verb in {"uninstall", "delete", "un", "del"}
+        and not (exempt and _previews(tool, args))
+    ):
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
         result.append("docker.volume_remove")
@@ -1853,10 +1911,14 @@ def detect(
         result.append("permissions.recursive" if tool == "chmod" else "ownership.recursive")
     if tool == "dropdb" or _resets_database(tool, args):
         result.append("database.drop")
-    if tool == "wipefs" and (
-        flags & {"-a", "-o"}
-        or abbreviates(args, "--all", "--offset")
-        or any(a.startswith("--offset=") or re.match(r"^-[afnq]*[ao]", a) for a in args)
+    if (
+        tool == "wipefs"
+        and (
+            flags & {"-a", "-o"}
+            or abbreviates(args, "--all", "--offset")
+            or any(a.startswith("--offset=") or re.match(r"^-[afnq]*[ao]", a) for a in args)
+        )
+        and not (exempt and _previews(tool, args))
     ):
         result.append("disk.write")
     if tool in {
@@ -1934,7 +1996,11 @@ def detect(
         result.append("docker.prune")
     if tool == "systemctl" and verb in {"stop", "disable"}:
         result.append("service." + verb)
-    if tool in {"kill", "killall", "pkill"} and not (tool == "kill" and _probes_only(args)):
+    if tool == "systemctl" and verb in {"disable", "mask"} and "--now" in options:
+        result.append("service.stop")
+    if tool in {"kill", "killall", "pkill"} and not (
+        tool == "kill" and (_probes_only(args) or (listed and _lists_signals(args)))
+    ):
         result.append("process.stop")
     if tool == "crontab":
         listing = without_redirections(args) if listed else []
@@ -1983,7 +2049,9 @@ def detect(
         result.append("network.modify")
     if tool in {"mkfs", "mkswap"} or tool.startswith("mkfs."):
         result.append("disk.format")
-    if tool in {"useradd", "usermod", "userdel", "adduser", "deluser", "passwd"}:
+    if tool in {"useradd", "usermod", "userdel", "adduser", "deluser", "passwd"} and not (
+        tool == "passwd" and listed and _account_status(args)
+    ):
         result.append("account.modify")
     changed = changed_paths(tool, args, displayed, preview)
     if any(map(_system_path, changed)) or (
@@ -1997,7 +2065,7 @@ def detect(
         w.startswith("--delete-e") for w in args
     )
     excluded = set()
-    if leaves_out and tool == "rsync" and exempt:
+    if leaves_out and tool == "rsync" and previewable:
         excluded = _rsync_exclusions(options)
     if tool == "jq":
         excluded = _jq_filter(options)

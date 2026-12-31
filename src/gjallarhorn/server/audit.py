@@ -43,6 +43,7 @@ _WIDENED = frozenset(
         "firewall.clear",
         "firewall.modify",
         "git.clean",
+        "git.discard",
         "network.download",
         "network.execute",
         "network.upload",
@@ -50,6 +51,7 @@ _WIDENED = frozenset(
         "package.remove",
         "python.install",
         "scheduler.modify",
+        "service.stop",
     }
 )
 

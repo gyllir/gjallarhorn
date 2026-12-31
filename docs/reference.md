@@ -206,6 +206,9 @@ to several classes.
 `shred`. Deleting a single file with `rm` has no class of its own. It stays an
 unmatched action and needs a decision.
 
+`git checkout NAME` can select a branch or a file, so it has no class. With a revision
+and a path, as in `git checkout HEAD src/app.py`, it matches `git.discard`.
+
 Checks follow commands passed to `ssh`, `docker exec` and `kubectl exec`.
 Simple listings through them and `watch` count as queries. A wrapper such as
 `xargs` can add arguments and trigger a restriction.
