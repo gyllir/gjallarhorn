@@ -144,7 +144,7 @@ class JudgeRequest:
             raise ValueError("Required judge needs escalation")
         if type(self.shadow) is not bool or (self.shadow and self.share != "analysis"):
             raise ValueError("Shadow comparisons require analysis")
-        if self.escalate not in (None, False, True) or type(self.escalate) is int:
+        if self.escalate is not None and type(self.escalate) is not bool:
             raise ValueError("Expected boolean")
         if self.escalate and self.share == "shape":
             raise ValueError("Escalation requires analysis or command")
@@ -563,8 +563,11 @@ class Policy:
             # Version 2 has no setting to opt out, so it never escalates.
             if version == 2:
                 options["escalate"] = False
-            if new and type(options.get("escalate")) is float:
-                raise ValueError("Expected boolean")
+            if type(number := options.get("escalate")) is float:
+                if new or number not in (0.0, 1.0):
+                    raise ValueError("Expected boolean")
+                # Earlier releases accepted 0.0 like an absent setting and 1.0 like true.
+                options["escalate"] = True if number else None
             judge = JudgeRequest(**options)
         if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
             raise ValueError("Expected revision and rules")

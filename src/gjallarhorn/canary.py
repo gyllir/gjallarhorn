@@ -23,7 +23,7 @@ class Canary(BaseModel):
         raw = self.rollback.encode()
         if len(raw) > 1024 * 1024 or b"\0" in raw or not current.revision:
             raise ValueError("Expected an existing policy and bounded fallback")
-        fallback = Policy.parse(raw)
+        fallback = Policy.parse(raw, new=True)
         if (
             fallback.revision in (current.revision, candidate)
             or replace(fallback, revision=current.revision) != current

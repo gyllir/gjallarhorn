@@ -357,6 +357,14 @@ def save(db, registry, principal, update, *, propose=False):
         raise HTTPException(409, "Reload model review requirements")
     org = registry.organization
     gen = _validate(db, registry, update)
+    lock_team(db, (org, principal["team"]))
+    # A revocation may have committed while this writer waited for the locks.
+    if not db.execute(
+        """SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s
+        AND active AND kind='admin'""",
+        (org, principal["team"], principal["id"]),
+    ).fetchone():
+        raise HTTPException(403, "Forbidden")
     if not propose:
         return _publish(db, org, principal, update.config.model_dump(), gen)
     if _blocking(_pending(db, registry, principal, gen)):

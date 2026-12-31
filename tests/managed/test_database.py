@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+import os
 import secrets
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -715,6 +718,22 @@ def test_rotate_database_credentials_without_service_restart(database, tmp_path)
         assert client.request("GET", "/v1/memberships")[0]["id"] == "operator"
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Needs POSIX")
+def test_a_pipe_as_database_credentials_is_refused(tmp_path):
+    path = tmp_path / "credentials"
+    os.mkfifo(path, 0o600)
+    code = """
+import sys
+from pathlib import Path
+from gjallarhorn.server.database import connect_string
+connect_string("dbname=trial", Path(sys.argv[1]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, path], capture_output=True, text=True, timeout=15, check=False
+    )
+    assert "Unsafe credential file" in result.stderr
+
+
 def test_explicit_database_tls(tmp_path):
     from gjallarhorn.server.database import configure
 
@@ -762,9 +781,6 @@ def test_offboard_all_devices_and_block_delayed_grants(database, server, tmp_pat
 
 
 def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkeypatch):
-    import os
-    import subprocess
-
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
 
@@ -1037,7 +1053,9 @@ def test_split_access(issuer, postgres, tmp_path, signing_key, tls_files, monkey
 def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
     from dataclasses import replace
 
-    from gjallarhorn.server import budget
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import budget, findings
     from gjallarhorn.server.providers import Registry
     from gjallarhorn.server.store import bind, revoke
 
@@ -1076,6 +1094,9 @@ def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
         reject(403, actor.request, "GET", "/v1/memberships")
         reader = Client(reports[0], actor.token)
         reject(403, reader.request, "GET", "/v1/memberships")
+        with psycopg.connect(reports_dsn, row_factory=dict_row) as db:
+            queue = findings.queue(db, ("split", "A"), specialists_only=True, split=True)
+            assert not queue["rows"]
         revoke(owner, "split", "B", "other-duty")
         assert reader.request("GET", "/v1/memberships")[0]["kind"] == "policy"
         assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"

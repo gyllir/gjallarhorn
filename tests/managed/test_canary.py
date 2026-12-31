@@ -219,6 +219,23 @@ def test_invalid_cohorts_and_permissions(database, server, tmp_path):
     assert other.sync(config).policy.revision == "B1"
 
 
+def test_rollback_keeps_the_escalation_of_a_stored_number():
+    from gjallarhorn.policy import Policy
+
+    judge = '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate='
+    stable = Policy.parse(
+        (
+            'version=3\nrevision="B1"\nrules=[{id="x",effect="allow",argv=["pwd"]}]' + judge + "0.0"
+        ).encode()
+    )
+    changed = 'version=3\nrevision="B3"\nrules=[{id="x",effect="allow",argv=["pwd"]}]' + judge
+    for value in ("false", "0.0", "true"):
+        with pytest.raises(ValueError):
+            Canary(devices=["client"], rollback=changed + value).verify(stable, "B2")
+    same = changed.removesuffix("escalate=")
+    assert Canary(devices=["client"], rollback=same).verify(stable, "B2")
+
+
 def test_independent_canary_review(database, server, tmp_path):
     org = "canary-review"
     team, other, config = setup(database, server, tmp_path, org)

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("psycopg")
+import psycopg
 from fastapi import HTTPException
 
 from gjallarhorn.client import Client, Rejected
@@ -601,6 +602,69 @@ def test_model_review_separates_people_across_teams(database, tmp_path):
             with db.transaction():
                 gateway.decide(db, models, peer, pending["id"], "rejected")
             assert gateway.view(db, models, peer)["generation"] == 0
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_revoked_administrator_cannot_finish_a_waiting_update(database, tmp_path, independent):
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import gateway
+    from gjallarhorn.server.store import revoke
+
+    org = f"ai-revoked-{independent}".lower()
+    admins = [{"team": "A", "id": "lead"}, {"team": "A", "id": "peer"}]
+    models = Registry.model_validate(
+        dict(registry(org).model_dump(), admins=admins, independent_review=independent)
+    )
+    enroll(database, org, "A", "lead", "admin")
+    revoke(database, org, "A", "lead")
+    update = gateway.Update(expected_generation=0, config=dict(CONFIG, teams={}))
+    lead = {"organization": org, "team": "A", "id": "lead", "kind": "admin"}
+    with psycopg.connect(database, row_factory=dict_row) as db:
+        with pytest.raises(HTTPException) as refused:
+            gateway.save(db, models, lead, update, propose=independent)
+        assert refused.value.status_code == 403 and not gateway._head(db, org)
+
+
+def test_model_check_needs_a_reviewer_for_the_open_proposal(database):
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import gateway
+    from gjallarhorn.server.model_check import check
+    from gjallarhorn.server.store import bind
+
+    org = "ai-unreviewable"
+    people = [("A", "lead", b"a"), ("B", "alias", b"a"), ("B", "lead", b"b"), ("B", "third", b"c")]
+    for team in ("A", "B"):
+        enroll(database, org, team, "client", "device")
+    for team, name, subject in people:
+        bind(database, org, team, name, subject * 32)
+    models = Registry.model_validate(
+        dict(
+            registry(org).model_dump(),
+            admins=[{"team": team, "id": name} for team, name, _ in people],
+            independent_review=True,
+        )
+    )
+    with psycopg.connect(database, row_factory=dict_row) as db:
+        gateway.save(
+            db,
+            models,
+            {"organization": org, "team": "A", "id": "lead", "kind": "admin"},
+            gateway.Update(expected_generation=0, config=dict(CONFIG, teams={})),
+            propose=True,
+        )
+    assert "invalid_proposal" not in check(database, models)["issues"]
+    three = models.model_copy(update={"admins": models.admins[:3]})
+    # The digest of the registry covers its administrators.
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE model_proposals SET registry_digest=%s WHERE organization=%s",
+            (gateway._digest(three), org),
+        )
+    issues = check(database, three)["issues"]
+    assert "invalid_proposal" in issues and "no_independent_pair" not in issues
 
 
 def test_shared_failover_window(database, tmp_path):

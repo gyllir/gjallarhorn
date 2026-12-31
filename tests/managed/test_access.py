@@ -417,14 +417,17 @@ token_file="device.token"
         deliver(4, groups, ["first"], False)
 
 
-def test_keycloak_membership_refresh(issuer, monkeypatch):
+@pytest.mark.parametrize("realm", ["staff", "staff.example.test"])
+def test_keycloak_membership_refresh(issuer, monkeypatch, realm):
     from dataclasses import replace
     from uuid import uuid4
 
     from gjallarhorn.client import Client
     from gjallarhorn.server.directory import Directory, Entry, keycloak_entry
 
-    cfg = replace(issuer[0], profile="keycloak", issuer="https://issuer.example.test/realms/staff")
+    cfg = replace(
+        issuer[0], profile="keycloak", issuer=f"https://issuer.example.test/realms/{realm}"
+    )
     directory = Directory.model_validate(
         {"organization": cfg.organization, "groups": {"group1": {"team": "A", "role": "reader"}}}
     )
@@ -436,7 +439,7 @@ def test_keycloak_membership_refresh(issuer, monkeypatch):
 
     def get(client, method, path):
         assert client.host == "issuer.example.test" and method == "GET"
-        assert path.startswith("/admin/realms/staff/users/" + entry.subject)
+        assert path.startswith(f"/admin/realms/{realm}/users/" + entry.subject)
         if "groups?" in path:
             return pages.pop(0)
         return {"id": entry.subject, "enabled": enabled}

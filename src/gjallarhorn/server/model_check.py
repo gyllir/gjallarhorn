@@ -102,6 +102,14 @@ def check(dsn: str, registry: Registry):
                         expected_generation=pending["base_generation"], config=pending["config"]
                     )
                     gateway.validate_catalog(db, registry, update.config)
+                    if not hidden and not any(
+                        row and row["independent"]
+                        for row in (
+                            gateway._pending(db, registry, admin, result["generation"])
+                            for admin in admins
+                        )
+                    ):
+                        raise ValueError("No independent reviewer")
                 except (ValueError, HTTPException):
                     issues.append("invalid_proposal")
     return {**result, "ok": not issues}
