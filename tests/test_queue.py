@@ -16,8 +16,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from gjallarhorn.bundle import issue
 from gjallarhorn.cli import run_hook
-from gjallarhorn.client import Client, activate, upload
 from gjallarhorn.local import Config, validation_hint
+from gjallarhorn.client import Client, RefusedRecord, Rejected, activate, upload
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 EVENT = (EXAMPLES / "status.json").read_bytes()
@@ -142,6 +142,30 @@ def test_failed_refresh_still_frees_confirmed_space(queue, monkeypatch, size):
         upload(client, config, incremental=True, batch_size=size)
     assert sent == original[: len(sent)] and len(sent) > 80
     assert ids(config) == original[len(sent) :]
+    assert run_hook(path, EVENT) == ""
+
+
+def test_records_before_a_refused_one_are_delivered_once(queue, monkeypatch):
+    path, config, client = queue
+    while not run_hook(path, EVENT):
+        pass
+    original = ids(config)
+    refused = original[88]
+    sent = []
+
+    def receive(method, url, body):
+        group = [e["request_id"] for e in body.get("events", [body])]
+        if refused in group:
+            raise Rejected(422)
+        sent.extend(group)
+        return {"request_ids": group} if "events" in body else body
+
+    monkeypatch.setattr(client, "receipt", receive)
+    for _ in range(2):
+        with pytest.raises(RefusedRecord, match=refused):
+            upload(client, config, incremental=True, batch_size=10)
+        assert sent == original[:88]
+    assert ids(config) == original[88:]
     assert run_hook(path, EVENT) == ""
 
 

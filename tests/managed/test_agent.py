@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 
 pytest.importorskip("psycopg")
+import psycopg
+
 from gjallarhorn.agent import Agent
 from gjallarhorn.client import Client, upload
 from gjallarhorn.hook import assess
@@ -48,6 +51,7 @@ def test_agent_assignment_and_delegation(database, server, tmp_path):
         "/v1/events",
         dict(
             entry,
+            request_id=str(uuid4()),
             reason="matched",
             verdict="allow",
             rule_id="pwd",
@@ -84,3 +88,30 @@ parent="parent"
     with pytest.raises(ValueError):
         enroll(database, org, "A", "grandchild", "device", agent=replace(child, parent="child"))
     assert "agent" not in t.device.request("GET", "/v1/assignment")["payload"]
+
+
+def test_older_powershell_denial_and_reserved_id(database, server, tmp_path):
+    org = "olderagent"
+    t = Team(database, server, tmp_path, org, "A")
+    publish(
+        t.admin, "A", 'version=3\nrevision="v1"\nrules=[{id="pwd",effect="allow",argv=["pwd"]}]'
+    )
+    agent = Agent("claude_code", "fast", "app", "check", ("shell.exec",))
+    client = Client(server[0], enroll(database, org, "A", "bound", "device", agent=agent))
+    t.path.write_text(t.path.read_text().replace('device="client"', 'device="bound"'))
+    client.sync(Config.load(t.path))
+    assess(t.path, b'{"kind":"shell.exec","command":"pwd"}', source="action_json")
+    denial = json.loads(Config.load(t.path).audit.read_text())
+    assert denial["reason"] == "agent_scope"
+    # Clients up to v0.5.0a3 denied every PowerShell command of a bound agent.
+    older = dict(denial, source="claude_powershell", request_id=str(uuid4()))
+    assert client.request("POST", "/v1/events", older)
+    wrong = dict(denial, source="claude_code", request_id=str(uuid4()))
+    reject(422, client.request, "POST", "/v1/events", wrong)
+    with psycopg.connect(database) as db:
+        db.execute(
+            """INSERT INTO audit_events(organization,team,device,request_id,superseded_by)
+            VALUES (%s,'A','bound',%s,1)""",
+            (org, wrong["request_id"]),
+        )
+    reject(409, client.request, "POST", "/v1/events", wrong)

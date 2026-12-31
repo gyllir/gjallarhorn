@@ -92,7 +92,9 @@ gjallarhorn control refresh --url http://127.0.0.1:8765 --config "$state/device.
 The client validates each local record before sending a group. The server
 checks team, device, historical revisions and request IDs for every item
 in one transaction. A rejected record rolls back all new inserts in that
-group. Existing receipts from earlier calls remain intact. The response
+group. If the server refuses the content of a record (HTTP 422), the client sends
+the group again one by one, so the records before the refused one still arrive.
+Existing receipts from earlier calls remain intact. The response
 must acknowledge every ID in input order. A lost or inconsistent response
 leaves the cursor at the previous confirmed boundary. Replaying a group
 with identical payloads is safe. A final single record uses the original

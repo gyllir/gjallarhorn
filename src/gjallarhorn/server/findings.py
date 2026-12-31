@@ -85,18 +85,27 @@ def change(db, scope, actor, device, request_id: UUID, update: Change, *, specia
 type QueueView = Literal["all", "unresolved", "attention"]
 
 
-def queue(db, scope, before=None, view: QueueView = "all", *, specialists_only=False):
+def queue(db, scope, before=None, view: QueueView = "all", *, specialists_only=False, split=False):
+    # The same conflicts end the owner's access. A split service sees other teams only here.
+    conflicts = (
+        "public.gj_duty_conflicts c WHERE (c.organization,c.team,c.id)=(p.organization,p.team,p.id)"
+        if split
+        else """principals c WHERE c.active AND c.organization=p.organization
+            AND c.external_subject=p.external_subject AND c.kind<>p.kind"""
+    )
     # Resolve the latest version before applying the cursor or the view.
     result = db.execute(
-        """WITH latest AS (
+        f"""WITH latest AS (
       SELECT DISTINCT ON (device,request_id) device,request_id,version,serial,priority,owner,state,created_at,expires_at
       FROM finding_updates WHERE organization=%s AND team=%s
       ORDER BY device,request_id,version DESC),
       visible AS (
-      SELECT latest.*,CASE WHEN expires_at<=now() THEN 'expired' ELSE state END AS status,(p.active AND (NOT %s OR p.kind='responder')) AS assigned,
-        state<>'resolved' AND (NOT p.active OR (%s AND p.kind<>'responder') OR coalesce(expires_at<=now(),false)
+      SELECT latest.*,CASE WHEN expires_at<=now() THEN 'expired' ELSE state END AS status,assigned,
+        state<>'resolved' AND (NOT assigned OR coalesce(expires_at<=now(),false)
           OR state='escalated' OR (priority='critical' AND state<>'accepted')) AS attention
-      FROM latest JOIN principals p ON p.organization=%s AND p.team=%s AND p.id=latest.owner),
+      FROM latest JOIN principals p ON p.organization=%s AND p.team=%s AND p.id=latest.owner
+      CROSS JOIN LATERAL (SELECT p.active AND (NOT %s OR (p.kind='responder'
+        AND NOT EXISTS (SELECT 1 FROM {conflicts}))) AS assigned) access),
       page AS (
       SELECT * FROM visible
       WHERE (%s::bigint IS NULL OR serial<%s) AND
@@ -107,7 +116,7 @@ def queue(db, scope, before=None, view: QueueView = "all", *, specialists_only=F
         count(*) FILTER(WHERE status='expired') AS expired,
         count(*) FILTER(WHERE NOT assigned AND state<>'resolved') AS unassigned,
         (SELECT jsonb_agg(page ORDER BY serial DESC) FROM page) AS rows FROM visible""",
-        (*scope, specialists_only, specialists_only, *scope, before, before, view),
+        (*scope, *scope, specialists_only, before, before, view),
     ).fetchone()
     rows = result.pop("rows") or []
     return {

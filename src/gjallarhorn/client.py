@@ -321,16 +321,13 @@ def _send(client: Client, trust, events: list[dict], *, release: bool = False):
 
 
 def _deliver(client: Client, trust, events: list[dict]) -> None:
-    """Send queued records and name the one that the server refuses."""
+    """Send queued records. If the server refuses a single one, name it."""
     try:
         _send(client, trust, events)
     except Rejected as exc:
-        if exc.status != 422:
-            raise
-        if len(events) == 1:
+        if exc.status == 422 and len(events) == 1:
             raise RefusedRecord(events[0]["request_id"]) from None
-        for event in events:
-            _deliver(client, trust, [event])
+        raise
 
 
 def _replay(client: Client, trust, events: list[dict]) -> tuple[int, Rejected | None]:
@@ -505,6 +502,7 @@ def upload(
         try:
             while stream.tell() < end:
                 events: list[dict] = []
+                start = stream.tell()
                 size = min(UPLOAD_LIMIT - count, batch_size) if incremental else batch_size
                 while stream.tell() < end and len(events) < size:
                     event = _event(config, stream.readline(4097)).model_dump(exclude_unset=True)
@@ -513,12 +511,20 @@ def upload(
                     events.append(event)
                     if through and event["chain"]["number"] == through:
                         break
-                with delivery(config, client.remaining(LOCK_SECONDS)):
-                    if config.chain and not incremental:
-                        accepted, refused = _replay(client, config.trust, events)
-                    else:
-                        _deliver(client, config.trust, events)
-                        accepted = len(events)
+                try:
+                    with delivery(config, client.remaining(LOCK_SECONDS)):
+                        if config.chain and not incremental:
+                            accepted, refused = _replay(client, config.trust, events)
+                        else:
+                            _deliver(client, config.trust, events)
+                            accepted = len(events)
+                except Rejected as exc:
+                    if exc.status != 422 or isinstance(exc, RefusedRecord):
+                        raise
+                    # Repeat one by one. This keeps what arrives before the refused record.
+                    batch_size = 1
+                    stream.seek(start)
+                    continue
                 count += accepted
                 if incremental:
                     atomic_write(cursor, encoded(_cursor(stream, client.origin)))

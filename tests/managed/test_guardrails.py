@@ -15,7 +15,7 @@ from gjallarhorn.hook import assess
 from gjallarhorn.integrity import digest, heartbeat, repair, seal, verify
 from gjallarhorn.server.export import export_events
 from gjallarhorn.server.learning import proposals
-from gjallarhorn.server.store import enroll, publish_baseline
+from gjallarhorn.server.store import enroll, publish_baseline, revoke
 from gjallarhorn.siem import forward
 
 from .support import Team, backdate, publish, reject, superseded, unpublished_counts
@@ -259,6 +259,10 @@ def test_records_arrive_after_one_is_set_aside(database, refused, monkeypatch, c
 
     (signal,) = signals(BytesIO(json.dumps([row]).encode()), org, "A")
     assert signal["set_aside"] == 1
+    revoke(database, org, "A", "client")
+    report = team.admin.request("GET", "/v1/teams/A/report")
+    assert report["integrity"] == []
+    assert [(d["status"], d["set_aside"]) for d in report["devices"]] == [("revoked", [3])]
 
 
 def test_replay_after_the_last_record_is_set_aside(database, refused, monkeypatch):

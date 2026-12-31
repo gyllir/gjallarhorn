@@ -329,6 +329,7 @@ def create_app(
             before,
             view,
             specialists_only=specialists_only,
+            split=service != "combined",
         )
 
     @app.get("/v1/teams/{team}/findings/{device}/{request_id}")
@@ -633,8 +634,11 @@ def create_app(
     def team_report(team: str, principal=authenticated, db=connection):
         scope = check(principal, team, "admin", "reader")
         devices = reporting.devices(db, scope, public_key)
+        gaps = integrity.gaps(db, scope)
         for device in devices:
             device.pop("signer", None)
+            if device["id"] in gaps:
+                device["set_aside"] = gaps[device["id"]]
         return {
             "organization": scope[0],
             "team": team,
@@ -705,7 +709,6 @@ def create_app(
         scope = check(principal, principal["team"], "device")
         if (event.organization, event.team, event.device) != (*scope, principal["id"]):
             raise HTTPException(403, "Event scope mismatch")
-        validate_agent(db, scope, event)
         key = (*scope, principal["id"], event.request_id)
         # Required nullable fields are part of the signed record. Never add
         # absent optional fields to a chain or a retry from an older client.
@@ -738,6 +741,7 @@ def create_app(
         if stored and not release:
             return event.request_id
         try:
+            validate_agent(db, scope, event)
             superseded = validate_event(db, scope, event, release=release)
             if release and superseded:
                 raise HTTPException(422, "Approval no longer authorized")

@@ -204,6 +204,37 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
         notifications.forward(database, args)
 
 
+def test_owner_with_conflicting_duties_needs_attention(database, server, tmp_path):
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import findings
+    from gjallarhorn.server.store import bind
+
+    org = "queue-duties"
+    Team(database, server, tmp_path, org, "A")
+    enroll(database, org, "B", "client", "device")
+    bind(database, org, "A", "triage", b"s" * 32, kind="responder")
+    with psycopg.connect(database) as db:
+        db.execute(
+            """WITH receipt AS (
+            INSERT INTO audit_events (organization,team,device,request_id,event)
+            VALUES (%s,'A','client',gen_random_uuid(),'{"verdict":"review"}') RETURNING *)
+            INSERT INTO finding_updates(organization,team,device,request_id,version,actor,owner,priority,state,note)
+            SELECT organization,team,device,request_id,1,'triage','triage','medium','open','Review' FROM receipt""",
+            (org,),
+        )
+
+    def summary():
+        with psycopg.connect(database, row_factory=dict_row) as db:
+            result = findings.queue(db, (org, "A"), specialists_only=True)["summary"]
+            assert findings.queue(db, (org, "A"))["summary"]["attention"] == 0
+        return result["attention"], result["unassigned"]
+
+    assert summary() == (0, 0)
+    bind(database, org, "B", "author", b"s" * 32, kind="policy")
+    assert summary() == (1, 1)
+
+
 def test_attention_is_filtered_before_pagination(database, server, tmp_path, capsys):
     org = "queue-pages"
     team = Team(database, server, tmp_path, org, "A")

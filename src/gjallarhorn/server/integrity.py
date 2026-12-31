@@ -170,6 +170,23 @@ def set_aside(
     }
 
 
+def gaps(db, scope) -> dict[str, list[int]]:
+    """Chain numbers of refused records by device, also for revoked ones."""
+    # A separate operations login cannot read the audit table. Only the reports service can.
+    readable = db.execute(
+        "SELECT has_table_privilege('public.audit_events','SELECT') AS allowed"
+    ).fetchone()
+    if not readable["allowed"]:
+        return {}
+    rows = db.execute(
+        """SELECT device,array_agg(superseded_by ORDER BY superseded_by) AS numbers
+        FROM audit_events WHERE organization=%s AND team=%s
+        AND event IS NULL AND superseded_by IS NOT NULL GROUP BY device""",
+        scope,
+    )
+    return {row["device"]: row["numbers"] for row in rows}
+
+
 def fleet(db, scope, *, exact=False):
     """Heartbeats for the monitoring feed are exact. Everyone else sees the UTC day."""
     from ..policy import Policy
@@ -190,19 +207,7 @@ def fleet(db, scope, *, exact=False):
         WHERE p.organization=%s AND p.team=%s AND p.active AND p.kind='device' ORDER BY p.id""",
         (exact, minutes, *scope),
     ).fetchall()
-    # A separate operations login cannot read the audit table. Only the reports service can.
-    readable = db.execute(
-        "SELECT has_table_privilege('public.audit_events','SELECT') AS allowed"
-    ).fetchone()
-    if not readable["allowed"]:
-        return rows
-    gaps = db.execute(
-        """SELECT device,array_agg(superseded_by ORDER BY superseded_by) AS numbers
-        FROM audit_events WHERE organization=%s AND team=%s
-        AND event IS NULL AND superseded_by IS NOT NULL GROUP BY device""",
-        scope,
-    ).fetchall()
-    skipped = {gap["device"]: gap["numbers"] for gap in gaps}
+    skipped = gaps(db, scope)
     return [
         row | ({"set_aside": skipped[row["id"]]} if row["id"] in skipped else {}) for row in rows
     ]

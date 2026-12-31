@@ -378,7 +378,9 @@ def validate_agent(db, scope, event: Event) -> None:
         return
     agent = registration(db, scope, event.device)
     outside = bool(agent and not Agent.parse(agent).permits(event.source, event.kind))
-    if outside != (event.reason == "agent_scope") or (
+    # Clients up to v0.5.0a3 denied the PowerShell tool to every bound agent.
+    earlier = agent and event.source == "claude_powershell" and event.reason == "agent_scope"
+    if (outside != (event.reason == "agent_scope") and not earlier) or (
         agent and event.mode not in ("guard", "enforce")
     ):
         raise HTTPException(422, "Invalid agent scope")
