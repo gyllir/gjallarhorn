@@ -358,9 +358,10 @@ after a blocked request. Local hooks cannot guarantee interception.
 
 Use Linux, macOS or [Windows](windows.md), Python 3.13 or 3.14 and uv. The hook itself uses the standard
 library in standalone mode. The following replay does not execute the command in the event or
-install a hook.
+install a hook. The first command matters where new files are writable for your group.
 
 ```sh
+chmod -R go-w examples
 uv sync --locked
 .venv/bin/gjallarhorn validate --config "$PWD/examples/local.toml"
 .venv/bin/gjallarhorn hook --config "$PWD/examples/local.toml" < examples/status.json

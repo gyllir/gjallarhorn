@@ -176,15 +176,18 @@ def _lexical(command: str) -> str:
     return text
 
 
-def analyze(command: str, *, semantic_hints: bool = False, nested: bool = False) -> Analysis:
-    found = _analyze(command, semantic_hints=semantic_hints, nested=nested)
+def analyze(
+    command: str, *, semantic_hints: bool = False, nested: bool = False, depth: int = 0
+) -> Analysis:
+    """A `depth` above zero marks text that another shell reads again."""
+    found = _analyze(command, semantic_hints=semantic_hints, nested=nested, depth=depth)
     if len(command) <= 4096 and _RUNS_DOWNLOAD.search(shell.without_comments(command)):
         names = dict.fromkeys(("network.execute", *found.categories))
         return Analysis(tuple(names), found.tree, found.supported)
     return found
 
 
-def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
+def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) -> Analysis:
     unknown = Analysis(("shell.unsupported", "shell.exec"), {"type": "unknown"}, False)
     if len(command) > 4096:
         return unknown
@@ -279,6 +282,7 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool) -> Analysis:
             parts,
             displayed=shown(i),
             heredoc=heredoc,
+            level=depth,
             # Only a filter or a message can name `apply` without doing it.
             later_apply=any(
                 "apply" in step

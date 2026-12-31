@@ -17,8 +17,17 @@ _WRAPPERS = {
     "stdbuf": ({"-i", "-o", "-e", "--input", "--output", "--error"}, set()),
     "ionice": ({"-c", "--class", "-n", "--classdata"}, {"-t", "--ignore"}),
     "sudo": (
-        {"-u", "--user", "-g", "--group", "-D", "--chdir", "-h", "--host"},
-        {"-n", "-E", "-H", "--non-interactive", "--preserve-env", "--set-home"},
+        {
+            *("-u", "--user", "-g", "--group", "-D", "--chdir", "-h", "--host", "-p", "--prompt"),
+            *("-C", "--close-from", "-r", "--role", "-t", "--type", "-T", "--command-timeout"),
+            *("-R", "--chroot", "-U", "--other-user"),
+        },
+        {
+            *("-n", "--non-interactive", "-E", "--preserve-env", "-H", "--set-home"),
+            *("-S", "--stdin", "-i", "--login", "-s", "--shell", "-b", "--background"),
+            *("-k", "--reset-timestamp", "-A", "--askpass", "-B", "--bell"),
+            *("-P", "--preserve-groups", "-N", "--no-update"),
+        },
     ),
     "env": ({"-u", "--unset", "-C", "--chdir"}, {"-i", "--ignore-environment"}),
     "nice": ({"-n", "--adjustment"}, set()),
@@ -106,14 +115,14 @@ def _skip(words, i, spec):
             return i + 1
         if token in values:
             i += 2
-        elif (
-            token in switches
-            or (token.partition("=")[0] in values and "=" in token)
-            or (len(token) > 2 and token[:2] in values and token[1] != "-")
-        ):
+        elif token in switches or (token.partition("=")[0] in values and "=" in token):
             i += 1
         else:
-            return None
+            # Letters can stand together, as in `-iu root`. The first with a value ends them.
+            n = next((n for n, c in enumerate(token) if n and "-" + c not in switches), 0)
+            if token[1:2] == "-" or (n and "-" + token[n] not in values):
+                return None
+            i += 2 if n and n == len(token) - 1 else 1
     return i
 
 

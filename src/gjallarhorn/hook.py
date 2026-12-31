@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Shared local policy and audit boundary for action adapters."""
 
+import os
 import sys
 import time
 from dataclasses import replace
@@ -16,7 +17,7 @@ from .actions import Action, Bash, PowerShell, analyzed, parse_action
 from .catalog import describe
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
-from .local import Config, append_event
+from .local import Config, append_event, private_file
 from .policy import (
     Decision,
     ExceptionProhibited,
@@ -99,6 +100,21 @@ def _judge_enabled(config: Config, policy: Policy) -> bool:
     )
 
 
+class PolicyChanged(ValueError):
+    """The answer belongs to an earlier policy or device configuration."""
+
+
+def _writable(audit: Path) -> bool:
+    try:
+        with private_file(audit, os.O_WRONLY | os.O_APPEND):
+            return True
+    except FileNotFoundError:
+        # The first record creates the file.
+        return os.access(audit.parent, os.W_OK | os.X_OK)
+    except OSError:
+        return False
+
+
 def setup_warnings(config: Config, policy: Policy) -> list[str]:
     """Settings that are valid but silently leave out advice or a required parser."""
     found = []
@@ -158,6 +174,14 @@ def setup_warnings(config: Config, policy: Policy) -> list[str]:
     elif local and not local.explain:
         found.append(
             "The judge rates risk without a plain-language explanation. Set explain = true."
+        )
+    if config.mode is not Mode.EXPLAIN and not (
+        _writable(config.audit) and (not config.guarded or _writable(config.guard))
+    ):
+        found.append(
+            "Dieses Konto kann die Audit-Datei nicht schreiben. Außer im Modus observe wird dann jede Aktion gesperrt."
+            if de
+            else "This account cannot write the audit file. Except in observe mode every action is then blocked."
         )
     if policy.requires_shell_check:
         from .shell_check import analyze
@@ -519,11 +543,15 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                     Config.load(config_path) != config
                     or _load_policy(config, config_path) != policy
                 ):
-                    raise ValueError("Policy changed")
+                    raise PolicyChanged
                 response = Response.CONTINUE
             event["confirmation"] = result
         except ExceptionProhibited:
             description = {**description, "exception_prohibited": True}
+        except (PolicyChanged, MinimumError):
+            # A new minimum can refuse the device setting before the comparison.
+            description = {**description, "policy_changed": True}
+            event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except MissingReviewFactor:
             description = {**description, "missing_review_factor": True}
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
@@ -549,7 +577,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         try:
             acknowledge_decision(config, event)
             if Config.load(config_path) != config or _load_policy(config, config_path) != policy:
-                raise ValueError("Policy changed")
+                raise PolicyChanged
+        except (PolicyChanged, MinimumError):
+            return failure_result("policy_changed")
         except Exception:  # noqa: BLE001 - never release on an ambiguous delivery
             return failure_result("receipt_unavailable")
     if installation_error:
@@ -615,6 +645,8 @@ def format_reason(result: dict) -> str:
         reason += f" · {why} {instruction}"
     if reason == "receipt_unavailable":
         return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
+    if reason == "policy_changed":
+        return "Blocked. The policy or device configuration changed during the review. Submit the action again."
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
     if result.get("diagnostic"):
@@ -630,6 +662,19 @@ def format_reason(result: dict) -> str:
             "Gesperrt. Für diese Freigabe fehlt ein passender Faktor. Zuordnung prüfen und Richtlinie synchronisieren."
             if result["explanation"].get("language") == "de"
             else "Blocked. No matching factor enrolled for this reviewer. Check the factor mapping and sync policy."
+        )
+    elif result.get("explanation", {}).get("policy_changed"):
+        reason += " · " + (
+            "Richtlinie oder Gerätekonfiguration wurde während der Rückfrage geändert. Bitte erneut vorlegen."
+            if result["explanation"].get("language") == "de"
+            else "The policy or device configuration changed during the review. Submit the action again."
+        )
+    elif result.get("confirmation", {}).get("outcome") == "declined":
+        de = result.get("explanation", {}).get("language") == "de"
+        reason += " · " + (
+            "Bei der Rückfrage abgelehnt. Nicht unverändert erneut vorlegen."
+            if de
+            else "The reviewer declined this action. Do not submit it again unchanged."
         )
     elif result.get("confirmation", {}).get("outcome") == "unavailable":
         de = result.get("explanation", {}).get("language") == "de"

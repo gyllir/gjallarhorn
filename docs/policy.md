@@ -14,6 +14,8 @@ response and enforce the decision against the same immutable input.
 
 Use the [sample rules](../examples/actions.toml) and
 [labeled actions](../examples/action-cases.toml) in a disposable checkout.
+Gjallarhorn refuses files that other accounts can write. Some systems create
+them that way, so run `chmod -R go-w examples` once.
 
 ```sh
 printf '%s\n' '{"kind":"file.read","path":"/workspace/README.md"}' |
