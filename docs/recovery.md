@@ -222,10 +222,8 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    devices sync with the isolated API first. This works only while none of them has installed
    a later generation than the canary. Otherwise its sync fails with `Stale or conflicting
    snapshot`, its report stays missing, and the open canary blocks the later revisions.
-   Restore a later recovery point that contains the promotion. If there is none, abort the
-   canary and record that the original was promoted. Then publish the later revisions with
-   their original bytes. They get a higher generation than before, so these devices accept
-   the last one.
+   Restore a later recovery point that contains the promotion. This keeps all queued
+   records. If there is none, see [a promotion that cannot be repeated](#a-promotion-that-cannot-be-repeated).
    The [canary restore drill](../tests/managed/test_rollout_restore.py)
    covers this case and preservation of two organization signatures.
    Verify an existing client, a revoked identity and the last installed generations. Compare
@@ -259,6 +257,29 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
 gjallarhorn control archive-upload --url "$api" --config "$config" \
   --token-file "$device_token" --request-id "$request_id" --challenge "$challenge"
 ```
+
+### A promotion that cannot be repeated
+
+Use this only without a recovery point that contains the promotion, because audit history
+is lost. Abort the canary and record that the original was promoted. Then publish the later
+revisions with their original bytes. Each gets a generation one higher than before, so the
+devices accept the last one.
+
+The server now limits the promoted revision to the test devices for good, and its ID cannot
+be published again. This affects queued records that it has not stored yet.
+
+| Records | Result |
+| --- | --- |
+| Other devices of the team, under the promoted revision | Refused with HTTP 422 |
+| Devices with this team as an additional team, under the generation of the canary | Refused with HTTP 422 |
+| The same devices, under a later generation | Checked against the revision before it, because the numbers moved. Refused with HTTP 422 if they do not fit, otherwise stored with the wrong revision of this team. |
+| Test devices, and all devices of the team under later revisions | Accepted |
+
+Each refused record stops the queue of its device. Handle one after the other as
+[a refused audit record](#a-refused-audit-record) with `control set-aside`, or remove it on a
+device without an audit chain. The server never stores their content, so keep the copies of the
+queues with the case. Note the affected generations there as well, because nothing marks
+the records with a wrong revision.
 
 ## Interrupted device activation
 
