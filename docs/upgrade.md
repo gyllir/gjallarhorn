@@ -135,6 +135,10 @@ A connection failure or version mismatch yields 503. Requests to the team
 and device endpoints use the same schema check. A successful readiness
 probe cannot verify the actual table definitions, grants or issuer setup.
 Check a real client sync and an authenticated history read before rollout.
+With `--specialists-only` the history read returns 403. Run `control show` with a policy
+credential instead. With separate services also run
+[`control finding-status`](findings.md#check-the-queue-from-a-trusted-admin-session)
+with a responder credential against Reports.
 
 The [upgrade test](../tests/managed/test_database.py) starts at schema 2 with
 a policy, two principals and an installation report. It checks refusal

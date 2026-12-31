@@ -87,14 +87,22 @@ gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
 
 Use the printed absolute path and key in the device configuration. For
 persistent deployments provision a durable protected key and a private
-runtime directory. Regenerate host settings when the timeout changes.
+runtime directory. Set the top-level `mode` to `guard` or `enforce`. In
+`observe` the hook never asks the reviewer, and `advise` asks only for denials.
 
 ```toml
+mode = "guard"
+
 [reviewer]
 socket_path = "/absolute/private/directory/review.sock"
 public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
 timeout = 20
 ```
+
+Then [create the hook settings](install.md#try-one-claude-code-session) again
+because mode and timeout are part of them. Start a new session and ask for a
+command that your policy denies, for example `git status` with the policy from the
+installation guide. It must stay blocked until you confirm both steps.
 
 Stop the reviewer with Ctrl+C. An abrupt termination can leave the socket
 path occupied. Check for a running listener first. If the previous session

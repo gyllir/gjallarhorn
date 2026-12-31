@@ -404,7 +404,11 @@ the extra network operation. Use the same private token as refresh.
 
 Use guard or enforce mode. A signed receipt binds the request bytes,
 device, endpoint and a fresh nonce. A missing credential, network error,
-wrong signature or intervening policy change prevents release. The hook
+wrong signature or a changed policy on the device prevents release. The server
+also refuses a confirmation that the newest organization policy
+[no longer accepts](#late-records-after-a-policy-change). It does not evaluate the
+action itself against rules that the device has not received. A new veto or
+team rule applies after the next refresh of the device. The hook
 never releases an action later when queued delivery succeeds. Retry with
 a new request after restoring connectivity. With chained delivery an
 earlier unsent record can prevent immediate acknowledgement. The hook
@@ -455,7 +459,7 @@ issuer. Embedded spaces are preserved. A final line ending is optional.
 Check the mapping in the source directory before submitting it.
 
 ```sh
-gjallarhorn control offboard --org pilot --subject-file "$ref" \
+"$gj" control offboard --org pilot --subject-file "$ref" \
   --federation "$federation_config" --idp-subject-file "$idp_sub"
 ```
 
@@ -480,7 +484,7 @@ see those policies. No directory discovery or extra reporting rights are
 implied. Reject incomplete mappings in the provisioning workflow.
 
 ```sh
-gjallarhorn control enroll --org pilot --team A --name laptop42 --kind device \
+"$gj" control enroll --org pilot --team A --name laptop42 --kind device \
   --policy-team B --policy-team C --subject-file "$ref" --output "$token"
 ```
 
@@ -538,7 +542,7 @@ Give the operator the same private random reference used for offboarding.
 ```sh
 umask 077
 mkdir -p "$state/issued"
-gjallarhorn control provision --federation "$state/federation.toml" \
+"$gj" control provision --federation "$state/federation.toml" \
   --mapping "$state/mapping.json" --entry "$state/entry.json" \
   --subject-file "$ref" --output-dir "$state/issued"
 ```
@@ -692,15 +696,23 @@ command with this one before issuing the token.
   --subject-file "$ref" --output "$handoff/device.token"
 ```
 
-Use a pinned endpoint, a private token file and `guard` or `enforce` in
-device.toml. Sync. Check a permitted action, an unmatched action, an
+Complete `device.toml` before the first test, because the signed manifest covers it.
+
+1. Set `guard` or `enforce`, a pinned endpoint and `token_file`.
+2. Set `audit_chain = true`, `integrity_signer` with the installation key from step 2
+   and `integrity_manifest`.
+3. Add the [local reviewer](guardrails.md#confirm-a-live-request). It also changes the
+   timeout in the host settings. Exceptions stay blocked until its key is approved in step 4.
+4. Generate the host settings. Then [seal and sign](devices.md#sign-expected-hook-registrations)
+   both files and deliver the signed manifest. Repeat this after every change to them.
+
+Sync. Check a permitted action, an unmatched action, an
 oversized command and a veto using synthetic inputs. Only the permitted
 action should continue. Keep the subject reference off the device.
 
 ### 4. Verify a personal review before testing MFA
 
-Configure the [local reviewer](guardrails.md) and independently verify
-its public key. On the provisioning host use the **same** reference
+Independently verify the public key of the reviewer from step 3. On the provisioning host use the **same** reference
 as enrollment.
 
 ```sh
@@ -710,7 +722,8 @@ as enrollment.
 Add the public key to `reviewer_keys` in a fresh baseline revision.
 Review impact, publish and sync again. An ordinary review such as
 `git status` with the example team policy should now reach the reviewer.
-If it never arrives, check the socket, device subject, key binding,
+If the hook reports `minimum_mode`, renew the signed manifest. If the
+request never arrives, check the socket, device subject, key binding,
 approved key list and last successful sync. With `personal_review = true`
 the [signed assignment](guardrails.md#bind-confirmation-keys-to-individual-accounts)
 contains only keys common to both lists. An empty assignment blocks
@@ -736,7 +749,7 @@ generation in the operator inventory. Check the mapping against the
 realm before enabling removal. Only mapped IDs participate.
 
 ```sh
-gjallarhorn control provision --federation "$federation" --mapping "$mapping" \
+"$gj" control provision --federation "$federation" --mapping "$mapping" \
   --entry "$entry" --subject-file "$ref" --output-dir "$private_handoff" \
   --keycloak-token-file "$read_only_token" --keycloak-ca-file "$issuer_ca"
 ```

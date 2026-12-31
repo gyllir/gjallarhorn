@@ -185,9 +185,15 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    it securely. Check for reused names and unexpected active principals.
    If the current list is unavailable, keep access closed until all active
    identities have been independently confirmed.
-3. Reconcile both team and organization generations. Replay missing
-   revisions in order with the original bytes and author identities.
-   Changed content under a previously installed generation is rejected.
+3. Start the isolated API with the trusted signing key. Only operators may reach it.
+   Team revisions, proposals and reviews need this API. Then reconcile both team and
+   organization generations. Replay missing revisions in order with the original bytes
+   and author identities. Changed content under a previously installed generation is
+   rejected. Compare the policy bytes of additional teams with your independent
+   records yourself. A device may compare only their generations.
+   A revoked author can no longer publish. Do not reactivate the account. Restore a later
+   recovery point that contains the revision, or let another authorized author publish the
+   same bytes and record the original author separately.
    Preserve existing client caches during recovery. Reconcile the independent
    review setting, proposal IDs and decisions. A restored open proposal
    might have been rejected after backup. Close disputed items and request
@@ -197,8 +203,7 @@ pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarho
    the impact plan and obtain fresh approvals on the recovery target.
    Keep the original and recovery records together. Host, port or database
    changes invalidate the old plan and the new evidence will differ.
-4. Start the isolated API with the trusted signing key. Reconcile every
-   rollout ID before making decisions or accepting syncs. A restored
+4. Reconcile every rollout ID before making decisions or accepting syncs. A restored
    canary can report `ready` even after an abort on the original service.
    For a verified later abort, check the exact fallback hash, generation
    and actor. Replay the abort on the isolated API and compare the resulting
@@ -242,6 +247,12 @@ exits 1 if anything else is wrong, for example a changed, missing or foreign
 record. Preserve queue, cursor and head in that case and investigate. This
 command never repairs them.
 
+With `audit_queue_bytes` the queue drops delivered records from its start. The
+preview therefore cannot tell whether records are missing there, for example after a
+partial restore. Compare the lowest `chain.number` in the queue with `position`
+of the device in the server table `audit_heads`. If it is more than one higher, the
+server lacks the records in between.
+
 After reviewing the list, stop the agents on that device and add `--apply`.
 The command saves the complete previous queue beside the audit file as
 `*.interrupted-*`, sets the listed records aside and appends one record per
@@ -278,6 +289,13 @@ empty queue. Update them first or compare their head with a heartbeat from
 well. Then run an allowed command through the hook and replay again. The server accepts
 the new record only if it knows all earlier ones, so a successful replay shows that
 nothing is missing. A failed request without a `pending` status proves nothing.
+
+Devices **without** an audit chain need the same steps before their refresh runs
+again. Stop it, copy queue and cursor and replay the whole queue once. Their refresh
+cannot notice the gap. It continues at its cursor, reports success and can later
+remove the missing records. The replay stops with 409 at a retired record. In that
+case [separate the records](audit-data.md#retire-older-server-event-payloads) that the
+server already had and keep the copy.
 
 A compacted queue also works if its first record follows the restored position or lies
 before it. Otherwise the server lacks the records in between and keeps returning 409. There is no command to skip that gap. Record the missing range, preserve
