@@ -187,7 +187,9 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     uncovered = []
     # A case stands for a wider rule only if the same rules decide it before and after.
     shown = {(preview(current, action), preview(candidate, action)) for action in labeled}
-    for variants in subjects(current, candidate).values():
+    layers = [p for policy in (current, candidate) for p in (policy, policy.baseline) if p]
+    exact = {rule.action for p in layers for rule in p.rules}
+    for subject, variants in subjects(current, candidate).items():
         # A case for one spelling also stands for another one with the same result.
         known = {
             _result(preview(current, action), preview(candidate, action))
@@ -209,7 +211,7 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
             if (
                 (before.verdict != after.verdict or expanded)
                 and _result(before, after) not in known
-                and (expanded or (before, after) not in shown)
+                and (subject in exact or (before, after) not in shown)
             ):
                 changes.append((before, after))
         if changes:

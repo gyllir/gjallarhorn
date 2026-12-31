@@ -17,7 +17,7 @@ from gjallarhorn.analysis import analyze
 from gjallarhorn.catalog import categories
 from gjallarhorn.hook import assess, format_reason
 from gjallarhorn.policy import Policy
-from gjallarhorn.shell import parse
+from gjallarhorn.shell import leading, parse
 
 POLICY = """version = 3
 revision = "guard1"
@@ -1193,9 +1193,39 @@ def test_a_denied_chain_compares_each_step_in_both_spellings(command):
     assert policy.evaluate(Bash(command.replace("sudo ", ""))).verdict == "review"
 
 
-def test_a_long_chain_of_wrappers_stays_bounded():
+@pytest.mark.parametrize("wrapped", range(8))
+def test_a_long_denied_chain_keeps_the_wrapper_of_one_step(wrapped):
+    submitted = " && ".join(["sudo git status"] * 8)
+    steps = [["git", "status"]] * 8
+    steps[wrapped] = ["sudo", *steps[wrapped]]
+    text = f"""version=3
+revision="r"
+[[rules]]
+id="ok"
+effect="allow"
+operators={["&&"] * 7}
+steps={[["sudo", "git", "status"]] * 8}
+[[rules]]
+id="all"
+effect="deny"
+confirmation="block"
+operators={["&&"] * 7}
+steps={steps}
+"""
+    policy = Policy.parse(text.encode())
+    assert policy.evaluate(Bash(submitted)).rule_id == "all"
+    assert policy.rule_requirements("personal_deny", None, Bash(submitted)) == ["block"]
+    # A redirection leaves only the recovered parts to compare.
+    redirected = Bash(submitted + " 2>/dev/null")
+    assert policy.evaluate(redirected).rule_id == "all"
+    assert policy.rule_requirements("personal_deny", None, redirected) == ["block"]
+
+
+def test_a_chain_of_wrappers_compares_only_steps_that_a_rule_names():
     chain = parse(" && ".join(["eval sudo git -C a status"] * 8))
-    assert sum(len(same) for _, same in chain.spellings()) < 500
+    known = leading("git status && git status && git diff")
+    found = [action.command for part in chain.parts() for action in part.among(known)]
+    assert found == ["git status && git status"] * 7 + ["git status"] * 8
 
 
 @pytest.mark.parametrize(
@@ -2136,6 +2166,19 @@ def test_one_file_under_two_names_is_refused(tmp_path):
         Config.load(path)
 
 
+@pytest.mark.parametrize("platform,same", [("darwin", True), ("linux", False)])
+def test_missing_files_with_one_name_on_a_mac(tmp_path, monkeypatch, platform, same):
+    from types import SimpleNamespace
+
+    from gjallarhorn import local
+
+    if sys.platform == "win32":
+        pytest.skip("Windows paths ignore case")
+    monkeypatch.setattr(local, "sys", SimpleNamespace(platform=platform))
+    names = {local._identity(tmp_path / name) for name in ("Events", "events")}
+    assert (len(names) == 1) is same
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
 @pytest.mark.parametrize("name", ["events.advice", "events", "review.sock"])
 @pytest.mark.parametrize("setting", ["reviewer", "parser"])
@@ -2508,17 +2551,55 @@ def test_personal_denial_keeps_outage_block():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
-def test_personal_class_denial_explains_its_class(tmp_path):
+@pytest.mark.parametrize(
+    "rules", ["", '{id="file.secret",effect="deny",argv=["pwd"],description="Payroll"}']
+)
+def test_personal_class_denial_explains_its_class(tmp_path, rules):
     with interactive(tmp_path, "git diff .env", [True, True]) as (cfg, _):
         cfg.write_text('personal="local.toml"\n' + cfg.read_text())
         (tmp_path / "policy.toml").write_text(POLICY.replace('"file.secret" = "deny"', ""))
         (tmp_path / "local.toml").write_text(
-            'version=3\nrevision="mine"\nrules=[]\n[classes]\n"file.secret"="deny"\n'
+            f'version=3\nrevision="mine"\nrules=[{rules}]\n[classes]\n"file.secret"="deny"\n'
         )
         result = attempt(cfg, "git diff .env")
     assert result["reason"] == "personal_deny" and result["rule_id"] is None
     assert result["explanation"]["category"] == "file.secret"
+    assert "Payroll" not in str(result["explanation"])
     assert result["response"] == "continue"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+def test_reviewer_accepts_only_a_class_of_the_action(tmp_path):
+    pytest.importorskip("cryptography")
+    from time import time
+
+    from gjallarhorn.catalog import describe
+    from gjallarhorn.confirmation import _validate_request, encoded
+
+    path = config(tmp_path, extra='personal="local.toml"\n')
+    (tmp_path / "local.toml").write_text(
+        'version=3\nrevision="mine"\nrules=[]\n[classes]\n"git.discard"="deny"\n'
+    )
+    command = "git status && git reset --hard"
+    assert attempt(path, command)["reason"] == "personal_deny"
+
+    def request(name):
+        return encoded(
+            {
+                "event": json.loads((tmp_path / "events").read_text()),
+                "action": {"command": command, "cwd": None},
+                "nonce": "ab" * 32,
+                "count": 2,
+                "details": describe(Bash(command), name),
+                "expires": time() + 15,
+            }
+        )
+
+    for name in ("git.discard", "git.inspect", None):
+        assert _validate_request(request(name))
+    for name in ("package.remove", "git.clean"):
+        with pytest.raises(ValueError, match="Explanation mismatch"):
+            _validate_request(request(name))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")

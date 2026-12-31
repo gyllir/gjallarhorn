@@ -14,7 +14,7 @@ from uuid import uuid4
 from . import claude, hosts, kiro, shell
 from .action_class import classify
 from .actions import Action, Bash, PowerShell, analyzed, label, parse_action
-from .catalog import describe
+from .catalog import describe, recognized
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, ReviewTooLarge, append_event, private_file
@@ -446,17 +446,24 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         decision = Decision(Verdict.ERROR, failure)
 
     response = decision.response(config.mode)
-    by_class = decision.reason in ("class_rule", "organization_class") or (
-        decision.reason == "personal_deny"
-        and policy.personal
-        # An exact rule can have the name of a class.
-        and all(rule.id != decision.rule_id for rule in policy.personal.rules)
-    )
-    description = (
-        describe(analyzed(action), decision.rule_id if by_class else None, config.language)
-        if action
-        else None
-    )
+    description = None
+    if action:
+        view = analyzed(action)
+        by_class = decision.reason in ("class_rule", "organization_class")
+        name = decision.rule_id if by_class else None
+        if (
+            decision.reason == "personal_deny"
+            and policy.personal
+            # An exact rule can have the name of a class.
+            and all(rule.id != decision.rule_id for rule in policy.personal.rules)
+        ):
+            # The reviewer accepts only a class that it finds in the action as well.
+            found = recognized(view)
+            name = next(
+                (n for n, e in policy.personal.class_rules if e is Verdict.DENY and n in found),
+                None,
+            )
+        description = describe(view, name, config.language)
     if description and decision.reason in (
         "matched",
         "review_rule",

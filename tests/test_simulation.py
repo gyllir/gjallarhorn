@@ -448,6 +448,19 @@ def test_a_case_stands_only_for_the_rule_that_decided_it(wide_first):
     )
 
 
+def test_a_case_in_one_folder_does_not_cover_an_allow_everywhere():
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    who = Rule("who", Bash("whoami"), Verdict.ALLOW)
+    status = Rule("status", Bash("git status"), Verdict.ALLOW)
+    policies = _policy("a", who), _policy("b", who, status)
+    for cwd, missing in (("/workspace", ["status"]), (None, [])):
+        cases = [Case("status", Bash("git status", cwd), Verdict.ALLOW)]
+        report = simulate(*policies, cases, Mode.ENFORCE)
+        assert report["coverage"]["uncovered_new_allows"] == missing
+
+
 def test_coverage_includes_every_kind_of_file_change():
     from gjallarhorn.patterns import FileChange
     from gjallarhorn.policy import Bash, Mode, Rule, Verdict

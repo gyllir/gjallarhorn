@@ -15,7 +15,8 @@ device for an exact allow of a command that no longer has a class.
   `git checkout HEAD FILE` counts as `git.discard`, `systemctl disable --now` also as
   `service.stop`, a PowerShell request that sends data also as `network.download`, and
   `-OutFile` into a Windows folder as `file.system`. A download that runs through
-  `python3 /dev/stdin` or after `wget -qOsetup.py` counts as `network.execute`.
+  `python3 /dev/stdin` or after `wget -qOsetup.py` counts as `network.execute`, also after
+  `Invoke-WebRequest -OutFile setup.py`.
 - A denied chain also matches if only some of its steps have options such as `git -C DIR`
   or a wrapper such as `sudo`.
 - Text that `cat` or `tee` only writes to a file no longer counts as commands, neither for
@@ -30,7 +31,7 @@ device for an exact allow of a command that no longer has a class.
   `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for
   functions without a standard PowerShell verb, again.
 - An allow for `Set-Content -Value a/b` in PowerShell no longer covers the text `a\b`.
-- `gjallarhorn rule` writes the test case with your spelling, so that it fits a length limit,
+- `gjallarhorn rule` writes a test case that fits the length limit your spelling fits,
   and names the class of a PowerShell program with its extension, such as `docker.exe`.
 - A Codex patch can name up to 1024 paths instead of 64. Upgrade the clients before you
   [publish a rule](docs/upgrade.md#upgrade-an-existing-pilot) with more than 64 paths.

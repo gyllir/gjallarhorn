@@ -8,10 +8,10 @@ import shlex
 from hashlib import sha256
 
 from . import shell
-from .actions import Action, Bash, analyzed
+from .actions import Action, Bash, analyzed, stores_backslash
 from .catalog import _GENERIC, category_text, describe
 from .policy import Policy, Verdict
-from .simulation import parse_cases
+from .simulation import compact, parse_cases
 
 
 def _toml(value: str | list[str]) -> str:
@@ -50,7 +50,7 @@ def draft(command: str, *, allow: bool, cwd: str | None = None, powershell: bool
 
         action, recovered = read(action)
     view = analyzed(action)
-    chain = shell.parse(view.command)
+    chain = None if allow and stores_backslash(action) else shell.parse(view.command)
     # The live check also reads each PowerShell program without its folder and extension.
     name = _class([view, *(Bash(shlex.join(words)) for words in recovered)])
     about = f"# {name}: {category_text(name, 'en')['action']}\n" if name else ""
@@ -82,9 +82,12 @@ def draft(command: str, *, allow: bool, cwd: str | None = None, powershell: bool
     if view.cwd:
         fields.append(("cwd", _toml(view.cwd)))
     rule = "[[rules]]\n" + "".join(f"{key} = {value}\n" for key, value in fields)
+    # Previews accept the canonical spelling and the shortest one. The latter fits every length
+    # limit that the submitted command fits.
+    shown = text if len(text) <= len(view.command) else compact(Bash(text)).command
     case = (
         f"[[cases]]\nid = {_toml(label)}\nexpected = {_toml(effect)}\n"
-        f'action = {{ kind = "shell.exec", {place}command = {_toml(view.command)} }}\n'
+        f'action = {{ kind = "shell.exec", {place}command = {_toml(shown)} }}\n'
     )
     # Ask the real engine before anyone relies on the draft.
     if _verdict(rule, parse_cases(case.encode(), typed=True)[0].action) is not effect:

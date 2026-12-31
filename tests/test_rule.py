@@ -10,9 +10,9 @@ import pytest
 
 from gjallarhorn import cli
 from gjallarhorn.actions import Bash
-from gjallarhorn.policy import Policy, Verdict
+from gjallarhorn.policy import Mode, Policy, Verdict
 from gjallarhorn.rule_draft import draft
-from gjallarhorn.simulation import parse_cases
+from gjallarhorn.simulation import parse_cases, simulate
 
 
 def split(text):
@@ -88,11 +88,24 @@ def test_cli(monkeypatch, capsys, tmp_path):
         run("--allow", "a", "--deny", "b")
 
 
-def test_case_keeps_the_submitted_spelling():
-    policy, case = split(draft("pwd&&git status", allow=True))
-    assert case.action.command == "pwd&&git status"
-    limited = replace(policy, max_command_chars=15)
+@pytest.mark.parametrize(
+    "command,shown",
+    [
+        ("pwd&&git status", "pwd&&git status"),
+        ("pwd&& git status", "pwd&&git status"),
+        ("git  status", "git status"),
+    ],
+)
+def test_case_fits_the_length_and_covers_the_rule(command, shown):
+    policy, case = split(draft(command, allow=True))
+    assert case.action.command == shown
+    limited = replace(policy, max_command_chars=len(command))
     assert limited.evaluate(case.action).verdict == "allow"
+    # A first policy and a migration from version 1 need a case for each allow.
+    old = Policy("old", policy.rules)
+    for current in (Policy("empty", (), version=3), old):
+        report = simulate(current, policy, [case], Mode.ENFORCE)
+        assert not report["coverage"]["uncovered_changes"]
 
 
 def test_powershell_draft_names_the_class_of_a_program_with_its_extension(monkeypatch):
