@@ -27,9 +27,40 @@ The same sessions passed on a managed device with a policy from a server.
 
 ## Install
 
-You need uv, an approved [package](packages.md) and the verifier from a trusted
-source. Use a normal account without administrator rights. The folder below your
-profile is only accessible to you, administrators and the system.
+You need uv, Git and the [GitHub CLI](https://cli.github.com/). No GitHub login is
+needed. Use a normal account without administrator rights.
+
+**Get the release.** If your organization gives you a package, set the variables at
+the end from its approved release record instead. Take the newest tag from the
+[releases page](https://github.com/gyllir/gjallarhorn/releases).
+
+```powershell
+$tag = "v0.5.0a9"
+$repo = "https://github.com/gyllir/gjallarhorn"
+$work = "$HOME\gjallarhorn-$tag"
+New-Item -ItemType Directory $work | Out-Null
+Set-Location $work
+$ProgressPreference = "SilentlyContinue"
+Invoke-WebRequest -UseBasicParsing "$repo/releases/download/$tag/gjallarhorn-$tag.zip" -OutFile release.zip
+Expand-Archive release.zip download
+git clone --depth 1 --branch $tag "$repo.git" source
+git -C source -c "gpg.ssh.allowedSignersFile=$work\source\docs\release-signers" verify-tag $tag
+$roots = gh attestation trusted-root
+[IO.File]::WriteAllText("$work\trusted_root.jsonl", ($roots -join "`n") + "`n")
+
+$package = "$work\download\package"
+$bundle = "$work\download\manifest.sigstore.json"
+$trusted_root = "$work\trusted_root.jsonl"
+$verifier = "$work\source\scripts\verify_package.py"
+$approved_commit = git -C source rev-parse HEAD
+```
+
+`verify-tag` must print `Good "git" signature for gjallarhorn-release`. Do not
+write the roots with `>`: Windows PowerShell would save UTF-16, which the check
+cannot read.
+
+**Install.** The folder below your profile is only accessible to you,
+administrators and the system.
 
 ```powershell
 $app = "$env:LOCALAPPDATA\gjallarhorn"
@@ -43,9 +74,8 @@ $gj = "$app\venv\Scripts\gjallarhorn.exe"
 & $gj --help
 ```
 
-Set the variables from your approved release record, as described in the
-[Linux steps](install.md#install-the-cli). The `managed` profile adds the
-packages for confirmations.
+The verifier must print `"ok": true`. Otherwise it names the cause. If `uv` failed
+during the installation, delete `$app\venv` and repeat from `uv venv`. The `managed` profile adds the packages for confirmations.
 
 Write the configuration without a byte order mark. Windows PowerShell adds one
 with `Set-Content -Encoding UTF8`, so use this:
@@ -68,6 +98,20 @@ rules = [{ id = "status", effect = "allow", argv = ["git", "status"] }]
 "network.execute" = "deny"
 '@)
 & $gj validate --config "$state\device.toml"
+```
+
+Send one event to the hook. It does not run the command. Expect a line with
+`"verdict": "allow"`.
+
+```powershell
+'{"hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"git status"}}' |
+  & $gj hook --tool PowerShell --config "$state\device.toml"
+Get-Content -Tail 1 "$state\audit.jsonl"
+```
+
+Then create the settings and start a session.
+
+```powershell
 $json = & $gj claude-settings --profile standard --config "$state\device.toml"
 [IO.File]::WriteAllText("$state\session.json", ($json -join "`n") + "`n")
 claude --settings "$state\session.json"
@@ -124,6 +168,11 @@ Bash commands from Git Bash are read as on Linux. Windows tools have the same
 [classes](reference.md#action-classes) in both shells. Changes below `HKLM` and
 in Windows folders count as `file.system`, and turning off Defender protection
 or changing the execution policy counts as `mac.disable`.
+
+**Umlauts and spaces.** Rules for commands take ASCII words without spaces. A
+command with a path such as `C:\Users\Jörg\a.txt` or `C:\My Docs\a.txt` cannot get
+an allow rule and always needs a decision. Run the agent in the folder and use
+relative paths.
 
 **Values keep their case.** `New-Item a -ItemType File` becomes
 `new-item a -itemtype File`. A rule with `file` does not match. Let

@@ -767,7 +767,7 @@ revocation. Use offboarding for deleted accounts and urgent removal.
 This is a point-in-time comparison, without transaction isolation at the
 directory. Reconcile again after a concurrent directory change.
 
-For the [Keycloak 26.8.2 Admin REST API](https://www.keycloak.org/docs/26.8.2/upgrading/)
+For the [Keycloak Admin REST API](https://www.keycloak.org/docs/latest/upgrading/)
 assign the built-in `kc-admin-api` client scope and check the realm
 Admin API audience, in addition to the required read grants. The isolated
 realm fixture declares this scope explicitly because it imports its own

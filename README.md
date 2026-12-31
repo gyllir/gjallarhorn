@@ -67,10 +67,12 @@ Without a reviewer, requests that need a confirmation stay blocked.
 
 ## Try a decision
 
-From a Linux checkout with uv and Python 3.13 or 3.14, evaluate a proposed
+You need Linux, Git, uv and Python 3.13 or 3.14. Evaluate a proposed
 cleanup as data. The command is never executed and no hook is installed.
 
 ```sh
+git clone https://github.com/gyllir/gjallarhorn.git
+cd gjallarhorn
 umask 077
 uv sync --locked
 work=$(mktemp -d)
@@ -85,7 +87,7 @@ an allow.
 
 Then choose your way in.
 
-- **One person, one machine.** [Install the CLI](docs/install.md) and let a
+- **One person, one machine.** [Get a release](docs/install.md#get-a-release-yourself) and let a
   local model [explain commands](docs/install.md#have-commands-explained).
   Add a [reviewer](docs/guardrails.md#confirm-a-live-request) to confirm them yourself.
 - **A team or organization.** Try the console below, then follow the

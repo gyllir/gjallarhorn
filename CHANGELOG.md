@@ -2,6 +2,14 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- [Get a release yourself](docs/install.md#get-a-release-yourself) describes every step for
+  one person on Linux, and the [Windows guide](docs/windows.md#install) for PowerShell.
+- `verify_package.py` names the cause when it refuses a package, for example a missing
+  GitHub CLI. `validate` names the rule, class or line that makes a policy invalid.
+- `validate` warns if `guard` has no reviewer. `gjallarhorn --version` prints the version.
+
 ## v0.5.0a9
 
 **Update the servers before the devices.** An older server can refuse records of a newer

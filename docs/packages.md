@@ -116,7 +116,8 @@ An operator can prepare an offline verifier by running
 `gh attestation trusted-root > trusted_root.jsonl` on a trusted connected
 machine and transferring the current roots independently. Set `tag` and
 `approved_commit` from the approved release record. The installer accepts the bundle next to
-the package directory. The [installation command](install.md#install-the-cli)
+the package directory. Individuals find all steps under [get a release yourself](install.md#get-a-release-yourself).
+The [installation command](install.md#install-the-cli)
 runs `gh attestation verify` on a private copy of SHA256SUMS and checks the
 repository, package workflow, exact tag and commit against the local roots.
 A missing tool, invalid attestation or timeout stops the install. For an

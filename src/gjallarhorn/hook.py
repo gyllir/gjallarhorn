@@ -692,6 +692,11 @@ def format_reason(result: dict) -> str:
             else "Submit smaller, independently reviewable steps for separate checks."
         )
         reason += f" · {why} {instruction}"
+    if reason == "invalid_policy":
+        reason += (
+            ": Blocked, because the policy cannot be used. Run gjallarhorn validate for the cause."
+        )
+        return f"{reason} ({result['request_id']})"
     if reason == "receipt_unavailable":
         return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
     if reason == "policy_changed":

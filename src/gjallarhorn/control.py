@@ -1202,6 +1202,9 @@ def main(argv):
     except ImportError:
         print("Install the managed or server extra", file=sys.stderr)
         return 1
+    except FileExistsError:
+        print("The output file exists and stays unchanged. Choose a new path.", file=sys.stderr)
+        return 1
     except (BroadRuleError, RulePathError, ShellRuleFormatError) as exc:
         from .local import validation_hint
 

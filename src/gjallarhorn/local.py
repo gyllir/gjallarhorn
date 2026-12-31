@@ -5,6 +5,7 @@
 import errno
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .json_input import decode_json
-from .policy import JudgeEndpoint, Mode, Policy
+from .policy import JudgeEndpoint, Mode, Policy, at
 
 if sys.platform == "win32":
     from . import windows
@@ -48,7 +49,14 @@ class AssignmentTime(ValueError):
 
 
 def validation_hint(error: Exception) -> str:
-    """Static categories only. Exception text may include inputs or secrets."""
+    """Static categories and places only. Exception text may include inputs or secrets."""
+    from .policy import Place
+
+    places = ", ".join(n for n in getattr(error, "__notes__", ()) if isinstance(n, Place))
+    return _category(error) + (f". See {places}" if places else "")
+
+
+def _category(error: Exception) -> str:
     from .client_version import UpgradeRequired
     from .patterns import BroadRuleError, RulePathError
     from .policy import MinimumError, ShellRuleFormatError
@@ -74,7 +82,12 @@ def validation_hint(error: Exception) -> str:
             "file_permissions: check ownership, access, links and group or other write permissions"
         )
     if isinstance(error, tomllib.TOMLDecodeError):
-        return "invalid_toml: check TOML syntax"
+        # Only the end of the message is the parser's own, a key name can precede it.
+        place = re.search(r"\((at line \d+, column \d+|at end of document)\)\Z", str(error))
+        # Windows PowerShell writes a byte order mark, which fails on the first character.
+        where = f" {place[1]}" if place else ""
+        mark = ", saved without a byte order mark" if where.endswith("line 1, column 1") else ""
+        return f"invalid_toml: check TOML syntax{mark}{where}"
     if str(error) == "Duplicate rule identifier":
         return "duplicate_rule_id: give every rule its own id"
     if str(error) == "Use absolute paths without ..":
@@ -476,15 +489,18 @@ class Config:
             not trust or type(limit) is not int or not 65536 <= limit <= 16 * 1024 * 1024
         ):
             raise ValueError("Invalid managed audit queue limit")
-        if set(data) != {"mode", "policy", "audit"}:
-            raise ValueError("Expected mode, policy and audit")
+        with at("the top-level keys"):
+            if set(data) != {"mode", "policy", "audit"}:
+                raise ValueError("Expected mode, policy and audit")
+        with at("mode"):
+            mode = Mode(data["mode"])
         for field in ("policy", "audit"):
             if not isinstance(data[field], str) or not data[field].strip() or "\0" in data[field]:
                 raise ValueError("Invalid path")
         policy = path.parent / data["policy"]
         audit = path.parent / data["audit"]
         config = cls(
-            Mode(data["mode"]),
+            mode,
             policy,
             audit,
             trust,

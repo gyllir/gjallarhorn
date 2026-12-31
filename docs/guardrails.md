@@ -85,9 +85,18 @@ gjallarhorn control keygen --key "$runtime/review.key"
 gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
 ```
 
-Use the printed absolute path and key in the device configuration. For
-persistent deployments provision a durable protected key and a private
-runtime directory. Set the top-level `mode` to `guard` or `enforce`. In
+Use the printed absolute path and key in the device configuration. This socket
+is gone after a restart. For daily use on Linux keep the key and use your
+session's runtime directory. Create the key once and start the reviewer after each login.
+
+```sh
+runtime="$XDG_RUNTIME_DIR/gjallarhorn"
+mkdir -p -m 700 "$runtime"
+gjallarhorn control keygen --key "$state/review.key"  # Only once.
+gjallarhorn reviewer --socket "$runtime/review.sock" --key "$state/review.key"
+```
+
+Set the top-level `mode` to `guard` or `enforce`. In
 `observe` the hook never asks the reviewer. `advise` asks for denials, and with an
 explicit [`escalate = true`](judge.md#escalate-unknown-actions) also for every action
 without a rule.

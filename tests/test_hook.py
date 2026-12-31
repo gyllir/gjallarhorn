@@ -311,6 +311,51 @@ def test_validate_safe_hints(tmp_path, monkeypatch, capsys, reason):
     assert "private-input" not in message and str(tmp_path) not in message
 
 
+@pytest.mark.parametrize(
+    ("change", "place"),
+    [
+        (("rules.toml", 'effect = "deny"', 'effect = "private-input"'), "See rule 1"),
+        (("rules.toml", "revision", "[classes]\n#"), "See the top-level keys"),
+        (("rules.toml", "[[", "[[["), "at line "),
+        (("config.toml", 'mode = "', 'mode = "private-input'), "See mode"),
+        (("rules.toml", "[[rules]]", "[x]\n['at line 9, column 9']\n[x]\n[[rules]]"), "at line 4,"),
+        (("rules.toml", '"ls"\n', '"ls'), "at end of document"),
+        (("rules.toml", "", "\ufeff"), "without a byte order mark at line 1, column 1"),
+    ],
+)
+def test_validate_names_the_place(tmp_path, monkeypatch, capsys, change, place):
+    cfg = setup_config(tmp_path)
+    (tmp_path / "rules.toml").write_text(
+        'revision = "r1"\n[[rules]]\nid = "a"\neffect = "deny"\ncommand = "ls"\n'
+    )
+    file = cfg if change[0] == "config.toml" else tmp_path / change[0]
+    text = file.read_text()
+    assert change[1] in text
+    file.write_text(text.replace(change[1], change[2], 1), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(cfg)])
+    assert cli.main() == 1
+    message = capsys.readouterr().err
+    assert place in message and "private-input" not in message
+
+
+def test_only_own_notes_are_shown():
+    from gjallarhorn.local import validation_hint
+    from gjallarhorn.policy import at
+
+    error = ValueError()
+    error.add_note("when serializing dict item 'private-input'")
+    with pytest.raises(ValueError), at("rule 1"):
+        raise error
+    assert validation_hint(error).endswith("required fields. See rule 1")
+
+
+def test_guard_without_reviewer_is_named(tmp_path, monkeypatch, capsys):
+    cfg = setup_config(tmp_path, "guard")
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(cfg)])
+    assert cli.main() == 0
+    assert "Without a [reviewer]" in capsys.readouterr().err
+
+
 def test_validate_warns_about_the_audit(tmp_path, monkeypatch, capsys):
     cfg = setup_config(tmp_path)
     monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(cfg)])
