@@ -107,6 +107,30 @@ def test_standalone_diagnosis_is_local_and_redacted(tmp_path):
         assert subprocess.run([*command, *extra], capture_output=True, check=False).returncode == 2
 
 
+def test_managed_diagnosis_accepts_a_relative_folder(tmp_path):
+    (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    pilot = tmp_path / "pilot"
+    pilot.mkdir(mode=0o700)
+    (pilot / "device.toml").write_text(
+        f"""mode="enforce"
+policy="snapshot.json"
+audit="events.jsonl"
+[managed]
+organization="demo"
+team="A"
+device="laptop"
+public_key="{key}"
+"""
+    )
+    command = [sys.executable, "-I", str(SCRIPT), "--profile", "managed", "--diagnose"]
+    command += ["--state", "pilot", "--app", ".", "--url", "https://example.invalid"]
+    result = subprocess.run(command, capture_output=True, check=False, cwd=tmp_path)
+    assert json.loads(result.stdout) == {"policy": "missing", "queue": "empty", "pending": False}
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
 def test_probe_does_not_depend_on_the_umask(tmp_path):
     (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)

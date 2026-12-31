@@ -45,6 +45,9 @@ device for an exact allow of a command that no longer has a class.
 - An explanation names the same class as the audit log for commands that are only partly read,
   and the denied class if a personal rule stopped the action.
 - A model no longer gets the hint that `git clean -h` deletes files.
+- A canary rollback must keep the model escalation of a published policy with such a number.
+  It could switch escalation off.
+- An explanation names the same class as the audit log for commands that are only partly read.
 - A device refuses changed rules of an additional team under a generation it already has,
   as it does for its own team and the organization.
 - `activate-hooks` refuses the audit log, sockets and other device files as output, and two hosts
@@ -73,6 +76,9 @@ device for an exact allow of a command that no longer has a class.
 - `validate` warns if one judge request costs more than the daily limit or if `model` cannot be
   a gateway route. In observe mode it no longer says that a missing shell parser blocks.
 - A refresh that fails halfway still frees the space of delivered records.
+- `validate` warns if one judge request costs more than the daily limit.
+- A refresh that fails halfway still frees the space of delivered records. If the server
+  refuses one record of a batch, the records before it still arrive.
 - The check of `repair-audit` no longer blocks hooks while it reads a long queue.
 - Installation manifests can be signed on another operating system than the device.
 - `seal-installation`, `sign-installation`, `claude-settings` and `host-settings` name an
@@ -87,7 +93,8 @@ device for an exact allow of a command that no longer has a class.
 - The server accepts genuine records of older devices that it refused, which stopped their
   audit upload: exact rules for `nft`, `pacman -R`, `dpkg -r` or commands behind options such
   as `sudo -iu USER` next to a class that v0.5.0a8 added, version 1 denials under a length
-  limit of the organization, and PowerShell reviews of additional teams that name an alias.
+  limit of the organization, PowerShell reviews of additional teams that name an alias, and
+  denied PowerShell commands of a bound agent from v0.5.0a3 or earlier.
 - `control refresh` and `control upload` name the audit record that the server refuses. The new
   operator command `control set-aside` lets a device with an audit chain continue after it.
   The gap stays visible in the team report. See
@@ -102,8 +109,17 @@ device for an exact allow of a command that no longer has a class.
   Projected budget warnings no longer start a little early.
 - Model sources accept an `https` address with IPv6 and no port.
 - `control model-check` reports `invalid_proposal` if the open proposal can no longer be
-  approved, for example after its canary device was revoked or because a prompt contains
-  an invisible character.
+  approved, for example after its canary device was revoked, because a prompt contains
+  an invisible character or because no other administrator may review it.
+- A model administrator who is revoked while an update waits can no longer publish it.
+- **Needs attention** lists findings whose owner is locked out by conflicting duties.
+- Policy intelligence no longer shows the revision of the home team for rules of an
+  additional team.
+- A named pipe in place of the database credential file is answered with 503 and no longer
+  blocks requests.
+- `control provision` accepts Keycloak realm names with dots.
+- The organization report names recorded responses and says that an exception depends on
+  the policy.
 - `control forward-findings` fails for an unknown organization or team.
 - Policy specialists see every open whole-team proposal, even behind many device rollouts.
 - `baseline-plan` counts a rule once if two spellings of it change in the same way.
@@ -112,8 +128,11 @@ device for an exact allow of a command that no longer has a class.
   model that is never asked, as a warning with exit code 1.
 - `scripts/package.py` keeps its output directory private as documented.
 - Corrected instructions for local confirmation, managed activation, signed installations
-  with a reviewer, recovery with team revisions, revoked authors or devices without an
-  audit chain, and the upgrade check with `--specialists-only`.
+  with a reviewer, recovery with team revisions, active canaries, later retirements, vault
+  deposits, revoked authors or devices without an audit chain, retiring a device, and the
+  upgrade check with `--specialists-only`, a private address or client certificates.
+- The setup skill diagnoses a managed device with a relative path.
+  `scripts/judge_stability.py` works with a group-writable umask.
 - Team console: a decision trace leads back to the unsaved finding. A team assignment keeps
   a profile or source that is no longer available until you change it. Limits that are not
   a number are refused, also after another edit. They used to remove the limit.
@@ -126,8 +145,11 @@ device for an exact allow of a command that no longer has a class.
   Windows directories.
 - Team console: errors name a wrong request ID, filter or a used revision ID. A page that
   failed to load says **Not updated**, a corrected file can be loaded again under the same
-  name, and an expired session is locked right after a suspend. On a service with
-  `--specialists-only` the editor says when a team lacks the required review.
+  name, and an expired session is locked right after a suspend. A finding cannot be edited
+  while it is saved, and a revoked owner can be replaced without losing the entries. A
+  canary with additional teams can be promoted on separate services. The Evaluation Lab
+  names the team that pays. On a service with `--specialists-only` the editor says when a
+  team lacks the required review.
 
 ## v0.5.0a8
 

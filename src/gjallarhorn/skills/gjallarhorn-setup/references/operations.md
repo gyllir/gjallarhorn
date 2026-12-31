@@ -44,7 +44,8 @@ each one. `observe` lets them run and records an error. Install the `shell-check
 extra or check the configured parser socket. `audit_unavailable` means that this
 account cannot write the audit file. Every mode except `observe` then blocks each
 action. Check owner, mode and links of the file and its directory. `judge_unused`
-means that policy and device do not agree on a model, so it is never asked. Let the
+means that the model is never asked. Policy and device do not agree on it, or one request
+costs more than the daily limit of the device. Let the
 user run `gjallarhorn validate` for the cause. Its other notes do not change the result.
 
 ## Interpret the result

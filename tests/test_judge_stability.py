@@ -1,14 +1,27 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+import os
+import sys
 from collections import Counter
 
 import pytest
 
 pytest.importorskip("cryptography")
+from gjallarhorn.local import Config
 from gjallarhorn.simulation import load_cases
 from scripts import judge_stability as study
 from scripts.judge_trial import CASES, TRANSFER
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+def test_the_disposable_device_does_not_depend_on_the_umask(tmp_path):
+    previous = os.umask(0o002)
+    try:
+        config = study.configure(tmp_path, 1234, "mock")
+    finally:
+        os.umask(previous)
+    assert Config.load(config).load_policy().revision == "pilot"
 
 
 def test_stability_batches_are_new_and_paired(tmp_path, monkeypatch):

@@ -74,6 +74,9 @@ semantic_hints=true
 allow_command=true
 structured_output=true
 ''')
+    # A device refuses files that a group may write to.
+    for path in (root / "assignment", cfg):
+        path.chmod(0o600)
     return cfg
 
 

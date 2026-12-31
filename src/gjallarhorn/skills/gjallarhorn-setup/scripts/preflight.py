@@ -162,7 +162,7 @@ def main() -> int:
         if args.profile == "server":
             parser.error("Use the service readiness procedure in references/operations.md")
         report, code = diagnose(
-            cli, args.config or args.state / "device.toml", args.profile, args.url
+            cli, (args.config or args.state / "device.toml").absolute(), args.profile, args.url
         )
         print(json.dumps(report))
         return code

@@ -349,10 +349,11 @@ or prolonged disconnection.
 
 ## Retire a device
 
-Remove the pilot hook entries and close active pilot sessions. For a
-planned retirement, stop the timer, let any running refresh finish, then
-run a final refresh and check the queue. Repeat until drained. Archive
-required evidence before removing local credentials, units and state.
+Close active pilot sessions. For a planned retirement, stop the timer, let
+any running refresh finish, then run a final refresh and check the queue.
+Repeat until drained. Only then remove the pilot hook entries. With a signed
+installation manifest an earlier removal makes this refresh report `changed` and
+fail. Archive required evidence before removing local credentials, units and state.
 
 ```sh
 systemctl --user disable --now gjallarhorn-refresh.timer
@@ -399,7 +400,7 @@ the extra network operation. Use the same private token as refresh.
 | Mode | Wait for a signed receipt |
 |---|---|
 | `offline` | Queue locally and deliver through normal refresh |
-| `elevated` | Before returning a confirmed denial exception or a FIDO2 review |
+| `elevated` | Before returning a confirmed denial exception or any review with a second factor (FIDO2 or federated MFA) |
 | `all` | Before returning any confirmed action |
 
 Use guard or enforce mode. A signed receipt binds the request bytes,
@@ -703,10 +704,11 @@ Complete `device.toml` before the first test, because the signed manifest covers
    and `integrity_manifest`.
 3. Add the [local reviewer](guardrails.md#confirm-a-live-request). It also changes the
    timeout in the host settings. Exceptions stay blocked until its key is approved in step 4.
-4. Generate the host settings. Then [seal and sign](devices.md#sign-expected-hook-registrations)
+4. Run `control sync` once with the device token. The next command reads the signed policy.
+5. Generate the host settings. Then [seal and sign](devices.md#sign-expected-hook-registrations)
    both files and deliver the signed manifest. Repeat this after every change to them.
 
-Sync. Check a permitted action, an unmatched action, an
+Check a permitted action, an unmatched action, an
 oversized command and a veto using synthetic inputs. Only the permitted
 action should continue. Keep the subject reference off the device.
 

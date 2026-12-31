@@ -144,9 +144,12 @@ Migration connections use a timeout of at most five seconds. A shorter
 explicit DSN timeout is preserved. If the advisory lock times out (normally
 1.5 seconds), wait for the other migration to finish before retrying.
 
-Check `GET /health/ready` on loopback. A 200 response means PostgreSQL is
+Check `GET /health/ready` at the address that the service listens on, with a host name
+from its certificate and your CA file. A service on a private address does not answer
+on loopback. A 200 response means PostgreSQL is
 reachable and the recorded migration versions match the running build.
-The endpoint requires no credentials and returns only a readiness flag.
+The endpoint requires no token and returns only a readiness flag. With
+`--client-ca-file` the connection still needs a client certificate and key.
 A connection failure or version mismatch yields 503. Requests to the team
 and device endpoints use the same schema check. A successful readiness
 probe cannot verify the actual table definitions, grants or issuer setup.

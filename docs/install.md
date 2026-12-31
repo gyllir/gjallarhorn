@@ -342,7 +342,8 @@ the difference between inspection and a refresh that can upload evidence.
   **Expired snapshot** requires a successful sync. Keep the previous
   files for diagnosis. See [device status](devices.md#inspect-a-device-offline).
 - **Enforcement** needs [separate acceptance](pilot-readiness.md). In
-  `enforce`, unknown actions routed to review are blocked. Only a
+  `enforce`, unknown actions routed to review are blocked unless an authorized
+  reviewer confirms them and the policy permits it. Only a
   validated observation configuration leaves denials to the host.
 
 ## Local trust files
