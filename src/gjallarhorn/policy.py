@@ -11,7 +11,15 @@ from enum import StrEnum
 from functools import cached_property
 
 from . import shell
-from .actions import Action, Bash, PowerShell, analyzed, label, parse_action
+from .actions import (
+    Action,
+    Bash,
+    PowerShell,
+    analyzed,
+    label,
+    parse_action,
+    stores_backslash,
+)
 from .agent import Agent
 from .catalog import CATALOG, categories, detect, literal_redirects, recognized
 from .patterns import BroadRuleError, Pattern, parse_pattern
@@ -232,6 +240,10 @@ class Policy:
     shell_check: str | None = None
     # Commands an optional parser found in the current action. For restrictions only.
     recovered: tuple[tuple[str, ...], ...] = dc_field(default=(), compare=False, repr=False)
+    # Compare a denied chain like the releases up to v0.5.0a8. For historical receipts only.
+    uniform: bool = dc_field(default=False, compare=False, repr=False)
+    # Published with `escalate = 0.0`. Such a team can only join teams with `false`.
+    escalate_zero: bool = dc_field(default=False, compare=False, repr=False)
 
     @property
     def requires_shell_check(self) -> bool:
@@ -243,12 +255,12 @@ class Policy:
         return str((self.baseline and self.baseline.shell_check) or self.shell_check)
 
     @cached_property
-    def _recovered_groups(self) -> tuple[tuple[Bash, ...], ...]:
+    def _recovered_parts(self) -> tuple[shell.Part, ...]:
         return tuple(
-            same
+            part
             for words in self.recovered
             if shell.literal(words)
-            for _, same in shell.Chain((" ".join(words),), ()).spellings()
+            for part in shell.Chain((" ".join(words),), ()).parts()
         )
 
     @property
@@ -302,10 +314,9 @@ class Policy:
             candidates.add(action)
             if isinstance(action, Bash):
                 chain = shell.parse(action.command)
-                candidates.update(
-                    chain.fragments() if chain else shell.ordered(shell.veto_groups(action.command))
-                )
-                candidates.update(shell.ordered(self._recovered_groups))
+                parts = tuple(chain.parts()) if chain else shell.veto_parts(action.command)
+                for part in (*parts, *self._recovered_parts):
+                    candidates.update(self._named(part, self.uniform))
         return [
             r.confirmation
             for r in restricted
@@ -554,6 +565,7 @@ class Policy:
                 if minimum not in (Mode.GUARD, Mode.ENFORCE):
                     raise ValueError("Bad minimum mode")
         judge = None
+        escalate_zero = False
         if version >= 2 and not deny_only and "judge" in data:
             options = data.pop("judge")
             required = {"profile", "share"}
@@ -568,6 +580,7 @@ class Policy:
                     raise ValueError("Expected boolean")
                 # Earlier releases accepted 0.0 like an absent setting and 1.0 like true.
                 options["escalate"] = True if number else None
+                escalate_zero = not number
             judge = JudgeRequest(**options)
         if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
             raise ValueError("Expected revision and rules")
@@ -620,6 +633,7 @@ class Policy:
             personal_review=personal_review,
             reviewer_keys=reviewer_keys,
             command_judge=command_judge,
+            escalate_zero=escalate_zero,
         )
 
     @cached_property
@@ -636,6 +650,21 @@ class Policy:
     @cached_property
     def _denial_order(self) -> dict[Action | Pattern, int]:
         return {action: i for i, action in enumerate(self._legacy_denials)}
+
+    @cached_property
+    def _leading(self) -> frozenset[str]:
+        return frozenset(
+            text
+            for action in (*self._index, *self._legacy_denials)
+            if isinstance(action, Bash)
+            for text in shell.leading(action.command)
+        )
+
+    def _named(self, part: shell.Part, uniform: bool) -> list[Bash]:
+        """Equivalent spellings follow the declaration order of the denials."""
+        order = self._denial_order
+        found = part.among(self._leading, uniform)
+        return sorted(found, key=lambda action: order.get(action, len(order)))
 
     @cached_property
     def _patterns(self) -> tuple[Rule, ...]:
@@ -744,9 +773,12 @@ class Policy:
 
             result = max(
                 (
-                    replace(layer, baseline=self.baseline, recovered=self.recovered)._evaluate(
-                        action, escalates=escalates
-                    )
+                    replace(
+                        layer,
+                        baseline=self.baseline,
+                        recovered=self.recovered,
+                        uniform=self.uniform,
+                    )._evaluate(action, escalates=escalates)
                     for layer in self.layers
                 ),
                 key=severity,
@@ -793,6 +825,7 @@ class Policy:
         size = len(action.command) if isinstance(action, Bash) else 0
         # The PowerShell reader already quotes literal redirects. Its bare ones are real.
         recovered: tuple[list[str], ...] = tuple(map(list, self.recovered))
+        stored = stores_backslash(action)
         if isinstance(action, PowerShell):
             action = analyzed(action)
         else:
@@ -805,21 +838,19 @@ class Policy:
             if structured:
                 chain = shell.parse(action.command)
         partial = isinstance(action, Bash) and structured and not chain
-        groups: tuple[tuple[Bash, ...], ...] = ()
+        parts: tuple[shell.Part, ...] = ()
         if isinstance(action, Bash) and partial:
-            groups = shell.veto_groups(action.command)
+            parts = shell.veto_parts(action.command)
         if structured:
             if chain:
-                groups = tuple(same for _, same in chain.spellings())
+                parts = tuple(chain.parts())
             # Recovered commands come in order, each with its aliases. Match them by position
             # before the single steps, which do not know an alias.
-            single = next(
-                (i for i, same in enumerate(groups) if shell.is_step(same[0].command)), len(groups)
-            )
-            groups = (*groups[:single], *self._recovered_groups, *groups[single:])
+            single = next((i for i, part in enumerate(parts) if not part.operators), len(parts))
+            parts = (*parts[:single], *self._recovered_parts, *parts[single:])
             if chain and len(chain.steps) == 1:
                 # All of them spell the same command, so the first declared denial counts.
-                groups = (tuple(dict.fromkeys(a for same in groups for a in same)),)
+                parts = (shell.Part(tuple(r for part in parts for r in part.readings), ()),)
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (
@@ -869,12 +900,13 @@ class Policy:
                         review = Decision(effect, "class_rule", name)
             # Structured rules already store canonical words and operators.
             index = layer._index if layer.version >= 2 else layer._legacy_denials
-            for fragment in shell.ordered(groups, layer._denial_order):
-                veto = index.get(fragment)
-                if veto and veto.effect is Verdict.REVIEW:
-                    review = Decision(Verdict.REVIEW, "review_rule", veto.id)
-                if veto and veto.effect is Verdict.DENY:
-                    return Decision(Verdict.DENY, reason, veto.id)
+            for part in parts:
+                for found in layer._named(part, self.uniform):
+                    veto = index.get(found)
+                    if veto and veto.effect is Verdict.REVIEW:
+                        review = Decision(Verdict.REVIEW, "review_rule", veto.id)
+                    if veto and veto.effect is Verdict.DENY:
+                        return Decision(Verdict.DENY, reason, veto.id)
             if not chain:
                 veto = layer._index.get(key)
                 if veto and veto.effect is Verdict.DENY:
@@ -899,9 +931,11 @@ class Policy:
                 key = Bash(chain.render())
                 if action.cwd is not None:
                     scoped = self._index.get(Bash(key.command, action.cwd))
-                    if scoped:
+                    if scoped and not stored:
                         return review or Decision(scoped.effect, "matched", scoped.id)
         match = self._index.get(key)
+        if match and match.effect is Verdict.ALLOW and stored:
+            match = None
         if review and match:
             return review
         if match and match.effect is Verdict.REVIEW:

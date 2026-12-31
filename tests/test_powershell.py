@@ -5,6 +5,7 @@
 import json
 import os
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -323,6 +324,22 @@ def test_stored_value_keeps_its_backslashes(monkeypatch):
     assert decide("a/b", Verdict.ALLOW) is Verdict.ALLOW
     assert decide("a\\b", Verdict.ALLOW) is Verdict.REVIEW
     assert decide("a\\b", Verdict.DENY) is Verdict.DENY
+
+
+def test_stored_value_keeps_its_backslashes_in_a_chain(monkeypatch):
+    from gjallarhorn.policy import Policy, Rule, Verdict
+
+    store = (1, 0, "", "Set-Content", "-path", "C:\\w\\a.txt", "-value", "a\\b")
+    parser_output(monkeypatch, store, (1, 1, "", "Get-Content", "C:\\w\\a.txt"))
+    action, recovered = powershell.read(Bash("Set-Content ...; Get-Content ..."))
+    chain = Bash("set-content -path C:/w/a.txt -value a/b ; get-content C:/w/a.txt")
+    deny, allow = (Rule(e, chain, e) for e in (Verdict.DENY, Verdict.ALLOW))
+    policy = Policy("p", (deny,), version=3, recovered=recovered)
+    assert policy.evaluate(action).verdict is Verdict.DENY
+    # The command is still read completely, so a stricter setting does not block it.
+    strict = replace(policy, rules=(allow,), exceptions=(("unclassified", "block"),))
+    assert strict.evaluate(action).reason == "no_match"
+    assert "C:/w/a.txt -value a\\b" in action.reading
 
 
 @pytest.mark.parametrize("target", ["$null", "out.txt"])

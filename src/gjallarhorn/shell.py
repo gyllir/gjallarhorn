@@ -3,10 +3,9 @@
 """Recognize a bounded language of literal words and foreground operators."""
 
 import re
+from collections.abc import Container
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import product
-from math import prod
 
 from .actions import Bash
 from .literal_tools import RUNNERS, restrictive
@@ -81,9 +80,9 @@ class Chain:
             words.extend((self.operators[i - 1], self.steps[i]))
         return " ".join(words)
 
-    def spellings(self):
-        """Yield every contiguous part, longest first, with its equivalent spellings."""
-        variants = [
+    def parts(self):
+        """Yield every contiguous part, longest first."""
+        readings = [
             self.steps,
             *(
                 tuple(
@@ -92,28 +91,44 @@ class Chain:
                 for keep in (RUNNERS, frozenset())
             ),
         ]
-        choices = [tuple(dict.fromkeys(same)) for same in zip(*variants, strict=True)]
         for size in range(len(self.steps), 0, -1):
             for start in range(len(self.steps) - size + 1):
                 part = slice(start, start + size)
-                found = dict.fromkeys(steps[part] for steps in variants)
-                # Each step can keep its submitted spelling. Bound long chains of wrappers.
-                if prod(map(len, choices[part])) <= 16:
-                    found.update(dict.fromkeys(product(*choices[part])))
-                operators = self.operators[start : start + size - 1]
-                yield size, tuple(Bash(Chain(steps, operators).render()) for steps in found)
+                same = dict.fromkeys(steps[part] for steps in readings)
+                yield Part(tuple(same), self.operators[start : start + size - 1])
 
-    def fragments(self, order=None):
-        yield from ordered((same for _, same in self.spellings()), order)
+    def covers(self, action, uniform: bool) -> bool:
+        """Whether the action spells a contiguous part of this chain."""
+        known = leading(action.command) if isinstance(action, Bash) else ()
+        return any(action in part.among(known, uniform) for part in self.parts())
 
 
-def ordered(groups, order=None):
-    """List the actions. Equivalent spellings follow the declaration order of the denials."""
-    for same in groups:
-        if order and len(same) > 1:
-            yield from sorted(same, key=lambda a: order.get(a, len(order)))
-        else:
-            yield from same
+@dataclass(frozen=True)
+class Part:
+    """A contiguous part of a chain in equivalent readings, the submitted one first."""
+
+    readings: tuple[tuple[str, ...], ...]
+    operators: tuple[str, ...]
+
+    def among(self, known: Container[str], uniform: bool = False) -> list[Bash]:
+        """Compare step by step with the `leading` steps of the known commands.
+
+        Each step can have any of its spellings. With `uniform`, all steps come from one
+        reading, as in the releases up to v0.5.0a8.
+        """
+        if uniform:
+            return [Bash(Chain(steps, self.operators).render()) for steps in self.readings]
+        first, *later = (dict.fromkeys(same) for same in zip(*self.readings, strict=True))
+        found = [step for step in first if step in known]
+        for operator, same in zip(self.operators, later, strict=True):
+            longer = (f"{start} {operator} {step}" for start in found for step in same)
+            found = [text for text in longer if text in known]
+        return [Bash(text) for text in found]
+
+
+def leading(command: str) -> set[str]:
+    """The command of a rule and the steps it starts with."""
+    return {command, *(command[: m.start()].rstrip() for m in _OPERATOR.finditer(command))}
 
 
 def _valid_step(words: list) -> bool:
@@ -326,13 +341,13 @@ def segments(command: str) -> list[str]:
 
 
 @lru_cache(maxsize=16)
-def veto_groups(command: str) -> tuple[tuple[Bash, ...], ...]:
+def veto_parts(command: str) -> tuple[Part, ...]:
     """List each recovered part once, the longest of all windows first.
 
     Several policy layers check the same command.
     """
-    parts = dict.fromkeys(part for window in veto_windows(command) for part in window.spellings())
-    return tuple(same for _, same in sorted(parts, key=lambda part: -part[0]))
+    parts = dict.fromkeys(part for window in veto_windows(command) for part in window.parts())
+    return tuple(sorted(parts, key=lambda part: -len(part.operators)))
 
 
 def veto_windows(command: str):

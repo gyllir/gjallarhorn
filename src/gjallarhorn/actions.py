@@ -59,12 +59,20 @@ class Bash:
 class PowerShell(Bash):
     """The original command with its normalized reading. Rules and classes use the reading."""
 
+    # A value that a cmdlet stores keeps its backslashes. Only an allow has to notice them.
     reading: str = ""
 
 
 def analyzed(action):
     """The text that rules and classes apply to."""
-    return Bash(action.reading, action.cwd) if isinstance(action, PowerShell) else action
+    if not isinstance(action, PowerShell):
+        return action
+    return Bash(action.reading.replace("\\", "/"), action.cwd)
+
+
+def stores_backslash(action) -> bool:
+    """Whether `analyzed` shows a stored value differently, so that no allow rule can match."""
+    return isinstance(action, PowerShell) and "\\" in action.reading
 
 
 def _file(value: str) -> str:

@@ -34,6 +34,20 @@ def test_order_independent_memberships():
         intersect(a, [("X", 3, replace(b, version=2))])
 
 
+def test_published_escalation_settings_stay_combinable():
+    text = 'version=3\nrevision="{}"\njudge={{profile="p",share="analysis"{}}}\nrules=[{{id="r",effect="deny",argv=["pwd"]}}]\n'
+    number, off, unset = (
+        Policy.parse(text.format(name, setting).encode())
+        for name, setting in (("a", ",escalate=0.0"), ("b", ",escalate=false"), ("c", ""))
+    )
+    # Earlier releases compared the values, but only `false` turned the escalation off.
+    assert intersect(number, [("T", 1, off)]).may_escalate
+    assert not intersect(off, [("T", 1, number)]).may_escalate
+    for first, second in ((number, unset), (off, unset)):
+        with pytest.raises(ValueError):
+            intersect(first, [("T", 1, second)])
+
+
 def test_another_team_denial_keeps_the_review_factor():
     from gjallarhorn.policy import MissingReviewFactor
 

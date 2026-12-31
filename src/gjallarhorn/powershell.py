@@ -135,14 +135,16 @@ def _words(name: str, words: list[str]) -> list[str]:
     return [first, *plain]
 
 
-def _exact(name: str, words: list[str]) -> list[str]:
-    """The reading for allow rules. A value that a cmdlet stores keeps its backslashes."""
+def _text(name: str, words: list[str]) -> str:
+    """The reading of one command. A value that a cmdlet stores keeps its backslashes."""
     result = _words(name, words)
+    quoted = [w if w == ">" else shlex.quote(w) for w in result]
     if "-" in result[0]:
         for i, word in enumerate(words[1:-1], 2):
             if re.fullmatch("-va(?:l(?:ue?)?)?", word):
-                result[i] = words[i]
-    return result
+                plain = quoted[i] == result[i]
+                quoted[i] = words[i] if plain else shlex.quote(words[i])
+    return " ".join(quoted)
 
 
 def _bare(words: list[str]) -> list[str]:
@@ -192,7 +194,7 @@ def read(action: Bash) -> tuple[PowerShell, tuple[tuple[str, ...], ...]]:
             if ">" in reading[1:]:
                 found.append(_bare(reading[: reading.index(">", 1)]))
         text += "" if last is None else " | " if pipe == last else " ; "
-        text += " ".join(w if w == ">" else shlex.quote(w) for w in _exact(alias, words))
+        text += _text(alias, words)
         last = pipe
     if not rows or not all(row[0] for row in rows):
         names = {words[0] for words in found} | {

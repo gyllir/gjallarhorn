@@ -202,7 +202,7 @@ def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: int) 
         )
     if rule.action.kind != event.kind:
         return False
-    policy = replace(team, baseline=baseline)
+    policy = replace(team, baseline=baseline, uniform=bool(earlier))
     expected = Decision(Verdict(event.verdict), event.reason, event.rule_id)
     mode = Mode(event.mode)
 
@@ -247,14 +247,19 @@ def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: int) 
         # first and a complete one follows the policy. Older devices always did the former
         # and selected the last identical denial in the same policy. For a review they
         # counted a part only once, so an earlier copy left the whole step last.
-        spellings = {rule.action, *(chain.fragments() if chain and source.version >= 2 else ())}
+        spelled = chain if source.version >= 2 else None
         for layer in source.layers or (source,):
             if rule in layer.rules:
                 same = [
                     r for r in layer.rules if r.action == rule.action and r.effect is rule.effect
                 ]
                 if rule in (same[0], same[-1]) and any(
-                    r.id == actual.rule_id and r.action in spellings for r in layer.rules
+                    r.id == actual.rule_id
+                    and (
+                        r.action == rule.action
+                        or (spelled and spelled.covers(r.action, policy.uniform))
+                    )
+                    for r in layer.rules
                 ):
                     return True
     if not chain or actual.reason == "split_required":
@@ -267,16 +272,16 @@ def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: int) 
         whole = shell.parse(other.action.command)
         if not whole:
             continue
+        named = whole.covers(rule.action, policy.uniform)
         # Codex also runs Bash commands, which need no other reading.
-        witnesses = [] if event.source == "claude_powershell" else [(policy, whole.fragments())]
+        witnesses = [policy] if named and event.source != "claude_powershell" else []
         if event.source in _POWERSHELL:
             # The device also compares each program without its directory and extension.
             bare = tuple(tuple(_bare(step.split())) for step in whole.steps)
-            fragments = (*whole.fragments(), *(Bash(" ".join(words)) for words in bare))
-            witnesses.append((replace(policy, recovered=bare), fragments))
-        for witness, fragments in witnesses:
-            if rule.action in fragments and evaluate(other.action, witness) == expected:
-                return True
+            if named or rule.action in [Bash(" ".join(words)) for words in bare]:
+                witnesses.append(replace(policy, recovered=bare))
+        if any(evaluate(other.action, witness) == expected for witness in witnesses):
+            return True
     if expected.reason != "review_rule":
         return False
 
@@ -285,7 +290,9 @@ def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: int) 
     # Every team can review its own step of one command. The claim cannot show the other
     # steps or how they were joined. Such a command needs a first team that reports this rule
     # on its own and a step for every other team, and no team may deny any of these steps.
-    first, *others = (replace(layer, baseline=baseline) for layer in team.layers)
+    first, *others = (
+        replace(layer, baseline=baseline, uniform=policy.uniform) for layer in team.layers
+    )
     own = {r.id: r.action.command for r in first.rules if isinstance(r.action, Bash)}
 
     def possible(action) -> bool:

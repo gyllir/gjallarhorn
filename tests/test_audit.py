@@ -257,6 +257,21 @@ def test_peer_fragment_audit():
     assert historical_match(policy, decision)
 
 
+def test_an_earlier_release_compared_a_whole_chain_in_one_spelling():
+    submitted = Bash("git -C app status && sudo systemctl status app")
+    ok = Rule("ok", submitted, Verdict.ALLOW)
+    pair = Rule("pair", Bash("git status && sudo systemctl status app"), Verdict.DENY)
+    policy = Policy("both", (ok, pair), version=3)
+    assert policy.evaluate(submitted).rule_id == "pair"
+    allowed = event(rule_id="ok", verdict="allow", response="continue")
+    assert matches(allowed, policy, None)
+    assert not matches(allowed, policy, None, release=True)
+    assert matches(allowed, intersect(policy, [("ops", 1, Policy("b", (ok,), version=3))]), None)
+    # Both releases find a denial in one of the uniform spellings.
+    plain = Rule("pair", Bash("git status && systemctl status app"), Verdict.DENY)
+    assert not matches(allowed, Policy("both", (ok, plain), version=3), None)
+
+
 def test_compact_chain_audit():
     rule = Rule("ok", Bash("git status && git diff --stat"), Verdict.ALLOW)
     policy = Policy("a", (rule,), version=3, max_command_chars=28)
