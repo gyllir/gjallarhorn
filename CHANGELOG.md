@@ -2,7 +2,9 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased
+## v0.5.0b2
+
+No migration. The program behaves as in v0.5.0b1, the guides and the setup skill change.
 
 - **Confirm only dangerous commands** now also asks before folders are deleted, Git work or
   branches are discarded, a push is forced, volumes and cloud resources are removed or

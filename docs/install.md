@@ -29,7 +29,7 @@ You need no GitHub login. Take the newest tag from the
 [releases page](https://github.com/gyllir/gjallarhorn/releases).
 
 ```sh
-tag=v0.5.0b1
+tag=v0.5.0b2
 repo=https://github.com/gyllir/gjallarhorn
 umask 077
 work="$HOME/gjallarhorn-$tag"
