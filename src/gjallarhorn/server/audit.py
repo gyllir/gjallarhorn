@@ -34,11 +34,14 @@ _WIDENED = frozenset(
         "file.secret",
         "file.ssh",
         "file.system",
+        "firewall.clear",
+        "firewall.modify",
         "git.clean",
         "network.download",
         "network.execute",
         "network.upload",
         "ownership.recursive",
+        "package.remove",
         "python.install",
         "scheduler.modify",
     }
@@ -74,7 +77,12 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
 
     def evaluate(action, policy):
         actual = policy.evaluate(action, mode)
-        if actual.reason != "split_required" or not isinstance(action, Bash) or source.version < 2:
+        # A legacy denial ignores optional spaces under structured matching. A legacy allow
+        # needs the exact text.
+        exact = source.version < 2 and (
+            rule.effect is not Verdict.DENY or not policy._structured_shell
+        )
+        if actual.reason != "split_required" or not isinstance(action, Bash) or exact:
             return actual
         # The event omits the spelling. Try the same literal chain without optional spaces.
         short = compact(action)
@@ -86,7 +94,7 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
             return policy.evaluate(PowerShell(original, action.cwd, short.command), mode)
         return actual
 
-    def decide(action):
+    def decide(action, policy=policy):
         actual = evaluate(action, policy)
         if rule.effect != expected.verdict or actual.reason not in (
             "organization_class",
@@ -134,15 +142,26 @@ def matches(event: Event, team: Policy, baseline: Policy | None) -> bool:
         return False
     # Another layer's allow can supply the missing cwd or the whole chain
     # containing a reviewed step. Require a witness that wins across all layers.
-    if team.layers and any(
-        decide(other.action) == expected
-        for other in team.rules
-        if other.effect is Verdict.ALLOW
-        and isinstance(other.action, Bash)
-        and (whole := shell.parse(other.action.command))
-        and rule.action in whole.fragments()
-    ):
-        return True
+    for other in team.rules if team.layers else ():
+        if other.effect is not Verdict.ALLOW or not isinstance(other.action, Bash):
+            continue
+        whole = shell.parse(other.action.command)
+        if not whole:
+            continue
+        witness = policy
+        if rule.action not in whole.fragments():
+            # The PowerShell reader compares a command as submitted and with its alias
+            # expanded. The allow can name the one and this rule the other.
+            words = tuple(chain.steps[0].split())
+            if (
+                event.source not in ("claude_powershell", "codex")
+                or len(chain.steps) > 1
+                or not any(tuple(step.split()[1:]) == words[1:] for step in whole.steps)
+            ):
+                continue
+            witness = replace(policy, recovered=(words,))
+        if decide(other.action, witness) == expected:
+            return True
     if expected.reason != "review_rule":
         return False
 

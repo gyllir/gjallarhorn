@@ -1893,15 +1893,32 @@ def detect(
     return [*result, *dynamic]
 
 
+# The sudo options that every release before 0.5.0a8 could skip.
+_OLD_SUDO = re.compile(
+    r"(?<![^ /])sudo(?: (?:-[ugDh]|--(?:user|group|chdir|host)) [^ ]+| -[ugDh][^ ]+"
+    r"| --(?:user|group|chdir|host)=[^ ]+| -[nEH]| --(?:non-interactive|preserve-env|set-home))*"
+    r"(?: --)?(?= [^-]|$)"
+)
+
+
+def _new_sudo(words: list[str]) -> bool:
+    """Whether only current releases find the command behind these sudo options."""
+    prefix = words[: (effective(words) or (0,))[0]]
+    count = sum(word.rsplit("/", 1)[-1] == "sudo" for word in prefix)
+    return count > len(_OLD_SUDO.findall(" ".join(prefix)))
+
+
 def forwarded_classes(action: Bash) -> set[str]:
-    """Classes contributed only by commands forwarded from literal rule steps."""
+    """Classes from commands that older releases could not find in literal rule steps."""
     from .shell import parse
 
     inner: set[str] = set()
     if chain := parse(action.command):
         direct: set[str] = set()
         for step in chain.steps:
-            direct.update(detect(step.split(), forwarded=inner))
+            words = step.split()
+            found = detect(words, forwarded=inner)
+            (inner if _new_sudo(words) else direct).update(found)
         inner.difference_update(direct)
     return inner
 

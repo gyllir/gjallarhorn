@@ -712,9 +712,6 @@ def create_app(
                 agent and event.mode not in ("guard", "enforce")
             ):
                 raise HTTPException(422, "Invalid agent scope")
-        superseded = validate_event(db, scope, event)
-        if release and superseded:
-            raise HTTPException(422, "Approval no longer authorized")
         key = (*scope, principal["id"], event.request_id)
         # Required nullable fields are part of the signed record. Never add
         # absent optional fields to a chain or a retry from an older client.
@@ -725,23 +722,40 @@ def create_app(
                 if not field.is_required() and getattr(event, name) is None
             }
         )
+
+        def insert(superseded):
+            return db.execute(
+                """INSERT INTO audit_events (organization,team,device,request_id,event,superseded_by,received_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
+                (*key, Jsonb(payload), superseded),
+            ).rowcount
+
+        # Waiting for another receipt of the device can take a while. Everything below
+        # reads the policies of the organization after this wait.
         integrity.lock_device(db, key[:3])
-        result = db.execute(
-            """INSERT INTO audit_events (organization,team,device,request_id,event,superseded_by,received_at)
-               VALUES (%s,%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING""",
-            (*key, Jsonb(payload), superseded),
-        )
-        if result.rowcount:
-            if events_per_minute:
-                integrity.reserve_event(db, key[:3], events_per_minute)
-            integrity.advance(db, key[:3], payload)
-        else:
-            previous = db.execute(
-                "SELECT public.receipt_matches(%s,%s,%s,%s,%s) AS identical",
-                (*key, Jsonb(payload)),
-            ).fetchone()
-            if not previous or not previous["identical"]:
-                raise HTTPException(409, "Request ID already used")
+        previous = db.execute(
+            "SELECT public.receipt_matches(%s,%s,%s,%s,%s) AS identical",
+            (*key, Jsonb(payload)),
+        ).fetchone()
+        stored = bool(previous and previous["identical"])
+        if stored and not release:
+            return event.request_id
+        try:
+            superseded = validate_event(db, scope, event)
+        except HTTPException:
+            # Current rules can judge an old record differently. A used ID stays a conflict.
+            if not stored and not insert(None):
+                raise HTTPException(409, "Request ID already used") from None
+            raise
+        if release and superseded:
+            raise HTTPException(422, "Approval no longer authorized")
+        if stored:
+            return event.request_id
+        if not insert(superseded):
+            raise HTTPException(409, "Request ID already used")
+        if events_per_minute:
+            integrity.reserve_event(db, key[:3], events_per_minute)
+        integrity.advance(db, key[:3], payload)
         return event.request_id
 
     def acknowledge(request, principal, body, result):

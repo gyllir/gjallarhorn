@@ -4,6 +4,8 @@
 
 import hashlib
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -192,6 +194,42 @@ public_key="{approver}"
         # The route itself refuses, so an older client cannot be released either.
         reject(422, device.request, "POST", "/v1/events", event)
         assert upload(device, config, incremental=True) == 2
+
+
+def test_revocation_while_a_release_waits_for_its_device(database, server, tmp_path, approver):
+    import psycopg
+
+    from gjallarhorn.server.integrity import lock_device
+
+    org = "latewait"
+    team = Team(database, server, tmp_path, org, "A")
+    publish(team.admin, "A", POLICY)
+    team.path.write_text(
+        team.path.read_text()
+        + f'\n[reviewer]\nsocket_path="/tmp/unused"\npublic_key="{approver}"\n'
+    )
+    organization(database, org, 0, approver)
+    team.sync()
+    evaluate(team, "git status")
+    event = last(team) | {"request_id": str(uuid4()), "receipt_required": True}
+    del event["confirmation"]
+    event["confirmation"] = Reviewer.ask(None, event, None, None, 1)
+    with ThreadPoolExecutor(1) as pool, psycopg.connect(database) as blocker:
+        lock_device(blocker, (org, "A", "client"))
+        waiting = pool.submit(team.device.request, "POST", "/v1/events", event)
+        deadline = time.monotonic() + 1
+        with psycopg.connect(database, autocommit=True) as db:
+            while not db.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted"
+            ).fetchone()[0]:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        organization(database, org, 1, approver, keys=False)
+        blocker.commit()
+        with pytest.raises(Rejected, match="422"):
+            waiting.result()
+    assert upload(team.device, team.config) == 1
+    assert event["request_id"] not in superseded(database, org)
 
 
 def test_escalated_denial_from_a_previous_client_does_not_stop_the_queue(

@@ -3,6 +3,7 @@
 import json
 import socket
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -210,6 +211,25 @@ def test_replay_continues_after_retired_records(database, server, tmp_path, size
     reject(409, lambda: upload(team.device, team.config, batch_size=size))
     assert team.config.audit.read_bytes() == complete
     assert cursor.read_bytes() == position
+
+
+def test_replay_does_not_depend_on_current_detectors(database, server, tmp_path, monkeypatch):
+    team = chained_team(database, server, tmp_path, "newrules")
+    for _ in range(3):
+        evaluate(team, "whoami")
+    assert upload(team.device, team.config, incremental=True) == 3
+    records = [json.loads(line) for line in team.config.audit.read_text().splitlines()]
+    with psycopg.connect(database) as db:
+        db.execute(
+            "UPDATE audit_events SET event=NULL,superseded_by=NULL WHERE request_id=%s",
+            (records[0]["request_id"],),
+        )
+    # A later release can recognize a class in a command that it accepted before.
+    monkeypatch.setattr("gjallarhorn.server.audit.matches", lambda *args: False)
+    reject(409, team.device.request, "POST", "/v1/events", records[0])
+    assert upload(team.device, team.config) == 2
+    fresh = dict(records[2], request_id=str(uuid4()))
+    reject(422, team.device.request, "POST", "/v1/events", fresh)
 
 
 def test_replay_of_an_emptied_queue_reports_missing_records(

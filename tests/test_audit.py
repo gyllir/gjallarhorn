@@ -298,6 +298,10 @@ def test_deny_rule_cannot_authorize_allow(version):
         ("python3.12 -m pip install demo", "python.install"),
         ("kubectl delete deployment.apps/web -n prod", "cluster.workload"),
         ("bash -ec ./build", "code.embedded"),
+        ("nft flush ruleset", "firewall.clear"),
+        ("nft add rule inet filter input drop", "firewall.modify"),
+        ("pacman -R foo", "package.remove"),
+        ("dpkg -r nginx", "package.remove"),
     ],
 )
 def test_historical_class_difference(command, name, caplog):
@@ -356,6 +360,13 @@ def test_historical_same_team_class(effect):
         ("ls | xargs aws s3 rm s3://b/x --dryrun", ("cloud.delete",), True),
         ("ls | xargs docker compose down -v --dry-run", ("docker.volume_remove",), True),
         ("git push --force && rm -rf /srv/data", ("file.remove", "git.force"), False),
+        ("sudo -iu deploy git push --force", ("git.force",), True),
+        ("sudo -u root sudo -S git push --force", ("git.force",), True),
+        ("sudo -n -u deploy git push --force", ("git.force",), False),
+        ("/usr/bin/sudo -udeploy -- git push --force", ("git.force",), False),
+        ("sudo --user=deploy env A=1 git push --force", ("git.force",), False),
+        ("git push --force origin sudo -i", ("git.force",), False),
+        ("sudo -i git push --force && git push --force", ("git.force",), False),
     ],
 )
 def test_historical_class_scope(command, names, accepted):
@@ -472,6 +483,47 @@ def test_powershell_aliases_in_every_step(count):
     assert not matches(claim, replace(policy, max_command_chars=shortest - 1), None)
     denied = Rule("no", Bash(names[0]), Verdict.DENY)
     assert not matches(claim, replace(policy, rules=(rule, denied)), None)
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_powershell_alias_across_teams(swap):
+    judge = JudgeRequest("p", "analysis", escalate=True)
+    allow = Rule("ok", Bash("get-content README.md"), Verdict.ALLOW)
+    ask = Rule("ask", Bash("gc README.md"), Verdict.REVIEW)
+    home, peer = (
+        Policy(name, (rule,), version=3, judge=judge)
+        for name, rule in zip("ab", (ask, allow) if swap else (allow, ask), strict=True)
+    )
+    team = intersect(home, [("B", 1, peer)])
+    # The device compares the command as submitted and with its alias expanded.
+    reading = PowerShell("gc README.md", None, "get-content README.md")
+    commands = (("get-content", "README.md"), ("gc", "README.md"))
+    decision = replace(team, recovered=commands).evaluate(reading, Mode.GUARD)
+    assert decision.reason == "review_rule"
+    claim = event(**vars(decision), mode="guard", source="claude_powershell")
+    assert matches(claim, team, None)
+    assert not matches(claim.model_copy(update={"source": "claude_code"}), team, None)
+    if swap:
+        other = replace(peer, rules=(replace(allow, action=Bash("get-content LICENSE")),))
+        assert not matches(claim, intersect(home, [("B", 1, other)]), None)
+    denied = Rule("no", Bash("get-content README.md"), Verdict.DENY)
+    third = Policy("c", (denied,), version=3, judge=judge)
+    assert not matches(claim, intersect(home, [("B", 1, peer), ("C", 1, third)]), None)
+
+
+def test_legacy_denial_under_an_organization_length_limit():
+    stop = Rule("stop", Bash("git status && pwd"), Verdict.DENY)
+    team = Policy("both", (stop,))
+    org = Policy("org", (), version=3, max_command_chars=16)
+    decision = replace(team, baseline=org).evaluate(Bash("git status&&pwd"), Mode.ENFORCE)
+    assert decision == Decision(Verdict.DENY, "matched", "stop")
+    claim = event(**vars(decision), baseline_revision="org")
+    assert matches(claim, team, org)
+    assert not matches(claim, team, replace(org, max_command_chars=14))
+    # A legacy allow compares the exact text, which exceeds the limit.
+    allow = replace(team, rules=(replace(stop, effect=Verdict.ALLOW),))
+    claim = event(rule_id="stop", verdict="allow", response="continue", baseline_revision="org")
+    assert not matches(claim, allow, org)
 
 
 @pytest.mark.parametrize("organization", [False, True])

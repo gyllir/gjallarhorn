@@ -31,6 +31,14 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   existing output file, a relative path and a tool that delegation does not support.
 - A malformed tool input is never repeated in the answer to the agent.
 - Decision reports mark a continuation that still depended on a central receipt.
+- The server accepts genuine records of older devices that it refused, which stopped their
+  audit upload: exact rules for `nft`, `pacman -R`, `dpkg -r` or commands behind options such
+  as `sudo -iu USER` next to a class that v0.5.0a8 added, version 1 denials under a length
+  limit of the organization, and PowerShell reviews of an additional team that name an alias.
+- An identical retry of a stored record stays valid after an update of the server. A used
+  request ID is always reported as a conflict (409).
+- A confirmation that waits for another record of its device is checked against the policy
+  that the organization published in the meantime.
 
 ## v0.5.0a8
 
