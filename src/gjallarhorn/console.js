@@ -2416,6 +2416,14 @@ async function finding(device, id) {
   owner.onchange = () => {
     picked = owner.value;
   };
+  /** Offer the current owners. Return a note if the chosen one is gone. */
+  function assign(people, chosen) {
+    owner.replaceChildren(...people.map((name) => new Option(name, name)));
+    owner.value = people.includes(chosen) ? chosen : member.id;
+    return people.includes(chosen) ? [] : [
+      txt("Your owner " + chosen + " is no longer available. Check the new selection."),
+    ];
+  }
   /** Load the version saved in the meantime and keep every entry. */
   async function reconcile() {
     const newer = await rpc("finding", { device, id }),
@@ -2423,8 +2431,7 @@ async function finding(device, id) {
       chosen = picked;
     latest = newer.rows[0];
     render(newer);
-    owner.replaceChildren(...people.map((name) => new Option(name, name)));
-    owner.value = people.includes(chosen) ? chosen : member.id;
+    const missing = assign(people, chosen);
     // A forced status does not replace the original choice.
     if (!unavailable) wanted = status.value;
     offer(wanted);
@@ -2448,9 +2455,7 @@ async function finding(device, id) {
         ...(unavailable ? [
           txt("Your status " + wanted + " is unavailable for this version. Reopen the finding first."),
         ] : []),
-        ...(people.includes(chosen) ? [] : [
-          txt("Your owner " + chosen + " is no longer available. Check the new selection."),
-        ]),
+        ...missing,
         table(
           ["Field", "Version " + latest.version + " by " + latest.actor, "Your update"],
           [
@@ -2537,8 +2542,13 @@ async function finding(device, id) {
       } catch (error) {
         entries.inert = false;
         save.focus({ preventScroll: true });
-        if (error.status === 409 || (error.status === 422 && latest && !(await eligible()).includes(owner.value)))
-          await reconcile();
+        const people = error.status === 422 ? await eligible() : [];
+        const gone = error.status === 422 && !people.includes(owner.value);
+        if (error.status === 409 || (gone && latest)) await reconcile();
+        else if (gone) {
+          conflict.replaceChildren(...assign(people, owner.value));
+          owner.focus({ preventScroll: true });
+        }
         throw error;
       } finally {
         entries.inert = false;

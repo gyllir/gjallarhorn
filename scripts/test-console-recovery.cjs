@@ -282,6 +282,32 @@ const checks = {
     assert.deepEqual([last.owner, last.note, last.expected_version], ["third", "Hand over.", 1]);
     return ui;
   },
+  async "a revoked owner of a new finding can be replaced"() {
+    let people = ["me", "first"];
+    const ui = await open("admin", {
+      findings: () => queue([{ device: "laptop", request_id: id, assigned: true, status: "open", ...version(1) }]),
+      members: () => people.map((name) => ({ id: name, kind: "admin", active: true })),
+      finding: () => ({ rows: [], before: null }),
+      updateFinding: ({ change }) => (people.includes(change.owner) ? { version: 1 } : fail(422)),
+    });
+    await ui.click("Findings");
+    await ui.click("Inspect");
+    await ui.modal.getByLabel("Owner").selectOption("first");
+    await ui.modal.getByLabel("Priority").selectOption("high");
+    await ui.modal.getByLabel("Rationale").fill("Hand over.");
+    people = ["me", "third"];
+    await ui.click("Open finding");
+    await ui.modal.getByText(/Your owner first is no longer available/).waitFor();
+    await ui.modal.getByLabel("Owner").selectOption("third");
+    await ui.click("Open finding");
+    await ui.text("Finding saved.");
+    const last = ui.calls.findLast((c) => c.op === "updateFinding").change;
+    assert.deepEqual(
+      [last.owner, last.priority, last.note, last.expected_version],
+      ["third", "high", "Hand over.", 0],
+    );
+    return ui;
+  },
   async "a finding cannot be edited while it is being saved"() {
     let answer;
     const saving = new Promise((resolve) => { answer = resolve; });
