@@ -173,7 +173,7 @@ def main() -> int:
         return code
     report = {
         "profile": args.profile,
-        **{tool: bool(shutil.which(tool)) for tool in ("uv", "git", "gh")},
+        **{tool: bool(shutil.which(tool)) for tool in ("uv", "git", "gh", "curl")},
         "python": sys.version_info[:2] in ((3, 13), (3, 14)),
         "cli": state(cli),
         "files": {

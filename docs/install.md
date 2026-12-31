@@ -39,16 +39,20 @@ python3 -m zipfile -e "gjallarhorn-$tag.zip" download
 git clone --depth 1 --branch "$tag" "$repo.git" source
 git -C source -c gpg.ssh.allowedSignersFile="$PWD/source/docs/release-signers" verify-tag "$tag"
 gh attestation trusted-root > trusted_root.jsonl
+```
 
+Stop here unless `verify-tag` printed `Good "git" signature for gjallarhorn-release`.
+The key comes from the same repository, so compare its fingerprint with an earlier
+release or another source if you can. Then set the variables for the installation.
+
+```sh
 package="$work/download/package"
 verifier="$work/source/scripts/verify_package.py"
 approved_commit=$(git -C source rev-parse HEAD)
 trust=(--tag "$tag" --bundle "$work/download/manifest.sigstore.json" --trusted-root "$work/trusted_root.jsonl")
 ```
 
-`verify-tag` must print `Good "git" signature for gjallarhorn-release`. The key
-comes from the same repository, so compare its fingerprint with an earlier
-release or another source if you can. The next step checks that
+The next step checks that
 GitHub built the package from exactly this commit. Continue in the same shell
 with the [profile](#choose-a-profile).
 
@@ -376,8 +380,8 @@ the difference between inspection and a refresh that can upload evidence.
   before removing local state.
 - **Remove it** on a machine without a central service. First delete the hook
   entries from your agent's settings, otherwise it calls a missing program. Copy
-  `audit.jsonl` if you still need it. Then delete `~/.local/share/gjallarhorn`
-  and `~/.config/gjallarhorn`.
+  `audit.jsonl` if you still need it. Then delete `~/.local/share/gjallarhorn`,
+  `~/.config/gjallarhorn` and the download in `~/gjallarhorn-<tag>`.
 - **Upgrade** in a new virtual environment from an approved package.
   Keep the existing policy, queue, cursor and trust configuration. Update
   the executable path in settings and scheduled jobs together. Validate

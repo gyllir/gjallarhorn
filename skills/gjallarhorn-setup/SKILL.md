@@ -15,27 +15,36 @@ Never confirm an action or enroll a factor on the user's behalf.
 ## One person, one machine
 
 Use this when the user owns the machine and no organization supplies a package.
-The user approves each step that writes. You run the commands.
+You run the commands. Write nothing before the user's yes to the plan. That yes
+covers steps 4 to 6 as shown. Ask again for anything else.
 
-1. Run the [preview](#preview) and name what is missing: uv, Git or GitHub CLI.
-   Let the user install those. If Gjallarhorn is already there, follow
-   **Stop, upgrade or troubleshoot** in `docs/install.md` instead.
-2. Ask what they want: only watch (`observe`), have a local model explain
-   commands (`advise`) or confirm commands themselves (`guard`, needs `managed`).
-   Without an answer choose `observe` with `standalone`.
-3. Show the plan: release tag, directories, downloads from GitHub and PyPI, how to
-   remove it. Wait for a yes.
-4. Follow **Get a release yourself** and **Install the CLI** in `docs/install.md`. On
-   Windows follow **Install** in `docs/windows.md`. Run the commands as written.
-   Stop unless the tag signature is good and the verifier prints `"ok": true`.
-   Then tell the user the tag, the commit and the key fingerprint.
+1. Run the [preview](#preview) and name what is missing: uv, Git, curl or GitHub
+   CLI. `gh attestation trusted-root --help` must work, otherwise `gh` is too old.
+   Missing tools go into the plan: the user installs them or asks you to. If
+   Gjallarhorn is already there, follow **Stop, upgrade or troubleshoot** in
+   `docs/install.md` instead.
+2. Ask what they want: only watch (`observe`), have a local model explain commands
+   (`advise`) or confirm commands themselves (`guard`, needs `managed`). Without an
+   answer choose `observe` with `standalone`.
+3. Show the plan: release tag, missing tools, directories, downloads and how to
+   remove it. Downloads come from GitHub, the trusted roots through `gh`, for
+   `managed` also packages from PyPI and Python itself if uv has none. Wait for a
+   yes.
+4. Follow **Get a release yourself** and **Install the CLI** in `docs/install.md`.
+   On Windows follow **Install** in `docs/windows.md`. Set `tag` to the newest
+   release. Run one command at a time and check its exit code, a pasted block runs
+   on after an error. If your shell forgets variables between calls, set them again.
+   Stop unless the tag signature is good and the verifier prints `"ok": true`. Then
+   tell the user the tag, the commit and the key fingerprint.
 5. Write the configuration of **Local policy** and run **Check the installation**,
-   on Windows the block with the test event. For `advise` continue with
-   **Have commands explained**.
-6. Create the hook settings in a separate file and give the user the command to
-   try them in a new session. Change their global agent settings only if they
-   ask for it after that, and show the difference first. This session keeps
-   running without the hook.
+   on Windows the block with the test event. For `advise` continue with **Have
+   commands explained**. On Linux and macOS the example rule denies `git status`,
+   which `observe` only logs. Tell the user and ask which rules they want.
+6. Create the hook settings as in **Try one Claude Code session**, on Windows at the
+   end of **Install**. Give the user the command to try them in a new session. For
+   Codex or Copilot use `gjallarhorn host-settings` and **Host adapters** in
+   `docs/action-contract.md`. Change their global agent settings only if they ask
+   for it after that, and show the difference first. This session keeps running without the hook.
 
 For `guard` the user creates the reviewer key and runs the reviewer in a terminal
 you cannot reach. Give them the commands from `docs/guardrails.md`. Never create
