@@ -96,9 +96,9 @@ def fragment(config, path, host, tools, profile=None):
     if sys.platform == "win32" and not binary.suffix:
         # Claude Code starts the program without a shell and needs the real file name.
         binary = binary.with_suffix(".exe")
-    # Python and PowerShell start slowly on a busy Windows system. A host can let the action
-    # continue after a timeout, so leave a wide margin.
-    timeout = (30 if sys.platform == "win32" else 5) + (
+    # A host can let the action continue after a timeout, so leave a wide margin. On a Mac a
+    # wait of 20 seconds took up to 5 longer. Python starts slowly on a busy Windows system.
+    timeout = (30 if sys.platform == "win32" else 15) + (
         config.reviewer.timeout if config.reviewer else 0
     )
     if config.endpoint and config.endpoint.token_file:

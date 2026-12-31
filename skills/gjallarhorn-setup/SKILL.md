@@ -58,7 +58,8 @@ rev-parse HEAD "TAG^{commit}"` must print the same commit twice and `git status
 6. Create the hook settings as in **Try one Claude Code session**, on Windows at the
    end of **Install**. Give the user the command to try them in a new session. For
    Codex or Copilot use `gjallarhorn host-settings` and **Host adapters** in
-   `docs/action-contract.md`. Change their global agent settings only if they ask
+   `docs/action-contract.md`. In Codex the user must trust the hook under `/hooks`, again
+   after every change. Change their global agent settings only if they ask
    for it after that, and show the difference first. This session keeps running
    without the hook.
 
@@ -74,7 +75,8 @@ and never answer a confirmation. Finish steps 4 and 5 in `observe`, then:
 2. Change the `mode` line in `device.toml` and append the `[reviewer]` table. To
    confirm only dangerous commands replace the example rules with the `rules.toml`
    under **Confirm only dangerous commands** in `docs/guardrails.md`. Validate.
-3. Send `mkfs.ext4 /dev/example` as a test event to `gjallarhorn hook` and let the
+3. Send `mkfs.ext4 /dev/example` as a test event to the hook command of the generated
+   settings and let the
    user decline it. The user must have seen the request, and the last audit line
    must show `"outcome": "declined"` under `confirmation`. `unavailable` blocks too,
    but means no usable answer: a wrong socket or key, or an answer after the

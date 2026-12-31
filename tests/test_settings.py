@@ -209,7 +209,7 @@ def test_verdict_timeout(tmp_path):
     )
     data = fragment(cfg, tmp_path / "device", "codex", None)
     assert data["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] == (
-        52 if sys.platform == "win32" else 27
+        52 if sys.platform == "win32" else 37
     )
 
 

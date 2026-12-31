@@ -20,6 +20,12 @@ such as `terraform destroy --help`, because it no longer has a class.
 - **Confirm only dangerous commands** also asks before `kubectl delete -f` and before
   workloads are deleted. If you copied `rules.toml` from this section, take the new list
   from the [guide](docs/guardrails.md#confirm-a-live-request).
+- **Create the hook settings again if you use a reviewer on Linux or macOS.** The host now
+  waits ten seconds longer. On a Mac an unanswered confirmation could outlast the old
+  limit, and a host can let the command run after that. In Codex trust the changed hook
+  again under `/hooks`.
+- The reviewer frees its socket when its window is closed.
+- The guides say how to get a newer Python on macOS and where Codex reads the hook.
 - `terraform`, `kubectl`, `helm`, `aws`, `gcloud`, `az`, `mkfs` and `usermod` with a final
   `--help` no longer count as the command they explain.
 

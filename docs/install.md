@@ -25,11 +25,13 @@ Skip this section if your organization gives you a package. Your coding agent ca
 do these steps [with the setup skill](../README.md#install-and-operate-with-an-agent). You need Git,
 curl, Python 3.11 or newer and the [GitHub CLI](https://cli.github.com/) with the
 `attestation` command. Version 2.46 from Debian 13 is too old, 2.107 works.
-You need no GitHub login. Take the newest tag from the
+You need no GitHub login. If `python3 --version` shows an older one, as on macOS, install
+[uv](https://docs.astral.sh/uv/) and run `uv python install 3.14`. Then use the path that
+`uv python find 3.14` prints in place of `python3` in this guide. Take the newest tag from the
 [releases page](https://github.com/gyllir/gjallarhorn/releases).
 
 ```sh
-tag=v0.5.0b2
+tag=v0.5.0b3
 repo=https://github.com/gyllir/gjallarhorn
 umask 077
 work="$HOME/gjallarhorn-$tag"
@@ -109,11 +111,11 @@ same verifier command again with `--profile managed`. Your configuration stays.
 
 For a new shell restore the paths below. The CLI works without activating
 the environment. Other pages write `gjallarhorn` for the installed program, the
-alias makes those commands work. Protect these directories from modification by agents.
+alias makes those commands work. Set `profile` to the one you installed. Protect these directories from modification by agents.
 
 ```sh
 umask 077
-profile=standalone  # The profile you installed.
+profile=standalone
 app="$HOME/.local/share/gjallarhorn"
 gj="$app/venv/bin/gjallarhorn"
 state="$HOME/.config/gjallarhorn"
@@ -379,9 +381,11 @@ the difference between inspection and a refresh that can upload evidence.
   device is managed, follow the [retirement steps](organization-rollout.md#retire-a-device)
   before removing local state.
 - **Remove it** on a machine without a central service. First delete the hook
-  entries from your agent's settings, otherwise it calls a missing program. Copy
+  entries from your agent's settings, otherwise it calls a missing program. Stop a
+  running reviewer. Copy
   `audit.jsonl` if you still need it. Then delete `~/.local/share/gjallarhorn`,
-  `~/.config/gjallarhorn` and the download in `~/gjallarhorn-<tag>`.
+  `~/.config/gjallarhorn` and the download in `~/gjallarhorn-<tag>`. If you installed uv
+  only for this, `uv cache clean` and `uv python uninstall 3.14` free its files.
 - **Upgrade** in a new virtual environment from an approved package.
   Keep the existing policy, queue, cursor and trust configuration. Update
   the executable path in settings and scheduled jobs together. Validate

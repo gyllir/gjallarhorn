@@ -334,6 +334,11 @@ JSON and never edit active settings. Use absolute paths to the installed
 executable and configuration. Configure the host to trust the reviewed
 hook and verify that a known denial leaves a marker file absent.
 
+For Codex save the fragment as `.codex/hooks.json` in a trusted test project, or as
+`~/.codex/hooks.json` for all projects. If the file exists, merge the entries. Then start
+Codex and trust the hook under `/hooks`. After every change to the fragment trust it
+again, until then Codex skips it.
+
 ```sh
 gjallarhorn claude-settings --config "$work/guard.toml" --tool Bash --tool Read --tool Write --tool Edit --tool MCP
 gjallarhorn host-settings --host codex --config "$work/guard.toml"

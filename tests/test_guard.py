@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import io
 import json
+import os
 import socket
 import sys
 import threading
@@ -2794,3 +2795,37 @@ def test_peer_review_keeps_its_name_next_to_class(effect, escalate):
         source="claude_read", kind="file.read", **vars(decision), response="block", mode="guard"
     )
     assert matches(record, policy, None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix terminal")
+@pytest.mark.parametrize("name", ["SIGHUP", "SIGTERM"])
+def test_a_closed_window_frees_the_reviewer_socket(tmp_path, name):
+    import pty
+    import signal
+    import subprocess
+    import tempfile
+    import time
+
+    cli = Path(sys.executable).with_name("gjallarhorn")
+    key = tmp_path / "review.key"
+    subprocess.run([cli, "control", "keygen", "--key", key], check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as runtime:
+        path = Path(runtime) / "ask.sock"
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen(
+                [cli, "reviewer", "--socket", path, "--key", key],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+            ) as terminal:
+                deadline = monotonic() + 10
+                while not path.exists():
+                    assert monotonic() < deadline and terminal.poll() is None
+                    time.sleep(0.01)
+                terminal.send_signal(getattr(signal, name))
+                assert terminal.wait(timeout=10) == 0
+                assert not path.exists()
+        finally:
+            os.close(master)
+            os.close(slave)
