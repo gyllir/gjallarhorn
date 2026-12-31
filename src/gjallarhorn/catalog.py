@@ -506,7 +506,7 @@ def _jq_filter(options: list[str]) -> set[int]:
 
 _SEARCHES = frozenset({"grep", "egrep", "fgrep", "rg"})
 _SEARCH_SWITCHES = (
-    r"--[a-z-]+=.*|--(?:ignore-case|recursive|line-number|files-with(?:out)?-match(?:es)?|count|quiet"
+    r"--(?!f)[a-z-]+=.*|--(?:ignore-case|recursive|line-number|files-with(?:out)?-match(?:es)?|count|quiet"
     r"|word-regexp|invert-match|(?:extended|fixed|perl)-(?:regexp|strings)|only-matching|no-messages"
     r"|colou?r|hidden|no-ignore|smart-case)"
 )
@@ -528,13 +528,18 @@ def _search_pattern(tool: str, args: list[str]) -> set[int]:
         if args[i] in {"-e", "--regexp"}:
             found.add(i + 1)
             i += 2
+        elif args[i].startswith("--reg") and "=" in args[i]:
+            found.add(i)
+            i += 1
         elif re.fullmatch(rf"-[{switches}]*[{values}]", args[i]):
             i += 2
         elif re.fullmatch(rf"-[{switches}]+|-[{values}][0-9]+|{_SEARCH_SWITCHES}", args[i]):
             i += 1
         else:
             return found
-    return found or {i}
+    # An option after the operands can still supply the pattern. Then all of them are files.
+    supplied = any(re.match(r"-[A-Za-z0-9]*[ef]|--(?:reg|f[a-z]*=|file$)", w) for w in args[i:])
+    return found if found or supplied else {i}
 
 
 def changed_paths(
@@ -778,49 +783,35 @@ _DROPPED = (
 )
 
 
-# MySQL runs `/*! ... */` and needs a space after `--`. The text of `printf` has `\n` in letters.
+# MySQL and MariaDB run `/*! ... */` and `/*M! ... */`, and MySQL needs a space after `--`.
+# A quote, a dollar sign or an escape leaves unclear where a comment ends, so the rest stays.
 # An unpaired quote ends the search, so that long text is read only once.
 _SQL_COMMENT = re.compile(
     r"""('(?:[^'\\]|\\.)*+'?|"[^"]*+"?)"""
-    r"""|/[*](?!!).*?[*]/|(?:^[ \t]*+--|(?<=[\s;])--(?=\s))(?:(?!\\n)[^\n])*+""",
+    r"""|/[*](?!M?!)[^'"$\\`]*?[*]/|(?:^[ \t]*+--|(?<=[\s;])--(?=\s))[^'"$\\`\r\n]*+""",
     re.DOTALL | re.MULTILINE,
 )
-# Only some clients escape with a backslash.
-_SQL_VALUES = (
-    re.compile(r"""("[^"]*+"?)|'[^']*+(')?"""),
-    re.compile(r"""("[^"]*+"?)|'(?:[^'\\]|\\.)*+(')?""", re.DOTALL),
-)
 
 
-def _statements(args: list[str], heredoc: str) -> list[str]:
-    """The SQL text without comments, then both readings of it without quoted values."""
-    texts = [
-        _SQL_COMMENT.sub(lambda m: m[1] or " ", text)
-        for text in (*(re.sub(r"^--[\w-]+=", "", arg) for arg in args), heredoc)
-    ]
-    # Text for a remote shell arrives split at its spaces. A quote ends with its word.
-    return [" ".join(texts)] + [
-        " ".join(value.sub(lambda m: "''" if m[2] else m[0], text) for text in texts)
-        for value in _SQL_VALUES
-    ]
+def _statements(args: list[str], heredoc: str) -> str:
+    """The SQL text without comments."""
+    texts = (*(re.sub(r"^--[\w-]+=", "", arg) for arg in args), heredoc)
+    return " ".join(_SQL_COMMENT.sub(lambda m: m[1] or " ", text) for text in texts)
 
 
-def _drops(statements: list[str]) -> bool:
+def _drops(sql: str) -> bool:
     """Whether a statement drops something. In a quoted value the word needs a known object."""
 
     def found(text: str, following: str) -> bool:
         return bool(re.search(_DROP + following, text, re.IGNORECASE | re.DOTALL))
 
-    return found(statements[0], _DROPPED) or any(
-        found(text, r"[\w$`\"\[{]") for text in statements[1:]
-    )
+    return found(sql, _DROPPED) or found(re.sub(r"'[^']*'", "''", sql), r"[\w$`\"\[{]")
 
 
-def _truncates(statements: list[str]) -> bool:
-    # `TRUNCATE(` is a numeric function. The statement names a table.
-    return any(
-        re.search(r"(?:\b|-[ec])truncate\b(?!\s*[(])", text, re.IGNORECASE)
-        for text in statements[1:]
+def _truncates(sql: str) -> bool:
+    # `TRUNCATE(` is a numeric function. In quotes, the word alone is a value or a name.
+    return bool(
+        re.search(r"(?:\b|-[ec])(?!(?<=(['\"]))truncate\1)truncate\b(?!\s*[(])", sql, re.IGNORECASE)
     )
 
 
@@ -1644,6 +1635,8 @@ def detect(
     if depth + level < 8:
         # `docker exec` and `kubectl exec` need an option to pass their input on. Compose
         # does it without one, and a variable can hold the option.
+        # A literal command stays the same behind `watch`, so a preview stays a preview.
+        same = tool == "watch" and exempt
         for inner in _forwarded(tool, args):
             closed = tool in {"docker", "kubectl"} and not any(
                 w == "compose" or re.search(r"^-[A-Za-z]*i|^--(?:interactive|stdin)|[$`{*?\[]", w)
@@ -1657,12 +1650,14 @@ def detect(
                         inner,
                         displayed=displayed,
                         heredoc="" if closed else heredoc,
+                        later_apply=same and later_apply,
                         reread=tool not in _CONTAINERS,
                         query=controlled
-                        and tool in {"ssh", "watch", *_CONTAINERS}
-                        and _lists_only(args),
-                        depth=depth + 1,
-                        level=level,
+                        and (
+                            same or (tool in {"ssh", "watch", *_CONTAINERS} and _lists_only(args))
+                        ),
+                        depth=depth if same else depth + 1,
+                        level=level + 1 if same else level,
                     )
                 )
         if inner := _runs(tool, args):

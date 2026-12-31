@@ -346,8 +346,9 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
         if fetched or command_words[0] in {"cp", "mv"}:
             saved |= _saved(command_words, saved)
         if command_words[0] in {"echo", "printf"}:
-            # Visible text for the next command of the pipeline.
-            heredoc = " ".join(without_redirections(command_words[1:]))
+            # Visible text for the next command of the pipeline. `printf` can print several lines.
+            between = "\n" if command_words[0] == "printf" else " "
+            heredoc = between.join(without_redirections(command_words[1:]))
         for group in flags:
             if group == "network.execute":
                 classes.insert(0, group)

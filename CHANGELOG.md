@@ -14,10 +14,10 @@ device for an exact allow of a command that no longer has a class.
   `~/.aws:/root/.aws:ro`. `code.embedded` covers `php -r`, `bun -e` and `deno eval`.
 - Text that `cat` or `tee` only writes to a file no longer counts as commands, neither for
   classes nor for literal denials.
-- Fewer false alarms: `jq . <(curl ...)`, the pattern of `grep` and `rg`, SQL comments and
-  a quoted `TRUNCATE`, `/dev/tcp`, `dd` to `/dev/shm`, `git clean -h`, a date in the name
-  of a pushed branch, AWS resources named `delete-...`, `npm prune` in a container,
-  `Set-Content -Value` and `rm -WhatIf` in PowerShell.
+- Fewer false alarms: `jq . <(curl ...)`, the pattern of `grep` and `rg`, SQL comments and a
+  quoted `TRUNCATE`, a literal preview behind `watch`, `/dev/tcp`, `dd` to `/dev/shm`,
+  `git clean -h`, a date in the name of a pushed branch, AWS resources named `delete-...`,
+  `npm prune` in a container, `Set-Content -Value` and `rm -WhatIf` in PowerShell.
 - On Windows, options of programs such as `ssh-keygen` keep their case. An allow for
   `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for
   functions without a standard PowerShell verb, again.

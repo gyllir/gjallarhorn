@@ -150,9 +150,11 @@ def test_denial_ignores_text_that_only_goes_into_a_file():
     policy = Policy("a", (rule,), version=3)
     text = "<<'END'\ngit clean -fd\nEND"
     assert policy.evaluate(Bash(f"cat > examples.txt {text}")).reason == "unclassified"
+    assert policy.evaluate(Bash(f"cat >| examples.txt {text}")).reason == "unclassified"
     for command in (
         f"bash {text}",
         f"cat > a.sh {text}\nsh a.sh",
+        f"cat >| a.sh {text}\nsh a.sh",
         f"cat > a.txt {text}\ngit clean -fd",
         "cat > a.txt <<END\n$(\ngit clean -fd\n)\nEND",
     ):

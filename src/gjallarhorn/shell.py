@@ -221,9 +221,7 @@ def without_comments(command: str) -> str:
 
 _FILE = r"[\"']?(?![-]|/dev/)[\w./~${}@+:,-]+[\"']?"
 _MARKER = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([\w.-]+)\2(?![^\s;&|<>])")
-_WRITES = re.compile(
-    rf"cat >(?:>|[|])? ?{_FILE}|(?:sudo )?tee(?: -a)?(?: {_FILE})+(?: ?> ?/dev/null)?"
-)
+_WRITES = re.compile(rf"cat >>? ?{_FILE}|(?:sudo )?tee(?: -a)?(?: {_FILE})+(?: ?> ?/dev/null)?")
 # None of these runs a file.
 _INERT = frozenset(
     {"cat", "cd", "chmod", "echo", "head", "ls", "mkdir", "pwd", "stat", "tail", "true", "wc"}
@@ -238,7 +236,7 @@ def _inert(parts: list[str]) -> bool:
 
 def _writes_text(line: str) -> bool:
     """Whether a line with one marker, now a NUL, only sends the text to a file."""
-    parts = _OPERATOR.split(line)
+    parts = _OPERATOR.split(line.replace(">|", ">"))
     i = next(i for i, part in enumerate(parts) if "\0" in part)
     writer = " ".join(parts[i].replace("\0", " ").split())
     rest = parts[i + 1 :]
