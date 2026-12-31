@@ -479,6 +479,8 @@ def test_historical_same_team_class(effect):
         ("pulumi destroy --yes && terraform destroy", ("infra.destroy",), False),
         ("terraform destroy", ("infra.destroy",), False),
         ("kubectl apply --prune --dry-run=server -f a/ | ./check", ("cluster.manifest",), True),
+        ("git push -nd origin a && git push --prune origin", ("git.delete_ref",), True),
+        ("git push --dry-run -d origin a | ./x", ("git.delete_ref",), False),
         ("git branch -D update-ref", ("git.delete_ref",), False),
         ("kubectl -n apply delete -f app.yaml", ("cluster.manifest",), False),
         (

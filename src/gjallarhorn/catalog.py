@@ -5,6 +5,7 @@
 import posixpath
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from itertools import pairwise
@@ -1458,7 +1459,7 @@ _READERS = frozenset(
 _COMPARED = re.compile(r">=|[|]{2}|>\s*[\d.]+(?=\s*(?:[{)]|&&|[|]{2}|$))")
 
 
-def only_displayed(followers: list[list[str]]) -> bool:
+def only_displayed(followers: Sequence[list[str]]) -> bool:
     """Whether a pipeline only displays its output. `substitutes` finds files read later."""
     return all(
         step[0] in _READERS | {"less", "jq"}
@@ -2261,6 +2262,14 @@ def detect(
     return [*result, *dynamic]
 
 
+def displays(steps: Sequence[list[str]], operators: Sequence[str], i: int) -> bool:
+    """Whether the rest of the pipeline only displays the output of step `i`."""
+    end = i
+    while end < len(operators) and operators[end] == "|":
+        end += 1
+    return only_displayed(steps[i + 1 : end + 1])
+
+
 def later_classes(action: Bash) -> set[str]:
     """Classes that v0.5.0b2 did not find in the literal steps themselves.
 
@@ -2271,12 +2280,11 @@ def later_classes(action: Bash) -> set[str]:
     found: set[str] = set()
     known: set[str] = set()
     if chain := parse(action.command):
-        for step in chain.steps:
-            words = step.split()
-            # Before a pipe a dry run counts. The rule does not show where a step stood.
-            for displayed in (True, False):
-                found.update(detect(words, displayed=displayed, forwarded=found))
-                known.update(detect(words, displayed=displayed, forwarded=set(), older=True))
+        steps = [step.split() for step in chain.steps]
+        for i, words in enumerate(steps):
+            displayed = displays(steps, chain.operators, i)
+            found.update(detect(words, displayed=displayed, forwarded=found))
+            known.update(detect(words, displayed=displayed, forwarded=set(), older=True))
     return found - known
 
 

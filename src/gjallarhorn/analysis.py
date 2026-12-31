@@ -14,6 +14,7 @@ from .catalog import (
     _runs,
     changed_paths,
     detect,
+    displays,
     only_displayed,
     script_operand,
     sensitive,
@@ -328,10 +329,7 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
     bodies = _heredocs(command, steps)
 
     def shown(i: int) -> bool:
-        end = i
-        while end < len(operators) and operators[end] == "|":
-            end += 1
-        return not (nested or truncated) and only_displayed(steps[i + 1 : end + 1])
+        return not (nested or truncated) and displays(steps, operators, i)
 
     for i, parts in enumerate(steps):
         # Carry input only through the rest of this pipeline.

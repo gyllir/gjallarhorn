@@ -104,6 +104,7 @@ def test_deleting_commands_have_a_class(command, name):
         "npm install -D rimraf prettier",
         "pnpm add -D rimraf prettier",
         "curl -X DELETE -o result.json http://localhost:8000/items",
+        "curl -X DELETE -Ro result.json http://localhost:8000/items",
         "curl -sXDELETE http://localhost:8000/items",
         "git rm -f -n --no-quiet demo.txt",
         "git rm -f --no-dry-run -n -- --no-dry.txt",
