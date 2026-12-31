@@ -23,7 +23,7 @@ def pending(dsn, org, team, after):
         raise ValueError("Invalid cursor")
     with psycopg.connect(dsn, row_factory=dict_row) as db:
         db.execute("SET LOCAL TIME ZONE 'UTC'")
-        return db.execute(
+        rows = db.execute(
             """SELECT u.organization,u.team,u.serial,u.version,u.priority,u.state,u.created_at,u.expires_at,
             first.serial AS finding FROM finding_updates u JOIN finding_updates first
             USING (organization,team,device,request_id)
@@ -31,6 +31,15 @@ def pending(dsn, org, team, after):
             ORDER BY u.serial LIMIT 100""",
             (label(org), label(team), after),
         ).fetchall()
+        # The reports login can read identities but not the table of teams.
+        if (
+            not rows
+            and not db.execute(
+                "SELECT 1 FROM principals WHERE organization=%s AND team=%s LIMIT 1", (org, team)
+            ).fetchone()
+        ):
+            raise ValueError("Unknown team")
+        return rows
 
 
 def forward(dsn, args):

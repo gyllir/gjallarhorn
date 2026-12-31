@@ -101,6 +101,7 @@ was unavailable.
 | `approval_required` | Schedule a pause and have two administrators approve the catalog against the new registry. |
 | `invalid_routing` | Reconcile models, capabilities, team grants and active canary devices. |
 | `stale_proposal` | Reject or withdraw the old proposal before submitting another. |
+| `invalid_proposal` | Approval of the open proposal would fail. Reject or withdraw it, then correct its models, teams or canary devices. |
 
 The result describes the supplied file. It cannot verify the settings in
 other running processes, remote credentials, connectivity, provider behavior

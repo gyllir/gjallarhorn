@@ -1103,6 +1103,87 @@ def test_device_daily_cap_shared_by_replicas(database, tmp_path):
         assert charge("client", 2) == 200
 
 
+def test_shadow_reserve_of_another_team_survives_a_removed_allocation(database, tmp_path):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server.gateway import Catalog, _reserve
+
+    org = "shadowreserve"
+    primary = dict(PROFILE, disclosure="analysis")
+    trial = dict(primary, stage="evaluation", effort=None)
+    team = {"daily_micros": 100, "shadow": "trial", "shadow_daily_micros": 40}
+    config = dict(
+        CONFIG,
+        daily_micros=100,
+        profiles={"primary": primary, "trial": trial},
+        teams={"A": team, "B": team},
+    )
+    with running_server(database, models=registry(org)) as server:
+        lead = Team(database, server, tmp_path, org, "A").admin
+        Team(database, server, tmp_path, org, "B")
+        lead.request("PUT", ROOT, {"expected_generation": 0, "config": config})
+
+        def charge(name, purpose, generation):
+            profile = "trial" if purpose == "shadow" else "primary"
+            catalog = Catalog.model_validate(config)
+            with psycopg.connect(database, row_factory=dict_row) as db:
+                try:
+                    _reserve(db, org, name, generation, profile, purpose, catalog, 100)
+                except HTTPException as exc:
+                    return exc.status_code
+                return 200
+
+        assert [charge("A", "shadow", 1) for _ in range(5)] == [200] * 4 + [429]
+        config["teams"] = {"A": {"daily_micros": 100}, "B": team}
+        lead.request("PUT", ROOT, {"expected_generation": 1, "config": config})
+        assert [charge("A", "live", 2) for _ in range(3)] == [200, 200, 429]
+        assert [charge("B", "shadow", 2) for _ in range(5)] == [200] * 4 + [429]
+
+
+def test_busy_database_keeps_the_measured_attempt(database, tmp_path, monkeypatch):
+    import psycopg
+
+    from gjallarhorn.server import gateway
+
+    org = "retrylock"
+    with (
+        running_server(database, models=registry(org)) as server,
+        psycopg.connect(database) as blocker,
+    ):
+        team = Team(database, server, tmp_path, org, "A")
+        cfg = dict(CONFIG, profiles={"primary": dict(PROFILE, retries=1)})
+        team.admin.request("PUT", ROOT, {"expected_generation": 0, "config": cfg})
+
+        def fail(*args):
+            gateway._lock(blocker, org)
+            return {}
+
+        monkeypatch.setattr(gateway.providers, "infer", fail)
+        run = {"generation": 1, "profile": "primary", "command": "echo simulated"}
+        result = team.admin.request("POST", ROOT + "/evaluate", run)
+        assert result["assessment"] == {"status": "invalid_assessment"}
+        assert result["generation"] == 1
+        assert result["micros"] == _accounting(database, org)["evaluation"]["reserved_micros"] == 10
+        # Without a measured attempt the service stays unavailable.
+        reject(503, team.admin.request, "POST", ROOT + "/evaluate", run)
+
+
+@pytest.mark.parametrize(("spent", "projected"), [(93, 95), (94, 100)])
+def test_projection_is_not_rounded_up(monkeypatch, spent, projected):
+    from datetime import date
+
+    from gjallarhorn.server import budget
+
+    monkeypatch.setattr(budget, "totals", lambda *args: {"A": spent})
+    monkeypatch.setattr(budget, "extra", lambda *args: {})
+    result = SimpleNamespace(fetchone=lambda: {"today": date(2026, 12, 29)})
+    db = SimpleNamespace(execute=lambda *args: result)
+    config = {"monthly_micros": 100, "teams": {"A": {"monthly_micros": 100}}}
+    rows = budget.status(db, "org", {"generation": 1, "config": config})["rows"]
+    assert [row["projected_warning"] for row in rows] == [projected] * 2
+
+
 def test_expired_retry_reports_previous_charge(database, tmp_path, monkeypatch):
     from gjallarhorn.server import gateway
 
@@ -1206,6 +1287,35 @@ def test_catalog_change_stops_evaluation_retry(database, tmp_path, monkeypatch):
         assert result["assessment"] == {"status": "timeout"}
         assert result["micros"] == _accounting(database, org)["evaluation"]["reserved_micros"] == 10
         reject(409, team.admin.request, "POST", ROOT + "/evaluate", run)
+
+
+def test_model_check_reports_a_proposal_with_a_revoked_canary(database, tmp_path):
+    from gjallarhorn.server.model_check import check
+    from gjallarhorn.server.store import revoke
+
+    org = "proposed-canary"
+    data = registry(org).model_dump()
+    data["admins"].append({"team": "A", "id": "peer"})
+    models = Registry.model_validate(dict(data, independent_review=True))
+    with running_server(database, models=models) as server:
+        team = Team(database, server, tmp_path, org, "A")
+        peer = Client(server[0], enroll(database, org, "A", "peer", "admin"))
+        body = {"expected_generation": 0, "config": CONFIG}
+        first = team.admin.request("POST", ROOT + "/proposals", body)["proposal"]
+        path = ROOT + "/proposals/" + first + "/decision"
+        peer.request("POST", path, {"decision": "approved"})
+        config = dict(
+            CONFIG,
+            profiles={"primary": PROFILE, "next": PROFILE},
+            teams={"A": dict(CONFIG["teams"]["A"], candidate="next", devices=["client"])},
+        )
+        body = {"expected_generation": 1, "config": config}
+        team.admin.request("POST", ROOT + "/proposals", body)
+        assert check(database, models)["issues"] == ["credentials_unavailable"]
+        revoke(database, org, "A", "client")
+        result = check(database, models)
+        assert result["issues"] == ["credentials_unavailable", "invalid_proposal"]
+        assert result["proposal"] == "pending"
 
 
 def test_model_check_distinguishes_hidden_teams(database, monkeypatch):

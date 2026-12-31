@@ -56,6 +56,25 @@ def test_freeze_and_release_across_teams(database, server, tmp_path):
         impact(database, "impact", A.encode())
 
 
+def test_equivalent_spellings_of_one_rule_count_once(database, server, tmp_path):
+    team = Team(database, server, tmp_path, "spellings", "A")
+    publish(
+        team.admin,
+        "A",
+        """version=3
+revision="a1"
+rules=[{id="look",effect="allow",steps=[["pwd"],["ls"]],operators=["&&"]}]""",
+    )
+    freeze = b"""revision="org1"
+rules=[{id="freeze",effect="deny",command="pwd&&ls"}]"""
+    stopped = impact(database, "spellings", freeze)
+    assert stopped["teams"][0]["allow_to_deny"] == ["look"]
+    publish_baseline(database, "spellings", freeze, 0)
+    report = impact(database, "spellings", RELEASE)
+    assert report["teams"][0]["deny_to_allow"] == ["look"]
+    assert report["new_allows"] == 1
+
+
 def test_cli_baseline_plan_guards_state_before_publish(database, server, tmp_path):
     team = Team(database, server, tmp_path, "cliimpact", "A")
     publish(team.admin, "A", A)

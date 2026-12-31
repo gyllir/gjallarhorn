@@ -96,4 +96,11 @@ def check(dsn: str, registry: Registry):
             )
             if pending and pending["stale"]:
                 issues.append("stale_proposal")
+            elif pending:
+                try:
+                    gateway.validate_catalog(
+                        db, registry, gateway.Catalog.model_validate(pending["config"])
+                    )
+                except (ValueError, HTTPException):
+                    issues.append("invalid_proposal")
     return {**result, "ok": not issues}

@@ -39,6 +39,16 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
   request ID is always reported as a conflict (409).
 - A confirmation that waits for another record of its device is checked against the policy
   that the organization published in the meantime.
+- A shadow budget stays reserved for its team if another team's shadow budget is removed.
+  An evaluation keeps its first measured attempt if the database is too busy for the retry.
+  Projected budget warnings no longer start a little early.
+- Model sources accept an `https` address with IPv6 and no port.
+- `control model-check` reports `invalid_proposal` if the open proposal can no longer be
+  approved, for example after its canary device was revoked.
+- `control forward-findings` fails for an unknown organization or team.
+- Policy specialists see every open whole-team proposal, even behind many device rollouts.
+- `baseline-plan` counts a rule once if two spellings of it change in the same way.
+- The recovery inventory no longer depends on the `bytea_output` setting of the database.
 
 ## v0.5.0a8
 

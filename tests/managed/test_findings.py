@@ -195,6 +195,9 @@ def test_team_workflow(database, server, tmp_path, monkeypatch):
     args.cursor_file = None
     args.after = result["after"]
     assert notifications.forward(database, args)["sent"] == 0
+    for scope in ({"team": "Paymets"}, {"org": "other-" + org}):
+        with pytest.raises(ValueError, match="Unknown team"):
+            notifications.forward(database, SimpleNamespace(**(vars(args) | scope)))
     args.after = 0
     Webhook.status = 307
     with pytest.raises(ValueError, match="refused"):

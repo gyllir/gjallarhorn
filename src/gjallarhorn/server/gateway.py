@@ -444,23 +444,32 @@ def _reserve(
     spent = db.execute(
         """SELECT coalesce(sum(units),0) AS org,
         coalesce(sum(units) FILTER(WHERE team=%s),0) AS team,
-        coalesce(sum(units) FILTER(WHERE profile=%s),0) AS profile,
-        coalesce(sum(units) FILTER(WHERE purpose='shadow'),0) AS shadow_org,
-        coalesce(sum(units) FILTER(WHERE purpose='shadow' AND team=%s),0) AS shadow_team
+        coalesce(sum(units) FILTER(WHERE profile=%s),0) AS profile
         FROM judge_usage WHERE organization=%s AND day=%s""",
-        (team, name, team, org, day),
+        (team, name, org, day),
     ).fetchone()
+    shadow = {
+        row["team"]: row["units"]
+        for row in db.execute(
+            """SELECT team,sum(units) AS units FROM judge_usage
+            WHERE organization=%s AND day=%s AND purpose='shadow' GROUP BY team""",
+            (org, day),
+        )
+    }
     p = catalog.profiles[name]
     shares = budget.check(db, org, team, catalog, day, p.cost_micros, generation)
     allocation = catalog.teams[team].shadow_daily_micros if team in catalog.teams else 0
     if purpose == "shadow":
-        if spent["shadow_team"] + p.cost_micros > allocation:
+        if shadow.get(team, 0) + p.cost_micros > allocation:
             raise HTTPException(429, "Shadow budget exhausted")
     else:
-        reserved = sum(a.shadow_daily_micros for a in catalog.teams.values())
-        if spent["org"] - spent["shadow_org"] + p.cost_micros > catalog.daily_micros - reserved or (
-            team_cap is not None
-            and spent["team"] - spent["shadow_team"] + p.cost_micros > team_cap - allocation
+        # Keep what each team can still spend on comparisons.
+        kept = {
+            key: max(0, a.shadow_daily_micros - shadow.get(key, 0))
+            for key, a in catalog.teams.items()
+        }
+        if spent["org"] + p.cost_micros > catalog.daily_micros - sum(kept.values()) or (
+            team_cap is not None and spent["team"] + p.cost_micros > team_cap - kept.get(team, 0)
         ):
             raise HTTPException(429, "Live budget exhausted")
     if (
@@ -799,6 +808,12 @@ def _run(db, registry: Registry, principal, query: Query | TestCase, *, backgrou
             if fallback and attempts == [fallback] and exc.status_code == 429:
                 db.commit()
             raise
+        except psycopg.OperationalError:
+            if purpose != "evaluation" or not charged:
+                raise
+            # The database refused the retry in time. The measured failure stays.
+            db.rollback()
+            break
         if fallback:
             reason = "primary" if target == name else ("window" if len(attempts) == 1 else "retry")
             logging.getLogger("gjallarhorn.routing").info(

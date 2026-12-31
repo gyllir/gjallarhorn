@@ -1289,6 +1289,7 @@ def test_inventory_is_independent_of_database_defaults(postgres):
         assert names == [("alpha",), ("Beta",)]
         db.execute("ALTER DATABASE sorted_en SET DateStyle TO 'German'")
         db.execute("ALTER DATABASE sorted_en SET TimeZone TO 'Asia/Tokyo'")
+        db.execute("ALTER DATABASE sorted_en SET bytea_output TO 'escape'")
     # The migration charges earlier spending to the same grants, and so do later calls.
     catalog = gateway.Catalog.model_validate(config)
     for database in (source, target):

@@ -515,8 +515,8 @@ def create_app(
 
     @app.get("/v1/teams/{team}/proposals")
     def queue(team: str, principal=authenticated, db=connection):
-        rows = proposals(db, check(principal, team, "admin", "policy"))
-        return [r for r in rows if not r["staged"]] if principal["kind"] == "policy" else rows
+        scope = check(principal, team, "admin", "policy")
+        return proposals(db, scope, staged=principal["kind"] != "policy")
 
     @app.get("/v1/teams/{team}/proposals/{key}")
     def detail(team: str, key: UUID, principal=authenticated, db=connection):
