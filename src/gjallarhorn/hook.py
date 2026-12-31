@@ -14,7 +14,7 @@ from uuid import uuid4
 from . import claude, hosts, kiro, shell
 from .action_class import classify
 from .actions import Action, Bash, PowerShell, analyzed, label, parse_action
-from .catalog import describe, recognized
+from .catalog import describe
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
 from .local import Config, ReviewTooLarge, append_event, private_file
@@ -457,8 +457,10 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             # An exact rule can have the name of a class.
             and all(rule.id != decision.rule_id for rule in policy.personal.rules)
         ):
+            from .powershell import evidence
+
             # The reviewer accepts only a class that it finds in the action as well.
-            found = recognized(view)
+            found = evidence(action)
             name = next(
                 (n for n, e in policy.personal.class_rules if e is Verdict.DENY and n in found),
                 None,
@@ -568,7 +570,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 decision.reason,
                 denial_explanation,
                 rule_id=decision.rule_id,
-                action=analyzed(action),
+                action=action,
             )
             if pin:
                 description = {**description, "security_key": pin}

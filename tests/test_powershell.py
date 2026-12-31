@@ -342,6 +342,101 @@ def test_stored_value_keeps_its_backslashes_in_a_chain(monkeypatch):
     assert "C:/w/a.txt -value a\\b" in action.reading
 
 
+@pytest.mark.parametrize(
+    "words,rule",
+    [
+        ("notes.txt a\\b", None),
+        ("-force dir\\notes.txt a\\b", None),
+        ("a\\b -path notes.txt", None),
+        ("-path notes.txt a\\b", None),
+        ("notes.txt -encoding utf8 -a\\b", None),
+        ("dir\\notes.txt x", "ok"),
+        ("-force dir\\notes.txt x -encoding utf8", "ok"),
+        ("x -literalpath dir\\notes.txt", "ok"),
+        ("-path dir\\notes.txt -value x", "ok"),
+    ],
+)
+def test_stored_value_without_its_parameter(monkeypatch, words, rule):
+    from gjallarhorn.policy import Policy, Rule, Verdict
+
+    parser_output(monkeypatch, (1, 0, "Set-Content", "sc", *words.split()))
+    action, recovered = powershell.read(Bash("sc ..."))
+    command = Bash("set-content " + words.replace("\\", "/"))
+    policy = Policy("p", (Rule("ok", command, Verdict.ALLOW),), version=3, recovered=recovered)
+    assert policy.evaluate(action).rule_id == rule
+    denied = replace(policy, rules=(Rule("no", command, Verdict.DENY),))
+    assert denied.evaluate(action).rule_id == "no"
+
+
+def personal_denial(tmp_path, monkeypatch, row, policy, personal):
+    """Return the result and what the reviewer receives after a personal denial."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.confirmation import Reviewer
+
+    asked = []
+
+    def ask(self, event, action, details, count):
+        asked.append(json.loads(json.dumps([event, vars(action), details])))
+        return {"outcome": "declined", "count": 1}
+
+    monkeypatch.setattr(Reviewer, "ask", ask)
+    parser_output(monkeypatch, row)
+    tmp_path.chmod(0o700)
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    (tmp_path / "policy.toml").write_text(f'version=3\nrevision="one"\n{policy}')
+    (tmp_path / "mine.toml").write_text(f'version=3\nrevision="mine"\n{personal}')
+    config = tmp_path / "config.toml"
+    config.write_text(
+        'mode="guard"\npolicy="policy.toml"\npersonal="mine.toml"\naudit="events"\n'
+        f'[reviewer]\nsocket_path="{tmp_path.as_posix()}/review"\npublic_key="{key}"\n'
+    )
+    raw = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "PowerShell",
+        "tool_input": {"command": " ".join(row[3:]), "description": "test"},
+        "cwd": "C:\\Work",
+    }
+    return assess(config, json.dumps(raw).encode(), source="claude_powershell"), asked
+
+
+@pytest.mark.parametrize("value,asks", [("a/b", 1), ("a\\b", 0)])
+def test_a_withheld_allow_still_needs_the_assessment(tmp_path, monkeypatch, value, asks):
+    pytest.importorskip("cryptography")
+    rule = 'argv=["set-content","-path","n.txt","-value","a/b"]'
+    result, asked = personal_denial(
+        tmp_path,
+        monkeypatch,
+        (1, 0, "", "Set-Content", "-path", "n.txt", "-value", value),
+        f'rules=[{{id="ok",effect="allow",{rule}}}]\n'
+        '[judge]\nprofile="p"\nshare="analysis"\nescalate=true\nrequired=true\n',
+        f'rules=[{{id="no",effect="deny",{rule}}}]\n',
+    )
+    assert result["reason"] == "personal_deny" and result["response"] == "block"
+    # The team did not allow the other text, and no model assessed it.
+    assert len(asked) == asks
+
+
+@pytest.mark.parametrize("literal", [0, 1])
+def test_personal_class_of_a_program_with_its_extension(tmp_path, monkeypatch, literal):
+    pytest.importorskip("cryptography")
+    from time import time
+
+    from gjallarhorn.confirmation import _validate_request, encoded
+
+    result, [(event, action, details)] = personal_denial(
+        tmp_path,
+        monkeypatch,
+        (literal, 0, "", "git.exe", "push", "--force"),
+        'rules=[{id="ok",effect="allow",argv=["pwd"]}]\n',
+        'rules=[]\n[classes]\n"git.force"="deny"\n',
+    )
+    assert result["explanation"]["category"] == "git.force"
+    challenge = {"event": event, "action": action, "details": details, "count": 2}
+    challenge |= {"nonce": "ab" * 32, "expires": time() + 15}
+    assert _validate_request(encoded(challenge))
+
+
 @pytest.mark.parametrize("target", ["$null", "out.txt"])
 def test_redirected_denial(tmp_path, monkeypatch, target):
     parser_output(monkeypatch, (0, 0, "", "git", "push", "--force", ">", target))

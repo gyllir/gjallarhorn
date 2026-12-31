@@ -13,7 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .actions import Bash, PowerShell
+from .actions import Action, Bash, PowerShell, analyzed
+from .catalog import detect, recognized
+from .shell import veto_windows
 
 # The command arrives as Base64 on stdin, so neither quoting nor the code page can change it.
 # Each output line holds: literal, number of the pipeline, type, then the words.
@@ -106,6 +108,7 @@ foreach ($node in $tree.FindAll($wanted, $true)) {
 [Console]::Out.Write($out.ToString() + 'end')
 """
 _CMDLET = re.compile(r"[a-z]+-[a-z][a-z0-9]*")
+_SWITCHES = ("force", "passthru", "nonewline", "asbytestream", "confirm", "whatif", "verbose")
 _DOWNLOADS = {
     "invoke-webrequest",
     "invoke-restmethod",
@@ -135,15 +138,38 @@ def _words(name: str, words: list[str]) -> list[str]:
     return [first, *plain]
 
 
+def _stored(words: list[str]) -> set[int]:
+    """Where a cmdlet can take a value to store. Unknown parameters count as well."""
+    name = words[0].rsplit("/", 1)[-1]
+    if name not in {"set-content", "add-content", "set-item", "set-itemproperty"}:
+        value = re.compile("-va(?:l(?:ue?)?)?")
+        return {i for i, w in enumerate(words[1:-1], 2) if "-" in name and value.fullmatch(w)}
+    found, positional = set(), []
+    named = False
+    before = ""
+    for i, word in enumerate(words[1:], 1):
+        if word.startswith("-") and "\\" not in word:
+            before = word.lower()
+            continue
+        if before in {"-pat", "-path", "-pspath", "-lp"} or (
+            before[1:] and "-literalpath".startswith(before)
+        ):
+            named = True
+        else:
+            found.add(i)
+            if not before[1:] or any(s.startswith(before[1:]) for s in _SWITCHES):
+                positional.append(i)
+        before = ""
+    # Without a parameter for it, the first position is the path.
+    return found if named else found - set(positional[:1])
+
+
 def _text(name: str, words: list[str]) -> str:
     """The reading of one command. A value that a cmdlet stores keeps its backslashes."""
     result = _words(name, words)
     quoted = [w if w == ">" else shlex.quote(w) for w in result]
-    if "-" in result[0]:
-        for i, word in enumerate(words[1:-1], 2):
-            if re.fullmatch("-va(?:l(?:ue?)?)?", word):
-                plain = quoted[i] == result[i]
-                quoted[i] = words[i] if plain else shlex.quote(words[i])
+    for i in _stored([result[0], *words[1:]]):
+        quoted[i] = words[i] if quoted[i] == result[i] else shlex.quote(words[i])
     return " ".join(quoted)
 
 
@@ -151,6 +177,16 @@ def _bare(words: list[str]) -> list[str]:
     """Drop the directory and extension of a program. For restrictions only."""
     name = re.sub(r"\.(?:exe|com|cmd|bat)$", "", words[0].rsplit("/", 1)[-1])
     return [name or words[0], *words[1:]]
+
+
+def evidence(action: Action) -> tuple[str, ...]:
+    """Classes in the submitted action, also of a program with its directory or extension."""
+    view = analyzed(action)
+    names = recognized(view)
+    if isinstance(action, PowerShell):
+        steps = [step.split() for w in veto_windows(view.command) for step in w.steps]
+        names += tuple(name for step in steps for name in detect(_bare(step)))
+    return names
 
 
 def read(action: Bash) -> tuple[PowerShell, tuple[tuple[str, ...], ...]]:

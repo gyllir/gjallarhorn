@@ -708,6 +708,18 @@ def test_powershell_review_of_a_chain_with_a_denied_alias():
     assert not matches(powershell_claim(team, command), team, None)
 
 
+def test_an_earlier_release_compared_bare_program_names_last():
+    team = powershell_teams(
+        [("git diff ; git.exe status", "allow")],
+        [("git diff", "review"), ("git status", "review")],
+    )
+    claim = powershell_claim(team, "git status")
+    assert matches(claim, team, None)
+    assert not matches(claim, team, None, release=True)
+    # Later releases report the leftmost command.
+    assert matches(powershell_claim(team, "git diff"), team, None, release=True)
+
+
 def test_powershell_review_that_names_both_spellings():
     # v0.5.0a8 reported the alias, later releases report the cmdlet.
     both = [("get-content README.md", "review"), ("gc README.md", "review")]

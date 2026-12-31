@@ -23,9 +23,11 @@ class Canary(BaseModel):
         raw = self.rollback.encode()
         if len(raw) > 1024 * 1024 or b"\0" in raw or not current.revision:
             raise ValueError("Expected an existing policy and bounded fallback")
-        fallback = Policy.parse(raw, new=True)
+        # A published `escalate = 0.0` has to stay, or additional teams with `false` no longer fit.
+        fallback = Policy.parse(raw)
         if (
             fallback.revision in (current.revision, candidate)
+            or fallback.escalate_zero != current.escalate_zero
             or replace(fallback, revision=current.revision) != current
         ):
             raise ValueError("Rollback must preserve the previous rules under a fresh revision")

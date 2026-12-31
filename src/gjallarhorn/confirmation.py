@@ -252,8 +252,9 @@ def verify_receipt(event: dict):
 def _validate_request(raw: bytes) -> dict:
     from .action_class import classify
     from .actions import McpCall, PowerShell, analyzed, parse_action
-    from .catalog import describe, recognized
+    from .catalog import describe
     from .event import Event
+    from .powershell import evidence
 
     challenge = decode_json(raw)
     required = {"event", "action", "details", "count", "nonce", "expires"}
@@ -314,7 +315,7 @@ def _validate_request(raw: bytes) -> dict:
     preferred = [parsed.rule_id if parsed.reason == "class_rule" else None]
     if parsed.reason == "personal_deny":
         # The event leaves out the name. The explanation can describe a class of the action.
-        preferred += [name for name in recognized(seen) if name == details.get("category")]
+        preferred += [name for name in evidence(action) if name == details.get("category")]
     known = (describe(seen, name, details.get("language", "en")) for name in preferred)
     if not any(
         details.get("steps") == expected.get("steps")

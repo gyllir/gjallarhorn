@@ -220,6 +220,7 @@ def test_invalid_cohorts_and_permissions(database, server, tmp_path):
 
 
 def test_rollback_keeps_the_escalation_of_a_stored_number():
+    from gjallarhorn.layers import intersect
     from gjallarhorn.policy import Policy
 
     judge = '\n[judge]\nprofile="demo"\nshare="analysis"\nescalate='
@@ -229,11 +230,17 @@ def test_rollback_keeps_the_escalation_of_a_stored_number():
         ).encode()
     )
     changed = 'version=3\nrevision="B3"\nrules=[{id="x",effect="allow",argv=["pwd"]}]' + judge
-    for value in ("false", "0.0", "true"):
+    absent = changed.removesuffix("escalate=")
+    for text in (changed + "false", changed + "true", absent):
         with pytest.raises(ValueError):
-            Canary(devices=["client"], rollback=changed + value).verify(stable, "B2")
-    same = changed.removesuffix("escalate=")
+            Canary(devices=["client"], rollback=text).verify(stable, "B2")
+    same = changed + "0.0"
     assert Canary(devices=["client"], rollback=same).verify(stable, "B2")
+    # Devices with an additional team keep working after the rollback.
+    peer = Policy.parse((changed + "false").encode())
+    assert intersect(Policy.parse(same.encode()), [("B", 1, peer)])
+    with pytest.raises(ValueError):
+        Canary(devices=["client"], rollback=same).verify(Policy.parse(absent.encode()), "B2")
 
 
 def test_independent_canary_review(database, server, tmp_path):

@@ -240,7 +240,7 @@ class Policy:
     shell_check: str | None = None
     # Commands an optional parser found in the current action. For restrictions only.
     recovered: tuple[tuple[str, ...], ...] = dc_field(default=(), compare=False, repr=False)
-    # Compare a denied chain like the releases up to v0.5.0a8. For historical receipts only.
+    # Compare parts of a command like the releases up to v0.5.0a8. For historical receipts only.
     uniform: bool = dc_field(default=False, compare=False, repr=False)
     # Published with `escalate = 0.0`. Such a team can only join teams with `false`.
     escalate_zero: bool = dc_field(default=False, compare=False, repr=False)
@@ -309,6 +309,7 @@ class Policy:
         if reason in ("unclassified", "split_required") and self.exception_mode(reason) != "review":
             return [r.confirmation for r in restricted]
         candidates: set[Action | Pattern] = set()
+        action = analyzed(action)
         if action:
             candidates.update(rule.action for rule in self._covering(action))
             candidates.add(action)
@@ -845,10 +846,12 @@ class Policy:
             if chain:
                 parts = tuple(chain.parts())
             # Recovered commands come in order, each with its aliases. Match them by position
-            # before the single steps, which do not know an alias.
+            # before the single steps, which do not know an alias. Earlier releases did so last.
             single = next((i for i, part in enumerate(parts) if not part.operators), len(parts))
+            if self.uniform:
+                single = len(parts)
             parts = (*parts[:single], *self._recovered_parts, *parts[single:])
-            if chain and len(chain.steps) == 1:
+            if chain and len(chain.steps) == 1 and not self.uniform:
                 # All of them spell the same command, so the first declared denial counts.
                 parts = (shell.Part(tuple(r for part in parts for r in part.readings), ()),)
         # An incomplete analysis over the limit must be rewritten, without an exception.

@@ -117,6 +117,11 @@ disagree, it repeats the check as an older device could have read the command:
   For v0.5.0a8 these are switches with a value, such as
   `helm --debug=true uninstall demo`. Earlier releases also stopped at most
   `sudo` options, such as `sudo -i`.
+- A denied chain counts only if one spelling fits all its steps, with or without
+  wrappers and global options. A denial of
+  `git status && sudo systemctl status app` therefore does not contradict an allowed
+  `git -C app status && sudo systemctl status app`. PowerShell names without
+  a directory or extension are compared after the submitted ones.
 
 The server logs `earlier_reading` with the request ID and keeps the original
 decision. A confirmation that waits for its release never gets this second
