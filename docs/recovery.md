@@ -165,6 +165,9 @@ with a trusted archive and a fresh destination. The recovery drill uses one owne
 For a separate [runtime login](database-roles.md#separate-the-database-roles),
 ensure the required roles exist and check effective privileges after restore.
 
+Creating the database needs a login with `CREATEDB`, which the owner of the tables may not
+have. An administrator can create it for the owner with `createdb -O OWNER -T template0 recovery`.
+
 ```sh
 createdb -T template0 recovery
 pg_restore --no-owner --exit-on-error --single-transaction -d recovery gjallarhorn.dump

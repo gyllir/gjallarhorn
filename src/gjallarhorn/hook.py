@@ -28,6 +28,7 @@ from .policy import (
     Mode,
     Policy,
     Response,
+    UnknownReviewer,
     Verdict,
 )
 
@@ -563,7 +564,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             if (config.trust or keys is not None) and config.reviewer.public_key not in (
                 keys or ()
             ):
-                raise ValueError("Untrusted reviewer")
+                raise UnknownReviewer
             pin = policy.verification(
                 decision.verdict,
                 config.reviewer.public_key,
@@ -601,6 +602,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except MissingEnrollment:
             description = {**description, "missing_enrollment": True}
+            event["confirmation"] = {"outcome": "unavailable", "count": 0}
+        except UnknownReviewer:
+            description = {**description, "unknown_reviewer": True}
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except MissingReviewFactor:
             description = {**description, "missing_review_factor": True}
@@ -728,6 +732,12 @@ def format_reason(result: dict) -> str:
             "Gesperrt. Diese Freigabe braucht eine zentrale Bestätigung. In der Gerätekonfiguration fehlt managed.endpoint oder token_file."
             if result["explanation"].get("language") == "de"
             else "Blocked. This approval needs a central confirmation. The device configuration has no managed.endpoint or token_file."
+        )
+    elif result.get("explanation", {}).get("unknown_reviewer"):
+        reason += " · " + (
+            "Gesperrt. Der Schlüssel des Freigabedienstes ist für dieses Gerät nicht zugelassen. Er gehört in reviewer_keys der Organisationsrichtlinie, danach synchronisieren."
+            if result["explanation"].get("language") == "de"
+            else "Blocked. The reviewer's key is not approved for this device. An administrator adds it to reviewer_keys in the organization baseline, then sync."
         )
     elif result.get("explanation", {}).get("missing_review_factor"):
         reason += " · " + (

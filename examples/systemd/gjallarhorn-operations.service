@@ -1,0 +1,21 @@
+# System service for one team on one host, see docs/single-server.md
+[Unit]
+Description=Gjallarhorn policy and device API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=gjallarhorn
+UMask=0077
+# Contains only GJALLARHORN_DATABASE_URL for the operations login
+EnvironmentFile=/etc/gjallarhorn/operations.env
+ExecStart=/opt/gjallarhorn/venv/bin/gjallarhorn control serve --service operations --port 8761 --key /etc/gjallarhorn/signer.key
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

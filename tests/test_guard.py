@@ -17,6 +17,7 @@ from gjallarhorn.actions import Bash, parse_action
 from gjallarhorn.analysis import analyze
 from gjallarhorn.catalog import categories
 from gjallarhorn.hook import assess, format_reason
+from gjallarhorn.local import Config
 from gjallarhorn.policy import Policy
 from gjallarhorn.shell import leading, parse
 
@@ -1887,6 +1888,27 @@ def test_missing_factor_hint_is_local_and_blocks(tmp_path):
     assert "No matching factor" in format_reason(result)
     assert key not in format_reason(result)
     assert "missing_review_factor" not in (tmp_path / "events").read_text()
+
+
+@pytest.mark.parametrize("approved", [None, "other", "own"])
+def test_reviewer_outside_the_organization_list_is_named(tmp_path, monkeypatch, approved):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key, other = (
+        Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex() for _ in range(2)
+    )
+    keys = {None: None, "other": (other,), "own": (key,)}[approved]
+    path = config(tmp_path, extra=f'[reviewer]\nsocket_path="/unused.sock"\npublic_key="{key}"')
+    policy = Policy.parse(POLICY.encode())
+    baseline = replace(Policy("org", ()), reviewer_keys=keys)
+    monkeypatch.setattr(Config, "load_policy", lambda _: replace(policy, baseline=baseline))
+    result = attempt(path, "git clean -fd")
+    assert result["response"] == "block"
+    assert result["confirmation"] == {"outcome": "unavailable", "count": 0}
+    assert ("reviewer_keys" in format_reason(result)) is (approved == "other")
+    assert key not in format_reason(result)
+    assert "unknown_reviewer" not in (tmp_path / "events").read_text()
 
 
 @pytest.mark.parametrize("language", ["en", "de"])

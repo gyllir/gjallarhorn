@@ -48,12 +48,27 @@ class AssignmentTime(ValueError):
     """Fixed diagnostic for a signed assignment outside its validity on this clock."""
 
 
-def validation_hint(error: Exception) -> str:
-    """Static categories and places only. Exception text may include inputs or secrets."""
+def _places(error: Exception) -> str:
     from .policy import Place
 
     places = ", ".join(n for n in getattr(error, "__notes__", ()) if isinstance(n, Place))
-    return _category(error) + (f". See {places}" if places else "")
+    return f". See {places}" if places else ""
+
+
+def validation_hint(error: Exception) -> str:
+    """Static categories and places only. Exception text may include inputs or secrets."""
+    return _category(error) + _places(error)
+
+
+def error_hint(error: Exception) -> str:
+    """The place in a policy or OpenSSL's reason, without the text of the exception."""
+    import ssl  # slow to load, and the hook never needs it
+
+    if isinstance(error, ssl.SSLCertVerificationError):
+        # The reasons for a wrong name or address repeat it.
+        reason = getattr(error, "verify_message", "").partition(",")[0]
+        return f". {reason}" if reason else ""
+    return _places(error)
 
 
 def _category(error: Exception) -> str:

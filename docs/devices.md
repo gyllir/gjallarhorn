@@ -200,7 +200,7 @@ a manifest reports `unchecked`. Inspect the following states.
 | intact | Confirm host coverage periodically with an independent test. |
 | unchecked | No settings check was reported. Verify the manifest configuration. |
 | pending | Drain the queue and check again. Investigate persistent lag. |
-| missing or stale | Check enrollment, independent scheduler and connectivity. The default stale threshold is ten minutes. |
+| missing or stale | A device without `audit_chain` always reports `missing`. Otherwise check enrollment, independent scheduler and connectivity. The default stale threshold is ten minutes. |
 | changed | Investigate pins and settings. Preserve evidence before recovery. |
 | any state with `set_aside` | An operator [set refused records aside](recovery.md#a-refused-audit-record). The numbers are gaps in the central history. |
 | broken, rollback or mismatch | Isolate the client. Preserve queue, cursor, head and server receipts. Reconcile before re-enrollment. |

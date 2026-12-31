@@ -142,8 +142,8 @@ issuer access token also requires a fresh process.
   It accepts a fixed set of operations. It has no public login or session
   store. Browser extensions and local processes are within the workstation
   trust boundary.
-- Readers see devices, verdict counts, responses, receipt details and
-  policy history metadata. Admins can read rule text and historical
+- Readers see devices, verdict counts, responses and policy history
+  metadata. The **Audit** page with single receipts exists only in the demo. Admins can read rule text and historical
   revisions, inspect human grants, draft changes and review proposals.
   Device credentials have no console privileges. Role changes are
   checked on the API. Restart after a membership change to refresh the
@@ -222,7 +222,7 @@ See the [review tests](../tests/managed/test_review.py),
 ## Commission a team
 
 On the admin overview expand **Set up this team**. Follow the links to
-Policies, Devices and Audit. The checklist opens automatically before
+Policies and Devices. The checklist opens automatically before
 the first publication or when no device reports the current revision.
 These indicators describe the selected team. They cannot establish that
 a particular hook is active. Verify both a permitted and a denied test

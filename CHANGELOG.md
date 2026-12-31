@@ -2,6 +2,14 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- A confirmation that is blocked because the organization has not approved the key of the
+  reviewer says so and names `reviewer_keys`.
+- A new guide runs the service [on one Linux host](docs/single-server.md) with systemd and nginx.
+- `gjallarhorn control` names the faulty rule of a policy and the reason why a certificate
+  is refused, for example a CA without the key usage extension.
+
 ## v0.5.0b3
 
 **Update the servers before the devices.** Existing class rules match more commands. An

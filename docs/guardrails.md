@@ -122,6 +122,10 @@ public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
 timeout = 20
 ```
 
+**On a device managed by an organization** this is not enough. The public key of the reviewer
+must also be in `reviewer_keys` of the [organization baseline](organization-rollout.md#4-verify-a-personal-review-before-testing-mfa),
+otherwise every request stays blocked.
+
 **Confirm only dangerous commands.** `guard` asks about every command without an
 allow rule, which is a lot at the start. To be asked only about commands such as
 `mkfs`, `rm -rf` or `git push --force`, use `mode = "advise"` with the same `[reviewer]` table
