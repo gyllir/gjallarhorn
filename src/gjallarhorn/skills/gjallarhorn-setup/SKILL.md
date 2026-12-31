@@ -20,6 +20,9 @@ covers steps 4 to 6 as shown. Ask again for anything else.
 
 All `docs/` paths belong to a checkout of the newest release. If this skill was
 copied without one, ask the user before you clone that tag into a new directory.
+Before you run a script from a checkout, verify its tag as in **Get a release
+yourself** and compare the key with the fingerprint in the README on GitHub. The
+installation must use the same commit.
 
 1. The preview needs Python 3.11 or newer. Look with `python3 --version`, on Windows
    `python --version`. If it is missing or older, check the tools and directories by
@@ -32,7 +35,8 @@ copied without one, ask the user before you clone that tag into a new directory.
 2. Ask what they want: only watch (`observe`), have a local model explain commands
    (`advise`) or confirm commands themselves (needs `managed`). To confirm only
    dangerous commands take `advise` with a reviewer, for every command without a
-   rule `guard`. Without an answer choose `observe` with `standalone`.
+   rule `guard`. Without an answer choose `observe` with `standalone`. Also ask
+   which agent they use. Windows supports Claude Code and Codex.
 3. Show the plan: release tag, missing tools, directories, downloads and how to
    remove it. Downloads come from GitHub, the trusted roots through `gh`, for
    `managed` also packages from PyPI and Python itself if uv has none. The Windows
@@ -44,9 +48,11 @@ copied without one, ask the user before you clone that tag into a new directory.
    Stop unless the tag signature is good and the verifier prints `"ok": true`. Then
    tell the user the tag, the commit and the key fingerprint.
 5. Write the configuration of **Local policy** and run **Check the installation**,
-   on Windows the block with the test event. For `advise` continue with **Have
-   commands explained**. On Linux and macOS the example rule denies `git status`,
-   which `observe` only logs. Tell the user and ask which rules they want.
+   on Windows the block with the test event. For confirmations go on to
+   [Confirmations](#confirmations). For explanations by a model continue with **Have
+   commands explained** and use its `solo.toml` instead of `device.toml` in step 6.
+   On Linux and macOS the example rule denies `git status`, which `observe` only
+   logs. Tell the user and ask which rules they want.
 6. Create the hook settings as in **Try one Claude Code session**, on Windows at the
    end of **Install**. Give the user the command to try them in a new session. For
    Codex or Copilot use `gjallarhorn host-settings` and **Host adapters** in
@@ -60,15 +66,18 @@ Say in the plan that an agent under the same account could read the reviewer key
 protects against mistakes, not against a hostile agent. Never create or read that key
 and never answer a confirmation. Finish steps 4 and 5 in `observe`, then:
 
-1. The user creates the key and runs the reviewer in a terminal of their own. Give them
-   the commands from **Confirm a live request** in `docs/guardrails.md`. On Windows use
-   **Confirm actions yourself** in `docs/windows.md` and set `$app`, `$gj` and `$state`
-   first. Let them tell you the socket path and the public key.
-2. Add the mode and the `[reviewer]` table to `device.toml`. To confirm only dangerous
-   commands replace the example rules with the `rules.toml` under **Confirm only
-   dangerous commands** in `docs/guardrails.md`. Validate.
-3. Send `mkfs.ext4 /dev/example` as a test event to `gjallarhorn hook` and let the user
-   decline it. The answer must be a denial. Nothing runs. Continue with step 6.
+1. The user creates the key and runs the reviewer in a terminal of their own. Give
+   them the commands from **Confirm a live request** in `docs/guardrails.md`. On
+   Windows use **Confirm actions yourself** in `docs/windows.md` and set `$app`,
+   `$gj` and `$state` first. Let them tell you the socket path and the public key.
+2. Change the `mode` line in `device.toml` and append the `[reviewer]` table. To
+   confirm only dangerous commands replace the example rules with the `rules.toml`
+   under **Confirm only dangerous commands** in `docs/guardrails.md`. Validate.
+3. Send `mkfs.ext4 /dev/example` as a test event to `gjallarhorn hook` and let the
+   user decline it. The user must have seen the request, and the last audit line
+   must show `"outcome": "declined"` under `confirmation`. With `unavailable` the
+   hook never reached the reviewer, although it blocks too. Nothing runs. Continue
+   with step 6.
 
 ## Installation and upgrades
 

@@ -117,8 +117,11 @@ install a client, check a rollout or diagnose a failing workstation.
 **On your own machine** give Claude Code or Codex this request.
 
 > Clone the newest release tag of https://github.com/gyllir/gjallarhorn into a new
-> directory. Read `skills/gjallarhorn-setup/SKILL.md` there and install Gjallarhorn
-> for me. Show me the plan first and wait for my yes.
+> directory. Run `git -c gpg.ssh.allowedSignersFile=docs/release-signers verify-tag TAG`
+> there. Stop unless it reports a good signature with the key
+> `SHA256:mfVBhSL2VTuT8GTUr5NuGBeXzZt20B+v8PxXktqiQVA`. Then read
+> `skills/gjallarhorn-setup/SKILL.md` and install Gjallarhorn for me. Show me the plan
+> first and wait for my yes.
 
 **In an organization** start from a reviewed checkout.
 
