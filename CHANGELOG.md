@@ -2,7 +2,10 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
-## Unreleased
+## v0.5.0b1
+
+The first beta. The planned functions are in place, from here on mainly fixes follow. No
+migration. Rules, classes and decisions stay as they are in v0.5.0a9.
 
 - [Get a release yourself](docs/install.md#get-a-release-yourself) describes every step for
   one person on Linux, and the [Windows guide](docs/windows.md#install) for PowerShell.
