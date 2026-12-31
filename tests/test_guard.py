@@ -181,10 +181,13 @@ def test_live_confirmation(tmp_path, command, answers, passed):
     assert command not in (tmp_path / "events").read_text()
 
 
-@pytest.mark.parametrize("wrong", [False, True])
-def test_changed_policy_or_wrong_key(tmp_path, wrong):
+@pytest.mark.parametrize("case", ["changed", "unreadable", "wrong key"])
+def test_changed_policy_or_wrong_key(tmp_path, case):
+    wrong = case == "wrong key"
+
     def change():
-        (tmp_path / "policy.toml").write_text(POLICY.replace("guard1", "guard2"))
+        text = POLICY.replace("guard1", "guard2") if case == "changed" else "revision ="
+        (tmp_path / "policy.toml").write_text(text)
 
     with interactive(
         tmp_path, "git status", [True], wrong=wrong, change=None if wrong else change
@@ -192,7 +195,69 @@ def test_changed_policy_or_wrong_key(tmp_path, wrong):
         result = attempt(cfg, "git status")
         assert result["response"] == "block"
         assert result["confirmation"]["outcome"] == "unavailable"
-        assert ("changed during the review" in format_reason(result)) is not wrong
+        reason = format_reason(result)
+        assert ("changed or expired during the review" in reason) is not wrong
+        assert ("Check the reviewer" in reason) is wrong
+
+
+def test_console_end_of_input_declines_on_windows(monkeypatch):
+    pytest.importorskip("cryptography")
+    from types import SimpleNamespace
+
+    from gjallarhorn import confirmation
+
+    def end(deadline):
+        raise EOFError
+
+    console = SimpleNamespace(discard_input=lambda: None, read_line=end)
+    monkeypatch.setattr(confirmation.sys, "platform", "win32")
+    monkeypatch.setattr(confirmation, "windows", console, raising=False)
+    prompt = confirmation._terminal_prompt(monotonic() + 5)
+    assert confirmation._confirm(2, False, prompt) == "declined"
+
+
+@pytest.mark.parametrize("problem", ["missing", "cancelled", "expired"])
+def test_factor_problem_is_not_an_invalid_request(tmp_path, monkeypatch, problem):
+    pytest.importorskip("cryptography")
+    pytest.importorskip("fido2")
+    import time
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn import confirmation, stepup
+
+    cfg = config(tmp_path)
+    action = Bash("git status")
+    details = attempt(cfg, action.command)["explanation"]
+    event = json.loads((tmp_path / "events").read_text())
+    expires = time.time() + 10
+    raw = confirmation.encoded(
+        {
+            "event": event,
+            "action": {"command": action.command, "cwd": None},
+            "details": {**details, "security_key": "ff" + "ab" * 32},
+            "count": 1,
+            "nonce": "ab" * 32,
+            "expires": expires,
+        }
+    )
+
+    def refuse(*_):
+        if problem == "expired":
+            monkeypatch.setattr(time, "time", lambda: expires + 1)
+        raise PermissionError("private detail")
+
+    monkeypatch.setattr(stepup, "approve", refuse)
+    with pytest.raises((confirmation.FactorUnavailable, TimeoutError)) as error:
+        confirmation.respond(
+            raw,
+            Ed25519PrivateKey.generate(),
+            lambda text: text.split("  Code     ")[1][:6],
+            credential=None if problem == "missing" else tmp_path / "factor",
+        )
+    assert isinstance(error.value, TimeoutError) == (problem == "expired")
+    assert "private" not in str(error.value)
+    assert ("--factor" in str(error.value)) == (problem != "expired")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a pseudo terminal")
@@ -928,6 +993,70 @@ def test_archive_unavailable_blocks_confirmation(tmp_path):
         result = attempt(cfg, "git status")
         assert result["response"] == "block"
         assert result["confirmation"]["outcome"] == "unavailable"
+
+
+def test_unarchivable_request_never_reaches_the_reviewer(tmp_path, monkeypatch):
+    pytest.importorskip("cryptography")
+    pytest.importorskip("pydantic")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    from gjallarhorn import confirmation
+
+    if sys.platform == "win32":
+        pytest.skip("No archive on Windows")
+    reviewer, *keys = [
+        key.generate().public_key().public_bytes_raw().hex()
+        for key in (Ed25519PrivateKey, X25519PrivateKey, X25519PrivateKey)
+    ]
+    path = config(
+        tmp_path,
+        extra=f'[reviewer]\nsocket_path="{tmp_path}/review"\npublic_key="{reviewer}"\n'
+        f'[reviewer.archive]\ndirectory="{tmp_path}"\nfirst="{keys[0]}"\nsecond="{keys[1]}"\n',
+    )
+    asked = []
+
+    def connect(*_):
+        asked.append(True)
+        raise OSError
+
+    monkeypatch.setattr(confirmation, "_connect", connect)
+    for size, reached in ((1000, True), (320000, False)):
+        call = {"kind": "mcp.call", "server": "demo", "tool": "x", "arguments": {"a": "漢" * size}}
+        raw = json.dumps(call, ensure_ascii=False).encode()
+        asked.clear()
+        result = assess(path, raw, source="action_json")
+        assert result["response"] == "block" and bool(asked) is reached
+        assert ("Too large for a review" in format_reason(result)) is not reached
+
+
+def test_missing_explanation_is_not_a_reviewer_failure(tmp_path, monkeypatch):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from scripts import judge_stability
+
+    issue = judge_stability.issue
+
+    def explained(key, payload):
+        layer = payload["baseline"]
+        text = layer["policy"] + '[exceptions]\nunclassified="explained"\n'
+        return issue(key, {**payload, "baseline": {**layer, "policy": text}})
+
+    monkeypatch.setattr(judge_stability, "issue", explained)
+    monkeypatch.setattr("gjallarhorn.judge._call", lambda *_: {"status": "timeout"})
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    cfg = judge_stability.configure(tmp_path, 8080, "fake", reviewers=(key,))
+    cfg.write_text(
+        cfg.read_text().replace('language="de"', 'language="en"')
+        + f'\n[reviewer]\nsocket_path="{tmp_path.as_posix()}/review"\npublic_key="{key}"\n'
+    )
+    result = attempt(cfg, 'echo "$HOME"')
+    assert (result["reason"], result["response"]) == ("unclassified", "block")
+    reason = format_reason(result)
+    assert "needs a usable AI explanation" in reason and "Check the reviewer" not in reason
+    event = json.loads((tmp_path / "events").read_text())
+    assert event["denial_explanation"] == "timeout" and "confirmation" not in event
 
 
 @pytest.mark.parametrize("status", ["timeout", "error", "budget", "uncertain"])
@@ -1887,6 +2016,25 @@ def test_gateway_requirements(tmp_path, managed, share, expected):
     assert "Das Gateway benötigt" in setup_warnings(replace(cfg, language="de"), policy)[0]
 
 
+@pytest.mark.parametrize("field", ["gateway_token_file", "gateway_ca_file"])
+@pytest.mark.parametrize("name", ["events", "events.advice", "events.budget", "policy.toml"])
+def test_gateway_credentials_stay_apart_from_state(tmp_path, field, name):
+    from gjallarhorn.local import Config
+
+    root = tmp_path.as_posix()
+    files = {"gateway_token_file": f"{root}/token", "gateway_ca_file": f"{root}/ca.pem"}
+    extra = LOCAL_JUDGE.replace("openai_chat", "gateway") + 'host="example.org"\nexplain=true\n'
+
+    def load(names):
+        return Config.load(
+            config(tmp_path, extra=extra + "".join(f'{k}="{v}"\n' for k, v in names.items()))
+        )
+
+    assert load(files).judge
+    with pytest.raises(ValueError, match="distinct"):
+        load({**files, field: f"{root}/{name}"})
+
+
 def test_shape_warning(tmp_path):
     from gjallarhorn.hook import setup_warnings
     from gjallarhorn.local import Config
@@ -1909,6 +2057,36 @@ def test_audit_warning(tmp_path, broken):
     assert not any("audit file" in text for text in setup_warnings(cfg, policy))
     cfg.audit.with_name(broken).touch(0o644)
     assert any("audit file" in text for text in setup_warnings(cfg, policy))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_audit_warning_checks_the_access_of_the_lock(tmp_path):
+    import os
+
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    if not os.getuid():
+        pytest.skip("root reads everything")
+    cfg = replace(Config.load(config(tmp_path)), audit_queue_bytes=65536)
+    cfg.guard.touch(0o200)
+    assert any("audit file" in text for text in setup_warnings(cfg, Policy.parse(POLICY.encode())))
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_budget_warning(tmp_path, language):
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    cfg = Config.load(config(tmp_path, extra=LOCAL_JUDGE))
+    policy = Policy.parse(ESCALATE.encode())
+
+    def warned(cost, limit):
+        judge = replace(cfg.judge, cost_per_call_micros=cost, max_cost_per_day_micros=limit)
+        found = setup_warnings(replace(cfg, judge=judge, language=language), policy)
+        return any("cost_per_call_micros" in text for text in found)
+
+    assert warned(100, 50) and not warned(100, 100) and not warned(0, 0)
 
 
 @pytest.mark.parametrize(

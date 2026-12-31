@@ -17,10 +17,11 @@ from .actions import Action, Bash, PowerShell, analyzed, parse_action
 from .catalog import describe
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
-from .local import Config, append_event, private_file
+from .local import Config, ReviewTooLarge, append_event, private_file
 from .policy import (
     Decision,
     ExceptionProhibited,
+    ExplanationRequired,
     JudgeEndpoint,
     MinimumError,
     MissingReviewFactor,
@@ -104,13 +105,23 @@ class PolicyChanged(ValueError):
     """The answer belongs to an earlier policy or device configuration."""
 
 
-def _writable(audit: Path) -> bool:
+def _confirm_unchanged(config: Config, policy: Policy, path: Path) -> None:
+    """Never apply an answer to a changed policy or an expired snapshot."""
     try:
-        with private_file(audit, os.O_WRONLY | os.O_APPEND):
+        unchanged = Config.load(path) == config and _load_policy(config, path) == policy
+    except Exception:  # noqa: BLE001 - an unreadable state is not the reviewed one
+        unchanged = False
+    if not unchanged:
+        raise PolicyChanged
+
+
+def _writable(path: Path, flags: int) -> bool:
+    try:
+        with private_file(path, flags):
             return True
     except FileNotFoundError:
         # The first record creates the file.
-        return os.access(audit.parent, os.W_OK | os.X_OK)
+        return os.access(path.parent, os.W_OK | os.X_OK)
     except OSError:
         return False
 
@@ -175,8 +186,15 @@ def setup_warnings(config: Config, policy: Policy) -> list[str]:
         found.append(
             "The judge rates risk without a plain-language explanation. Set explain = true."
         )
+    if request and local and local.cost_per_call_micros > local.max_cost_per_day_micros:
+        found.append(
+            "Ein KI-Aufruf kostet mehr als das Tageslimit. Dieses Gerät fragt die KI nie an. cost_per_call_micros und max_cost_per_day_micros prüfen."
+            if de
+            else "One AI request costs more than the daily limit, so this device never sends one. Check cost_per_call_micros and max_cost_per_day_micros."
+        )
     if config.mode is not Mode.EXPLAIN and not (
-        _writable(config.audit) and (not config.guarded or _writable(config.guard))
+        _writable(config.audit, os.O_WRONLY | os.O_APPEND)
+        and (not config.guarded or _writable(config.guard, os.O_RDWR))
     ):
         found.append(
             "Dieses Konto kann die Audit-Datei nicht schreiben. Außer im Modus observe wird dann jede Aktion gesperrt."
@@ -538,18 +556,17 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                     from .confirmation import verify_factor
 
                     verify_factor(event, result, pin)
-                # Never apply the answer to a changed policy or an expired snapshot.
-                if (
-                    Config.load(config_path) != config
-                    or _load_policy(config, config_path) != policy
-                ):
-                    raise PolicyChanged
+                _confirm_unchanged(config, policy, config_path)
                 response = Response.CONTINUE
             event["confirmation"] = result
+        except ExplanationRequired:
+            description = {**description, "explanation_required": True}
         except ExceptionProhibited:
             description = {**description, "exception_prohibited": True}
-        except (PolicyChanged, MinimumError):
-            # A new minimum can refuse the device setting before the comparison.
+        except ReviewTooLarge:
+            description = {**description, "review_too_large": True}
+            event["confirmation"] = {"outcome": "unavailable", "count": 0}
+        except PolicyChanged:
             description = {**description, "policy_changed": True}
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except MissingReviewFactor:
@@ -576,9 +593,8 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
 
         try:
             acknowledge_decision(config, event)
-            if Config.load(config_path) != config or _load_policy(config, config_path) != policy:
-                raise PolicyChanged
-        except (PolicyChanged, MinimumError):
+            _confirm_unchanged(config, policy, config_path)
+        except PolicyChanged:
             return failure_result("policy_changed")
         except Exception:  # noqa: BLE001 - never release on an ambiguous delivery
             return failure_result("receipt_unavailable")
@@ -646,7 +662,7 @@ def format_reason(result: dict) -> str:
     if reason == "receipt_unavailable":
         return "Blocked. Central confirmation could not be verified. Refresh the device before retrying."
     if reason == "policy_changed":
-        return "Blocked. The policy or device configuration changed during the review. Submit the action again."
+        return "Blocked. The policy or device configuration changed or expired during the review. Submit the action again."
     if reason == "upgrade_required":
         return "Gjallarhorn client update required. Contact your software distributor."
     if result.get("diagnostic"):
@@ -657,6 +673,18 @@ def format_reason(result: dict) -> str:
             if result["explanation"].get("language") == "de"
             else "Policy permits no exception for this action."
         )
+    elif result.get("explanation", {}).get("explanation_required"):
+        reason += " · " + (
+            "Diese Ausnahme erfordert eine verwertbare KI-Erklärung. Sie fehlt. KI-Dienst prüfen und erneut vorlegen."
+            if result["explanation"].get("language") == "de"
+            else "This exception needs a usable AI explanation, and there is none. Check the judge and submit the action again."
+        )
+    elif result.get("explanation", {}).get("review_too_large"):
+        reason += " · " + (
+            "Zu groß für eine Freigabe. Bitte in kleinere Schritte aufteilen."
+            if result["explanation"].get("language") == "de"
+            else "Too large for a review. Submit smaller steps."
+        )
     elif result.get("explanation", {}).get("missing_review_factor"):
         reason += " · " + (
             "Gesperrt. Für diese Freigabe fehlt ein passender Faktor. Zuordnung prüfen und Richtlinie synchronisieren."
@@ -665,9 +693,9 @@ def format_reason(result: dict) -> str:
         )
     elif result.get("explanation", {}).get("policy_changed"):
         reason += " · " + (
-            "Richtlinie oder Gerätekonfiguration wurde während der Rückfrage geändert. Bitte erneut vorlegen."
+            "Richtlinie oder Gerätekonfiguration wurde während der Rückfrage geändert oder ist abgelaufen. Bitte erneut vorlegen."
             if result["explanation"].get("language") == "de"
-            else "The policy or device configuration changed during the review. Submit the action again."
+            else "The policy or device configuration changed or expired during the review. Submit the action again."
         )
     elif result.get("confirmation", {}).get("outcome") == "declined":
         de = result.get("explanation", {}).get("language") == "de"

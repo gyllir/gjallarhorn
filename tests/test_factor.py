@@ -46,6 +46,33 @@ def test_presence_user_verification_and_relying_party_required(flags, rp):
         factor.verify(proof, b"one", pin)
 
 
+@pytest.mark.parametrize("step", ["write", "fsync"])
+def test_failed_registration_frees_the_path(tmp_path, monkeypatch, step):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    def full(*_):
+        raise OSError("no space")
+
+    device = SimpleNamespace(make_credential=lambda *_: None)
+    server = SimpleNamespace(
+        register_begin=lambda *_, **__: (SimpleNamespace(public_key=None), None),
+        register_complete=lambda *_: SimpleNamespace(credential_data=b"handle"),
+    )
+    monkeypatch.setattr(factor.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(factor, "_server", lambda: server)
+    monkeypatch.setattr(factor, "_device", lambda: nullcontext())
+    monkeypatch.setattr(factor, "_client", lambda _: device)
+    monkeypatch.setattr(factor, "_credential", lambda _: "pin")
+    path = tmp_path / "credential"
+    with monkeypatch.context() as patch:
+        patch.setattr(factor.os, step, full)
+        with pytest.raises(OSError, match="no space"):
+            factor.register(path)
+    assert not path.exists()
+    assert factor.register(path) == "pin" and path.read_bytes() == b"handle"
+
+
 def test_pin_deadline_restores_terminal(monkeypatch):
     import os
     import sys

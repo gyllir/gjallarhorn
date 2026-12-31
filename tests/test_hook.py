@@ -250,6 +250,14 @@ def test_unsupported_option_names_the_way_out(tmp_path, option, named):
     assert "private" not in result and "secret" not in result
 
 
+@pytest.mark.parametrize("value", [["echo", "Confidential"], "Confidential", None])
+def test_malformed_input_is_never_repeated(tmp_path, value):
+    data = {**json.loads(EVENT), "tool_input": value}
+    result = cli.run_hook(setup_config(tmp_path, "enforce"), json.dumps(data).encode())
+    assert outcome(result) == "deny" and "invalid_event" in result
+    assert "Confidential" not in result and "Unsupported option" not in result
+
+
 @pytest.mark.parametrize("audit_name", ["local.toml", "rules.toml", "./rules.toml"])
 def test_audit_cannot_clobber_its_inputs(tmp_path, audit_name):
     path = setup_config(tmp_path)

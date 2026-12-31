@@ -21,6 +21,10 @@ class ExceptionProhibited(ValueError):
     """The policy forbids asking for an exception."""
 
 
+class ExplanationRequired(ExceptionProhibited):
+    """This exception needs a usable model explanation, and there is none."""
+
+
 class MissingReviewFactor(ValueError):
     """The selected reviewer has no suitable enrolled factor."""
 
@@ -377,7 +381,9 @@ class Policy:
             if mode in ("block", "review") or (
                 explanation != "available" and not (mode == "outage" and outage)
             ):
-                raise ValueError("No authorized exceptional review")
+                raise (ExplanationRequired if mode == "explained" else ValueError)(
+                    "No authorized exceptional review"
+                )
             # The organization chooses the factor. A team cannot lower the default.
             if not self.baseline or "deny" not in dict(self.baseline.confirmation):
                 levels.append("fido2")

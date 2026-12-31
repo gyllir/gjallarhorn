@@ -164,6 +164,14 @@ def test_host_report_independent_of_review(tmp_path):
         inspect(tampered, public, decision, "continue")
 
 
+def test_report_marks_a_conditional_response():
+    from gjallarhorn.case_report import _response
+
+    assert _response({"response": "continue"})[1] == "continue"
+    assert _response({"response": "block", "receipt_required": True})[1] == "block"
+    assert "only after" in _response({"response": "continue", "receipt_required": True})[1]
+
+
 def test_report_names_the_factor_that_was_verified():
     from gjallarhorn.case_report import _factor
 

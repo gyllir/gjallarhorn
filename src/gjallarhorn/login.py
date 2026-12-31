@@ -162,11 +162,14 @@ def _authorize(
             file=sys.stderr,
             flush=True,
         )
-        end = time.monotonic() + (max(0, approval[1] - time.time()) if approval else 180)
+        expires = approval[1] if approval else time.time() + 180
+        end = time.monotonic() + expires - time.time()
         while code is None:
-            server.timeout = end - time.monotonic()
-            if server.timeout <= 0:
+            # The monotonic clock can stand still while the computer sleeps.
+            remaining = min(end - time.monotonic(), expires - time.time())
+            if remaining <= 0:
                 raise TimeoutError("Login expired")
+            server.timeout = min(remaining, 1)
             server.handle_request()
             if denied:
                 raise PermissionError("Authorization cancelled")

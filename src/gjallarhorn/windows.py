@@ -269,8 +269,15 @@ class Pipe:
         self._rest = b""
 
     @classmethod
-    def connect(cls, address: str) -> "Pipe":
-        return cls(Client(address, "AF_PIPE"))
+    def connect(cls, address: str, timeout: float) -> "Pipe":
+        from .client import _within
+
+        # The library waits up to 20 seconds while other requests occupy the pipe.
+        found: list = []
+        _within(time.monotonic() + timeout, lambda: found.append(Client(address, "AF_PIPE")))
+        channel = cls(found[0])
+        channel.settimeout(timeout)
+        return channel
 
     def __enter__(self):
         return self
@@ -281,13 +288,24 @@ class Pipe:
     def settimeout(self, seconds: float | None) -> None:
         self._timeout = seconds
 
+    def _send(self, *messages: bytes) -> None:
+        def send():
+            for message in messages:
+                self._connection.send_bytes(message)
+
+        if self._timeout is None:
+            return send()
+        from .client import _within
+
+        # A write waits without a limit until the other side reads.
+        _within(time.monotonic() + self._timeout, send)
+
     def sendall(self, data: bytes) -> None:
-        for start in range(0, len(data), 65536):
-            self._connection.send_bytes(data[start : start + 65536])
+        self._send(*(data[start : start + 65536] for start in range(0, len(data), 65536)))
 
     def shutdown(self, _how: int) -> None:
         # An empty message ends the request, since a pipe cannot be closed in one direction.
-        self._connection.send_bytes(b"")
+        self._send(b"")
 
     def recv(self, limit: int) -> bytes:
         if not self._rest:

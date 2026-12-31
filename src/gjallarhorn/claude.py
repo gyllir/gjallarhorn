@@ -141,6 +141,8 @@ def option_hint(raw: bytes) -> str:
     """Name an unsupported host option and the way out. Never repeat its value."""
     try:
         event = decode_json(raw)
+        if not isinstance(event["tool_input"], dict):
+            return ""
         extra = set(event["tool_input"]) - OPTIONS[event["tool_name"]]
     except (ValueError, TypeError, KeyError, RecursionError):
         return ""

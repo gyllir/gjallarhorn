@@ -136,6 +136,46 @@ def test_only_verified_cancellation_ends_login():
     assert login._callback(query, "other", ISSUER) is None
 
 
+@pytest.mark.parametrize("approval", [True, False])
+def test_login_expires_after_the_computer_slept(monkeypatch, approval):
+    from types import SimpleNamespace
+
+    now, waits = [1000.0], []
+
+    class Server:
+        server_port = 8800
+
+        def __init__(self, *_):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def handle_request(self):
+            assert not waits, "Expired request still open"
+            waits.append(self.timeout)
+            now[0] += 200
+
+    monkeypatch.setattr(login, "HTTPServer", Server)
+    # Only the wall clock advances during sleep.
+    clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: 5.0)
+    monkeypatch.setattr(login, "time", clock)
+    with pytest.raises(TimeoutError):
+        login._authorize(
+            "https://issuer.test",
+            ISSUER,
+            "client",
+            "openid",
+            "challenge",
+            0,
+            approval=("nonce", 1050.0, "acr") if approval else None,
+        )
+    assert waits == [1]
+
+
 def test_console_login_without_token_file(issuer, monkeypatch, tmp_path, capsys):
     from gjallarhorn import console
 

@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from .actions import Action, Bash
 from .bundle import encoded
 from .json_input import MAX_EVENT, decode_json
-from .local import private_file
+from .local import ReviewTooLarge, private_file
 from .verification import verification_key
 
 if sys.platform == "win32":
@@ -36,6 +36,10 @@ else:
 # A single input byte can become a JSON Unicode escape with a second escaped backslash.
 MAX_CHALLENGE = 8 * MAX_EVENT
 DOMAIN = b"gjallarhorn:confirmation:v1\0"
+
+
+class FactorUnavailable(ValueError):
+    """Fixed diagnostic. Device and issuer errors can contain local details."""
 
 
 @dataclass(frozen=True)
@@ -71,7 +75,13 @@ class Reviewer:
             challenge["record"] = {"version": 1, "uid": os.getuid()}
         raw = encoded(challenge)
         if len(raw) > MAX_CHALLENGE:
-            raise ValueError("Challenge too large")
+            raise ReviewTooLarge
+        if self.archive:
+            from .evidence import MAX_DOCUMENT
+
+            # The record repeats the displayed text and adds the prompts and signatures.
+            if len(raw) + len(encoded(details)) + 16384 > MAX_DOCUMENT:
+                raise ReviewTooLarge
         with _connect(self.socket_path, self.timeout) as channel:
             nonce = secrets.token_bytes(32)
             channel.sendall(nonce)
@@ -115,9 +125,7 @@ def _connect(path: str, timeout: float):
     # A reviewer proves its identity with the pinned key before it receives the action.
     if sys.platform == "win32":
         _pipe_name(path)
-        channel = windows.Pipe.connect(path)
-        channel.settimeout(timeout)
-        return channel
+        return windows.Pipe.connect(path, timeout)
     private_directory(Path(path))
     info = Path(path).lstat()
     if info.st_uid != os.getuid() or not stat.S_ISSOCK(info.st_mode):
@@ -443,8 +451,12 @@ def respond(
         ) + summary
     pin = details.get("security_key")
     if pin:
-        if not isinstance(pin, str) or len(pin) != 66 or not credential:
-            raise ValueError("Security key unavailable")
+        if not isinstance(pin, str) or len(pin) != 66:
+            raise ValueError("Invalid factor")
+        if not credential:
+            raise FactorUnavailable(
+                "This request needs a security key or MFA. Restart the reviewer with --factor."
+            )
         if pin.startswith("ff"):
             summary += " Erneute MFA erforderlich." if de else " Fresh MFA required."
         else:
@@ -491,7 +503,12 @@ def respond(
             else:
                 reply["factor"] = sign(credential, message + signature, pin, expires)
         except Exception:  # noqa: BLE001 - device errors cannot authorize a request
-            raise ValueError("Security key verification unavailable") from None
+            if time.time() >= expires:
+                raise TimeoutError from None
+            raise FactorUnavailable(
+                "Security key or MFA unavailable, cancelled or not accepted. The action stays "
+                "blocked. Check the connected key, its PIN and the --factor file."
+            ) from None
     if record:
         return {**reply, "display": display, "steps": steps}
     return reply
@@ -507,7 +524,11 @@ def _terminal_prompt(deadline: float):
         print(message, end="", file=sys.stderr, flush=True)
         remaining = deadline - time.monotonic()
         if sys.platform == "win32":
-            return windows.read_line(deadline)
+            try:
+                return windows.read_line(deadline)
+            except EOFError:
+                # Ctrl+Z declines like an empty line.
+                return ""
         if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
             raise TimeoutError
         # The terminal already echoes the line. Avoid readline redisplay.
@@ -578,6 +599,8 @@ def serve(
                         view=path.parent if browser_view else None,
                     )
                     connection.sendall(encoded(reply))
+                except FactorUnavailable as exc:
+                    print(exc, file=sys.stderr)
                 except (
                     KeyError,
                     ValueError,
