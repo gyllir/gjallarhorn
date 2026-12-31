@@ -627,6 +627,42 @@ def test_revoked_administrator_cannot_finish_a_waiting_update(database, tmp_path
         assert refused.value.status_code == 403 and not gateway._head(db, org)
 
 
+def test_direct_update_waits_for_the_revocation_of_a_canary_device(database):
+    from psycopg.rows import dict_row
+
+    from gjallarhorn.server import gateway
+    from gjallarhorn.server.store import lock_team
+
+    org = "ai-canary-revoked"
+    enroll(database, org, "A", "lead", "admin")
+    enroll(database, org, "A", "client", "device")
+    lead = {"organization": org, "team": "A", "id": "lead", "kind": "admin"}
+    routes = {"A": dict(CONFIG["teams"]["A"], candidate="primary", devices=["client"])}
+    update = gateway.Update(expected_generation=0, config=dict(CONFIG, teams=routes))
+
+    def save():
+        with psycopg.connect(database, row_factory=dict_row) as db:
+            return gateway.save(db, registry(org), lead, update)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with psycopg.connect(database) as db:
+            lock_team(db, (org, "A"))
+            db.execute(
+                "UPDATE principals SET active=false WHERE organization=%s AND id='client'", (org,)
+            )
+            job = pool.submit(save)
+            with psycopg.connect(database, autocommit=True) as view:
+                deadline = time.monotonic() + 1
+                while not view.execute(
+                    "SELECT 1 FROM pg_locks WHERE NOT granted AND %s=ANY(pg_blocking_pids(pid))",
+                    (db.info.backend_pid,),
+                ).fetchone():
+                    assert time.monotonic() < deadline
+        with pytest.raises(HTTPException) as refused:
+            job.result(timeout=5)
+    assert refused.value.status_code == 422
+
+
 def test_model_check_needs_a_reviewer_for_the_open_proposal(database):
     from psycopg.rows import dict_row
 

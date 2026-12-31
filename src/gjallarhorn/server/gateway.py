@@ -314,6 +314,12 @@ def view(db, registry, principal, generation=None):
     }
 
 
+def _lock_teams(db, org, teams, config: Catalog):
+    """Hold back revocations of the administrators and of the selected canary devices."""
+    for team in sorted(teams | {t for t, a in config.teams.items() if a.devices}):
+        lock_team(db, (org, team))
+
+
 def _validate(db, registry: Registry, update: Update):
     org = registry.organization
     _lock(db, org)
@@ -356,8 +362,8 @@ def save(db, registry, principal, update, *, propose=False):
     if propose != registry.independent_review:
         raise HTTPException(409, "Reload model review requirements")
     org = registry.organization
-    gen = _validate(db, registry, update)
-    lock_team(db, (org, principal["team"]))
+    _lock(db, org)
+    _lock_teams(db, org, {principal["team"]}, update.config)
     # A revocation may have committed while this writer waited for the locks.
     if not db.execute(
         """SELECT 1 FROM principals WHERE organization=%s AND team=%s AND id=%s
@@ -365,6 +371,7 @@ def save(db, registry, principal, update, *, propose=False):
         (org, principal["team"], principal["id"]),
     ).fetchone():
         raise HTTPException(403, "Forbidden")
+    gen = _validate(db, registry, update)
     if not propose:
         return _publish(db, org, principal, update.config.model_dump(), gen)
     if _blocking(_pending(db, registry, principal, gen)):
@@ -404,11 +411,7 @@ def decide(db, registry, principal, proposal, decision):
             update = Update(expected_generation=gen, config=row["config"])
         except ValueError:
             raise HTTPException(409, "Proposal needs resubmission") from None
-        for team in sorted(
-            {principal["team"], row["team"]}
-            | {t for t, a in update.config.teams.items() if a.devices}
-        ):
-            lock_team(db, (org, team))
+        _lock_teams(db, org, {principal["team"], row["team"]}, update.config)
         checked = _pending(db, registry, principal, gen)
         if (
             not checked

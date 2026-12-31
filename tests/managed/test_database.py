@@ -1094,9 +1094,24 @@ def _check_split_identity(owner, a_dsn, b_dsn, reports_dsn, key, issuer):
         reject(403, actor.request, "GET", "/v1/memberships")
         reader = Client(reports[0], actor.token)
         reject(403, reader.request, "GET", "/v1/memberships")
-        with psycopg.connect(reports_dsn, row_factory=dict_row) as db:
-            queue = findings.queue(db, ("split", "A"), specialists_only=True, split=True)
-            assert not queue["rows"]
+        bind(owner, "split", "A", "triage", config.binding("triage"), "responder")
+        bind(owner, "split", "B", "triage-duty", config.binding("triage"), "policy")
+        with psycopg.connect(owner) as db:
+            db.execute(
+                """INSERT INTO finding_updates(organization,team,device,request_id,version,actor,owner,priority,state,note)
+                SELECT organization,team,device,request_id,1,'triage','triage','medium','open','Review'
+                FROM audit_events WHERE organization='split' AND team='A' AND device='client'
+                LIMIT 1"""
+            )
+
+        def attention():
+            with psycopg.connect(reports_dsn, row_factory=dict_row) as db:
+                queue = findings.queue(db, ("split", "A"), specialists_only=True, split=True)
+                return [(row["assigned"], row["attention"]) for row in queue["rows"]]
+
+        assert attention() == [(False, True)]
+        revoke(owner, "split", "B", "triage-duty")
+        assert attention() == [(True, False)]
         revoke(owner, "split", "B", "other-duty")
         assert reader.request("GET", "/v1/memberships")[0]["kind"] == "policy"
         assert actor.request("GET", "/v1/memberships")[0]["kind"] == "policy"

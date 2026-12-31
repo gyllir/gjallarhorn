@@ -9,6 +9,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from gjallarhorn.client import Client
+from gjallarhorn.layers import intersect
+from gjallarhorn.policy import Policy, Rule, Verdict
 from gjallarhorn.server.learning import intelligence, organization_intelligence
 from gjallarhorn.server.store import enroll
 from scripts.demo import Team
@@ -202,18 +204,17 @@ def test_rules_of_additional_teams_name_no_home_revision(database):
     org = "peerrules"
     names = [f"p{i}" for i in range(5)]
     _people(database, org, Home=names)
-    peer = {"verdict": "deny", "response": "block", "reason": "matched", "confirmation": None}
+    home, peer = (Policy(rev, (Rule("a", "pwd", Verdict.DENY),), version=3) for rev in ("A7", "B1"))
+    generated = intersect(home, [("B", 3, peer)]).rules[-1].id
+    denied = {"verdict": "deny", "response": "block", "reason": "matched", "confirmation": None}
     rows = []
     for revision in ("A7", "A8"):
         for name in names:
-            rows.append(
-                (
-                    "Home",
-                    name,
-                    peer | {"revision": revision, "rule_id": "peer-1", "peer_generations": [3]},
-                )
-            )
-            rows.append(("Home", name, peer | {"revision": revision, "rule_id": "own"}))
+            # A home rule can have a similar name.
+            for rule in (generated, "peer-review"):
+                changes = {"revision": revision, "rule_id": rule, "peer_generations": [3]}
+                rows.append(("Home", name, denied | changes))
+            rows.append(("Home", name, denied | {"revision": revision, "rule_id": "own"}))
     _receipts(database, org, rows)
     backdate(database, org, 720)
     with psycopg.connect(database, row_factory=dict_row) as db:
@@ -221,7 +222,9 @@ def test_rules_of_additional_teams_name_no_home_revision(database):
     assert sorted((r["name"], r["detail"] or "", r["attempts"]) for r in found) == [
         ("own", "A7", 5),
         ("own", "A8", 5),
-        ("peer-1", "", 10),
+        (generated, "", 10),
+        ("peer-review", "A7", 5),
+        ("peer-review", "A8", 5),
     ]
 
 

@@ -254,8 +254,8 @@ def intelligence(db, org: str, team: str | None = None) -> dict:
         f"""WITH recent AS (
             SELECT team,subject,event->>'action_class' AS class,event->>'verdict' AS verdict,
                    event->>'reason' AS reason,event->'confirmation'->>'outcome' AS answer,
-                   -- The event names only the home team's revision.
-                   CASE WHEN event ? 'peer_generations' AND event->>'rule_id' LIKE 'peer-%%'
+                   -- The event names only the home team's revision. See layers.intersect.
+                   CASE WHEN event ? 'peer_generations' AND event->>'rule_id' ~ '^peer-[0-9a-f]{{32}}$'
                         THEN NULL ELSE event->>'revision' END AS revision,
                    event->>'rule_id' AS rule,
                    event->'advice'->>'verdict' AS advice
