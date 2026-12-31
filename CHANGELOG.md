@@ -79,8 +79,6 @@ device for an exact allow of a command that no longer has a class.
   A missing gateway token or damaged budget file no longer pauses a healthy model.
 - `validate` warns if one judge request costs more than the daily limit or if `model` cannot be
   a gateway route. In observe mode it no longer says that a missing shell parser blocks.
-- A refresh that fails halfway still frees the space of delivered records.
-- `validate` warns if one judge request costs more than the daily limit.
 - A refresh that fails halfway still frees the space of delivered records. If the server
   refuses one record of a batch, the records before it still arrive.
 - The check of `repair-audit` no longer blocks hooks while it reads a long queue.
