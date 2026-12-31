@@ -538,7 +538,9 @@ def _search_pattern(tool: str, args: list[str]) -> set[int]:
         else:
             return found
     # An option after the operands can still supply the pattern. Then all of them are files.
-    supplied = any(re.match(r"-[A-Za-z0-9]*[ef]|--(?:reg|f[a-z]*=|file$)", w) for w in args[i:])
+    # The rest of a word such as `-gtest.py` is the value of its first option.
+    pattern = rf"-(?:(?![{values}])[A-Za-z0-9])*[ef]|--(?:reg|f[a-z]*=|file$)"
+    supplied = any(re.match(pattern, w) for w in args[i:])
     return found if found or supplied else {i}
 
 

@@ -16,6 +16,31 @@ from gjallarhorn.server.store import enroll, set_review
 from .support import Team
 
 
+def test_a_new_policy_with_a_number_for_escalate(tmp_path):
+    files = tmp_path / "policies/demo/A"
+    files.mkdir(parents=True)
+
+    def commit(revision, escalate):
+        (files / "policy.toml").write_text(
+            f'version=3\nrevision="{revision}"\nrules=[{{id="a",effect="review",argv=["pwd"]}}]\n'
+            f'[judge]\nprofile="demo"\nshare="analysis"\nescalate={escalate}\n'
+        )
+        (files / "cases.toml").write_text('cases=[{id="a",command="pwd",expected="review"}]')
+        git = ("git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.com")
+        git += ("-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-qm", revision], check=True)
+        return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+    subprocess.run(["git", "init", "-q", tmp_path], check=True)
+    number, later = commit("p1", "0.0"), commit("p2", "true")
+    opts = SimpleNamespace(repo=tmp_path, org="demo", team="A", mode=Mode.GUARD)
+    with pytest.raises(ValueError, match="Expected boolean"):
+        offline(SimpleNamespace(**vars(opts), commit=number, base_commit=None))
+    # A policy that is already published can still be the base.
+    assert offline(SimpleNamespace(**vars(opts), commit=later, base_commit=number))["ok"]
+
+
 def test_commit_bound_change_and_drift(tmp_path, database, server):
     repo = tmp_path / "policies"
     files = repo / "policies" / "gitpilot" / "A"

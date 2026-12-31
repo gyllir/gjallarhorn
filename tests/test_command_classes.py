@@ -797,6 +797,11 @@ from gjallarhorn.catalog import recognized
         ),
         (
             "database.truncate",
+            "printf '%s %s\\n' '-- maintenance' 'TRUNCATE example' | psql",
+            "printf '%s %s\\n' '-- a' b 'TRUNCATE example' | psql",
+        ),
+        (
+            "database.truncate",
             "echo '-- old' 'TRUNCATE a' | psql",
             "printf '%b' '-- old\\012 TRUNCATE a' | psql",
         ),
@@ -857,6 +862,7 @@ from gjallarhorn.catalog import recognized
         ("file.secret", "rg --max-count=2 credentials src/", "rg --file=words.txt .env"),
         ("file.secret", "rg credentials src/ -n", "grep -i .env -ne token"),
         ("file.secret", "grep credentials a.py --color", "grep .env --regexp=token"),
+        ("file.secret", "rg credentials -gtest.py", "rg .env -netoken"),
         ("code.embedded", "php artisan migrate -r", "php -d memory_limit=-1 -r 'unlink(\"a\");'"),
         ("code.embedded", "php -S localhost:8000 -t public", "php -B 'x();' a.php"),
         ("code.embedded", "bun run build -p 'a b'", "bun -e 'process.exit()'"),

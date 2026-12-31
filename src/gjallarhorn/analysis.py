@@ -214,6 +214,17 @@ def _lexical(command: str) -> str:
     return text
 
 
+def _prints_one_line(words: list[str]) -> bool:
+    """Whether a printf format such as `'%s %s\\n'` is used once and joins all values."""
+    text = " ".join(words)
+    return bool(
+        words
+        and re.fullmatch(r"(?:[\w ,.:;=]*%s)+[\w ,.:;=]*(?:\\n)?", words[0])
+        and words[0].count("%s") >= len(words) - 1
+        and not re.search(r"[$`]", text)
+    )
+
+
 def analyze(
     command: str, *, semantic_hints: bool = False, nested: bool = False, depth: int = 0
 ) -> Analysis:
@@ -347,8 +358,9 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
             saved |= _saved(command_words, saved)
         if command_words[0] in {"echo", "printf"}:
             # Visible text for the next command of the pipeline. `printf` can print several lines.
-            between = "\n" if command_words[0] == "printf" else " "
-            heredoc = between.join(without_redirections(command_words[1:]))
+            words = without_redirections(command_words[1:])
+            lines = command_words[0] == "printf" and not _prints_one_line(words)
+            heredoc = ("\n" if lines else " ").join(words)
         for group in flags:
             if group == "network.execute":
                 classes.insert(0, group)

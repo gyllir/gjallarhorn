@@ -25,7 +25,8 @@ device for an exact allow of a command that no longer has a class.
 - File and folder names can contain an ideographic space or a zero-width joiner.
 - A policy preview names rules with a `confirmation` setting that now apply to another action,
   and shows a lost allow that another spelling of the same command used to hide.
-- A new or local policy with a number for `escalate` is refused, such as `escalate = 0.0`.
+- A new or local policy with a number for `escalate` is refused, such as `escalate = 0.0`,
+  also by `control git-check`.
   Policies that are already published keep working until you replace them.
 - An explanation names the same class as the audit log for commands that are only partly read.
 - A device refuses changed rules of an additional team under a generation it already has,
