@@ -41,8 +41,14 @@ def test_guide_policy_confirms_dangerous_commands():
     for command, response in (
         ("pwd", "continue"),
         ("ls /tmp", "continue"),
+        ("rm notes.txt", "continue"),
+        ("git push", "continue"),
         ("mkfs.ext4 /dev/example", "block"),
         ("terraform destroy", "block"),
+        ("rm -rf ~/Documents", "block"),
+        ("git push --force", "block"),
+        ("git clean -fd", "block"),
+        ("setenforce 0", "block"),
     ):
         event = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
         action = decode(json.dumps({**event, "tool_input": {"command": command}}).encode())

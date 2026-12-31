@@ -2,6 +2,15 @@
 
 Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
+## Unreleased
+
+- **Confirm only dangerous commands** now also asks before folders are deleted, Git work or
+  branches are discarded, a push is forced, volumes and cloud resources are removed or
+  protection such as Defender is turned off. If you copied `rules.toml` from this section,
+  take the new list from the [guide](docs/guardrails.md#confirm-a-live-request).
+- The [Windows guide](docs/windows.md) works in a new window and says how to stop the
+  reviewer and what stays behind after removal.
+
 ## v0.5.0b1
 
 The first beta. The planned functions are in place, from here on mainly fixes follow. No
