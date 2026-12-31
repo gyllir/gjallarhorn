@@ -107,11 +107,11 @@ def test_standalone_diagnosis_is_local_and_redacted(tmp_path):
         assert subprocess.run([*command, *extra], capture_output=True, check=False).returncode == 2
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
 def test_managed_diagnosis_accepts_a_relative_folder(tmp_path):
+    ed25519 = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
     (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    key = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
     pilot = tmp_path / "pilot"
     pilot.mkdir(mode=0o700)
     (pilot / "device.toml").write_text(
