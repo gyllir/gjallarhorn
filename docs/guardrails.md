@@ -117,29 +117,45 @@ timeout = 20
 
 **Confirm only dangerous commands.** `guard` asks about every command without an
 allow rule, which is a lot at the start. To be asked only about commands such as
-`mkfs` or `terraform destroy`, use `mode = "advise"` with the same `[reviewer]` table
+`mkfs`, `rm -rf` or `git push --force`, use `mode = "advise"` with the same `[reviewer]` table
 and this complete `rules.toml`:
 
 ```toml
 version = 3
 revision = "L1"
-rules = [{ id = "location", effect = "allow", argv = ["pwd"] }]
+rules = [
+  { id = "location", effect = "allow", argv = ["pwd"] },
+  { id = "location-windows", effect = "allow", argv = ["get-location"] },
+]
 
 [classes]
 "account.modify" = "deny"
+"cloud.delete" = "deny"
 "cluster.namespace" = "deny"
+"cluster.volume" = "deny"
 "database.drop" = "deny"
+"database.truncate" = "deny"
 "disk.format" = "deny"
 "disk.write" = "deny"
+"docker.volume_remove" = "deny"
+"file.remove" = "deny"
 "file.system" = "deny"
 "firewall.clear" = "deny"
 "firewall.disable" = "deny"
+"git.clean" = "deny"
+"git.delete_ref" = "deny"
+"git.discard" = "deny"
+"git.force" = "deny"
+"helm.uninstall" = "deny"
 "infra.destroy" = "deny"
+"mac.disable" = "deny"
 "network.execute" = "deny"
 ```
 
-These classes need two confirmations. Everything else without a rule continues with a
-short warning. A dangerous command that no class recognizes also continues.
+These classes need two confirmations. `file.remove` asks most often. It covers deleting
+whole folders and overwriting files for good, not `rm notes.txt`. Drop a line if you do
+not want to be asked about it. Everything else without a rule continues with a short
+warning. A dangerous command that no class recognizes also continues, so keep backups.
 
 Then [create the hook settings](install.md#try-one-claude-code-session) again
 because mode and timeout are part of them. Start a new session and ask for a

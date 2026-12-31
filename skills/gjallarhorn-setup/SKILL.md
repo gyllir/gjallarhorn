@@ -27,7 +27,8 @@ rev-parse HEAD "TAG^{commit}"` must print the same commit twice and `git status
 
 1. The preview needs Python 3.11 or newer. Look with `python3 --version`, on Windows
    `python --version`. If it is missing or older, check the tools and directories by
-   hand and put Python into the plan. Use that interpreter for `python3` below.
+   hand. On Windows uv fetches Python in step 4, elsewhere put it into the plan. Use that
+   interpreter for `python3` below.
    Otherwise run the [preview](#preview) and name what is missing: uv, Git, curl or
    GitHub CLI. `gh attestation trusted-root --help` must work, otherwise `gh` is too
    old. Missing tools go into the plan: the user installs them or asks you to. If
@@ -37,7 +38,7 @@ rev-parse HEAD "TAG^{commit}"` must print the same commit twice and `git status
    (`advise`) or confirm commands themselves (needs `managed`). To confirm only
    dangerous commands take `advise` with a reviewer, for every command without a
    rule `guard`. Without an answer choose `observe` with `standalone`. Also ask
-   which agent they use. Windows supports Claude Code and Codex.
+   which agent they use, without a preference take the one you are running in. Windows supports Claude Code and Codex.
 3. Show the plan: release tag, missing tools, directories, downloads and how to
    remove it. Downloads come from GitHub, the trusted roots through `gh`, for
    `managed` also packages from PyPI and Python itself if uv has none. The Windows
@@ -69,8 +70,7 @@ and never answer a confirmation. Finish steps 4 and 5 in `observe`, then:
 
 1. The user creates the key and runs the reviewer in a terminal of their own. Give
    them the commands from **Confirm a live request** in `docs/guardrails.md`. On
-   Windows use **Confirm actions yourself** in `docs/windows.md` and set `$app`,
-   `$gj` and `$state` first. Let them tell you the socket path and the public key.
+   Windows use **Confirm actions yourself** in `docs/windows.md`. Let them tell you the socket path and the public key.
 2. Change the `mode` line in `device.toml` and append the `[reviewer]` table. To
    confirm only dangerous commands replace the example rules with the `rules.toml`
    under **Confirm only dangerous commands** in `docs/guardrails.md`. Validate.

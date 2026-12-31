@@ -35,7 +35,7 @@ the end from its approved release record instead. Take the newest tag from the
 [releases page](https://github.com/gyllir/gjallarhorn/releases).
 
 ```powershell
-$tag = "v0.5.0b1"
+$tag = "v0.5.0b2"
 $repo = "https://github.com/gyllir/gjallarhorn"
 $work = "$HOME\gjallarhorn-$tag"
 New-Item -ItemType Directory $work | Out-Null
@@ -104,6 +104,7 @@ Send one event to the hook. It does not run the command. Expect a line with
 `"verdict": "allow"`.
 
 ```powershell
+$OutputEncoding = New-Object Text.UTF8Encoding $false  # a byte order mark is an invalid event
 '{"hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"git status"}}' |
   & $gj hook --tool PowerShell --config "$state\device.toml"
 Get-Content -Tail 1 "$state\audit.jsonl"
@@ -114,7 +115,7 @@ Then create the settings and start a session.
 ```powershell
 $json = & $gj claude-settings --profile standard --config "$state\device.toml"
 [IO.File]::WriteAllText("$state\session.json", ($json -join "`n") + "`n")
-claude --settings "$state\session.json"
+claude --settings "$env:LOCALAPPDATA\gjallarhorn\state\session.json"
 ```
 
 This writes the same bytes as `control activate-hooks`. `Out-File` would add
@@ -221,12 +222,17 @@ policy, and give your account read access only.
 Open a separate PowerShell window that the agent cannot reach.
 
 ```powershell
+$gj = "$env:LOCALAPPDATA\gjallarhorn\venv\Scripts\gjallarhorn.exe"
+$state = "$env:LOCALAPPDATA\gjallarhorn\state"
 & $gj control keygen --key "$state\review.key"
 & $gj reviewer --socket \\.\pipe\gjallarhorn --key "$state\review.key"
 ```
 
-Add the printed public key to `device.toml` and set `mode` to `guard`. Use
-single quotes for the pipe name.
+Add the printed public key to `device.toml`. Set `mode` to `guard` to be asked about
+every command without a rule. To be asked only about dangerous ones set it to `advise`
+and use the policy under
+[Confirm only dangerous commands](guardrails.md#confirm-a-live-request). Use single
+quotes for the pipe name.
 
 ```toml
 [reviewer]
@@ -279,7 +285,8 @@ with `validate` and enable the task again with `Enable-ScheduledTask`. Generate
 the host settings again.
 
 To remove Gjallarhorn, close all agent sessions and start your agent without the
-settings or delete the hook entries.
+settings or delete the hook entries. Stop the reviewer with Ctrl+C, otherwise Windows
+keeps its files.
 
 If you still need the audit log, copy it now. On a managed device stop the task
 first. A refresh can remove delivered events from the file.
@@ -314,6 +321,11 @@ The folder contains policy, keys and the audit log. Delete it.
 ```powershell
 Remove-Item -Recurse "$env:LOCALAPPDATA\gjallarhorn"
 ```
+
+The download is in `$HOME\gjallarhorn-TAG`. Git marks files there as read-only, so
+delete it with `Remove-Item -Recurse -Force`. Python and the packages that uv fetched
+stay in the folders that `uv python dir` and `uv cache dir` print. Other projects can
+use them too.
 
 ## Speed and timeouts
 
