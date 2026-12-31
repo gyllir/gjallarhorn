@@ -15,7 +15,7 @@ def label(value: object) -> str:
     return value
 
 
-def _printable_path(value: str) -> bool:
+def printable_path(value: str) -> bool:
     # Ordinary names can contain these spaces and joiners. The reviewer sees them escaped.
     return re.sub("[\u00a0\u202f\u3000\u200c\u200d]", " ", value).isprintable()
 
@@ -26,7 +26,7 @@ def _path(value: str) -> str:
         # spaces, and a colon opens another stream of the same file.
         value = value.replace("\\", "/").lower()
         parts = value[3:].split("/") if len(value) > 3 else []
-        if not _printable_path(value) or any(
+        if not printable_path(value) or any(
             part.endswith((".", " ")) or not part or ":" in part for part in parts
         ):
             raise ValueError("Expected a literal absolute path")
@@ -34,7 +34,7 @@ def _path(value: str) -> str:
     if (
         not isinstance(value, str)
         or not value.startswith("/")
-        or not _printable_path(value)
+        or not printable_path(value)
         or (value != "/" and any(part in ("", ".", "..") for part in value.split("/")[1:]))
     ):
         raise ValueError("Expected a literal absolute path")
@@ -153,7 +153,7 @@ def parse_action(data: object) -> Action:
         digest = data["sha256"]
         if (
             isinstance(paths, list)
-            and 1 <= len(paths) <= 64
+            and 1 <= len(paths) <= 1024
             and isinstance(digest, str)
             and re.fullmatch(r"[a-f0-9]{64}", digest)
         ):

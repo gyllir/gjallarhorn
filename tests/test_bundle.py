@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ronny Fauth
 # SPDX-License-Identifier: MPL-2.0
 import json
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -618,6 +619,17 @@ def test_identical_registration_needs_no_write_access(enrolled):
         assert not register(enrolled, managed / "hooks.json")["created"]
     finally:
         managed.chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_an_unwritable_second_folder_leaves_nothing_behind(enrolled):
+    if not os.getuid():
+        pytest.skip("root writes everywhere")
+    managed = enrolled / "managed"
+    managed.mkdir(mode=0o500)
+    with pytest.raises(PermissionError):
+        register(enrolled, enrolled / "hooks.json", f"codex={managed}/hooks.json")
+    assert not (enrolled / "hooks.json").exists()
 
 
 def test_login_sync_names_the_plan_setting(enrolled, capsys):

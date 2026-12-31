@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -76,6 +77,8 @@ def validation_hint(error: Exception) -> str:
         return "invalid_toml: check TOML syntax"
     if str(error) == "Duplicate rule identifier":
         return "duplicate_rule_id: give every rule its own id"
+    if str(error) == "Use absolute paths without ..":
+        return "absolute_path: use absolute paths without .."
     if isinstance(error, AssignmentTime):
         return f"assignment_time: {error}"
     return "validation_failed: check the schema and required fields"
@@ -85,6 +88,17 @@ def _open(path: Path, flags: int) -> int:
     if sys.platform == "win32":
         return windows.open_shared(path, flags)
     return os.open(path, flags, 0o600)
+
+
+def _identity(path: Path) -> object:
+    """A file system that ignores case knows one file by several names."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return path
+    # A parallel hook can replace a state file and reuse its number for another one.
+    name = unicodedata.normalize("NFD", str(path).casefold())
+    return info.st_dev, info.st_ino, name
 
 
 def trusted_directory(path: Path) -> bool:
@@ -338,6 +352,12 @@ class Config:
             paths.append(self.personal)
         if self.judge:
             paths.extend([self.budget, self.budget_guard, self.advice_state])
+        if sys.platform != "win32":
+            # Windows uses named pipes instead of sockets in a folder.
+            if self.reviewer:
+                paths.append(Path(self.reviewer.socket_path))
+            if self.shell_parser_socket:
+                paths.append(self.shell_parser_socket)
         if self.manifest:
             paths.append(self.manifest)
         if self.audit_key_file:
@@ -487,10 +507,11 @@ class Config:
         # The audit writer rejects symlinks with O_NOFOLLOW. Let that remain an
         # audit failure so a valid observe mode still leaves the host in charge.
         resolved = [p.resolve() if p != audit else p.parent.resolve() / p.name for p in paths]
+        used = {_identity(p) for p in resolved}
         # The gateway may share credentials with the managed endpoint, but nothing else.
-        shared = {p.resolve() for p in endpoint.files} if endpoint else set()
-        if len(set(resolved)) != len(paths) or (set(resolved) - shared).intersection(
-            p.resolve() for p in config.gateway_files
+        shared = {_identity(p.resolve()) for p in endpoint.files} if endpoint else set()
+        if len(used) != len(paths) or (used - shared).intersection(
+            _identity(p.resolve()) for p in config.gateway_files
         ):
             raise ValueError("Configuration, policy and state files must be distinct")
         return config

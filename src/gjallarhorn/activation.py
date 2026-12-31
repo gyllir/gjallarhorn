@@ -192,7 +192,7 @@ def _publish(target, content):
 def activate(args):
     from .client import Client
     from .control import _credential
-    from .integrity import _pins, fingerprint
+    from .integrity import _pins, fingerprint, names_file
 
     outputs = {args.host: args.output}
     for item in getattr(args, "also", None) or ():
@@ -208,12 +208,6 @@ def activate(args):
     path = args.config.absolute()
     config = Config.load(path)
     reserved = [path, *config.files, *config.gateway_files]
-    if sys.platform != "win32":
-        # Windows uses named pipes instead of sockets in a folder.
-        if config.reviewer:
-            reserved.append(Path(config.reviewer.socket_path))
-        if config.shell_parser_socket:
-            reserved.append(config.shell_parser_socket)
     if destinations & {p.resolve() for p in reserved}:
         raise RegistrationConflict(
             "The output path belongs to the device configuration or its state. "
@@ -246,12 +240,15 @@ def activate(args):
         content = (json.dumps(data, indent=2) + "\n").encode()
         if os.path.lexists(target) and (existing := _existing(target, content)) != content:
             raise _conflict(existing, content)
+        if not os.path.lexists(target) and not os.access(target.parent, os.W_OK | os.X_OK):
+            # Stop before the first of several registrations is published.
+            raise PermissionError("Unwritable target directory")
         planned[str(target)] = content
     pending = 0
     if config.manifest:
         registered: set[str] = set()
         pins = _pins(config.manifest, config.integrity_signer, registered)
-        if str(path) not in pins or str(path) in registered:
+        if not names_file(pins, path) or names_file(registered, path):
             raise RegistrationConflict(
                 "The signed installation does not pin this configuration path. Check --config."
             )

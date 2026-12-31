@@ -25,6 +25,26 @@ def config(root):
     return path
 
 
+def test_patch_can_move_many_files():
+    from gjallarhorn import hosts
+
+    def patch(count, last="/w/new"):
+        body = "".join(
+            f"*** Update File: /w/a{i}\n*** Move to: {last if i == count - 1 else '/w/b'}{i}\n"
+            for i in range(count)
+        )
+        event = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "apply_patch",
+            "tool_input": {"command": f"*** Begin Patch\n{body}*** End Patch\n"},
+        }
+        return hosts.decode("codex", json.dumps(event).encode())
+
+    assert patch(33).paths[-1] == "/w/new32"
+    with pytest.raises(ValueError):
+        patch(513)
+
+
 def test_typed_simulation_matches_engine_and_requires_new_allows():
     cases = load_cases(EXAMPLES / "action-cases.toml", typed=True)
     current = Policy("empty", ())

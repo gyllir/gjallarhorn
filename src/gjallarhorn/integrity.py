@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import time
+from collections.abc import Iterable
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
@@ -306,6 +307,8 @@ def fingerprint(path: Path) -> str:
 def seal(manifest: Path, files: list[Path]):
     if len(set(files)) < 2 or manifest in files:
         raise ValueError("Include settings and configuration")
+    if not all(_canonical(str(path)) for path in files):
+        raise ValueError("Use absolute paths without ..")
     content = {str(path): fingerprint(path) for path in files}
     with manifest.open("x", encoding="utf-8") as target:
         json.dump(content, target, sort_keys=True, indent=2)
@@ -410,12 +413,17 @@ def _pins(manifest: Path, signer: str | None, registrations: set[str] | None = N
     return pins
 
 
+def names_file(names: Iterable[str], path: Path) -> bool:
+    """Windows ignores case, so another spelling can name the same file."""
+    return any(type(path)(name) == path for name in names)
+
+
 def registration_check(config, path, requirements):
     if not config.manifest or config.integrity_signer != requirements["signer"]:
         raise ValueError("Missing installation trust")
     registrations: set[str] = set()
     pins = _pins(config.manifest, config.integrity_signer, registrations)
-    if str(path) not in pins or str(path) in registrations:
+    if not names_file(pins, path) or names_file(registrations, path):
         raise ValueError("Missing installation configuration pin")
     changed = False
     for name, expected in pins.items():
@@ -435,7 +443,7 @@ def intact(manifest: Path, config_path: Path, signer: str | None = None) -> bool
     data = _pins(manifest, signer)
     return (
         len(data) >= 2
-        and str(config_path) in data
+        and names_file(data, config_path)
         and all(fingerprint(Path(path)) == expected for path, expected in data.items())
     )
 

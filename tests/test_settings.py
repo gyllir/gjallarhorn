@@ -80,6 +80,24 @@ def test_claude_profiles(profile, expected):
         assert b"Bash only" in legacy.stderr
 
 
+def test_folder_names_with_wide_spaces(tmp_path):
+    from gjallarhorn import claude, hosts
+    from gjallarhorn.policy import Mode
+
+    binary = tmp_path / "gjallarhorn"
+    path = tmp_path / "\u958b\u767a\u3000\u74b0\u5883" / "device.toml"
+    for settings in (
+        claude.hook_settings(binary, path, Mode.GUARD),
+        hosts.settings("codex", binary, path, Mode.GUARD, 5),
+    ):
+        assert path.parent.name in json.dumps(settings, ensure_ascii=False)
+    for name in ("a\nb", "a\u202eb"):
+        with pytest.raises(ValueError):
+            claude.hook_settings(binary, tmp_path / name, Mode.GUARD)
+        with pytest.raises(ValueError):
+            hosts.settings("codex", binary, tmp_path / name, Mode.GUARD, 5)
+
+
 def test_no_profile_downgrade_or_ambiguous_selection(tmp_path):
     path = tmp_path / "device.toml"
     path.write_text('mode="delegate"\npolicy="policy.toml"\naudit="events"\n')

@@ -9,7 +9,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from .actions import Action, parse_action
+from .actions import Action, parse_action, printable_path
 from .json_input import MAX_EVENT, decode_json
 from .policy import Bash, Mode, Response
 
@@ -178,7 +178,7 @@ def hook_settings(
     binary: Path, config: Path, mode: Mode, *, tools: tuple[str, ...] = ("Bash",), timeout: int = 5
 ) -> dict:
     """Keep the original Bash-only registration unless the operator chooses tools."""
-    if any(not path.is_absolute() or not str(path).isprintable() for path in (binary, config)):
+    if any(not path.is_absolute() or not printable_path(str(path)) for path in (binary, config)):
         raise ValueError("Expected printable absolute paths")
     if (
         not tools
