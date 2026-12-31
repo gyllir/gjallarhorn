@@ -88,15 +88,20 @@ gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
 Use the printed absolute path and key in the device configuration. This socket
 is gone after a restart. For daily use on Linux keep the key and use your
 session's runtime directory. Create the key once and start the reviewer after each login.
+The commands work in a new terminal with the paths of the installation guide.
 
 ```sh
-runtime="$XDG_RUNTIME_DIR/gjallarhorn"
+umask 077
+gj="$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn"
+state="$HOME/.config/gjallarhorn"
+runtime="${XDG_RUNTIME_DIR:-$state/run}/gjallarhorn"
 mkdir -p -m 700 "$runtime"
-gjallarhorn control keygen --key "$state/review.key"  # Only once.
-gjallarhorn reviewer --socket "$runtime/review.sock" --key "$state/review.key"
+"$gj" control keygen --key "$state/review.key"  # Only once.
+echo "$runtime/review.sock"
+"$gj" reviewer --socket "$runtime/review.sock" --key "$state/review.key"
 ```
 
-Set the top-level `mode` to `guard` or `enforce`. In
+Put the following into `device.toml`. Set the top-level `mode` to `guard` or `enforce`. In
 `observe` the hook never asks the reviewer. `advise` asks for denials, and with an
 explicit [`escalate = true`](judge.md#escalate-unknown-actions) also for every action
 without a rule.
@@ -109,6 +114,13 @@ socket_path = "/absolute/private/directory/review.sock"
 public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
 timeout = 20
 ```
+
+**Confirm only dangerous commands.** `guard` asks about every command without an
+allow rule, which is a lot at the start. To be asked only about commands such as
+`mkfs` or `terraform destroy`, use `mode = "advise"` with the same `[reviewer]` table
+and copy `[classes]` from the [solo policy](../examples/solo-policy.toml) into a
+policy with `version = 3`. Those need two confirmations. Everything else without a rule
+continues with a short warning. A dangerous command that no class recognizes also continues.
 
 Then [create the hook settings](install.md#try-one-claude-code-session) again
 because mode and timeout are part of them. Start a new session and ask for a

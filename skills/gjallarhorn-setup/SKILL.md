@@ -24,13 +24,15 @@ covers steps 4 to 6 as shown. Ask again for anything else.
    Gjallarhorn is already there, follow **Stop, upgrade or troubleshoot** in
    `docs/install.md` instead.
 2. Ask what they want: only watch (`observe`), have a local model explain commands
-   (`advise`) or confirm commands themselves (`guard`, needs `managed`). Without an
-   answer choose `observe` with `standalone`.
+   (`advise`) or confirm commands themselves (needs `managed`). To confirm only
+   dangerous commands take `advise` with a reviewer, for every command without a
+   rule `guard`. Without an answer choose `observe` with `standalone`.
 3. Show the plan: release tag, missing tools, directories, downloads and how to
    remove it. Downloads come from GitHub, the trusted roots through `gh`, for
    `managed` also packages from PyPI and Python itself if uv has none. Wait for a
    yes.
-4. Follow **Get a release yourself** and **Install the CLI** in `docs/install.md`.
+4. Follow **Get a release yourself** and **Install the CLI** in `docs/install.md` of
+   the checkout that contains this skill.
    On Windows follow **Install** in `docs/windows.md`. Set `tag` to the newest
    release. Run one command at a time and check its exit code, a pasted block runs
    on after an error. If your shell forgets variables between calls, set them again.
@@ -46,9 +48,13 @@ covers steps 4 to 6 as shown. Ask again for anything else.
    `docs/action-contract.md`. Change their global agent settings only if they ask
    for it after that, and show the difference first. This session keeps running without the hook.
 
-For `guard` the user creates the reviewer key and runs the reviewer in a terminal
-you cannot reach. Give them the commands from `docs/guardrails.md`. Never create
-or read that key and never answer a confirmation.
+For confirmations finish steps 4 and 5 in `observe` first. Then the user creates the
+reviewer key and runs the reviewer in a terminal of their own. Give them the commands
+from **Confirm a live request** in `docs/guardrails.md` and let them tell you the
+socket path and the public key. Add the `[reviewer]` table and the mode to
+`device.toml`, validate it and continue with step 6. Never create or read that key and
+never answer a confirmation. Say in the plan that an agent under the same account
+could read the key, so this protects against mistakes, not against a hostile agent.
 
 ## Installation and upgrades
 
