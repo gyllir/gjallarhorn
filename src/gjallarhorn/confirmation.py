@@ -311,10 +311,15 @@ def _validate_request(raw: bytes) -> dict:
     ):
         raise ValueError("Action mismatch")
     details = challenge["details"]
-    preferred = parsed.rule_id if parsed.reason == "class_rule" else None
-    expected = describe(seen, preferred, details.get("language", "en"))
-    if details.get("steps") != expected.get("steps") or any(
-        details.get(k) != v for k, v in expected.items()
+    preferred = [parsed.rule_id if parsed.reason == "class_rule" else None]
+    if parsed.reason == "personal_deny":
+        # The event leaves out the name. The explanation can describe the denied class.
+        preferred.append(str(details.get("category")))
+    known = (describe(seen, name, details.get("language", "en")) for name in preferred)
+    if not any(
+        details.get("steps") == expected.get("steps")
+        and all(details.get(k) == v for k, v in expected.items())
+        for expected in known
     ):
         raise ValueError("Explanation mismatch")
     return challenge

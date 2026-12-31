@@ -14,13 +14,15 @@ from pathlib import Path
 
 # Known texts of `gjallarhorn validate` and the safe reason reported for each.
 WARNINGS = (
-    ("Every shell command is blocked.", "shell_parser_unavailable"),
+    ("The required shell parser does not answer.", "shell_parser_unavailable"),
     ("This account cannot write the audit file.", "audit_unavailable"),
     ("Dieses Konto kann die Audit-Datei nicht schreiben.", "audit_unavailable"),
     ("this device never requests it.", "judge_unused"),
     ("Dieses Gerät fragt die KI nie an.", "judge_unused"),
     ("this device never sends one.", "judge_unused"),
     ("It is never asked.", "judge_unused"),
+    ("The gateway refuses every request of this device.", "judge_unused"),
+    ("Das Gateway lehnt jede Anfrage dieses Geräts ab.", "judge_unused"),
 )
 
 

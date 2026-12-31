@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from . import claude, hosts, kiro, shell
 from .action_class import classify
-from .actions import Action, Bash, PowerShell, analyzed, parse_action
+from .actions import Action, Bash, PowerShell, analyzed, label, parse_action
 from .catalog import describe
 from .client_version import UpgradeRequired
 from .json_input import MAX_EVENT, decode_json
@@ -99,6 +99,10 @@ def _judge_enabled(config: Config, policy: Policy) -> bool:
     return approval == JudgeEndpoint(
         local.profile, local.provider, local.port, local.model, host=local.host
     )
+
+
+class MissingEnrollment(ValueError):
+    """This device has no endpoint or credential for a central confirmation."""
 
 
 class PolicyChanged(ValueError):
@@ -192,6 +196,15 @@ def setup_warnings(config: Config, policy: Policy) -> list[str]:
             if de
             else "One AI request costs more than the daily limit, so this device never sends one. Check cost_per_call_micros and max_cost_per_day_micros."
         )
+    if request and local and local.provider == "gateway":
+        try:
+            label(local.model)
+        except ValueError:
+            found.append(
+                "Das Gateway lehnt jede Anfrage dieses Geräts ab. model muss der Name einer Route sein, ohne Doppelpunkt oder Schrägstrich."
+                if de
+                else "The gateway refuses every request of this device. Set model to the name of a route, without a colon or slash."
+            )
     if config.mode is not Mode.EXPLAIN and not (
         _writable(config.audit, os.O_WRONLY | os.O_APPEND)
         and (not config.guarded or _writable(config.guard, os.O_RDWR))
@@ -207,8 +220,14 @@ def setup_warnings(config: Config, policy: Policy) -> list[str]:
         try:
             analyze("pwd", policy.shell_parser, config.shell_parser_socket)
         except (OSError, ValueError):
+            blocks = Decision(Verdict.ERROR, "engine_failure").response(config.mode)
             found.append(
-                "The required shell parser does not answer. Every shell command is blocked."
+                "The required shell parser does not answer. "
+                + (
+                    "Every Bash command is blocked."
+                    if blocks is Response.BLOCK
+                    else "In this mode Bash commands continue unchecked."
+                )
             )
     return found
 
@@ -427,12 +446,14 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
         decision = Decision(Verdict.ERROR, failure)
 
     response = decision.response(config.mode)
+    by_class = decision.reason in ("class_rule", "organization_class") or (
+        decision.reason == "personal_deny"
+        and policy.personal
+        # An exact rule can have the name of a class.
+        and all(rule.id != decision.rule_id for rule in policy.personal.rules)
+    )
     description = (
-        describe(
-            analyzed(action),
-            decision.rule_id if decision.reason in ("class_rule", "organization_class") else None,
-            config.language,
-        )
+        describe(analyzed(action), decision.rule_id if by_class else None, config.language)
         if action
         else None
     )
@@ -546,7 +567,7 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
                 description = {**description, "security_key": pin}
             if policy.needs_receipt(decision.verdict, bool(pin)):
                 if not config.endpoint or not config.endpoint.token_file:
-                    raise ValueError("Missing online enrollment")
+                    raise MissingEnrollment
                 event["receipt_required"] = True
             result = config.reviewer.ask(
                 event, action, description, 2 if decision.verdict is Verdict.DENY else 1
@@ -568,6 +589,9 @@ def assess(config_path: Path, raw: bytes, *, source: HookSource | Literal["actio
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except PolicyChanged:
             description = {**description, "policy_changed": True}
+            event["confirmation"] = {"outcome": "unavailable", "count": 0}
+        except MissingEnrollment:
+            description = {**description, "missing_enrollment": True}
             event["confirmation"] = {"outcome": "unavailable", "count": 0}
         except MissingReviewFactor:
             description = {**description, "missing_review_factor": True}
@@ -684,6 +708,12 @@ def format_reason(result: dict) -> str:
             "Zu groß für eine Freigabe. Bitte in kleinere Schritte aufteilen."
             if result["explanation"].get("language") == "de"
             else "Too large for a review. Submit smaller steps."
+        )
+    elif result.get("explanation", {}).get("missing_enrollment"):
+        reason += " · " + (
+            "Gesperrt. Diese Freigabe braucht eine zentrale Bestätigung. In der Gerätekonfiguration fehlt managed.endpoint oder token_file."
+            if result["explanation"].get("language") == "de"
+            else "Blocked. This approval needs a central confirmation. The device configuration has no managed.endpoint or token_file."
         )
     elif result.get("explanation", {}).get("missing_review_factor"):
         reason += " · " + (

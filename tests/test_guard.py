@@ -942,21 +942,20 @@ def test_sealed_steps_and_case_scope(tmp_path, confirm, monkeypatch):
     def run(*items):
         return main([str(i) for i in items])
 
-    assert (
-        run(
-            "decision-release",
-            *common,
-            "--key",
-            tmp_path / "first",
-            "--release-key",
-            tmp_path / "signer",
-            "--input",
-            sealed,
-            "--output",
-            grant,
-        )
-        == 0
-    )
+    release = [
+        "--key",
+        tmp_path / "first",
+        "--release-key",
+        tmp_path / "signer",
+        "--input",
+        sealed,
+        "--output",
+        grant,
+    ]
+    for damaged in (proof["reviewer"][:62], "0" * 64):
+        assert run("decision-release", *common, *release, "--reviewer", damaged) == 1
+    assert not grant.exists() and not (tmp_path / "access").exists()
+    assert run("decision-release", *common, *release) == 0
     assert cmd not in grant.read_text()
     options = [
         "--release-public",
@@ -1859,6 +1858,25 @@ def test_missing_factor_hint_is_local_and_blocks(tmp_path):
     assert "missing_review_factor" not in (tmp_path / "events").read_text()
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_missing_enrollment_is_named(tmp_path, language):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    path = config(
+        tmp_path,
+        extra=f'language="{language}"\n[reviewer]\nsocket_path="/unused.sock"\npublic_key="{key}"',
+    )
+    (tmp_path / "policy.toml").write_text('receipt_mode="all"\n' + POLICY)
+    result = attempt(path, "git status")
+    assert result["response"] == "block"
+    assert result["confirmation"] == {"outcome": "unavailable", "count": 0}
+    text = format_reason(result)
+    assert "managed.endpoint" in text and "token_file" in text
+    assert "timeout" not in text and "Zeitlimit" not in text
+
+
 @pytest.mark.parametrize(
     ("command", "category"),
     [
@@ -2048,6 +2066,44 @@ def test_gateway_requirements(tmp_path, managed, share, expected):
     assert "Das Gateway benötigt" in setup_warnings(replace(cfg, language="de"), policy)[0]
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_gateway_route_warning(tmp_path, language):
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    cfg = Config.load(
+        config(
+            tmp_path,
+            extra=LOCAL_JUDGE.replace("openai_chat", "gateway")
+            + f'host="example.org"\nexplain=true\ngateway_token_file="{tmp_path.as_posix()}/token"',
+        )
+    )
+    policy = Policy.parse(ESCALATE.encode())
+
+    def warned(model):
+        device = replace(
+            cfg, trust=object(), language=language, judge=replace(cfg.judge, model=model)
+        )
+        return any("route" in text.lower() for text in setup_warnings(device, policy))
+
+    assert warned("llama3:8b") and warned("org/model") and not warned("team-default")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+@pytest.mark.parametrize("mode", ["observe", "advise", "guard"])
+def test_parser_warning_matches_the_mode(tmp_path, mode):
+    from gjallarhorn.hook import setup_warnings
+    from gjallarhorn.local import Config
+
+    path = config(tmp_path, mode, f'shell_parser_socket="{tmp_path}/absent"\n')
+    raw = 'shell_check="external"\n' + POLICY
+    (tmp_path / "policy.toml").write_text(raw)
+    (text,) = setup_warnings(Config.load(path), Policy.parse(raw.encode()))
+    blocked = attempt(path, "whoami")["response"] == "block"
+    assert ("Every Bash command is blocked." in text) is blocked
+    assert ("continue unchecked" in text) is not blocked
+
+
 @pytest.mark.parametrize("field", ["gateway_token_file", "gateway_ca_file"])
 @pytest.mark.parametrize("name", ["events", "events.advice", "events.budget", "policy.toml"])
 def test_gateway_credentials_stay_apart_from_state(tmp_path, field, name):
@@ -2065,6 +2121,43 @@ def test_gateway_credentials_stay_apart_from_state(tmp_path, field, name):
     assert load(files).judge
     with pytest.raises(ValueError, match="distinct"):
         load({**files, field: f"{root}/{name}"})
+
+
+def test_one_file_under_two_names_is_refused(tmp_path):
+    from gjallarhorn.local import Config
+
+    path = config(tmp_path)
+    path.write_text(path.read_text().replace('"events"', '"Policy.toml"'))
+    if not (tmp_path / "Policy.toml").exists():
+        assert Config.load(path)
+        # A second link looks like the other name on a file system that ignores case.
+        (tmp_path / "Policy.toml").hardlink_to(tmp_path / "policy.toml")
+    with pytest.raises(ValueError, match="distinct"):
+        Config.load(path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+@pytest.mark.parametrize("name", ["events.advice", "events", "review.sock"])
+@pytest.mark.parametrize("setting", ["reviewer", "parser"])
+def test_sockets_stay_apart_from_state(tmp_path, name, setting):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from gjallarhorn.local import Config
+
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    address = f'"{tmp_path}/{name}"\n'
+    extra = LOCAL_JUDGE
+    if setting == "parser":
+        extra = f"shell_parser_socket={address}{extra}"
+    else:
+        extra += f'\n[reviewer]\nsocket_path={address}public_key="{key}"\n'
+    path = config(tmp_path, extra=extra)
+    if name == "review.sock":
+        assert Config.load(path)
+    else:
+        with pytest.raises(ValueError, match="distinct"):
+            Config.load(path)
 
 
 def test_shape_warning(tmp_path):
@@ -2412,6 +2505,34 @@ def test_personal_denial_keeps_outage_block():
     assert policy.verification("deny", "key", "personal_deny", action=Bash("pwd")) == ""
     relaxed = replace(policy, judge_outage="elevated")
     assert relaxed.verification("deny", "key", "personal_deny", action=Bash("git push")) == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+def test_personal_class_denial_explains_its_class(tmp_path):
+    with interactive(tmp_path, "git diff .env", [True, True]) as (cfg, _):
+        cfg.write_text('personal="local.toml"\n' + cfg.read_text())
+        (tmp_path / "policy.toml").write_text(POLICY.replace('"file.secret" = "deny"', ""))
+        (tmp_path / "local.toml").write_text(
+            'version=3\nrevision="mine"\nrules=[]\n[classes]\n"file.secret"="deny"\n'
+        )
+        result = attempt(cfg, "git diff .env")
+    assert result["reason"] == "personal_deny" and result["rule_id"] is None
+    assert result["explanation"]["category"] == "file.secret"
+    assert result["response"] == "continue"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+def test_personal_rule_with_the_name_of_a_class_explains_the_action(tmp_path):
+    command = "pwd && git status -s"
+    with interactive(tmp_path, command, [True, True]) as (cfg, _):
+        cfg.write_text('personal="local.toml"\n' + cfg.read_text())
+        (tmp_path / "local.toml").write_text(
+            'version=3\nrevision="mine"\n'
+            'rules=[{id="file.remove",effect="deny",argv=["git","status","-s"]}]\n'
+        )
+        result = attempt(cfg, command)
+    assert result["reason"] == "personal_deny" and result["response"] == "continue"
+    assert result["explanation"]["category"] != "file.remove"
 
 
 def test_personal_class_denial_has_no_literal_guidance():

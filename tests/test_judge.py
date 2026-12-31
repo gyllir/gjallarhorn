@@ -595,6 +595,8 @@ def test_local_semantic_hints(command, field, expected):
         "python3 -V -h",
         "docker build --help",
         "touch --version",
+        "git clean -h",
+        "git reset --help",
     ],
 )
 def test_inspection_hints_require_recognized_arguments(command):
@@ -1258,6 +1260,37 @@ def test_breaker_belongs_to_one_model(tmp_path):
     update(healthy, "action", {"status": "uncertain"})
     # A release without this field can still read the state after a success.
     assert "endpoint" not in json.loads(healthy.advice_state.read_text())
+
+
+@pytest.mark.parametrize("missing", ["token", "budget"])
+def test_local_failures_do_not_pause_the_model(tmp_path, monkeypatch, missing):
+    from gjallarhorn import judge
+    from gjallarhorn.actions import Bash
+    from gjallarhorn.judge_state import stats
+
+    token = tmp_path / "token"
+    path = configure(
+        tmp_path,
+        SimpleNamespace(server_port=1),
+        policy=POLICY.replace("shape", "analysis"),
+        provider="gateway",
+        host="example.org",
+        explain=True,
+        gateway_token_file=token.as_posix(),
+        breaker_seconds=3600,
+        max_calls_per_day=50,
+        cost_per_call_micros=0,
+    )
+    config = replace(Config.load(path), trust=object())
+    request = Policy.parse(config.policy.read_bytes()).judge
+    if missing == "budget":
+        token.write_text("secret")
+        token.chmod(0o600)
+        config.budget.write_text("damaged")
+        config.budget.chmod(0o600)
+    for _ in range(4):
+        assert judge.advise(config, request, Bash("pwd")) == {"status": "error"}
+    assert stats(config)["failures"] == stats(config)["until"] == 0
 
 
 def test_failures_of_an_unknown_model_do_not_count(tmp_path):

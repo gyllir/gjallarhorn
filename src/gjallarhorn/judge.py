@@ -181,16 +181,18 @@ def advise(
 
 
 def _call(config: Config, local: JudgeConfig, job: dict) -> dict:
-    try:
-        if not _reserve(config, local):
-            return {"status": "budget"}
-        if local.provider == "gateway":
-            from .control import _credential
+    # A damaged budget or credential on this device says nothing about the provider. The
+    # caller handles these errors without counting them for the circuit breaker.
+    if not _reserve(config, local):
+        return {"status": "budget"}
+    if local.provider == "gateway":
+        from .control import _credential
 
-            job["token"] = _credential(Path(str(local.gateway_token_file)))
-            if "client_key" in job:
-                with private_file(Path(job["client_key"]), os.O_RDONLY):
-                    pass  # The worker loads the pair. Refuse a key that others can read.
+        job["token"] = _credential(Path(str(local.gateway_token_file)))
+        if "client_key" in job:
+            with private_file(Path(job["client_key"]), os.O_RDONLY):
+                pass  # The worker loads the pair. Refuse a key that others can read.
+    try:
         # A socket timeout alone cannot bound a response arriving in tiny chunks.
         result = subprocess.run(
             [
