@@ -10,6 +10,7 @@ from itertools import pairwise
 
 from . import shell
 from .catalog import (
+    _runs,
     changed_paths,
     detect,
     only_displayed,
@@ -39,12 +40,18 @@ class Analysis:
         return {"categories": list(self.categories), "tree": self.tree, "supported": self.supported}
 
 
+# Known independent queries. Even a bare name can read a download.
+_QUERIES = (
+    r"\$\((?:date(?: -u)?(?: \+[%\w][%\w:.-]*| '\+[%\w][%\w:. -]*'| \"\+[%\w][%\w:. -]*\")?"
+    r"|hostname|pwd|git rev-parse --show-toplevel)\)"
+)
+_QUERY = re.compile(_QUERIES)
+_BARE_QUERY = re.compile(rf"({shell._QUOTED}|\\.)|{_QUERIES}", re.DOTALL)
+
+
 def substitutes(command: str) -> bool:
     """Whether a substitution, a piped group or a file can pass output on to another command."""
-    # Only disregard known independent queries. Even a bare name can read a download.
-    text = re.sub(
-        r"\$\((?:date(?: -u)?|hostname|pwd|git rev-parse --show-toplevel)\)", "value", command
-    )
+    text = _QUERY.sub("value", command)
     # Consume the redirections once, even when no pipe follows the group.
     return bool(_PASSED_ON.search(text)) or any(
         text.startswith("|", m.end()) and not text.startswith("||", m.end())
@@ -68,7 +75,7 @@ def _heredocs(command: str, steps: list[list[str]]) -> dict[int, str]:
     bodies: dict[int, str] = {}
     remaining = command
     count = 0
-    for i, marker in pending:
+    for n, (i, marker) in enumerate(pending, 1):
         if not count:
             header, _, remaining = remaining.partition("<<")[2].partition("\n")
             count = 1 + header.count("<<")
@@ -77,6 +84,10 @@ def _heredocs(command: str, steps: list[list[str]]) -> dict[int, str]:
             return fallback
         stop = lines.index(marker)
         bodies[i] = bodies.get(i, "") + "\n".join(lines[:stop]) + "\n"
+        remaining = "\n".join(lines[stop + 1 :])
+        count -= 1
+        if n < len(pending) and pending[n][0] == i:
+            continue
         # A later step on the header line can read the saved body.
         saved = [path for op, path in pairwise(steps[i]) if op in {">", ">>", ">|"}]
         if "tee" in steps[i]:
@@ -88,9 +99,7 @@ def _heredocs(command: str, steps: list[list[str]]) -> dict[int, str]:
                 files & {w.rsplit("/", 1)[-1].rpartition("=")[2], w[2:] if w[:1] == "-" else ""}
                 for w in steps[j]
             ):
-                bodies.setdefault(j, bodies[i])
-        remaining = "\n".join(lines[stop + 1 :])
-        count -= 1
+                bodies[j] = bodies.get(j, "") + bodies[i]
     return bodies
 
 
@@ -106,6 +115,13 @@ def _runs_input(words: list[str], *, direct: bool) -> bool:
     if tool in {"invoke-expression", "iex"}:
         return True
     return script_operand(tool, words[1:]) == "-"
+
+
+def _started(tool: str, args: list[str]) -> list[str]:
+    """What `uv run` starts. It runs a script and its own input with Python."""
+    words = _runs(tool, args)
+    script = bool(words) and tool == "uv" and (words[0] == "-" or words[0].endswith(".py"))
+    return ["python", *words] if script else words
 
 
 def _name(path: str) -> str:
@@ -144,6 +160,8 @@ def _saved(words: list[str], files: set[str]) -> set[str]:
 def _runs_file(words: list[str], files: set[str]) -> bool:
     """Whether a command runs one of these files, directly or as the script of an interpreter."""
     start, (tool, *args) = effective(words) or (0, [""])
+    if (inner := _started(tool, args)) and _runs_file(inner, files):
+        return True
     if tool in {"source", "."}:
         script = "".join(args[:1])
     elif (script := script_operand(tool, args) or "") == "-":
@@ -156,9 +174,27 @@ def _runs_file(words: list[str], files: set[str]) -> bool:
 
 # `bash -c "$(curl ...)"`, `source <(curl ...)` and similar forms.
 _RUNS_DOWNLOAD = re.compile(
-    r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|eval|source|[.]|python[0-9.]*|node|perl|ruby|php)"
+    r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|eval|source|(?P<dot>[.])|python[0-9.]*|node|perl|ruby|php)"
     r"(?:\s+--?\w+)*[\s=]+[\"']?(?:[$<][(]|`)\s*(?:sudo\s+)?(?:curl|wget)\s"
 )
+_BEFORE_COMMAND = re.compile(
+    r"(?:if|then|else|elif|while|until|do|!|time|builtin|command|exec|eval|-.*|\w+=.*)?"
+)
+
+
+def _runs_download(command: str) -> bool:
+    """Whether the text shows such a form. As an argument, a dot names a filter or a folder."""
+
+    def starts(end: int) -> bool:
+        before = re.split(r"[;&|(){}`\n]", command[:end])[-1].split()
+        return all(_BEFORE_COMMAND.fullmatch(w.strip("'\"")) for w in before)
+
+    return any(
+        match["dot"] is None or starts(match.start("dot"))
+        for match in _RUNS_DOWNLOAD.finditer(command)
+    )
+
+
 # The text of a here-document up to its marker.
 _BODY = re.compile(
     r"((?<!<)<<-?[ \t]*[\\'\"]?([\w.-]+)[^\n]*\n).*?(?=^\t*\2$)", re.DOTALL | re.MULTILINE
@@ -167,6 +203,8 @@ _BODY = re.compile(
 
 def _lexical(command: str) -> str:
     """The text for the lexer. An unpaired quote in a here-document does not hide the rest."""
+    # Unquoted, the lexer would turn the inner words into arguments of the outer command.
+    command = _BARE_QUERY.sub(lambda m: m[1] or "value", command)
     text = shell.analysis_text(command)
     if "<<" in command:
         try:
@@ -180,8 +218,9 @@ def analyze(
     command: str, *, semantic_hints: bool = False, nested: bool = False, depth: int = 0
 ) -> Analysis:
     """A `depth` above zero marks text that another shell reads again."""
+    command = shell.without_written_text(command)
     found = _analyze(command, semantic_hints=semantic_hints, nested=nested, depth=depth)
-    if len(command) <= 4096 and _RUNS_DOWNLOAD.search(shell.without_comments(command)):
+    if len(command) <= 4096 and _runs_download(shell.without_comments(command)):
         names = dict.fromkeys(("network.execute", *found.categories))
         return Analysis(tuple(names), found.tree, found.supported)
     return found
@@ -247,6 +286,7 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
                 return unknown
         else:
             steps.append(words)
+        steps = [shell.without_keywords(step) for step in steps]
     classes: list[str] = []
     nodes: list[dict] = []
     # Only a plain initial curl has no earlier step or option that could save a script.
@@ -276,8 +316,6 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
             heredoc = ""
             fetched = False
         heredoc = bodies.get(i, heredoc)
-        if parts[0] == "!" and len(parts) > 1:
-            parts = parts[1:]
         flags = detect(
             parts,
             displayed=shown(i),
@@ -297,6 +335,8 @@ def _analyze(command: str, *, semantic_hints: bool, nested: bool, depth: int) ->
         if direct and not piped:
             download = False
         command_words = restrictive(parts) or [""]
+        while inner := _started(command_words[0], command_words[1:]):
+            command_words = restrictive(inner) or [""]
         if (piped and download and _runs_input(command_words, direct=direct)) or _runs_file(
             parts, saved
         ):

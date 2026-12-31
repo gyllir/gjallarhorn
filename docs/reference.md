@@ -246,6 +246,7 @@ running `apply` later in the same command triggers `infra.destroy`. Both `destro
 `code.embedded` covers shell options such as `bash -ec` and `bash -xc`,
 combined switches such as `perl -ne` and a program that an interpreter reads from a
 here-document, as in `python3 - <<EOF`. `node -c` only checks the syntax.
+The class also covers `php -r`, `bun -e` and `deno eval`.
 `docker exec` and `kubectl exec` pass a here-document on only with an option such as `-i`.
 `docker compose exec` always does.
 In a literal command, options after a shell, Node, Perl or Ruby script belong to the script.
@@ -267,6 +268,14 @@ SQL clients also trigger `database.drop` and `database.truncate` for statements
 in here-documents and in text piped from `echo` or `printf`. Checks follow the markers in order. A later step on the
 same line can read a body saved with `> FILE`. With ambiguous markers
 or a continued line, each check includes the rest of the script.
+SQL comments and the word `truncate` in a quoted value do not count.
+
+The text of a here-document does not count as commands if `cat` or `tee` only writes it to
+files, as in `cat > notes.md <<'EOF'`. This also applies to literal denials. Everything counts
+if another step could run the file or if an unquoted marker lets the shell expand
+a substitution in the text. Only simple steps such as `echo`, `ls`, `mkdir` or `chmod`
+may stand next to it.
+The pattern of `grep` or `rg` is text and does not trigger `file.secret`.
 A secret path at the start of a script line can trigger `file.secret`.
 
 ## Reason codes

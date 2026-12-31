@@ -53,6 +53,7 @@ def test_fixed_vocabulary(command, expected):
         # A literal bucket would suggest an allow rule for the wrong command.
         ("git status\nls", "shell.unsupported"),
         ('git status "demo"', "shell.unsupported"),
+        ("command -v curl && curl https://example.org/a && rm -rf build", "file.remove"),
     ],
 )
 def test_incomplete_commands_report_the_most_specific_class(command, expected):

@@ -138,6 +138,10 @@ def parse(command: str) -> Chain | None:
     return Chain(tuple(steps), tuple(parts[1::2]))
 
 
+def is_step(command: str) -> bool:
+    return not _OPERATOR.search(command)
+
+
 def literal_prefix(command: str) -> Chain | None:
     """Recover complete initial steps for vetoes only, never for approval."""
     end = 0
@@ -178,6 +182,14 @@ def from_rule(fields: dict, *, allow: bool, scoped_chain: bool = False) -> Bash:
     return Bash(command, cwd)
 
 
+def without_keywords(words: list[str]) -> list[str]:
+    """The command after leading keywords such as `then`. Keep at least one word."""
+    start = 0
+    while start < len(words) - 1 and words[start] in _LEADERS - {"time", "function"}:
+        start += 1
+    return words[start:]
+
+
 def _command_words(text: str) -> list[str]:
     """Tokenize without leading keywords, assignments, redirections or a comment.
 
@@ -207,8 +219,72 @@ def without_comments(command: str) -> str:
     return "".join(kept) + command[end:]
 
 
+_FILE = r"[\"']?(?![-]|/dev/)[\w./~${}@+:,-]+[\"']?"
+_MARKER = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([\w.-]+)\2(?![^\s;&|<>])")
+_WRITES = re.compile(
+    rf"cat >(?:>|[|])? ?{_FILE}|(?:sudo )?tee(?: -a)?(?: {_FILE})+(?: ?> ?/dev/null)?"
+)
+# None of these runs a file.
+_INERT = frozenset(
+    {"cat", "cd", "chmod", "echo", "head", "ls", "mkdir", "pwd", "stat", "tail", "true", "wc"}
+)
+
+
+def _inert(parts: list[str]) -> bool:
+    return all(
+        _valid_step(words := part.split()) and words[0] in _INERT for part in parts if part.strip()
+    )
+
+
+def _writes_text(line: str) -> bool:
+    """Whether a line with one marker, now a NUL, only sends the text to a file."""
+    parts = _OPERATOR.split(line)
+    i = next(i for i, part in enumerate(parts) if "\0" in part)
+    writer = " ".join(parts[i].replace("\0", " ").split())
+    rest = parts[i + 1 :]
+    if writer == "cat" and rest[:1] == ["|"]:
+        writer, rest = " ".join(rest[1].split()), rest[2:]
+    return (
+        bool(_WRITES.fullmatch(writer))
+        and rest[:1] != ["|"]
+        and _inert([*parts[:i:2], *rest[1::2]])
+    )
+
+
+def without_written_text(command: str) -> str:
+    """Drop the text of here-documents that this command only writes to files.
+
+    Keep everything if another step could run a file or if the shell expands the text.
+    """
+    if "<<" not in command or len(command) > 4096:
+        return command
+    lines = command.split("\n")
+    kept = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        if "<<" not in line:
+            if not _inert(_OPERATOR.split(line)[::2]):
+                return command
+            continue
+        header, count = _MARKER.subn("\0", line)
+        if count != 1 or not (match := _MARKER.search(line)) or not _writes_text(header):
+            return command
+        start = i
+        while i < len(lines) and (lines[i].lstrip("\t") if match[1] else lines[i]) != match[3]:
+            i += 1
+        text = "\n".join(lines[start:i])
+        if i == len(lines) or (not match[2] and re.search(r"[`\\]|[$][(]", text)):
+            return command
+        kept.append(lines[i])
+        i += 1
+    return "\n".join(kept)
+
+
 def _joined(command: str) -> str:
-    command = without_comments(command)
+    command = without_comments(without_written_text(command))
     command = _CONTINUATION.sub(lambda m: m[1] or "", command)
     return _OPEN_OPERATOR.sub(r"\1 ", command).replace("|&", "|")
 

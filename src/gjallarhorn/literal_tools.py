@@ -115,7 +115,9 @@ def _skip(words, i, spec):
             return i + 1
         if token in values:
             i += 2
-        elif token in switches or (token.partition("=")[0] in values and "=" in token):
+        elif token in switches or (
+            token.startswith("--") and "=" in token and token.partition("=")[0] in values | switches
+        ):
             i += 1
         else:
             # Letters can stand together, as in `-iu root`. The first with a value ends them.

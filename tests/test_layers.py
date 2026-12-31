@@ -145,6 +145,20 @@ def test_denial_ignores_only_comment_text():
         assert policy.evaluate(Bash(text)).reason == "organization_deny"
 
 
+def test_denial_ignores_text_that_only_goes_into_a_file():
+    rule = Rule("stop", Bash("git clean -fd"), Verdict.DENY)
+    policy = Policy("a", (rule,), version=3)
+    text = "<<'END'\ngit clean -fd\nEND"
+    assert policy.evaluate(Bash(f"cat > examples.txt {text}")).reason == "unclassified"
+    for command in (
+        f"bash {text}",
+        f"cat > a.sh {text}\nsh a.sh",
+        f"cat > a.txt {text}\ngit clean -fd",
+        "cat > a.txt <<END\n$(\ngit clean -fd\n)\nEND",
+    ):
+        assert policy.evaluate(Bash(command)).rule_id == "stop"
+
+
 def test_last_identical_allow():
     earlier = Rule("first", Bash("pwd"), Verdict.ALLOW)
     policy = Policy("a", (earlier, replace(earlier, id="last")), version=3)
