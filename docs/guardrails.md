@@ -131,8 +131,10 @@ rules = [
 [classes]
 "account.modify" = "deny"
 "cloud.delete" = "deny"
+"cluster.manifest" = "deny"
 "cluster.namespace" = "deny"
 "cluster.volume" = "deny"
+"cluster.workload" = "deny"
 "database.drop" = "deny"
 "database.truncate" = "deny"
 "disk.format" = "deny"

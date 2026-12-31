@@ -49,6 +49,11 @@ def test_guide_policy_confirms_dangerous_commands():
         ("git push --force", "block"),
         ("git clean -fd", "block"),
         ("setenforce 0", "block"),
+        ("bash -c 'cd /srv && rm -rf data'", "block"),
+        ("kubectl delete -f k8s/", "block"),
+        ("kubectl delete deployment web", "block"),
+        ("docker volume prune -f", "block"),
+        ("docker image prune -f", "continue"),
     ):
         event = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
         action = decode(json.dumps({**event, "tool_input": {"command": command}}).encode())

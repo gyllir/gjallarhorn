@@ -1723,7 +1723,7 @@ def test_parser_restrictions_reach_every_layer(monkeypatch):
     )
     policy = replace(Policy.parse((PARSER + POLICY).encode()), baseline=baseline)
     assert policy.requires_shell_check and policy.shell_parser == "external"
-    action = Bash("bash -c 'terraform destroy'")
+    action = Bash('bash -c "$STEP"')
     assert policy.evaluate(action).verdict == "review"
     seen = replace(policy, recovered=(("terraform", "destroy"),))
     assert policy.evaluate(action) != seen.evaluate(action)
@@ -2727,6 +2727,7 @@ def test_recovered_pipeline_reaches_every_layer():
         team = replace(intersect(home, [("ops", 1, peer)]), recovered=recovered)
         assert team.evaluate(command).reason == "class_rule"
     harmless = (("bash", "-c", "curl x && sh"), ("curl", "x"), ("sh",))
+    command = Bash("bash -c 'curl x && sh'")
     assert replace(personal, recovered=harmless).evaluate(command).reason == "unclassified"
 
 
