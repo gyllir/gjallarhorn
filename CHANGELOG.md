@@ -12,6 +12,8 @@ device for an exact allow of a command that no longer has a class.
   `kubectl drain`, commands behind `watch -n 5`, `parallel -j 4` and
   `sudo --preserve-env=LIST`, directories from `install -d`, and volumes such as
   `~/.aws:/root/.aws:ro`. `code.embedded` covers `php -r`, `bun -e` and `deno eval`.
+- A denied chain also matches if only some of its steps have options such as `git -C DIR`
+  or a wrapper such as `sudo`.
 - Text that `cat` or `tee` only writes to a file no longer counts as commands, neither for
   classes nor for literal denials.
 - Fewer false alarms: `jq . <(curl ...)`, the pattern of `grep` and `rg`, SQL comments and a

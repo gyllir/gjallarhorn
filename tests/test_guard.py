@@ -17,6 +17,7 @@ from gjallarhorn.analysis import analyze
 from gjallarhorn.catalog import categories
 from gjallarhorn.hook import assess, format_reason
 from gjallarhorn.policy import Policy
+from gjallarhorn.shell import parse
 
 POLICY = """version = 3
 revision = "guard1"
@@ -1172,6 +1173,30 @@ def test_partial_analysis_keeps_chain_vetoes(command):
     )
     assert policy.evaluate(Bash(command)).rule_id == "pair"
     assert policy.evaluate(Bash(command.replace("&&", ";"))).verdict == "review"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -C /srv/app status && sudo systemctl restart app",
+        "git -C /srv/app status && sudo systemctl restart app 2>/dev/null",
+        "cd /srv && git -C app status && sudo systemctl restart app && pwd",
+        "git status && sudo systemctl restart app",
+    ],
+)
+def test_a_denied_chain_compares_each_step_in_both_spellings(command):
+    policy = Policy.parse(
+        b'version=3\nrevision="r"\nrules=[{id="pair",effect="deny",operators=["&&"],'
+        b'steps=[["git","status"],["sudo","systemctl","restart","app"]]}]'
+    )
+    assert policy.evaluate(Bash(command)).rule_id == "pair"
+    # The denial names `sudo`, and the command has to use it.
+    assert policy.evaluate(Bash(command.replace("sudo ", ""))).verdict == "review"
+
+
+def test_a_long_chain_of_wrappers_stays_bounded():
+    chain = parse(" && ".join(["eval sudo git -C a status"] * 8))
+    assert sum(len(same) for _, same in chain.spellings()) < 500
 
 
 @pytest.mark.parametrize(

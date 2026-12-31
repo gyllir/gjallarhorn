@@ -5,6 +5,8 @@
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import product
+from math import prod
 
 from .actions import Bash
 from .literal_tools import RUNNERS, restrictive
@@ -81,21 +83,25 @@ class Chain:
 
     def spellings(self):
         """Yield every contiguous part, longest first, with its equivalent spellings."""
-        variants = [self]
-        seen = {self.steps}
-        for keep in (RUNNERS, frozenset()):
-            steps = tuple(
-                " ".join(restrictive(step.split(), keep) or step.split()) for step in self.steps
-            )
-            if steps not in seen:
-                seen.add(steps)
-                variants.append(Chain(steps, self.operators))
+        variants = [
+            self.steps,
+            *(
+                tuple(
+                    " ".join(restrictive(step.split(), keep) or step.split()) for step in self.steps
+                )
+                for keep in (RUNNERS, frozenset())
+            ),
+        ]
+        choices = [tuple(dict.fromkeys(same)) for same in zip(*variants, strict=True)]
         for size in range(len(self.steps), 0, -1):
             for start in range(len(self.steps) - size + 1):
-                yield (
-                    size,
-                    tuple(dict.fromkeys(Bash(v.render(start, start + size)) for v in variants)),
-                )
+                part = slice(start, start + size)
+                found = dict.fromkeys(steps[part] for steps in variants)
+                # Each step can keep its submitted spelling. Bound long chains of wrappers.
+                if prod(map(len, choices[part])) <= 16:
+                    found.update(dict.fromkeys(product(*choices[part])))
+                operators = self.operators[start : start + size - 1]
+                yield size, tuple(Bash(Chain(steps, operators).render()) for steps in found)
 
     def fragments(self, order=None):
         yield from ordered((same for _, same in self.spellings()), order)
