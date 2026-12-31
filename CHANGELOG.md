@@ -49,6 +49,16 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 - Policy specialists see every open whole-team proposal, even behind many device rollouts.
 - `baseline-plan` counts a rule once if two spellings of it change in the same way.
 - The recovery inventory no longer depends on the `bytea_output` setting of the database.
+- Team console: a decision trace leads back to the unsaved finding. A team assignment keeps
+  a profile or source that is no longer available until you change it. Limits that are not
+  a number are refused. They used to remove the limit.
+- Team console: a failed evaluation keeps the earlier results and ratings. The text of an
+  uncertain answer can be rated, also in `control model-assess`. **Test scope** accepts
+  Windows directories.
+- Team console: errors name a wrong request ID, filter or a used revision ID. A page that
+  failed to load says **Not updated**, a corrected file can be loaded again under the same
+  name, and an expired session is locked right after a suspend. On a service with
+  `--specialists-only` the editor says when a team lacks the required review.
 
 ## v0.5.0a8
 

@@ -12,7 +12,8 @@ Each update adds a version with the authenticated actor and UTC
 time. A stale edit returns 409. The console then keeps your entries and shows
 them next to the newer version. Compare both and confirm this before you save
 again. Nothing is retried automatically.
-A revoked owner is marked in the queue. Assign the case to another admin.
+The queue marks a case as unassigned if its owner was revoked, or is an administrator
+on a service with `--specialists-only`. Assign it to someone else.
 
 Open, investigate, escalate or resolve a finding. Reopen a resolved one
 before further work. To accept risk temporarily choose **accepted** and
@@ -21,8 +22,8 @@ acceptances show as expired when the queue is refreshed. This is a risk
 tracking decision. It grants no permissions and sends no automatic
 notification. Changes to enforcement still require the policy workflow.
 
-Select **Needs attention** to find escalations, unresolved findings with a
-revoked owner, expired acceptances and critical cases without active risk
+Select **Needs attention** to find escalations, unresolved unassigned
+findings, expired acceptances and critical cases without active risk
 acceptance. **Unresolved** includes current acceptances. The counts cover
 the entire team queue. One case can be expired and unassigned at the same
 time. Refresh to see changes. To renew an acceptance, explicitly enter a

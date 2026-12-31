@@ -263,6 +263,7 @@ def create_app(
                     if synthetic_audit and row["kind"] in ("reader", "admin")
                     else {}
                 ),
+                **({"review_only": True} if specialists_only and row["kind"] == "policy" else {}),
                 **({"model_admin": True} if models and models.manages(row) else {}),
                 **({"security_reader": True} if security_reader(row) else {}),
             }

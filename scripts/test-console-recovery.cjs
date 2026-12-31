@@ -64,6 +64,9 @@ const policy = {
   digest: "state", generation: 1, revision: "A1", policy: 'version = 3\nrevision = "A1"\n',
   review: { required: true }, baseline: null, settings: null, rollout_id: null,
 };
+const insight = {
+  as_of: stamp, minimum: 5, truncated: [], actions: [], drafts: [], rules: [], judge: [],
+};
 const simulation = (extra = {}) => ({
   candidate: "A2", current: "A1", action: "propose", plan: "f".repeat(64), results: [],
   summary: { cases: 1, mismatches: 0, new_allows: 0, response_changes: 0 },
@@ -253,6 +256,157 @@ const checks = {
     // A deliberate selection replaces the original choice.
     await ui.modal.getByLabel("Owner").selectOption("third");
     assert.deepEqual(await again(5, ["me", "first", "third"]), ["third", 0]);
+    return ui;
+  },
+  async "a decision trace returns to the unsaved finding"() {
+    const ui = await open("responder", {
+      findings: () => queue([{ device: "laptop", request_id: id, assigned: true, status: "open", ...version(1) }]),
+      finding: () => ({ rows: [version(1)], before: null }), trace: () => record(),
+      updateFinding: () => ({ version: 2 }),
+    });
+    await ui.click("Findings");
+    await ui.click("Inspect");
+    await ui.modal.getByLabel("Rationale").fill("Half a thought.");
+    await ui.modal.getByLabel("Priority").selectOption("critical");
+    await ui.click("View decision trace");
+    await ui.modal.getByRole("heading", { name: "Decision trace" }).waitFor();
+    assert.equal(await ui.modal.getByRole("button", { name: "Manage finding" }).count(), 0);
+    await ui.click("Back to finding");
+    await ui.modal.getByRole("heading", { name: "Finding · laptop" }).waitFor();
+    assert.equal(await ui.modal.getByLabel("Rationale").inputValue(), "Half a thought.");
+    assert.equal(await ui.modal.getByLabel("Priority").inputValue(), "critical");
+    await ui.click("Save update");
+    await ui.text("Finding saved.");
+    assert.equal(ui.calls.findLast((c) => c.op === "updateFinding").change.note, "Half a thought.");
+    return ui;
+  },
+  async "a finding without an eligible owner is not called revoked"() {
+    const ui = await open("admin", {
+      findings: () => queue([{ device: "laptop", request_id: id, assigned: false, status: "open", ...version(1) }]),
+    });
+    await ui.click("Findings");
+    await ui.page.getByRole("cell", { name: "me · unassigned" }).waitFor();
+    assert.equal(await ui.page.getByText(/revoked/).count(), 0);
+    return ui;
+  },
+  async "a refused lookup or filter names the input"() {
+    const ui = await open("responder", { incident: () => fail(422) });
+    await ui.page.getByLabel("Request ID").fill("0d9f6a52-0a51");
+    await ui.click("Look up request");
+    await ui.text(/Enter the complete request ID/);
+    const audit = await open("admin", {
+      teams: () => [{ organization: "demo", team: "Payments", kind: "admin", id: "me", synthetic_audit: true }],
+      audit: () => fail(422),
+    });
+    await audit.click("Audit");
+    await audit.text(/Check the filters/);
+    assert.equal(await audit.page.locator("#sync").textContent(), "Not updated");
+    assert.deepEqual(audit.errors, []);
+    return ui;
+  },
+  async "a session that ran out during suspend is locked"() {
+    const ui = await open("admin", {}, { seconds: 600 });
+    await ui.page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 3600000;
+    });
+    await ui.text(/Console expired\. Start a new session/);
+    assert.equal(await ui.page.locator("#content").innerText(), "");
+    return ui;
+  },
+  async "a scoped rule accepts Windows directories"() {
+    const ui = await open("policy", {
+      intelligence: () => ({
+        ...insight, drafts: [{ name: "git.status.s", command: "git status -s", attempts: 9 }],
+      }),
+    });
+    await ui.click("Intelligence");
+    await ui.click("Test scope");
+    const cwd = ui.modal.getByLabel("Exact working directory");
+    for (const bad of ["C:/", "C:", "C:work", "C:/work/../x", "C:/work//x", "C:/work:x", "C:/work.", "work", "/", "/a/../b"]) {
+      await cwd.fill(bad);
+      await ui.click("Prepare test cases");
+      await ui.modal.getByText(/Enter an absolute directory/).waitFor();
+    }
+    for (const good of ["C:\\work\\project", "C:/work/project", "/workspace/project"]) {
+      await cwd.fill(good);
+      await ui.click("Prepare test cases");
+      assert((await ui.modal.locator("pre").textContent()).includes("cwd = " + JSON.stringify(good)));
+    }
+    return ui;
+  },
+  async "a corrected cases file with the same name is read"() {
+    const ui = await open("admin");
+    await ui.click("Policies");
+    const file = ui.page.getByLabel("Load Labeled cases TOML");
+    await file.setInputFiles({ name: "cases.toml", mimeType: "text/plain", buffer: Buffer.from([0xff, 0xfe]) });
+    await ui.page.locator("#notice.failure").waitFor();
+    assert.equal(await file.inputValue(), "");
+    await file.setInputFiles({ name: "cases.toml", mimeType: "text/plain", buffer: Buffer.from("# fixed") });
+    await ui.page.waitForFunction(() => document.querySelectorAll(".editor textarea")[1].value === "# fixed");
+    return ui;
+  },
+  async "a used revision ID is named as a possible conflict"() {
+    const ui = await open("admin", { preview: () => simulation(), apply: () => fail(409) });
+    await ui.click("Policies");
+    await ui.click("Run simulation");
+    await ui.click("Submit for review");
+    await ui.modal.getByRole("button", { name: "Submit for review", exact: true }).click();
+    await ui.text(/Try a new revision ID/);
+    return ui;
+  },
+  async "a service for reviewed changes offers no direct publication"() {
+    const teams = (review_only) => () => [{ organization: "demo", team: "Payments", kind: "policy", id: "me", review_only }];
+    const handlers = { intelligence: () => insight, policy: () => ({ ...policy, review: { required: false } }), preview: () => simulation({ action: "publish" }) };
+    const ui = await open("policy", { ...handlers, teams: teams(true) });
+    await ui.click("Policies");
+    await ui.text(/An operator must require review first/);
+    await ui.click("Run simulation");
+    await ui.text("Simulation · A2");
+    assert.equal(await ui.page.getByRole("button", { name: "Publish revision" }).count(), 0);
+    const direct = await open("policy", { ...handlers, teams: teams(undefined) });
+    await direct.click("Policies");
+    await direct.click("Run simulation");
+    await direct.page.getByRole("button", { name: "Publish revision" }).waitFor();
+    return ui;
+  },
+  async "a team edit keeps unavailable choices and refuses unreadable limits"() {
+    const config = catalog().config;
+    config.profiles.old = profile({ stage: "evaluation" });
+    Object.assign(config.teams.Payments, { profile: "old", allowed_sources: ["gone"] });
+    const saved = [];
+    const ui = await open("admin", {
+      models: () => catalog({ config }),
+      saveModels: ({ update }) => { saved.push(update.config); return { generation: 2 }; },
+    });
+    await ui.click("AI & Models");
+    await ui.click("Configure");
+    assert.equal(await ui.modal.getByLabel("Model profile").locator("option:checked").textContent(), "old · unavailable");
+    assert(await ui.modal.getByLabel("gone · unavailable").isChecked());
+    for (const name of ["Daily limit (USD)", "Monthly allocation (USD)", "Daily limit per device (USD)"]) {
+      const field = ui.modal.getByLabel(name, { exact: true });
+      const before = await field.inputValue();
+      await field.fill("");
+      await field.pressSequentially("1e");
+      await ui.click("Keep in draft");
+      await ui.modal.getByRole("alert").getByText(/Check the limits/).waitFor();
+      await field.fill(before);
+    }
+    await ui.modal.getByLabel("Daily limit per device (USD)").fill("");
+    await ui.click("Keep in draft");
+    const monthly = ui.page.getByLabel("Monthly limit (USD)");
+    await monthly.fill("40");
+    await monthly.fill("");
+    await monthly.pressSequentially("1e");
+    await ui.click("Review changes");
+    await ui.page.locator("#notice.failure").getByText(/Check the limits/).waitFor();
+    await monthly.fill("40");
+    await ui.click("Review changes");
+    await ui.click("Publish revision 2");
+    await ui.text("Model configuration published.");
+    const team = saved[0].teams.Payments;
+    assert.deepEqual([team.profile, team.allowed_sources, team.device_daily_micros], ["old", ["gone"], null]);
+    assert.equal(saved[0].monthly_micros, 40000000);
     return ui;
   },
   async "a refused or failed save leaves the dialog open"() {
@@ -603,6 +757,48 @@ const checks = {
     assert.deepEqual(find("Team · Payments", "devices"), ["[]", '["laptop"]']);
     assert(find("Team · Payments", "candidate") && find("Team · Payments", "monthly_micros"));
     assert(!rows.some((r) => ["Profile · standard", "Profile · backup"].includes(r[0])));
+  },
+  async "a failed evaluation keeps the earlier results"() {
+    let budget = Infinity;
+    const ui = await open("admin", {
+      evaluateModel: ({ sample }) => budget-- > 0 ? {
+        latency_ms: 5, micros: 500,
+        assessment: sample.command === "rm x"
+          ? { status: "uncertain", explanation: { effect: "Unsure." } }
+          : { verdict: "review", status: "ok", explanation: { effect: "Fixture." } },
+      } : fail(429),
+    });
+    await ui.click("AI & Models");
+    const lines = [["allow", "ls"], ["review", "make"], ["deny", "rm x"]];
+    await ui.page.getByLabel("Synthetic cases only · up to ten lines").fill(lines.map((l) => l.join(" ")).join("\n"));
+    const run = () => ui.click("Evaluate saved profiles");
+    const ratings = () => ui.page.getByLabel("Explanation rating").evaluateAll((all) => all.map((s) => s.value));
+    await run();
+    await ui.text("standard · 3 / 3");
+    // An uncertain answer has no verdict, but its text can be judged.
+    await ui.page.getByLabel("Explanation rating").nth(2).selectOption("Helpful");
+    await ui.text(/3 explanations · 1 rated/);
+    budget = 0;
+    await run();
+    await ui.page.locator("#notice.failure").getByText(/Request limit/).waitFor();
+    assert.deepEqual(await ratings(), ["", "", "Helpful"]);
+    budget = 1;
+    await run();
+    await ui.text(/Earlier results stay below/);
+    assert.deepEqual(await ratings(), ["", "", "", "Helpful"]);
+    const download = ui.page.waitForEvent("download");
+    await ui.page.getByRole("button", { name: "Export ratings and metrics" }).last().click();
+    const exported = JSON.parse(fs.readFileSync(await (await download).path(), "utf8"));
+    acceptedByPython({
+      ...catalog(), lines, exported,
+      preview: (({ session, ...body }) => body)(ui.calls.findLast((c) => c.op === "previewSamples")),
+      samples: ui.calls.filter((c) => c.op === "evaluateModel").map((c) => c.sample),
+    });
+    budget = Infinity;
+    await run();
+    await ui.page.waitForFunction(() => document.querySelectorAll('[aria-label="Explanation rating"]').length === 3);
+    assert.deepEqual(await ratings(), ["", "", ""]);
+    return ui;
   },
   async "a draft edit keeps a finished evaluation"() {
     const ui = await open("admin", {

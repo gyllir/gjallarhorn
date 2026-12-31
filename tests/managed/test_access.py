@@ -242,6 +242,7 @@ def test_specialists_only_disallows_legacy_grants(database, tmp_path, issuer):
         for suffix in ("events", "findings", "devices", "policy", "members", "intelligence"):
             reject(403, team.admin.request, "GET", root + suffix)
         author = local("special", "policy")
+        assert author.request("GET", "/v1/memberships")[0]["review_only"]
         reject(403, publish, author, "A", A)
         reject(403, author.request, "GET", root + "models")
         for team_id, kind in (("A", "policy"), ("B", "responder")):

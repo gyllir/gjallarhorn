@@ -91,6 +91,18 @@ def test_offline_model_assessment(tmp_path, capsys):
     }
 
 
+def test_text_of_an_uncertain_answer_can_be_rated(tmp_path, capsys):
+    data = export()
+    row = data["measurements"][-1]
+    row.update(actual=None, status="uncertain", rating="Helpful", has_explanation=True)
+    assert run(tmp_path, data) == 1
+    metrics = json.loads(capsys.readouterr().out)["metrics"]
+    assert (metrics["unusable"], metrics["mismatches"], metrics["helpful"]) == (1, 1, 3)
+    row["status"] = "timeout"
+    assert run(tmp_path, data) == 1
+    assert not capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "change",
     [

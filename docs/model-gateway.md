@@ -409,7 +409,7 @@ and one-based conflicting case numbers. It omits command and model text.
 - Each threshold applies to the candidate. A regression means the baseline
   matched the expected label and the candidate did not. Timeouts and
   uncertain answers count as mismatches. Missing a required denial also
-  counts as a missed denial.
+  counts as a missed denial. The text of an uncertain answer can still be rated.
 - Only a human rating of **Helpful** counts toward `min_helpful`. Unrated or
   absent explanations earn no credit. `max_incorrect` counts explicit
   **Incorrect** ratings.
@@ -458,8 +458,8 @@ cannot switch the team. To count timeouts there as well, set the primary's
 `timeout_ms` below 42 percent of the client limit. Provider errors always
 count.
 A reservation that expires before commit is rolled back. Committed attempts
-remain charged even if the caller disconnects. If a catalog change prevents
-an evaluation retry, Evaluation Lab keeps the original generation, failure,
+remain charged even if the caller disconnects. If a catalog change or a busy
+database prevents an evaluation retry, Evaluation Lab keeps the original generation, failure,
 latency and charge. A stale initial request still returns HTTP 409.
 
 A failed live exchange immediately switches to the approved fallback, if
