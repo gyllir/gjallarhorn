@@ -1816,7 +1816,7 @@ def detect(
         )
     )
     preview = previewable and tool == "rsync" and _previews(tool, args)
-    explains = exempt and _asks_for_help(tool, args)
+    explains = exempt and not older and _asks_for_help(tool, args)
     # From here on these count as the tool they imitate, without its exemption for a dry run.
     tool = tool if older else _SAME_AS.get(tool, tool)
     flags = set(args)
@@ -2262,30 +2262,15 @@ def detect(
     return [*result, *dynamic]
 
 
-def displays(steps: Sequence[list[str]], operators: Sequence[str], i: int) -> bool:
-    """Whether the rest of the pipeline only displays the output of step `i`."""
-    end = i
-    while end < len(operators) and operators[end] == "|":
-        end += 1
-    return only_displayed(steps[i + 1 : end + 1])
-
-
 def later_classes(action: Bash) -> set[str]:
     """Classes that v0.5.0b2 did not find in the literal steps themselves.
 
     They come from newer detectors or from a command that a step forwards.
     """
-    from .shell import parse
+    from .analysis import analyze
 
-    found: set[str] = set()
-    known: set[str] = set()
-    if chain := parse(action.command):
-        steps = [step.split() for step in chain.steps]
-        for i, words in enumerate(steps):
-            displayed = displays(steps, chain.operators, i)
-            found.update(detect(words, displayed=displayed, forwarded=found))
-            known.update(detect(words, displayed=displayed, forwarded=set(), older=True))
-    return found - known
+    known = analyze(action.command, older=True).categories
+    return set(analyze(action.command).categories).difference(known)
 
 
 def _change_classes(path: str) -> set[str]:
