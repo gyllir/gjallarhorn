@@ -145,15 +145,21 @@ def diagnose(cli: Path, config: Path, profile: str, url: str | None) -> tuple[di
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=["standalone", "managed", "server"], required=True)
-    parser.add_argument("--app", type=Path, default=Path.home() / ".local/share/gjallarhorn")
-    parser.add_argument("--state", type=Path, default=Path.home() / ".config/gjallarhorn")
+    windows = sys.platform == "win32"
+    local = os.environ.get("LOCALAPPDATA") if windows else None
+    app = Path(local or Path.home() / ".local/share") / "gjallarhorn"
+    config = app / "state" if windows else Path.home() / ".config/gjallarhorn"
+    parser.add_argument("--app", type=Path, default=app)
+    parser.add_argument("--state", type=Path, default=config)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--probe", action="store_true")
     mode.add_argument("--diagnose", action="store_true", help="Check an existing local client")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--url", help="Managed cursor origin for unpinned clients")
     args = parser.parse_args()
-    cli = args.app.absolute() / "venv/bin/gjallarhorn"
+    cli = args.app.absolute() / (
+        "venv/Scripts/gjallarhorn.exe" if windows else "venv/bin/gjallarhorn"
+    )
     if args.url is not None and (not args.diagnose or args.profile != "managed" or not args.url):
         parser.error("--url requires managed diagnosis and a nonempty origin")
     if args.config is not None and not args.diagnose:
@@ -168,7 +174,7 @@ def main() -> int:
         return code
     report = {
         "profile": args.profile,
-        "uv": bool(shutil.which("uv")),
+        **{tool: bool(shutil.which(tool)) for tool in ("uv", "git", "gh", "curl")},
         "python": sys.version_info[:2] in ((3, 13), (3, 14)),
         "cli": state(cli),
         "files": {

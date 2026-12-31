@@ -35,6 +35,12 @@ def main() -> int:
         from .control import main as control_main
 
         return control_main(sys.argv[2:])
+    if sys.argv[1:] == ["--version"]:
+        # Imported here, since every hook call passes through this function.
+        from importlib.metadata import version
+
+        print(f"gjallarhorn {version('gjallarhorn')}")
+        return 0
     parser = argparse.ArgumentParser(
         prog="gjallarhorn",
         epilog="Gjallarhorn · Ronny Fauth · MPL-2.0 · https://github.com/gyllir/gjallarhorn",
@@ -110,10 +116,12 @@ def main() -> int:
     replay.add_argument("--config", type=Path, required=True)
     check = sub.add_parser("check", help="Assess one typed JSON action from stdin")
     check.add_argument("--config", type=Path, required=True)
-    hook = sub.add_parser("hook")
+    hook = sub.add_parser("hook", help="Answer one Claude Code hook event from stdin")
     hook.add_argument("--config", type=Path, required=True)
     hook.add_argument("--tool", choices=tools, default="Bash")
-    sub.add_parser("validate").add_argument("--config", type=Path, required=True)
+    sub.add_parser("validate", help="Check configuration and policy").add_argument(
+        "--config", type=Path, required=True
+    )
     shadow = sub.add_parser("compare-shell", help="Compare two syntax parsers on a local corpus")
     shadow.add_argument("--cases", type=Path, required=True)
     drafting = sub.add_parser("rule", help="Draft a policy rule for a command and print it")
@@ -230,6 +238,7 @@ def main() -> int:
         try:
             from .confirmation import serve
 
+            print("Requests appear here. Stop with Ctrl+C.", file=sys.stderr)
             serve(args.socket, args.key, browser_view=args.browser_view, credential=args.factor)
         except KeyboardInterrupt:
             return 0
@@ -318,6 +327,13 @@ def main() -> int:
             print(warning, file=sys.stderr)
         for warning in setup_warnings(config, policy):
             print(warning, file=sys.stderr)
+        if config.mode is Mode.GUARD and not config.reviewer:
+            print(
+                "Ohne [reviewer] in der Gerätekonfiguration sperrt guard jede Aktion ohne Erlaubnisregel."
+                if config.language == "de"
+                else "Without a [reviewer] in the device configuration guard blocks every action that no rule allows.",
+                file=sys.stderr,
+            )
         print(
             f"{config.mode}: {policy.revision} ({len(policy.rules) + len(policy.class_rules)} rules)"
         )

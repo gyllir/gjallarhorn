@@ -5,6 +5,7 @@
 import re
 import tomllib
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from enum import StrEnum
@@ -49,6 +50,20 @@ SHELL_WARNING = (
     "A required shell parser must answer on every client. Without it each shell command is "
     "blocked. Install the shell-check extra or start the external parser before rollout."
 )
+
+
+class Place(str):
+    """A note of ours. Libraries add notes that quote the input."""
+
+
+@contextmanager
+def at(place: str) -> Iterator[None]:
+    """Note where a file is wrong. A place is a position or a fixed name, never a value."""
+    try:
+        yield
+    except (ValueError, TypeError) as error:
+        error.add_note(Place(place))
+        raise
 
 
 class Mode(StrEnum):
@@ -472,15 +487,16 @@ class Policy:
             groups = data.pop("classes", {})
             if not isinstance(groups, dict):
                 raise ValueError("Invalid classes")
-            for name, value in groups.items():
-                effect = Verdict(value)
-                if (
-                    name not in CATALOG
-                    or effect not in (Verdict.DENY, Verdict.REVIEW)
-                    or (deny_only and effect is not Verdict.DENY)
-                ):
-                    raise ValueError("Classes may restrict only")
-                class_rules.append((name, effect))
+            for place, (name, value) in enumerate(groups.items(), 1):
+                with at(f"class {place}"):
+                    effect = Verdict(value)
+                    if (
+                        name not in CATALOG
+                        or effect not in (Verdict.DENY, Verdict.REVIEW)
+                        or (deny_only and effect is not Verdict.DENY)
+                    ):
+                        raise ValueError("Classes may restrict only")
+                    class_rules.append((name, effect))
             if deny_only and "command_judge" in data:
                 endpoint = data.pop("command_judge")
                 required = {"profile", "provider", "port", "model"}
@@ -583,36 +599,38 @@ class Policy:
                 options["escalate"] = True if number else None
                 escalate_zero = not number
             judge = JudgeRequest(**options)
-        if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
-            raise ValueError("Expected revision and rules")
+        with at("the top-level keys"):
+            if set(data) != {"revision", "rules"} or not isinstance(data["rules"], list):
+                raise ValueError("Expected revision and rules")
         rules = []
         ids = set()
-        for item in data["rules"]:
-            if not isinstance(item, dict) or not {"id", "effect"} <= set(item):
-                raise ValueError("Invalid rule fields")
-            key = label(item.pop("id"))
-            if key in ids:
-                raise ValueError("Duplicate rule identifier")
-            ids.add(key)
-            effect = Verdict(item.pop("effect"))
-            if effect not in (Verdict.ALLOW, Verdict.DENY) and not (
-                version == 3 and effect is Verdict.REVIEW
-            ):
-                raise ValueError("Invalid rule effect")
-            if deny_only and effect is not Verdict.DENY:
-                raise ValueError("Organization policies can only deny")
-            info = guidance(item) if version == 3 else ()
-            requirement = None
-            if (
-                version == 3
-                and not deny_only
-                and effect is not Verdict.ALLOW
-                and "confirmation" in item
-            ):
-                requirement = item.pop("confirmation")
-                if requirement not in ("mfa", "fido2", "block"):
-                    raise ValueError("Invalid rule confirmation")
-            rules.append(Rule(key, _action(version, item, effect), effect, info, requirement))
+        for place, item in enumerate(data["rules"], 1):
+            with at(f"rule {place}"):
+                if not isinstance(item, dict) or not {"id", "effect"} <= set(item):
+                    raise ValueError("Invalid rule fields")
+                key = label(item.pop("id"))
+                if key in ids:
+                    raise ValueError("Duplicate rule identifier")
+                ids.add(key)
+                effect = Verdict(item.pop("effect"))
+                if effect not in (Verdict.ALLOW, Verdict.DENY) and not (
+                    version == 3 and effect is Verdict.REVIEW
+                ):
+                    raise ValueError("Invalid rule effect")
+                if deny_only and effect is not Verdict.DENY:
+                    raise ValueError("Organization policies can only deny")
+                info = guidance(item) if version == 3 else ()
+                requirement = None
+                if (
+                    version == 3
+                    and not deny_only
+                    and effect is not Verdict.ALLOW
+                    and "confirmation" in item
+                ):
+                    requirement = item.pop("confirmation")
+                    if requirement not in ("mfa", "fido2", "block"):
+                        raise ValueError("Invalid rule confirmation")
+                rules.append(Rule(key, _action(version, item, effect), effect, info, requirement))
         if not rules and not class_rules and not deny_only:
             raise ValueError("Empty policy")
         return cls(

@@ -85,9 +85,23 @@ gjallarhorn control keygen --key "$runtime/review.key"
 gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
 ```
 
-Use the printed absolute path and key in the device configuration. For
-persistent deployments provision a durable protected key and a private
-runtime directory. Set the top-level `mode` to `guard` or `enforce`. In
+Use the printed absolute path and key in the device configuration. This socket
+is gone after a restart. For daily use on Linux keep the key and use your
+session's runtime directory. Create the key once and start the reviewer after each login.
+The commands work in a new terminal with the paths of the installation guide.
+
+```sh
+umask 077
+gj="$HOME/.local/share/gjallarhorn/venv/bin/gjallarhorn"
+state="$HOME/.config/gjallarhorn"
+runtime="${XDG_RUNTIME_DIR:-$state/run}/gjallarhorn"
+mkdir -p -m 700 "$runtime"
+"$gj" control keygen --key "$state/review.key"  # Only once.
+echo "$runtime/review.sock"
+"$gj" reviewer --socket "$runtime/review.sock" --key "$state/review.key"
+```
+
+Put the following into `device.toml`. Set the top-level `mode` to `guard` or `enforce`. In
 `observe` the hook never asks the reviewer. `advise` asks for denials, and with an
 explicit [`escalate = true`](judge.md#escalate-unknown-actions) also for every action
 without a rule.
@@ -101,10 +115,37 @@ public_key = "REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"
 timeout = 20
 ```
 
+**Confirm only dangerous commands.** `guard` asks about every command without an
+allow rule, which is a lot at the start. To be asked only about commands such as
+`mkfs` or `terraform destroy`, use `mode = "advise"` with the same `[reviewer]` table
+and this complete `rules.toml`:
+
+```toml
+version = 3
+revision = "L1"
+rules = [{ id = "location", effect = "allow", argv = ["pwd"] }]
+
+[classes]
+"account.modify" = "deny"
+"cluster.namespace" = "deny"
+"database.drop" = "deny"
+"disk.format" = "deny"
+"disk.write" = "deny"
+"file.system" = "deny"
+"firewall.clear" = "deny"
+"firewall.disable" = "deny"
+"infra.destroy" = "deny"
+"network.execute" = "deny"
+```
+
+These classes need two confirmations. Everything else without a rule continues with a
+short warning. A dangerous command that no class recognizes also continues.
+
 Then [create the hook settings](install.md#try-one-claude-code-session) again
 because mode and timeout are part of them. Start a new session and ask for a
 command that your policy denies, for example `git status` with the policy from the
-installation guide. It must stay blocked until you confirm both steps.
+installation guide. With the policy above send `mkfs.ext4 /dev/example` as a
+[test event](install.md#check-the-installation) to the hook instead. It must stay blocked until you confirm both steps.
 
 Stop the reviewer with Ctrl+C. An abrupt termination can leave the socket
 path occupied. Check for a running listener first. If the previous session

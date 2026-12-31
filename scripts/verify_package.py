@@ -16,6 +16,10 @@ PROFILES = ("standalone", "managed", "server")
 HASH = r"[0-9a-f]{64}"
 
 
+class Rejected(ValueError):
+    """A fixed text that is safe to print."""
+
+
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -37,7 +41,7 @@ def pins(text: str) -> dict[str, set[str]]:
             or not values
             or not all(re.fullmatch(HASH, h) for h in values)
         ):
-            raise ValueError("Invalid locked requirement")
+            raise Rejected("Invalid locked requirement")
         result[pin] = values
     return result
 
@@ -50,7 +54,7 @@ def graph(bom: dict, expected: dict[str, set[str]]) -> None:
         ref, name, version = item["bom-ref"], item["name"], item["version"]
         pin = f"{name}=={version}"
         if ref in refs or pin in actual or item["purl"] != f"pkg:pypi/{name}@{version}":
-            raise ValueError("Invalid component identity")
+            raise Rejected("Invalid component identity")
         refs.add(ref)
         actual[pin] = {
             h["content"]
@@ -60,30 +64,30 @@ def graph(bom: dict, expected: dict[str, set[str]]) -> None:
             if h["alg"] == "SHA-256"
         }
     if actual != expected:
-        raise ValueError("SBOM pins or distribution hashes differ from requirements")
+        raise Rejected("SBOM pins or distribution hashes differ from requirements")
     edges = {row["ref"]: row.get("dependsOn", []) for row in bom["dependencies"]}
     if len(edges) != len(bom["dependencies"]) or set(edges) != refs:
-        raise ValueError("Missing or repeated dependency node")
+        raise Rejected("Missing or repeated dependency node")
     seen: set[str] = set()
     todo = [root]
     while todo:
         ref = todo.pop()
         if ref not in seen:
             if ref not in refs:
-                raise ValueError("Unknown dependency")
+                raise Rejected("Unknown dependency")
             seen.add(ref)
             todo.extend(edges[ref])
     if seen != refs:
-        raise ValueError("Unreachable dependency")
+        raise Rejected("Unreachable dependency")
 
 
 def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> dict:
     manifest = directory / "SHA256SUMS"
     if manifest.is_symlink() or not manifest.is_file():
-        raise ValueError("Invalid manifest")
+        raise Rejected("Invalid manifest")
     raw = manifest.read_bytes()
     if hashlib.sha256(raw).hexdigest() != manifest_sha256:
-        raise ValueError("Manifest digest mismatch")
+        raise Rejected("Manifest digest mismatch")
     sums = {}
     for line in raw.decode().splitlines():
         checksum, name = line.split("  ", 1)
@@ -92,13 +96,13 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", name)
             or name in sums
         ):
-            raise ValueError("Invalid manifest entry")
+            raise Rejected("Invalid manifest entry")
         path = directory / name
         if path.is_symlink() or not path.is_file() or digest(path) != checksum:
-            raise ValueError("Missing or modified artifact")
+            raise Rejected("Missing or modified artifact")
         sums[name] = checksum
     if {p.name for p in directory.iterdir()} != set(sums) | {"SHA256SUMS"}:
-        raise ValueError("Unexpected package contents")
+        raise Rejected("Unexpected package contents")
     info = json.loads((directory / "build.json").read_bytes())
     contract = json.loads((directory / "integration.json").read_bytes())
     version = info["version"]
@@ -115,11 +119,11 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
         or set(info["sboms"]) != set(PROFILES)
         or set(info["components"]) != set(PROFILES)
     ):
-        raise ValueError("Unexpected build identity")
+        raise Rejected("Unexpected build identity")
     wheel = f"gjallarhorn-{version}-py3-none-any.whl"
     source = f"gjallarhorn-{version}.tar.gz"
     if info["packages"] != {wheel: sums[wheel], source: sums[source]}:
-        raise ValueError("Package identity mismatch")
+        raise Rejected("Package identity mismatch")
     files = {wheel, source, "build.json", "integration.json"}
     for profile in PROFILES:
         filename = f"{profile}.cdx.json"
@@ -133,7 +137,7 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
             "scope": "locked-python",
             "requirements": requirements,
         }:
-            raise ValueError("SBOM index mismatch")
+            raise Rejected("SBOM index mismatch")
         bom = json.loads((directory / filename).read_bytes())
         root = bom["metadata"]["component"]
         properties = [p for p in root["properties"] if p["name"].startswith("gjallarhorn:")]
@@ -156,10 +160,10 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
             }
             or info["components"][profile] != len(bom["components"])
         ):
-            raise ValueError("SBOM identity mismatch")
+            raise Rejected("SBOM identity mismatch")
         graph(bom, pins((directory / requirements).read_text()) if requirements else {})
     if files != set(sums):
-        raise ValueError("Unexpected artifact set")
+        raise Rejected("Unexpected artifact set")
     return {
         "ok": True,
         "commit": info["commit"],
@@ -172,7 +176,7 @@ def verify(directory: Path, manifest_sha256: str, commit: str | None = None) -> 
 def install(directory: Path, checksum: str, commit: str, python: Path, profile: str) -> dict:
     """Only install from a private snapshot checked against trusted inputs."""
     if profile not in PROFILES or not re.fullmatch("[0-9a-f]{40}", commit):
-        raise ValueError("Invalid installation target")
+        raise Rejected("Invalid installation target")
     verify(directory, checksum, commit)
     with tempfile.TemporaryDirectory() as work:
         staged = Path(work) / "verified"
@@ -210,7 +214,7 @@ def attested_digest(directory: Path, bundle: Path, roots: Path, tag: str, commit
     if not re.fullmatch(r"v[0-9][a-zA-Z0-9.+-]{0,80}", tag) or not re.fullmatch(
         "[0-9a-f]{40}", commit
     ):
-        raise ValueError("Invalid release identity")
+        raise Rejected("Invalid release identity")
     manifest = directory / "SHA256SUMS"
     if (
         manifest.is_symlink()
@@ -218,7 +222,7 @@ def attested_digest(directory: Path, bundle: Path, roots: Path, tag: str, commit
         or not roots.is_file()
         or not bundle.is_file()
     ):
-        raise ValueError("Missing verification inputs")
+        raise Rejected("Missing verification inputs")
     with tempfile.TemporaryDirectory() as work:
         snapshot = Path(work) / "SHA256SUMS"
         raw = manifest.read_bytes()
@@ -251,6 +255,19 @@ def attested_digest(directory: Path, bundle: Path, roots: Path, tag: str, commit
         return hashlib.sha256(raw).hexdigest()
 
 
+def cause(error: Exception) -> str:
+    """Tell a missing tool from a rejected package. Never quote package contents."""
+    if isinstance(error, subprocess.TimeoutExpired):
+        return f"{error.cmd[0]} did not finish in time"
+    if isinstance(error, subprocess.CalledProcessError):
+        if error.cmd[0] == "gh":
+            return "gh rejected the attestation or is too old to check it. See its message above"
+        return f"{error.cmd[0]} failed. See its message above"
+    if isinstance(error, Rejected):
+        return str(error)
+    return "The package or a verification file is missing or unreadable"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", required=True, type=Path)
@@ -268,6 +285,9 @@ def main() -> int:
     if bool(args.install_python) != bool(args.profile) or (args.install_python and not args.commit):
         parser.error("Installation requires --install-python, --profile and --commit")
     try:
+        for tool, needed in (("gh", args.bundle), ("uv", args.install_python)):
+            if needed and not shutil.which(tool):
+                raise Rejected(f"{tool} is not installed or not on PATH")
         if args.bundle:
             if not (args.commit and args.tag and args.trusted_root):
                 parser.error("--bundle requires --commit, --tag and --trusted-root")
@@ -290,8 +310,8 @@ def main() -> int:
         ValueError,
         AttributeError,
         RecursionError,
-    ):
-        print(json.dumps({"ok": False}))
+    ) as error:
+        print(json.dumps({"ok": False, "reason": cause(error)}))
         return 1
     print(json.dumps(report))
     return 0

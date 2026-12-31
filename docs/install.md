@@ -19,6 +19,43 @@ before provisioning a managed client.
 | Review policies as a team admin | `managed` | [Team instructions](organization-rollout.md#publish-the-first-policy) |
 | Operate the service | `server` | [Organization rollout](organization-rollout.md) |
 
+## Get a release yourself
+
+Skip this section if your organization gives you a package. Your coding agent can
+do these steps [with the setup skill](../README.md#install-and-operate-with-an-agent). You need Git,
+curl, Python 3.11 or newer and the [GitHub CLI](https://cli.github.com/) with the
+`attestation` command. Version 2.46 from Debian 13 is too old, 2.107 works.
+You need no GitHub login. Take the newest tag from the
+[releases page](https://github.com/gyllir/gjallarhorn/releases).
+
+```sh
+tag=v0.5.0b1
+repo=https://github.com/gyllir/gjallarhorn
+umask 077
+work="$HOME/gjallarhorn-$tag"
+mkdir "$work" && cd "$work"
+curl -fLO "$repo/releases/download/$tag/gjallarhorn-$tag.zip"
+python3 -m zipfile -e "gjallarhorn-$tag.zip" download
+git clone --depth 1 --branch "$tag" "$repo.git" source
+git -C source -c gpg.ssh.allowedSignersFile="$PWD/source/docs/release-signers" verify-tag "$tag"
+gh attestation trusted-root > trusted_root.jsonl
+```
+
+Stop here unless `verify-tag` printed `Good "git" signature for gjallarhorn-release`.
+The key comes from the same repository, so compare its fingerprint with an earlier
+release or another source if you can. Then set the variables for the installation.
+
+```sh
+package="$work/download/package"
+verifier="$work/source/scripts/verify_package.py"
+approved_commit=$(git -C source rev-parse HEAD)
+trust=(--tag "$tag" --bundle "$work/download/manifest.sigstore.json" --trusted-root "$work/trusted_root.jsonl")
+```
+
+The next step checks that
+GitHub built the package from exactly this commit. Continue in the same shell
+with the [profile](#choose-a-profile).
+
 ## Install the CLI
 
 Use a fresh directory outside any agent workspace. In a Bash shell, point
@@ -41,16 +78,21 @@ For an unsigned private build only, replace the `trust=(...)` line above with
 `trust=(--manifest-sha256 "${approved_manifest_sha256:?Set an independently approved digest}")`.
 Never use an unsigned pin as a fallback for failed release verification.
 
+### Choose a profile
+
 Choose **one** profile below. Set `profile=managed`
 for a team device or local signed confirmations. The managed package
 includes the cryptography tools and also works without enrollment. Use `3.13` in place of `3.14` if needed. Run the
-following block once on a fresh machine. Stop on any error.
+following commands once on a fresh machine, one after the other. The first only
+checks the package. It must print `"ok": true`, otherwise it names the cause.
+Stop on any error.
 
 ```sh
 profile=standalone
 umask 077
 app="$HOME/.local/share/gjallarhorn"
 state="$HOME/.config/gjallarhorn"
+python3 -I "$verifier" --package "$package" --commit "$approved_commit" "${trust[@]}"
 mkdir -p "$HOME/.local/share" "$HOME/.config"
 mkdir "$app" "$state"
 uv venv --python 3.14 "$app/venv"
@@ -61,8 +103,13 @@ python3 -I "$verifier" --package "$package" --commit "$approved_commit" \
 "$gj" --help
 ```
 
+If the installation stops after the directories exist, fix the cause, delete
+`$app/venv` and repeat from `uv venv`. To change from `standalone` to `managed` later, run the
+same verifier command again with `--profile managed`. Your configuration stays.
+
 For a new shell restore the paths below. The CLI works without activating
-the environment. Protect these directories from modification by agents.
+the environment. Other pages write `gjallarhorn` for the installed program, the
+alias makes those commands work. Protect these directories from modification by agents.
 
 ```sh
 umask 077
@@ -70,6 +117,7 @@ profile=standalone  # The profile you installed.
 app="$HOME/.local/share/gjallarhorn"
 gj="$app/venv/bin/gjallarhorn"
 state="$HOME/.config/gjallarhorn"
+alias gjallarhorn="$gj"
 ```
 
 ## Local policy
@@ -330,6 +378,10 @@ the difference between inspection and a refresh that can upload evidence.
   the flag. Remove any persistent entries you added separately. If the
   device is managed, follow the [retirement steps](organization-rollout.md#retire-a-device)
   before removing local state.
+- **Remove it** on a machine without a central service. First delete the hook
+  entries from your agent's settings, otherwise it calls a missing program. Copy
+  `audit.jsonl` if you still need it. Then delete `~/.local/share/gjallarhorn`,
+  `~/.config/gjallarhorn` and the download in `~/gjallarhorn-<tag>`.
 - **Upgrade** in a new virtual environment from an approved package.
   Keep the existing policy, queue, cursor and trust configuration. Update
   the executable path in settings and scheduled jobs together. Validate

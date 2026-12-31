@@ -127,7 +127,33 @@ def test_reject_inconsistent_sbom_even_with_new_manifest(bundle, change):
         verify_package.verify(bundle, manifest(bundle), COMMIT)
 
 
-@pytest.mark.parametrize("change", ["extra", "modified", "link", "missing", "path", "duplicate"])
+REASONS = {
+    "extra": "Unexpected package contents",
+    "modified": "Missing or modified artifact",
+    "link": "Missing or modified artifact",
+    "missing": "Missing or modified artifact",
+    "path": "Invalid manifest entry",
+    "duplicate": "Invalid manifest entry",
+}
+
+
+def test_missing_tool_differs_from_a_rejected_package():
+    script = Path(verify_package.__file__)
+    arguments = ["--package", "p", "--bundle", "b", "--commit", COMMIT, "--tag", "t"]
+    result = subprocess.run(
+        [sys.executable, script, *arguments, "--trusted-root", "r"],
+        env={"PATH": "", "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert json.loads(result.stdout)["reason"] == "gh is not installed or not on PATH"
+    refused = subprocess.CalledProcessError(1, ["gh", "attestation"])
+    assert "rejected the attestation" in verify_package.cause(refused)
+    assert "private" not in verify_package.cause(ValueError("private text of a package"))
+
+
+@pytest.mark.parametrize("change", REASONS)
 def test_invalid_artifact_set_returns_json_error(bundle, change):
     wheel = next(bundle.glob("*.whl"))
     sums = bundle / "SHA256SUMS"
@@ -158,7 +184,9 @@ def test_invalid_artifact_set_returns_json_error(bundle, change):
         check=False,
     )
     assert (
-        result.returncode == 1 and json.loads(result.stdout) == {"ok": False} and not result.stderr
+        result.returncode == 1
+        and json.loads(result.stdout) == {"ok": False, "reason": REASONS[change]}
+        and not result.stderr
     )
 
 

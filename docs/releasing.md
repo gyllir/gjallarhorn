@@ -15,7 +15,7 @@ and reviewed commit before attaching the ZIP to the draft. Verify the manifest a
 assets independently after publication. If any gate is unavailable, keep the
 candidate private and document the outstanding step.
 
-This alpha requires schema 40. Rehearse the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot) with
+This beta requires schema 40. Rehearse the [upgrade procedure](upgrade.md#upgrade-an-existing-pilot) with
 writers stopped, verify organization lifecycle settings and restrict
 archive capacity before enrolling additional devices. Check the client
 installation for the optional shell parser before requiring it in policy.
