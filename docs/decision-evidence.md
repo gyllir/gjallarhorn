@@ -31,8 +31,8 @@ Upgrade the reviewer and hook together. The hook requests a signed record
 and verifies it before returning a confirmation. It writes one private
 file per completed response, syncs the file and directory and checks the
 deadline. Missing steps, an old reviewer, a write failure or invalid
-signatures block the exception. One record holds up to 2 MiB. The hook blocks a
-larger action before it asks the reviewer. A decline on step two preserves step one.
+signatures block the exception. One record holds up to 2 MiB. The hook blocks an
+action close to or above this size before it asks the reviewer. A decline on step two preserves step one.
 Timeout or disconnect can leave no completed transcript. A subsequent
 policy change, audit error or host veto can still stop the action.
 

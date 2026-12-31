@@ -33,7 +33,7 @@ your own before rolling it out.
 |---|---|---|---|---|---|
 | explain | Continue | Continue | Continue | Continue | Off, standalone only |
 | observe | Continue | Continue | Continue | Continue | Attempt |
-| advise | Continue | Warn and continue | Two steps | Block | Required |
+| advise | Continue | Warn and continue, except with `escalate = true` | Two steps | Block | Required |
 | guard | Continue | One step | Two steps | Block | Required |
 | enforce | Continue | One step | Two steps | Block | Required |
 | delegate | Approve | Block | Block | Block | Required |
@@ -88,7 +88,9 @@ gjallarhorn reviewer --socket "$runtime/review.sock" --key "$runtime/review.key"
 Use the printed absolute path and key in the device configuration. For
 persistent deployments provision a durable protected key and a private
 runtime directory. Set the top-level `mode` to `guard` or `enforce`. In
-`observe` the hook never asks the reviewer, and `advise` asks only for denials.
+`observe` the hook never asks the reviewer. `advise` asks for denials, and with an
+explicit [`escalate = true`](judge.md#escalate-unknown-actions) also for every action
+without a rule.
 
 ```toml
 mode = "guard"
