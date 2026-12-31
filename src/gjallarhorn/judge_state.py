@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 
 from .json_input import decode_json
-from .local import Config, atomic_write, private_file, wait_lock
+from .local import Config, JudgeConfig, atomic_write, private_file, wait_lock
 
 
 @contextmanager
@@ -23,8 +23,13 @@ def _state(config: Config):
             data = {"hits": 0, "misses": 0, "skips": 0, "failures": 0, "until": 0, "entries": {}}
         if (
             not isinstance(data, dict)
-            or set(data) != {"hits", "misses", "failures", "skips", "until", "entries"}
-            or any(type(v) is not int or v < 0 for k, v in data.items() if k != "entries")
+            or set(data) - {"endpoint"}
+            != {"hits", "misses", "failures", "skips", "until", "entries"}
+            or any(
+                type(v) is not int or v < 0
+                for k, v in data.items()
+                if k not in ("entries", "endpoint")
+            )
             or not isinstance(data["entries"], dict)
             or len(data["entries"]) > 128
         ):
@@ -38,7 +43,18 @@ def _state(config: Config):
 
 def stats(config: Config) -> dict:
     with _state(config) as state:
-        return {**state, "entries": len(state["entries"])}
+        counters = {name: value for name, value in state.items() if name != "endpoint"}
+        return {**counters, "entries": len(state["entries"])}
+
+
+def _own_failures(state: dict, local: JudgeConfig) -> str:
+    """Forget the failures of another model. Only a failing endpoint is ever recorded."""
+    source = json.dumps([local.provider, local.host, local.port, local.model])
+    name = hashlib.sha256(source.encode()).hexdigest()
+    if state.get("endpoint", name) != name:
+        state["failures"] = state["until"] = 0
+        del state["endpoint"]
+    return name
 
 
 def identity(job: dict, revision: str, action, profile: str) -> str:
@@ -58,16 +74,18 @@ def lookup(config: Config, key: str) -> dict | None:
     assert local
     with _state(config) as state:
         now = int(time.time())
+        # Entries from before a changed lifetime must not return when it changes back.
+        state["entries"] = {
+            name: entry
+            for name, entry in state["entries"].items()
+            if entry[2:] == [local.cache_seconds]
+        }
         if not local.explain and key in state["entries"]:
-            # A changed lifetime must not extend an older entry.
             expiry, verdict, lifetime = state["entries"][key]
-            if (
-                lifetime == local.cache_seconds
-                and now < expiry <= now + lifetime
-                and verdict in RISK
-            ):
+            if now < expiry <= now + lifetime and verdict in RISK:
                 state["hits"] += 1
                 return {"status": "cached", "verdict": verdict, "risk": RISK[verdict]}
+        _own_failures(state, local)
         if local.breaker_seconds and now < state["until"] <= now + local.breaker_seconds:
             state["skips"] += 1
             return {"status": "circuit_open"}
@@ -82,6 +100,7 @@ def update(config: Config, key: str, result: dict):
         now = int(time.time())
         if result["status"] in ("ok", "uncertain"):
             state["failures"] = state["until"] = 0
+            state.pop("endpoint", None)
             state["entries"].pop(key, None)
             if result["status"] == "ok" and local.cache_seconds and not local.explain:
                 entries = state["entries"]
@@ -93,6 +112,7 @@ def update(config: Config, key: str, result: dict):
                     local.cache_seconds,
                 ]
         elif result["status"] in ("timeout", "error") and local.breaker_seconds:
+            state["endpoint"] = _own_failures(state, local)
             state["failures"] += 1
             if state["failures"] >= 3:
                 state["until"] = now + local.breaker_seconds

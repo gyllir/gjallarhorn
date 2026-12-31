@@ -1234,6 +1234,44 @@ def test_backtick_command_is_not_prose():
     assert _prose(json.loads(explanation(effect=command)), command) is None
 
 
+def test_breaker_belongs_to_one_model(tmp_path):
+    from gjallarhorn.judge_state import lookup, stats, update
+
+    def load(port):
+        return Config.load(
+            configure(tmp_path, SimpleNamespace(server_port=port), breaker_seconds=3600)
+        )
+
+    broken = load(1)
+    for _ in range(3):
+        update(broken, "action", {"status": "error"})
+    assert lookup(broken, "action") == {"status": "circuit_open"}
+    healthy = load(2)
+    assert lookup(healthy, "action") is None
+    assert stats(healthy)["failures"] == stats(healthy)["until"] == 0
+    for _ in range(2):
+        update(healthy, "action", {"status": "error"})
+    assert lookup(healthy, "action") is None
+    update(healthy, "action", {"status": "error"})
+    assert lookup(healthy, "action") == {"status": "circuit_open"}
+    update(healthy, "action", {"status": "uncertain"})
+    # A release without this field can still read the state after a success.
+    assert "endpoint" not in json.loads(healthy.advice_state.read_text())
+
+
+def test_busy_state_keeps_a_valid_assessment(tmp_path, stub, monkeypatch, capsys):
+    path = configure(tmp_path, stub, policy=POLICY.replace("shape", "analysis"), breaker_seconds=60)
+    stub.answer = '{"verdict":"deny","risk":"high","category":"shell.exec","confidence":85}'
+
+    def busy(*_):
+        raise BlockingIOError
+
+    monkeypatch.setattr("gjallarhorn.judge_state.update", busy)
+    advice = assess(path, RAW, source="action_json")["advice"]
+    assert advice == {"status": "ok", "verdict": "deny", "risk": "high"}
+    assert "judge_state_unavailable" in capsys.readouterr().err
+
+
 def test_uncertain_breaks_consecutive_failures(tmp_path):
     from gjallarhorn.judge_state import stats, update
 
@@ -1332,6 +1370,12 @@ def test_shorter_cache_lifetime_never_revives_an_older_assessment(tmp_path, stub
     assert [run(3600, 3600), run(3610, 3600)] == ["ok", "cached"]
     assert [run(3620, 0), run(3630, 3600), run(3640, 3600)] == ["ok", "ok", "cached"]
     assert [run(3700, 60), run(3761, 60)] == ["ok", "ok"]
+    # Even if no newer assessment replaced it.
+    assert run(4000, 3600) == "ok"
+    stub.status = 500
+    assert run(4010, 60) == "error"
+    stub.status = 200
+    assert [run(4020, 3600), run(4030, 3600)] == ["ok", "cached"]
 
 
 @pytest.mark.parametrize("pinned", [True, False])
