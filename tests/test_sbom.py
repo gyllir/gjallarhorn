@@ -321,6 +321,34 @@ def test_release_verifier_pins_checked_bytes_before_install(bundle, monkeypatch,
         verify_package.main()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX modes")
+def test_package_directory_is_private(monkeypatch, tmp_path, capsys):
+    import io
+    import tarfile
+
+    archive = io.BytesIO()
+    tarfile.open(fileobj=archive, mode="w").close()
+
+    def assemble(source, target, *_):
+        target.mkdir(mode=0o755)
+        (target / "SHA256SUMS").write_text("fixed")
+
+    answers = {"rev-parse": b"a" * 40, "show": b"1", "archive": archive.getvalue()}
+    monkeypatch.setattr(package, "ROOT", tmp_path)
+    monkeypatch.setattr(package, "git", lambda *args: answers[args[0]])
+    monkeypatch.setattr(package, "assemble", assemble)
+    monkeypatch.setattr(package.subprocess, "run", lambda *_, **__: None)
+    monkeypatch.setattr(package.sys, "argv", ["package.py"])
+    previous = os.umask(0o022)
+    try:
+        package.main()
+    finally:
+        os.umask(previous)
+    output = Path(capsys.readouterr().out.strip())
+    assert output.parent == tmp_path / "dist" and (output / "SHA256SUMS").exists()
+    assert output.stat().st_mode & 0o777 == 0o700
+
+
 def test_package_checks_ignore_the_umask(monkeypatch):
     import io
     import tarfile

@@ -49,6 +49,12 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 - Policy specialists see every open whole-team proposal, even behind many device rollouts.
 - `baseline-plan` counts a rule once if two spellings of it change in the same way.
 - The recovery inventory no longer depends on the `bytea_output` setting of the database.
+- The diagnosis of the setup skill reports an audit file that cannot be written, or a
+  model that is never asked, as a warning with exit code 1.
+- `scripts/package.py` keeps its output directory private as documented.
+- Corrected instructions for local confirmation, managed activation, signed installations
+  with a reviewer, recovery with team revisions, revoked authors or devices without an
+  audit chain, and the upgrade check with `--specialists-only`.
 - Team console: a decision trace leads back to the unsaved finding. A team assignment keeps
   a profile or source that is no longer available until you change it. Limits that are not
   a number are refused. They used to remove the limit.

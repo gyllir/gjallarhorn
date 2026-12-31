@@ -41,7 +41,11 @@ array in v2/v3 shell rules. Older clients may only say `validation_failed`.
 The configuration `warning` with `shell_parser_unavailable` means that the policy
 is valid but shell commands cannot be checked. Guard, enforce and advise block
 each one. `observe` lets them run and records an error. Install the `shell-check`
-extra or check the configured parser socket.
+extra or check the configured parser socket. `audit_unavailable` means that this
+account cannot write the audit file. Every mode except `observe` then blocks each
+action. Check owner, mode and links of the file and its directory. `judge_unused`
+means that policy and device do not agree on a model, so it is never asked. Let the
+user run `gjallarhorn validate` for the cause. Its other notes do not change the result.
 
 ## Interpret the result
 
@@ -70,7 +74,8 @@ extra or check the configured parser socket.
 | `minimum_mode` | The device mode is below the organization or parser requirement, or the managed installation could not be verified. Compare the configured mode with the policy and run the local diagnosis. Raise the device mode with approval. Never lower the policy minimum as a fix. |
 | `invalid_event` | The host sent an unsupported tool, option or field. The Claude Code hook names an unsupported option and the way out in its block reason. Compare host and client versions with `docs/action-contract.md`. Never unregister the hook to get past it. |
 | `assignment_time` | The device clock or an expired assignment prevents loading. Correct the clock first, then refresh. |
-| HTTP 409 on upload | The local chain and the server disagree. A hook stopped during an append or a restored database can cause this. Preview with `control repair-audit --config "$config"` and follow `docs/recovery.md`. Only the audit owner approves `--apply` or a replay. |
+| HTTP 409 on upload without `audit_chain` | The server already has this request ID with other content, or it retired the content and cannot compare it. A full replay stops there. Preserve the queue and compare the ID with the retention record and the export from before the retirement. Follow `docs/audit-data.md`. `repair-audit` does not apply. |
+| HTTP 409 on upload with `audit_chain` | A retired or reused request ID is possible here as well, so check the retention record first. Otherwise the local chain and the server disagree. A hook stopped during an append or a restored database can cause this. Preview with `control repair-audit --config "$config"` and follow `docs/recovery.md`. Only the audit owner approves `--apply` or a replay. |
 | HTTP 422 on upload | The server rejected a record. Compare client and server versions and update the server first. Otherwise check whether policy, reviewers or factors changed after the decision. Records after it wait too. Preserve the queue and escalate. Never remove the record. |
 | `control integrity` exits 2 | At least one device is `changed`, `broken`, `rollback` or `mismatch`. The output is complete. Preserve that device's files and escalate. Exit 1 means no result was read. |
 

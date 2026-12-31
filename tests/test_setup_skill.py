@@ -116,6 +116,41 @@ def test_probe_does_not_depend_on_the_umask(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_diagnosis_reports_a_warning_of_the_validation(tmp_path, language):
+    (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
+    config = tmp_path / "device.toml"
+    config.write_text(
+        f'mode="enforce"\nlanguage="{language}"\npolicy="rules.toml"\naudit="events.jsonl"\n'
+    )
+    rules = tmp_path / "rules.toml"
+    policy = 'version=3\nrevision="private"\nrules=[{id="first",argv=["%s"],effect="allow"}]\n'
+    rules.write_text(policy % "pwd")
+    audit = tmp_path / "events.jsonl"
+    audit.touch(0o600)
+    command = [sys.executable, "-I", str(SCRIPT), "--profile", "standalone", "--diagnose"]
+
+    def diagnose():
+        result = subprocess.run(
+            [*command, "--app", str(tmp_path), "--state", str(tmp_path)],
+            capture_output=True,
+            check=False,
+        )
+        assert not result.stderr
+        return result.returncode, json.loads(result.stdout)
+
+    assert diagnose() == (0, {"configuration": "valid"})
+    audit.chmod(0o644)
+    assert diagnose() == (1, {"configuration": "warning", "reason": "audit_unavailable"})
+    audit.chmod(0o600)
+    rules.write_text(rules.read_text() + '[judge]\nprofile="local"\nshare="command"\n')
+    assert diagnose() == (1, {"configuration": "warning", "reason": "judge_unused"})
+    # A note about an allow rule is no fault of the installation.
+    rules.write_text(policy % "pytest")
+    assert diagnose() == (0, {"configuration": "valid"})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
 def test_diagnosis_reports_a_missing_shell_parser(tmp_path):
     (tmp_path / "venv").symlink_to(sys.prefix, target_is_directory=True)
     (tmp_path / "device.toml").write_text(

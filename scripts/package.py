@@ -221,6 +221,7 @@ def main() -> None:
         (ROOT / "dist").mkdir(exist_ok=True)
         output = Path(tempfile.mkdtemp(prefix=f"pilot-{commit[:12]}-", dir=ROOT / "dist"))
         shutil.copytree(ready, output, dirs_exist_ok=True)
+        output.chmod(0o700)  # copytree also copies the mode of the source directory.
         print(output)
 
 
