@@ -216,7 +216,7 @@ def _lexical(command: str) -> str:
 
 def _printed(words: list[str]) -> str:
     """What printf prints. If the format has more than `%s` and `\\n`, only list the words."""
-    text, *values = words or [""]
+    text, *values = words[words[:1] == ["--"] :] or [""]
     count = text.count("%s")
     if (
         not count

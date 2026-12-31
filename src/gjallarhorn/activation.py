@@ -240,9 +240,10 @@ def activate(args):
         content = (json.dumps(data, indent=2) + "\n").encode()
         if os.path.lexists(target) and (existing := _existing(target, content)) != content:
             raise _conflict(existing, content)
-        if not os.path.lexists(target) and not os.access(target.parent, os.W_OK | os.X_OK):
-            # Stop before the first of several registrations is published.
-            raise PermissionError("Unwritable target directory")
+        if not os.path.lexists(target):
+            # Stop before the first of several registrations is published. Only a real file
+            # shows whether an access list on Windows permits a new one.
+            tempfile.TemporaryFile(dir=target.parent, prefix=_TEMPORARY).close()
         planned[str(target)] = content
     pending = 0
     if config.manifest:

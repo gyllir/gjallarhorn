@@ -632,6 +632,25 @@ def test_an_unwritable_second_folder_leaves_nothing_behind(enrolled):
     assert not (enrolled / "hooks.json").exists()
 
 
+def test_activation_tries_every_folder_before_the_first_registration(enrolled, monkeypatch):
+    from gjallarhorn import activation
+
+    # On Windows, only an attempt shows whether an access list permits a new file.
+    monkeypatch.setattr("os.access", lambda *_, **__: True)
+    create = activation.tempfile.TemporaryFile
+
+    def refuse(*args, dir, **options):
+        if dir.name == "managed":
+            raise PermissionError("denied")
+        return create(*args, dir=dir, **options)
+
+    monkeypatch.setattr(activation.tempfile, "TemporaryFile", refuse)
+    (enrolled / "managed").mkdir(mode=0o700)
+    with pytest.raises(PermissionError):
+        register(enrolled, enrolled / "hooks.json", f"codex={enrolled}/managed/hooks.json")
+    assert not (enrolled / "hooks.json").exists()
+
+
 def test_login_sync_names_the_plan_setting(enrolled, capsys):
     from gjallarhorn.activation import login_sync
 

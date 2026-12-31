@@ -92,12 +92,13 @@ def _open(path: Path, flags: int) -> int:
 
 def _identity(path: Path) -> object:
     """A file system that ignores case knows one file by several names."""
+    name = unicodedata.normalize("NFD", str(path).casefold())
     try:
         info = path.lstat()
     except OSError:
-        return path
+        # A volume on macOS ignores case by default. Windows paths already compare that way.
+        return name if sys.platform == "darwin" else path
     # A parallel hook can replace a state file and reuse its number for another one.
-    name = unicodedata.normalize("NFD", str(path).casefold())
     return info.st_dev, info.st_ino, name
 
 

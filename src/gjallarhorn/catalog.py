@@ -544,6 +544,9 @@ def _search_pattern(tool: str, args: list[str]) -> set[int]:
     return found if found or supplied else {i}
 
 
+_WEB_CMDLETS = {"invoke-webrequest", "invoke-restmethod", "start-bitstransfer", "iwr", "irm"}
+
+
 def changed_paths(
     tool: str, args: list[str], displayed: bool = False, preview: bool = False
 ) -> list[str]:
@@ -612,6 +615,11 @@ def changed_paths(
         found = [m[1] or m[2] for w in words if (m := re.fullmatch(joined, w))]
         found += [w for values in given.values() for w in values]
         return changed + [w for w in found if w not in _SINKS]
+    if tool.lower() in _WEB_CMDLETS:
+        output = re.compile(r"-(?:outf|dest)[a-z]*(?::(.+))?", re.IGNORECASE)
+        return changed + [
+            m[1] or w for before, w in pairwise([*words, ""]) if (m := output.fullmatch(before))
+        ]
     return changed
 
 
@@ -1250,7 +1258,7 @@ def _windows(tool: str, args: list[str], fixed: bool) -> list[str]:
     ):
         found.append("package.remove")
     saved: list[str] = []
-    if tool in {"invoke-webrequest", "invoke-restmethod", "start-bitstransfer", "iwr", "irm"}:
+    if tool in _WEB_CMDLETS:
         uploads = re.search(r"-t[a-z]*[ :]upload", text)
         if (
             uploads
@@ -1263,10 +1271,7 @@ def _windows(tool: str, args: list[str], fixed: bool) -> list[str]:
         # A web request that sends data still returns an answer.
         if not (uploads and tool == "start-bitstransfer"):
             found.append("network.download")
-        output = re.compile(r"-(?:outf|dest)[a-z]*(?::(.+))?")
-        saved = [
-            m[1] or w for before, w in pairwise([*words, ""]) if (m := output.fullmatch(before))
-        ]
+        saved = changed_paths(tool, words)
     if tool in {"cmd", "powershell", "pwsh"} and any(
         re.match(r"-[ce]|-file|//?[ckr]$", w) for w in words
     ):
