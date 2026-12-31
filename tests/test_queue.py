@@ -16,8 +16,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from gjallarhorn.bundle import issue
 from gjallarhorn.cli import run_hook
-from gjallarhorn.local import Config, validation_hint
 from gjallarhorn.client import Client, RefusedRecord, Rejected, activate, upload
+from gjallarhorn.local import Config, validation_hint
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 EVENT = (EXAMPLES / "status.json").read_bytes()
