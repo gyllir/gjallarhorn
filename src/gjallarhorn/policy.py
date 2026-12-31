@@ -283,6 +283,13 @@ class Policy:
             key=options.index,
         )
 
+    def permitted_exception(self, reason: str) -> str:
+        """The exception mode, or `block` where a confirmation setting never permits one."""
+        mode = self.exception_mode(reason)
+        verdict = "review" if mode == "review" else "deny"
+        levels = [dict(p.confirmation).get(verdict) for p in (self, self.baseline) if p]
+        return "block" if "block" in levels + self.rule_requirements(reason, None, None) else mode
+
     def rule_requirements(self, reason, rule_id, action):
         restricted = [rule for rule in self.rules if rule.confirmation]
         if not restricted:
@@ -807,6 +814,9 @@ class Policy:
                 (i for i, same in enumerate(groups) if shell.is_step(same[0].command)), len(groups)
             )
             groups = (*groups[:single], *self._recovered_groups, *groups[single:])
+            if chain and len(chain.steps) == 1:
+                # All of them spell the same command, so the first declared denial counts.
+                groups = (tuple(dict.fromkeys(a for same in groups for a in same)),)
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (

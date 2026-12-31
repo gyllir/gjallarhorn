@@ -4,6 +4,7 @@
 
 import sys
 import tomllib
+from dataclasses import replace
 
 import pytest
 
@@ -85,6 +86,25 @@ def test_cli(monkeypatch, capsys, tmp_path):
     assert not list(tmp_path.iterdir())
     with pytest.raises(SystemExit):
         run("--allow", "a", "--deny", "b")
+
+
+def test_case_keeps_the_submitted_spelling():
+    policy, case = split(draft("pwd&&git status", allow=True))
+    assert case.action.command == "pwd&&git status"
+    limited = replace(policy, max_command_chars=15)
+    assert limited.evaluate(case.action).verdict == "allow"
+
+
+def test_powershell_draft_names_the_class_of_a_program_with_its_extension(monkeypatch):
+    from gjallarhorn import powershell
+    from gjallarhorn.actions import PowerShell
+
+    text = "docker.exe volume rm cache"
+    bare = ("docker", "volume", "rm", "cache")
+    monkeypatch.setattr(
+        powershell, "read", lambda action: (PowerShell(text, action.cwd, text), (bare,))
+    )
+    assert '"docker.volume_remove" = "deny"' in draft(text, allow=False, powershell=True)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Needs the parser of Windows")

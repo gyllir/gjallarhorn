@@ -3,7 +3,6 @@
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
 import tomllib
-from collections.abc import Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -90,17 +89,12 @@ def _variants(action: Action | Pattern, version: int) -> tuple[Action, ...]:
     return (action, compact(action)) if isinstance(action, Bash) and version >= 2 else (action,)
 
 
-def subjects(*policies: Policy, cases: Collection[Action] = ()) -> dict[Action, tuple[Action, ...]]:
-    """One input per rule with its variants. Report a change of the rule only once.
-
-    A broad rule gives examples unless a given case stands for it.
-    """
+def subjects(*policies: Policy) -> dict[Action, tuple[Action, ...]]:
+    """One input per rule with its variants. Report a change of the rule only once."""
     found: dict[Action, tuple[Action, ...]] = {}
     for policy in policies:
         for layer in filter(None, (policy, policy.baseline)):
             for rule in layer.rules:
-                if isinstance(rule.action, Pattern) and any(map(rule.action.covers, cases)):
-                    continue
                 variants = _variants(rule.action, layer.version)
                 # Policies of both versions can contain the same command. Keep every spelling.
                 if len(variants) > len(found.get(variants[0], ())):
@@ -191,13 +185,9 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
     labeled = {case.action for case in cases}
     candidate_inputs = {rule.action for rule in candidate.rules}
     uncovered = []
-    # A case with the same verdict before and after says nothing about a wider rule.
-    changed = {
-        action
-        for action in labeled
-        if preview(current, action).verdict != preview(candidate, action).verdict
-    }
-    for variants in subjects(current, candidate, cases=changed).values():
+    # A case stands for a wider rule only if the same rules decide it before and after.
+    shown = {(preview(current, action), preview(candidate, action)) for action in labeled}
+    for variants in subjects(current, candidate).values():
         # A case for one spelling also stands for another one with the same result.
         known = {
             _result(preview(current, action), preview(candidate, action))
@@ -216,9 +206,11 @@ def simulate(current: Policy, candidate: Policy, cases: list[Case], mode: Mode) 
                 and action in candidate_inputs
                 and after.verdict is Verdict.ALLOW
             )
-            if (before.verdict != after.verdict or expanded) and _result(
-                before, after
-            ) not in known:
+            if (
+                (before.verdict != after.verdict or expanded)
+                and _result(before, after) not in known
+                and (expanded or (before, after) not in shown)
+            ):
                 changes.append((before, after))
         if changes:
             before, after = notable(changes)

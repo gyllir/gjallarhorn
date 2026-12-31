@@ -135,6 +135,16 @@ def _words(name: str, words: list[str]) -> list[str]:
     return [first, *plain]
 
 
+def _exact(name: str, words: list[str]) -> list[str]:
+    """The reading for allow rules. A value that a cmdlet stores keeps its backslashes."""
+    result = _words(name, words)
+    if "-" in result[0]:
+        for i, word in enumerate(words[1:-1], 2):
+            if re.fullmatch("-va(?:l(?:ue?)?)?", word):
+                result[i] = words[i]
+    return result
+
+
 def _bare(words: list[str]) -> list[str]:
     """Drop the directory and extension of a program. For restrictions only."""
     name = re.sub(r"\.(?:exe|com|cmd|bat)$", "", words[0].rsplit("/", 1)[-1])
@@ -182,7 +192,7 @@ def read(action: Bash) -> tuple[PowerShell, tuple[tuple[str, ...], ...]]:
             if ">" in reading[1:]:
                 found.append(_bare(reading[: reading.index(">", 1)]))
         text += "" if last is None else " | " if pipe == last else " ; "
-        text += " ".join(w if w == ">" else shlex.quote(w) for w in resolved)
+        text += " ".join(w if w == ">" else shlex.quote(w) for w in _exact(alias, words))
         last = pipe
     if not rows or not all(row[0] for row in rows):
         names = {words[0] for words in found} | {

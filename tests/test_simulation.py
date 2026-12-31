@@ -427,6 +427,27 @@ def test_spacing_separates_rules_of_a_version_one_candidate(labeled):
     assert coverage["uncovered_new_allows"] == list(texts.values())
 
 
+@pytest.mark.parametrize("wide_first", [False, True])
+def test_a_case_stands_only_for_the_rule_that_decided_it(wide_first):
+    from gjallarhorn.actions import McpCall
+    from gjallarhorn.patterns import parse_pattern
+    from gjallarhorn.policy import Bash, Mode, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    tool, server = (
+        Rule(name, parse_pattern({"kind": "mcp.call", "server": "mail", **extra}), Verdict.DENY)
+        for name, extra in (("tool", {"tool": "send"}), ("server", {}))
+    )
+    who = Rule("who", Bash("whoami"), Verdict.ALLOW)
+    rules = (server, tool) if wide_first else (tool, server)
+    cases = [Case("send", McpCall("mail", "send", '{"to":"x"}'), Verdict.REVIEW)]
+    report = simulate(_policy("a", who, *rules), _policy("b", who), cases, Mode.ENFORCE)
+    # The first matching rule decides the case. It says nothing about the other tools.
+    assert [row["before_rule"] for row in report["coverage"]["uncovered_changes"]] == (
+        [] if wide_first else ["server"]
+    )
+
+
 def test_coverage_includes_every_kind_of_file_change():
     from gjallarhorn.patterns import FileChange
     from gjallarhorn.policy import Bash, Mode, Rule, Verdict

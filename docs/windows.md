@@ -94,6 +94,8 @@ over 4096 characters, even when aliases made the original shorter.
 Cmdlet parameter names are lowercased. A cmdlet starts with a PowerShell verb such as
 `Get` or `Remove`. Options of other programs such as `ssh-keygen -F` and quoted values
 such as `'-Release'` keep their case.
+Backslashes become slashes in every word, except in the `-Value` of a cmdlet.
+A text with a backslash there never matches an allow rule.
 
 | In the command | In the reading |
 | --- | --- |

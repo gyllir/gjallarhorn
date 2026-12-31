@@ -298,6 +298,33 @@ def test_leftmost_denial_with_an_alias(monkeypatch):
         assert policy.evaluate(action).rule_id == expected
 
 
+@pytest.mark.parametrize("order", [("git.exe", "git"), ("git", "git.exe")])
+def test_first_declared_denial_of_one_program(monkeypatch, order):
+    from gjallarhorn.policy import Policy, Rule, Verdict
+
+    rules = tuple(Rule(name, Bash(f"{name} status"), Verdict.DENY) for name in order)
+    parser_output(monkeypatch, (1, 0, "", "git.exe", "status"))
+    action, recovered = powershell.read(Bash("git.exe status"))
+    policy = Policy("p", rules, version=3, recovered=recovered)
+    assert policy.evaluate(action).rule_id == order[0]
+
+
+def test_stored_value_keeps_its_backslashes(monkeypatch):
+    from gjallarhorn.policy import Policy, Rule, Verdict
+
+    def decide(value, effect):
+        row = (1, 0, "", "Set-Content", "-path", "C:\\w\\a.txt", "-value", value)
+        parser_output(monkeypatch, row)
+        action, recovered = powershell.read(Bash("Set-Content ..."))
+        rule = Rule("r", Bash("set-content -path C:/w/a.txt -value a/b"), effect)
+        policy = Policy("p", (rule,), version=3, recovered=recovered)
+        return policy.evaluate(action).verdict
+
+    assert decide("a/b", Verdict.ALLOW) is Verdict.ALLOW
+    assert decide("a\\b", Verdict.ALLOW) is Verdict.REVIEW
+    assert decide("a\\b", Verdict.DENY) is Verdict.DENY
+
+
 @pytest.mark.parametrize("target", ["$null", "out.txt"])
 def test_redirected_denial(tmp_path, monkeypatch, target):
     parser_output(monkeypatch, (0, 0, "", "git", "push", "--force", ">", target))
