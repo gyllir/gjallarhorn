@@ -211,8 +211,8 @@ separate temporary codes. The demo approves revision 1 using both accounts.
    including retries, failures and live fallback, reserves the configured
    amount before inference. Zero daily limits stop spending. UTC totals
    span revisions. Evaluation uses organization and profile limits and
-   counts toward the requesting admin's team. Live attempts also check
-   the team's limit. These counters measure reservations. Enforce actual
+   counts toward the requesting admin's team, including its monthly
+   allocation. Live attempts also check the team's daily limit. These counters measure reservations. Enforce actual
    billing limits with the provider.
 
 ## Connect a managed device

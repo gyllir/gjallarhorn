@@ -558,8 +558,14 @@ function onboarding(report) {
   );
   return box;
 }
+async function teamReport() {
+  const report = await rpc("report");
+  // A separate reports service cannot verify the policies of additional teams.
+  if (report.rollout?.active) report.rollout = await rpc("rollout");
+  return report;
+}
 async function overview() {
-  const r = await rpc("report"),
+  const r = await teamReport(),
     m = r.metrics.last_24h;
   function card(label, value, note) {
     return div("panel stat", el("span", "", label), el("strong", "", value), small(note));
@@ -621,10 +627,8 @@ async function devices() {
                 txt("The operator supplied these labels at enrollment. They cannot verify the running model or repository.")))
             : d.id,
           badge(d.status),
-          health.has(d.id)
-            ? div("", badge(health.get(d.id).status), ...(health.get(d.id).set_aside
-                ? [small(" Refused records set aside: " + health.get(d.id).set_aside.length)] : []))
-            : "—",
+          div("", health.has(d.id) ? badge(health.get(d.id).status) : "—", ...(d.set_aside
+            ? [small(" Refused records set aside: " + d.set_aside.map((n) => "#" + n).join(", "))] : [])),
           d.revision ?? "—",
           (d.generation ?? "—") + " / " + (d.target ?? "—"),
           (d.baseline_generation ?? "—") + " / " + (d.baseline_target ?? "—"),
@@ -791,7 +795,7 @@ function editor(state, row = null) {
   const info = proposal
     ? "Proposed by " + row.author + " · " + row.revision
     : state.review.required
-      ? "An independent admin must approve any change."
+      ? "Another " + (member.review_only ? "" : "administrator or ") + "policy specialist must approve any change."
       : refused
         ? "This service publishes only independently reviewed changes, but review is off for this team. An operator must require review first."
         : "A reviewed plan can publish directly for this team.";
@@ -1003,7 +1007,7 @@ async function policies() {
     root.append(state.rollout_id ? txt("A device rollout is in progress. Publication is paused.") : editor(state));
     return;
   }
-  const report = await rpc("report");
+  const report = await teamReport();
   const testing = report.rollout?.active;
   if (testing) root.append(canaryPanel(report.rollout));
   else if (admin()) {
@@ -1703,7 +1707,7 @@ async function models() {
       grid(field("First profile", a), field("Compare with", b), field("Language", lang)),
       field("Synthetic cases only · up to ten lines", cases),
       txt(
-        "Only model assessments are requested. No shell command runs. Evaluation consumes the organization and profile budgets.",
+        "Only model assessments are requested. No shell command runs. Evaluation consumes the organization and profile budgets and the monthly allocation of team " + member.team + ". It also counts toward the daily limit for live requests of this team.",
       ),
       div("tools", preview, run),
       out,
@@ -2066,6 +2070,7 @@ async function models() {
                 btn("Restore as draft", () => {
                   if (canLeave()) {
                     draft = old.config;
+                    cap = monthly = undefined;
                     dialog.close();
                     change();
                   }
@@ -2439,7 +2444,7 @@ async function finding(device, id) {
     function compare() {
       const period = hours.value ? hours.value + " hours" : "";
       comparison.replaceChildren(
-        title("Newer version"),
+        title("Saved version"),
         ...(unavailable ? [
           txt("Your status " + wanted + " is unavailable for this version. Reopen the finding first."),
         ] : []),
@@ -2513,6 +2518,9 @@ async function finding(device, id) {
         )
           return;
       }
+      const entries = $("#detail");
+      // Entries made while the request runs would be lost.
+      entries.inert = true;
       try {
         await rpc("updateFinding", {
           device,
@@ -2527,8 +2535,13 @@ async function finding(device, id) {
           },
         });
       } catch (error) {
-        if (error.status === 409) await reconcile();
+        entries.inert = false;
+        save.focus({ preventScroll: true });
+        if (error.status === 409 || (error.status === 422 && latest && !(await eligible()).includes(owner.value)))
+          await reconcile();
         throw error;
+      } finally {
+        entries.inert = false;
       }
       await done("Finding saved.", "Findings");
     },

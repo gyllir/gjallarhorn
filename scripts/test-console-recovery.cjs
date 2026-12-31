@@ -135,7 +135,7 @@ async function open(kind, handlers = {}, { signIn = true, seconds = 900 } = {}) 
     if (route.request().method() !== "POST") return route.fulfill({ status: 404 });
     const { op, ...params } = route.request().postDataJSON();
     calls.push({ op, ...params, session: route.request().headers()["x-console-session"] });
-    const answer = rpc[op]?.(params, calls.filter((c) => c.op === op).length) ?? fail(404);
+    const answer = await rpc[op]?.(params, calls.filter((c) => c.op === op).length) ?? fail(404);
     if (answer === "gone") return route.abort();
     if (answer?.status >= 400) return route.fulfill({ status: answer.status, json: null });
     return route.fulfill({ json: answer, headers: { "X-Console-Seconds": String(seconds) } });
@@ -256,6 +256,79 @@ const checks = {
     // A deliberate selection replaces the original choice.
     await ui.modal.getByLabel("Owner").selectOption("third");
     assert.deepEqual(await again(5, ["me", "first", "third"]), ["third", 0]);
+    return ui;
+  },
+  async "a revoked owner can be replaced without losing the entries"() {
+    let people = ["me", "first"];
+    const ui = await open("admin", {
+      findings: () => queue([{ device: "laptop", request_id: id, assigned: true, status: "open", ...version(1) }]),
+      members: () => people.map((name) => ({ id: name, kind: "admin", active: true })),
+      finding: () => ({ rows: [version(1)], before: null }),
+      updateFinding: ({ change }) => (people.includes(change.owner) ? { version: 2 } : fail(422)),
+    });
+    await ui.click("Findings");
+    await ui.click("Inspect");
+    await ui.modal.getByLabel("Owner").selectOption("first");
+    await ui.modal.getByLabel("Rationale").fill("Hand over.");
+    people = ["me", "third"];
+    await ui.click("Save update");
+    await ui.modal.getByText(/Your owner first is no longer available/).waitFor();
+    assert(await ui.modal.getByRole("button", { name: "Save update" }).isDisabled());
+    await ui.modal.getByLabel("Owner").selectOption("third");
+    await ui.modal.getByRole("checkbox").check();
+    await ui.click("Save update");
+    await ui.text("Finding saved.");
+    const last = ui.calls.findLast((c) => c.op === "updateFinding").change;
+    assert.deepEqual([last.owner, last.note, last.expected_version], ["third", "Hand over.", 1]);
+    return ui;
+  },
+  async "a finding cannot be edited while it is being saved"() {
+    let answer;
+    const saving = new Promise((resolve) => { answer = resolve; });
+    const ui = await open("admin", {
+      findings: () => queue([{ device: "laptop", request_id: id, assigned: true, status: "open", ...version(1) }]),
+      finding: () => ({ rows: [version(1)], before: null }),
+      updateFinding: () => saving,
+    });
+    await ui.click("Findings");
+    await ui.click("Inspect");
+    await ui.modal.getByLabel("Rationale").fill("First");
+    await ui.click("Save update");
+    const blocked = () => ui.page.locator("#detail").evaluate((e) => e.inert);
+    assert(await blocked());
+    answer(fail(502));
+    await ui.modal.getByRole("alert").getByText(/Request failed/).waitFor();
+    assert(!(await blocked()));
+    return ui;
+  },
+  async "a canary that needs another team's policy can be promoted"() {
+    const trial = {
+      active: true, id, revision: "A2", stable_revision: "A1", rollback_revision: "A3", author: "first", reviewer: null,
+      members: [{ id: "laptop", active: true, confirmed: false, generation: 2, last_report: stamp }],
+      blockers: ["missing_confirmations"], ready: false,
+    };
+    const verified = { ...trial, members: [{ ...trial.members[0], confirmed: true }], blockers: [], ready: true };
+    const ui = await open("admin", { report: () => ({ ...report, rollout: trial }), rollout: () => verified });
+    await ui.page.getByRole("button", { name: "Promote to team" }).waitFor();
+    await ui.click("Policies");
+    await ui.page.getByRole("button", { name: "Promote to team" }).waitFor();
+    assert.equal(await ui.page.getByText(/Waiting for current installation reports/).count(), 0);
+    return ui;
+  },
+  async "a restored model configuration replaces an unreadable limit"() {
+    const ui = await open("admin", {
+      models: ({ generation }) => generation ? { config: { ...catalog().config, monthly_micros: 40000000 } }
+        : catalog({ history: [{ generation: 1, created_at: stamp, team: "Payments", actor: "me" }] }),
+    });
+    await ui.click("AI & Models");
+    const monthly = ui.page.getByLabel("Monthly limit (USD)");
+    await monthly.pressSequentially("1e");
+    await ui.page.getByRole("row", { name: /Payments \/ me/ }).getByRole("button", { name: "Inspect" }).click();
+    await ui.click("Restore as draft");
+    await ui.modal.waitFor({ state: "hidden" });
+    assert.equal(await monthly.inputValue(), "40");
+    await ui.click("Review changes");
+    await ui.modal.getByRole("heading", { name: "Publish organization settings" }).waitFor();
     return ui;
   },
   async "a decision trace returns to the unsaved finding"() {
@@ -541,13 +614,17 @@ const checks = {
     const ui = await open("admin", {
       report: () => ({
         ...report,
-        devices: [{ ...device, id: "laptop" }, { ...device, id: "desktop" }],
+        devices: [
+          { ...device, id: "laptop", set_aside: [3, 9] }, { ...device, id: "desktop" },
+          { ...device, id: "former", active: false, status: "revoked", set_aside: [4] },
+        ],
         integrity: [{ id: "laptop", status: "intact", set_aside: [3, 9] }, { id: "desktop", status: "intact" }],
       }),
     });
     await ui.click("Devices");
     const row = (name) => ui.page.locator("tbody tr").filter({ hasText: name }).innerText();
-    assert.match(await row("laptop"), /intact\s+Refused records set aside: 2/i);
+    assert.match(await row("laptop"), /intact\s+Refused records set aside: #3, #9/i);
+    assert.match(await row("former"), /Refused records set aside: #4/i);
     assert.doesNotMatch(await row("desktop"), /set aside/);
     return ui;
   },
