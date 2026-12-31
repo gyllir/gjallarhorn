@@ -122,6 +122,29 @@ def test_bounded_queue_full_then_drained(queue, monkeypatch):
     assert upload(client, config, incremental=True) == 0
 
 
+@pytest.mark.parametrize("size", [1, 7])
+def test_failed_refresh_still_frees_confirmed_space(queue, monkeypatch, size):
+    path, config, client = queue
+    while not run_hook(path, EVENT):
+        pass
+    original = ids(config)
+    sent = []
+
+    def receive(method, url, body):
+        group = [e["request_id"] for e in body.get("events", [body])]
+        if len(sent) + len(group) > 90:
+            raise OSError("busy")
+        sent.extend(group)
+        return {"request_ids": group} if "events" in body else body
+
+    monkeypatch.setattr(client, "receipt", receive)
+    with pytest.raises(OSError, match="busy"):
+        upload(client, config, incremental=True, batch_size=size)
+    assert sent == original[: len(sent)] and len(sent) > 80
+    assert ids(config) == original[len(sent) :]
+    assert run_hook(path, EVENT) == ""
+
+
 def test_append_during_network_and_interrupted_compaction(queue, monkeypatch):
     path, config, client = queue
     for _ in range(120):
@@ -415,6 +438,9 @@ def test_enrolled_endpoint_persists_and_rejects_conflicting_destinations(queue):
         endpoint.verify_url("http://127.0.0.1")
     with pytest.raises(ValueError):
         endpoint.options({"client_cert": path})
+    assert endpoint.options({"ca_file": path.parent / "sub/../ca.pem"})["ca_file"]
+    with pytest.raises(ValueError):
+        endpoint.options({"ca_file": path.parent / "other.pem"})
     with pytest.raises(ValueError, match="Untrusted"):
         upload(other, config)
     with pytest.raises(ValueError, match="Untrusted"):
@@ -628,6 +654,29 @@ def test_repair_after_interrupted_append(chain, monkeypatch, capsys, before, aft
     assert upload(client, config, incremental=True) == total
     assert run_hook(path, EVENT) == ""
     assert control(capsys, *command, "--apply")[1]["interrupted"] == []
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_repair_check_does_not_hold_up_a_hook(chain, monkeypatch, apply):
+    from gjallarhorn import client as module
+    from gjallarhorn.integrity import repair, verify
+
+    path, config, _ = chain
+    assert run_hook(path, EVENT) == ""
+    stop_after_write(path, monkeypatch)
+    check, results = module._event, []
+
+    def slow(*args):
+        if not results:
+            results.append("")
+            results.append(run_hook(path, EVENT))
+        return check(*args)
+
+    monkeypatch.setattr(module, "_event", slow)
+    lost = repair(config, apply=apply)["interrupted"]
+    assert results == ["", ""] and len(lost) == 1
+    if apply:
+        assert verify(config)[0] == 3
 
 
 def test_repair_refuses_anything_but_an_interrupted_append(chain, capsys):
@@ -1254,6 +1303,29 @@ def test_snapshot_replaced_while_opening(queue, monkeypatch):
 
     monkeypatch.setattr(local, "_trusted_file", refresh)
     assert config.load_policy().revision == "A1" and replaced
+
+
+@pytest.mark.parametrize("folder", ["C:\\Users\\me\\state", "/home/me/state"])
+def test_manifest_can_be_signed_on_another_system(tmp_path, folder):
+    from gjallarhorn.integrity import _pins, sign_installation
+
+    key = Ed25519PrivateKey.generate()
+    (tmp_path / "key").write_text(key.private_bytes_raw().hex())
+    (tmp_path / "key").chmod(0o600)
+    sep = "/" if folder.startswith("/") else "\\"
+
+    def sign(name, output):
+        files = {folder + sep + "device.toml": "ab" * 32, name: "cd" * 32}
+        (tmp_path / "pins").write_text(json.dumps(files))
+        sign_installation(tmp_path / "pins", tmp_path / output, [name], tmp_path / "key")
+        return files
+
+    files = sign(folder + sep + "hooks.json", "signed")
+    signer = key.public_key().public_bytes_raw().hex()
+    assert _pins(tmp_path / "signed", signer) == files
+    for bad in ("hooks.json", f"{folder}{sep}..{sep}hooks.json", f"{folder}{sep}{sep}hooks.json"):
+        with pytest.raises(ValueError, match="pin"):
+            sign(bad, "refused")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")

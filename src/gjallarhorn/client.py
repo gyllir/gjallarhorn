@@ -10,7 +10,7 @@ import ssl
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -475,29 +475,39 @@ def upload(
             end = os.fstat(fd).st_size
         if incremental:
             _resume(stream, cursor, client.origin)
-        while stream.tell() < end:
-            events: list[dict] = []
-            size = min(UPLOAD_LIMIT - count, batch_size) if incremental else batch_size
-            while stream.tell() < end and len(events) < size:
-                event = _event(config, stream.readline(4097)).model_dump(exclude_unset=True)
-                if through and event["chain"]["number"] > through:
-                    return count
-                events.append(event)
-                if through and event["chain"]["number"] == through:
+        confirmed = stream.tell()
+        try:
+            while stream.tell() < end:
+                events: list[dict] = []
+                size = min(UPLOAD_LIMIT - count, batch_size) if incremental else batch_size
+                while stream.tell() < end and len(events) < size:
+                    event = _event(config, stream.readline(4097)).model_dump(exclude_unset=True)
+                    if through and event["chain"]["number"] > through:
+                        return count
+                    events.append(event)
+                    if through and event["chain"]["number"] == through:
+                        break
+                with delivery(config, client.remaining(LOCK_SECONDS)):
+                    if config.chain and not incremental:
+                        accepted, refused = _replay(client, config.trust, events)
+                    else:
+                        _send(client, config.trust, events)
+                        accepted = len(events)
+                count += accepted
+                if incremental:
+                    atomic_write(cursor, encoded(_cursor(stream, client.origin)))
+                    confirmed = stream.tell()
+                    if count == UPLOAD_LIMIT:
+                        break
+                if through and events[-1]["chain"]["number"] == through:
                     break
-            with delivery(config, client.remaining(LOCK_SECONDS)):
-                if config.chain and not incremental:
-                    accepted, refused = _replay(client, config.trust, events)
-                else:
-                    _send(client, config.trust, events)
-                    accepted = len(events)
-            count += accepted
+        except Exception:
+            # Free the space of everything that arrived before the failure.
             if incremental:
-                atomic_write(cursor, encoded(_cursor(stream, client.origin)))
-                if count == UPLOAD_LIMIT:
-                    break
-            if through and events[-1]["chain"]["number"] == through:
-                break
+                stream.seek(confirmed)
+                with suppress(OSError, ValueError):
+                    _compact(config, stream, client.deadline)
+            raise
         if incremental:
             _compact(config, stream, client.deadline)
         elif refused:

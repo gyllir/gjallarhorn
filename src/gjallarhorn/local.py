@@ -38,6 +38,10 @@ class EndpointConflict(ValueError):
     """Fixed diagnostic for settings conflicting with a pinned origin."""
 
 
+class ReviewTooLarge(ValueError):
+    """The action does not fit into one review or its archived record."""
+
+
 class AssignmentTime(ValueError):
     """Fixed diagnostic for a signed assignment outside its validity on this clock."""
 
@@ -59,6 +63,8 @@ def validation_hint(error: Exception) -> str:
         return "rule_path: name a file or folder without *, ?, ~, variables or dot segments"
     if isinstance(error, BroadRuleError):
         return "broad_allow: an allow must name the complete action"
+    if isinstance(error, FileExistsError):
+        return "file_exists: the output file already exists, choose a new path"
     if isinstance(error, FileNotFoundError):
         return "missing_file: check the configured file and its parent directory"
     # Files are opened without following a symbolic link.
@@ -245,6 +251,11 @@ class Endpoint:
                 paths[key] = root / value
         return cls(endpoint_origin(url), **paths)
 
+    @property
+    def files(self) -> list[Path]:
+        paths = (self.ca_file, self.client_cert, self.client_key, self.token_file)
+        return [path for path in paths if path is not None]
+
     def verify_url(self, url: str | None):
         from .client import endpoint_origin
 
@@ -259,7 +270,7 @@ class Endpoint:
         for key in ("ca_file", "client_cert", "client_key"):
             supplied = overrides.get(key)
             pinned = getattr(self, key)
-            if supplied is not None and supplied.absolute() != pinned:
+            if supplied is not None and (not pinned or supplied.resolve() != pinned.resolve()):
                 raise EndpointConflict(
                     "TLS settings differ from managed endpoint. Check the enrolled certificate paths."
                 )
@@ -316,6 +327,40 @@ class Config:
     def guarded(self) -> bool:
         # An append is only atomic on POSIX systems. Windows always needs the lock.
         return self.audit_queue_bytes is not None or self.chain or sys.platform == "win32"
+
+    @property
+    def files(self) -> list[Path]:
+        """Everything this device reads or writes besides the configuration itself."""
+        paths = [self.policy, self.audit]
+        if self.endpoint:
+            paths.extend(self.endpoint.files)
+        if self.personal:
+            paths.append(self.personal)
+        if self.judge:
+            paths.extend([self.budget, self.budget_guard, self.advice_state])
+        if self.manifest:
+            paths.append(self.manifest)
+        if self.audit_key_file:
+            paths.append(self.audit_key_file)
+        if self.chain:
+            paths.extend([self.anchor, self.delivery_guard])
+        if self.guarded:
+            paths.append(self.guard)
+        if self.trust:
+            paths.extend(
+                [
+                    self.policy_floor,
+                    self.policy.with_name(self.policy.name + ".lock"),
+                    self.audit.with_name(self.audit.name + ".cursor"),
+                ]
+            )
+        return paths
+
+    @property
+    def gateway_files(self) -> list[Path]:
+        judge = self.judge
+        names = (judge.gateway_token_file, judge.gateway_ca_file) if judge else ()
+        return [Path(name) for name in names if name]
 
     @contextmanager
     def guard_queue(self, deadline: float | None = None):
@@ -438,32 +483,15 @@ class Config:
         )
         if config.mode == Mode.EXPLAIN and trust:
             raise ValueError("Explain without audit is standalone only")
-        paths = [path, policy, audit]
-        if endpoint:
-            paths.extend(p for p in endpoint.options({}).values() if p is not None)
-            if endpoint.token_file:
-                paths.append(endpoint.token_file)
-        if personal:
-            paths.append(personal)
-        if judge:
-            paths.extend([config.budget, config.budget_guard, config.advice_state])
-        if manifest:
-            paths.append(manifest)
-        if key_file:
-            paths.append(key_file)
-        if chain:
-            paths.extend([config.anchor, config.delivery_guard])
-        if config.guarded:
-            paths.append(config.guard)
-        if trust:
-            paths.append(config.policy_floor)
-            paths.extend(
-                [policy.with_name(policy.name + ".lock"), audit.with_name(audit.name + ".cursor")]
-            )
+        paths = [path, *config.files]
         # The audit writer rejects symlinks with O_NOFOLLOW. Let that remain an
         # audit failure so a valid observe mode still leaves the host in charge.
         resolved = [p.resolve() if p != audit else p.parent.resolve() / p.name for p in paths]
-        if len(set(resolved)) != len(paths):
+        # The gateway may share credentials with the managed endpoint, but nothing else.
+        shared = {p.resolve() for p in endpoint.files} if endpoint else set()
+        if len(set(resolved)) != len(paths) or (set(resolved) - shared).intersection(
+            p.resolve() for p in config.gateway_files
+        ):
             raise ValueError("Configuration, policy and state files must be distinct")
         return config
 

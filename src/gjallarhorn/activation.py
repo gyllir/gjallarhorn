@@ -41,7 +41,9 @@ def _values(node, names: tuple[str, ...]) -> list[str]:
             text
             for key, value in node.items()
             for text in (
-                [value] if key in names and isinstance(value, str) else _values(value, names)
+                [str(value)]
+                if key in names and isinstance(value, (str, list))
+                else _values(value, names)
             )
         ]
     return (
@@ -55,7 +57,8 @@ def _conflict(existing: bytes, planned: bytes) -> RegistrationConflict:
         old, new = decode_json(existing), decode_json(planned)
     except (ValueError, RecursionError):
         old = new = None
-    programs = ("command", "bash")
+    # Claude Code on Windows gets the configuration path in separate arguments.
+    programs = ("command", "bash", "args")
     if not _values(old, programs):
         cause = "The existing file is not a registration from this tool."
     elif old == new:
@@ -152,6 +155,9 @@ def _existing(target: Path, content: bytes) -> bytes:
 
 def _publish(target, content):
     _check_destination(target)
+    if os.path.lexists(target) and _existing(target, content) == content:
+        # An administrator can own the directory. A complete registration needs no write access.
+        return False
     with tempfile.NamedTemporaryFile(
         dir=target.parent, prefix=_TEMPORARY, delete_on_close=False
     ) as tmp:
@@ -191,17 +197,21 @@ def activate(args):
     outputs = {args.host: args.output}
     for item in getattr(args, "also", None) or ():
         host, _, target = item.partition("=")
-        if (
-            host not in ("claude", *hosts.HOSTS)
-            or host in outputs
-            or Path(target) in outputs.values()
-        ):
+        if host not in ("claude", *hosts.HOSTS) or host in outputs:
             raise ValueError("Expected distinct hosts and destinations")
         outputs[host] = Path(target)
+    destinations = {target.resolve() for target in outputs.values()}
+    if len(destinations) != len(outputs):
+        raise ValueError("Expected distinct hosts and destinations")
     if "claude" not in outputs and (args.profile or args.tool):
         raise ValueError("Tool selection only applies to Claude Code")
     path = args.config.absolute()
     config = Config.load(path)
+    if destinations & {p.resolve() for p in (path, *config.files, *config.gateway_files)}:
+        raise RegistrationConflict(
+            "The output path belongs to the device configuration or its state. "
+            "Choose a dedicated settings file."
+        )
     endpoint = config.endpoint
     if not endpoint or not endpoint.token_file:
         raise ValueError("Expected pinned endpoint and credential")
@@ -291,6 +301,13 @@ def login_sync(plan: Path):
         if not isinstance(name, str) or not name or ".." in Path(name).parts:
             raise ValueError("Invalid dedicated destination")
         targets[host] = plan.parent / name
+    if "claude" in targets and profile is None:
+        profile = "minimal"
+        print(
+            f"{' and '.join(PROFILES[profile])} only. "
+            'Set claude_profile = "standard" in the plan to include Write and Edit.',
+            file=sys.stderr,
+        )
     host = next(iter(targets))
     output = targets.pop(host)
     result = activate(

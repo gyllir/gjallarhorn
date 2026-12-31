@@ -57,6 +57,7 @@ def test_invalid_config_never_emits_fragment(tmp_path):
     assert result.returncode and not result.stdout
     result = settings(Path("examples/local.toml"))
     assert result.returncode and not result.stdout
+    assert b"absolute path" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -90,6 +91,8 @@ def test_no_profile_downgrade_or_ambiguous_selection(tmp_path):
             check=False,
         )
         assert result.returncode and not result.stdout
+        if args == ["standard"]:
+            assert b"Delegation unavailable" in result.stderr
 
 
 def test_registration_conflicts_name_the_difference(tmp_path):
@@ -131,6 +134,37 @@ def test_registration_conflicts_name_the_difference(tmp_path):
         target.write_text("{}")
         with pytest.raises(RegistrationConflict, match="not a registration"):
             publish(target, registration(host))
+
+
+def test_windows_registration_conflict_names_the_path(tmp_path, monkeypatch):
+    from gjallarhorn import claude
+    from gjallarhorn.activation import _conflict
+    from gjallarhorn.policy import Mode
+
+    monkeypatch.setattr(claude.sys, "platform", "win32")
+
+    def registration(name, timeout=5):
+        settings = claude.hook_settings(
+            tmp_path / "app.exe", tmp_path / name, Mode.ENFORCE, timeout=timeout
+        )
+        return json.dumps(settings).encode()
+
+    first = registration("device.toml")
+    assert "configuration path" in str(_conflict(first, registration("other.toml")))
+    assert "timeout" in str(_conflict(first, registration("device.toml", 9)))
+
+
+def test_existing_output_is_named(tmp_path):
+    files = [tmp_path / name for name in ("device.toml", "hooks.json", "pins")]
+    for path in files:
+        path.write_text("{}")
+    result = subprocess.run(
+        [CLI, "seal-installation", "--output", files[2], "--file", files[0], "--file", files[1]],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1 and "already exists" in result.stderr
 
 
 def test_reformatted_registration(tmp_path):

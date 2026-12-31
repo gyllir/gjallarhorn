@@ -8,7 +8,7 @@ import json
 import os
 import time
 from contextlib import ExitStack
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -198,14 +198,17 @@ def _repair(config: "Config", apply: bool) -> dict:
         raise ValueError("Audit chain required")
     evidence = None
 
-    def scan() -> tuple[bytes, list[tuple[bytes, dict]], list[tuple[bytes, dict]]]:
-        linked, loose = [], []
-        position, expected = head(config)
+    def snapshot() -> tuple[bytes, int, str]:
         with (
             private_file(config.audit, os.O_RDONLY) as fd,
             os.fdopen(fd, "rb", closefd=False) as stream,
         ):
-            original = stream.read()
+            return stream.read(), *head(config)
+
+    def scan(
+        original: bytes, position: int, expected: str
+    ) -> tuple[list[tuple[bytes, dict]], list[tuple[bytes, dict]]]:
+        linked, loose = [], []
         if original and not original.endswith(b"\n"):
             raise AuditMismatch
         for line in reversed(original.splitlines(keepends=True)):
@@ -224,31 +227,32 @@ def _repair(config: "Config", apply: bool) -> dict:
                 raise AuditMismatch from None
         if position and not config.audit_queue_bytes:
             raise AuditMismatch
-        return original, linked[::-1], loose[::-1]
+        return linked[::-1], loose[::-1]
 
+    # Checking a long queue takes time. A hook waits only briefly for the lock.
     with config.guard_queue():
-        original, linked, loose = scan()
-        present = {record["request_id"] for _, record in linked}
-        # A stopped repair can leave its own note behind as another interrupted record.
-        lost = {record["request_id"]: record for _, record in loose}
-        notes = [_interrupted(record) for key, record in lost.items() if key not in present]
-        for note in notes:
-            Event.model_validate(note)
-        if apply and loose:
-            evidence = config.audit.with_name(
-                f"{config.audit.name}.interrupted-{secrets.token_hex(8)}"
-            )
-            with private_file(evidence, os.O_CREAT | os.O_WRONLY | os.O_EXCL) as out:
-                if os.write(out, original) != len(original):
-                    raise OSError("Evidence copy interrupted")
-                os.fsync(out)
+        original, position, expected = snapshot()
+    linked, loose = scan(original, position, expected)
+    present = {record["request_id"] for _, record in linked}
+    # A stopped repair can leave its own note behind as another interrupted record.
+    lost = {record["request_id"]: record for _, record in loose}
+    notes = [_interrupted(record) for key, record in lost.items() if key not in present]
+    for note in notes:
+        Event.model_validate(note)
+    if apply and loose:
+        evidence = config.audit.with_name(f"{config.audit.name}.interrupted-{secrets.token_hex(8)}")
+        with private_file(evidence, os.O_CREAT | os.O_WRONLY | os.O_EXCL) as out:
+            if os.write(out, original) != len(original):
+                raise OSError("Evidence copy interrupted")
+            os.fsync(out)
     if evidence:
         # Leave a trace in the chain before removing anything. A repair that stops in
         # between can run again.
         for note in notes:
             append_event(config, note, repairing=True)
         with config.guard_queue():
-            original, linked, remaining = scan()
+            original, position, expected = snapshot()
+            linked, remaining = scan(original, position, expected)
             if not {r["request_id"] for _, r in remaining} <= {r["request_id"] for _, r in linked}:
                 raise OSError("Another write was interrupted. Run the repair again.")
             repaired = b"".join(line for line, _ in linked)
@@ -310,6 +314,14 @@ def _signed_bytes(payload):
     )
 
 
+def _canonical(name: str) -> bool:
+    """The signing host can run another system than the device."""
+    return any(
+        path.is_absolute() and ".." not in path.parts and str(path) == name
+        for path in (PurePosixPath(name), PureWindowsPath(name))
+    )
+
+
 def _validate(payload):
     if (
         not isinstance(payload, dict)
@@ -327,9 +339,7 @@ def _validate(payload):
         raise ValueError("Missing monitored files")
     for path, digest in pins.items():
         if (
-            not Path(path).is_absolute()
-            or ".." in Path(path).parts
-            or str(Path(path)) != path
+            not _canonical(path)
             or not isinstance(digest, str)
             or len(digest) != 64
             or bytes.fromhex(digest).hex() != digest

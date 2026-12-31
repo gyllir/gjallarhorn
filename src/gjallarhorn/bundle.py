@@ -68,8 +68,14 @@ class Snapshot:
             )
             and dict(self.policy.memberships).keys() == dict(old.policy.memberships).keys()
             and all(
-                dict(self.policy.memberships)[name] >= generation
-                for name, generation in old.policy.memberships
+                new_generation > generation or (new_generation == generation and layer == previous)
+                for (_, new_generation), (_, generation), layer, previous in zip(
+                    self.policy.memberships,
+                    old.policy.memberships,
+                    self.policy.layers[1:],
+                    old.policy.layers[1:],
+                    strict=True,
+                )
             )
             and self.policy.agent == old.policy.agent
             and self.expires >= old.expires

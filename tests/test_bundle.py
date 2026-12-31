@@ -220,6 +220,30 @@ def test_baseline_separate_rollback_and_release(signed):
         activate(config, bundle.issue(key, dict(data, generation=2, baseline=layer)))
 
 
+def test_same_generation_of_another_team_cannot_change_policy(signed):
+    key, config, data = signed
+    text = 'version=3\nrevision="{}"\nrules=[{{id="x",effect="{}",argv=["pwd"]}}]'
+
+    def assign(generation, effect, revision="B1", home="A1"):
+        peer = {
+            "generation": generation,
+            "revision": revision,
+            "policy": text.format(revision, effect),
+        }
+        policy = text.format(home, "allow")
+        activate(config, bundle.issue(key, dict(data, policy=policy, peers={"B": peer})))
+
+    assign(7, "deny")
+    assign(7, "deny")
+    for effect, revision in (("allow", "B1"), ("deny", "B2")):
+        with pytest.raises(ValueError, match="conflicting"):
+            assign(7, effect, revision)
+    with pytest.raises(ValueError, match="conflicting"):
+        assign(6, "deny")
+    assign(8, "allow")
+    assert config.snapshot().policy.memberships == (("B", 8),)
+
+
 @pytest.mark.parametrize(
     "layer",
     [
@@ -506,6 +530,87 @@ ca_file="ca.pem"
         login_sync(plan)
     assert calls == ["GET"]
     assert config.snapshot().policy.baseline is None
+
+
+@pytest.fixture
+def enrolled(signed, monkeypatch):
+    key, config, data = signed
+    activate(config, bundle.issue(key, data))
+    root = config.policy.parent
+    (root / "device.toml").write_text(f"""mode="observe"
+policy="policy.json"
+audit="audit.jsonl"
+audit_chain=true
+[managed]
+organization="pilot"
+team="A"
+device="test"
+public_key="{config.trust.public_key}"
+[managed.endpoint]
+url="https://example.org"
+token_file="device.token"
+ca_file="ca.pem"
+""")
+    monkeypatch.setattr("gjallarhorn.control._credential", lambda *_: "unused")
+    monkeypatch.setattr("ssl.create_default_context", lambda **kwargs: None)
+    monkeypatch.setattr(Client, "request", lambda *_: bundle.issue(key, data))
+    return root
+
+
+def register(root, output, *also):
+    from argparse import Namespace
+
+    from gjallarhorn.activation import activate
+
+    return activate(
+        Namespace(
+            host="claude",
+            config=root / "device.toml",
+            output=output,
+            also=also,
+            profile="minimal",
+            tool=[],
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["audit.jsonl", "audit.jsonl.head", "audit.jsonl.guard", "ca.pem", "sub/../audit.jsonl"]
+)
+def test_registration_never_takes_a_device_file(enrolled, name):
+    (enrolled / "sub").mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="device configuration or its state"):
+        register(enrolled, enrolled / name)
+    assert not (enrolled / name).exists()
+
+
+def test_two_hosts_cannot_share_one_file(enrolled):
+    (enrolled / "sub").mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="distinct"):
+        register(enrolled, enrolled / "hooks.json", f"codex={enrolled}/sub/../hooks.json")
+    assert not (enrolled / "hooks.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_identical_registration_needs_no_write_access(enrolled):
+    managed = enrolled / "managed"
+    managed.mkdir(mode=0o700)
+    assert register(enrolled, managed / "hooks.json")["created"]
+    managed.chmod(0o500)
+    try:
+        assert not register(enrolled, managed / "hooks.json")["created"]
+    finally:
+        managed.chmod(0o700)
+
+
+def test_login_sync_names_the_plan_setting(enrolled, capsys):
+    from gjallarhorn.activation import login_sync
+
+    plan = enrolled / "login.toml"
+    plan.write_text('[registrations]\nclaude="hooks.json"')
+    assert login_sync(plan)["created"]
+    error = capsys.readouterr().err
+    assert 'claude_profile = "standard"' in error and "--profile" not in error
 
 
 def test_validate_counts_classes(signed, monkeypatch, capsys):
