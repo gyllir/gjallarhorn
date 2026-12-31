@@ -332,31 +332,49 @@ def test_historical_peer_class_difference():
 
 
 @pytest.mark.parametrize(
-    "command,name",
+    "command,inner,name",
     [
-        ("sudo -iu deploy git push --force", "git.force"),
-        ("sudo -u root sudo -S git push --force", "git.force"),
-        ("sudo --preserve-env=LANG git push --force", "git.force"),
-        ("helm --debug=true uninstall demo", "helm.uninstall"),
-        ("docker --debug=false system prune ; pwd", "docker.prune"),
+        ("sudo -iu deploy git push --force", "git push --force", "git.force"),
+        ("sudo -u root sudo -S git push --force", "git push --force", "git.force"),
+        ("sudo --preserve-env=LANG git push --force", "git push --force", "git.force"),
+        ("helm --debug=true uninstall demo", "helm uninstall demo", "helm.uninstall"),
+        ("docker --debug=false system prune ; pwd", "docker system prune", "docker.prune"),
     ],
 )
-def test_older_devices_stopped_at_unknown_options(command, name):
+def test_older_devices_stopped_at_unknown_options(command, inner, name):
     """v0.5.0a8 and earlier matched only the text of these rules."""
     team = Policy("a", (Rule("stop", Bash(command), Verdict.DENY),), version=3)
-    inner = Rule("no", Bash("git push --force"), Verdict.DENY)
     for org in (
         Policy("org", (), version=3, class_rules=((name, Verdict.DENY),)),
-        Policy("org", (inner,), version=3),
+        Policy("org", (Rule("no", Bash(inner), Verdict.DENY),), version=3),
     ):
         claim = event(rule_id="stop", baseline_revision="org")
         assert matches(claim, team, org)
-        same = replace(org, rules=(replace(team.rules[0], id="same"),))
+        # A waiting answer has to hold with the current reading.
+        assert not matches(claim, team, org, True)
+        same = replace(org, rules=(*org.rules, replace(team.rules[0], id="same")))
         assert not matches(claim, team, same)
-    # A waiting answer has to hold with the current reading.
-    assert not matches(
-        claim, team, Policy("org", (), version=3, class_rules=((name, Verdict.DENY),)), True
-    )
+
+
+def test_v0_5_0a8_read_sudo_options_but_not_every_class():
+    allow = Rule("ok", Bash("sudo -i install -d /etc/myapp"), Verdict.ALLOW)
+    team = Policy("a", (allow,), version=3)
+    org = Policy("org", (), version=3, class_rules=(("file.system", Verdict.DENY),))
+    claim = event(verdict="allow", rule_id="ok", response="continue", baseline_revision="org")
+    assert matches(claim, team, org)
+    assert not matches(claim, team, org, True)
+    # That release could not read this option, so it never allowed the command.
+    allow = replace(allow, action=Bash("sudo --preserve-env=LANG install -d /etc/myapp"))
+    assert not matches(claim, replace(team, rules=(allow,)), org)
+
+
+def test_unreadable_options_stay_different():
+    team = Policy("a", (Rule("stop", Bash("sudo -i git status"), Verdict.DENY),), version=3)
+    inner = Rule("no", Bash("git status"), Verdict.DENY)
+    org = Policy("org", (inner, Rule("s", Bash("sudo -s git status"), Verdict.DENY)), version=3)
+    claim = event(rule_id="stop", baseline_revision="org")
+    assert matches(claim, team, org)
+    assert not matches(claim, team, org, True)
 
 
 @pytest.mark.parametrize("command", ["git push --force", "sudo -g sudo git push --force"])
@@ -611,6 +629,22 @@ def test_powershell_aliases_of_several_teams():
         [("get-content a ; get-process b", "allow")], [("gc a", "review")], [("ps c", "review")]
     )
     assert not matches(powershell_claim(other, "gc a"), other, None)
+
+
+def test_powershell_review_of_a_program_without_its_extension():
+    for allowed in ("git.exe status", "c:/git/git.exe status ; get-date"):
+        home = [(allowed, "allow")]
+        team = powershell_teams(home, [("git status", "review")])
+        claim = powershell_claim(team, "git status")
+        assert matches(claim, team, None, True)
+        # The same device would have found this denial.
+        team = powershell_teams(home, [("git status", "review")], [("git status", "deny")])
+        assert not matches(claim, team, None)
+        # Bash commands keep their extension.
+        team = powershell_teams(home, [("git status", "review")])
+        assert not matches(claim.model_copy(update={"source": "claude_code"}), team, None)
+    team = powershell_teams([("hg.exe status", "allow")], [("git status", "review")])
+    assert not matches(powershell_claim(team, "git status"), team, None)
 
 
 def test_powershell_review_of_a_chain_with_a_denied_alias():

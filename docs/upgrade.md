@@ -100,7 +100,7 @@ the approved policy process. Check legacy commands for hidden controls.
 Existing model catalogs remain readable. Remove invisible control characters
 from prompts before submitting updates and resubmit affected pending changes.
 
-Send queued records before upgrading. The server
+**Send all queued records before upgrading the server.** The server
 rechecks exact matches against the cited policies. If the current detectors
 disagree, it repeats the check as an older device could have read the command:
 
@@ -109,14 +109,23 @@ disagree, it repeats the check as an older device could have read the command:
 - For commands passed to `ssh`, `watch`, `find` and similar tools, classes that
   come only from the inner command do not count. A separate local
   `git push --force` still counts.
-- A command behind an option that v0.5.0a8 could not skip stays unread, such as
-  `sudo --preserve-env=LANG git push` or `helm --debug=true uninstall demo`.
+- A command behind an option that the older release could not skip stays unread.
+  For v0.5.0a8 these are switches with a value, such as
+  `helm --debug=true uninstall demo`. Earlier releases also stopped at most
+  `sudo` options, such as `sudo -i`.
 
 The server logs `earlier_reading` with the request ID and keeps the original
 decision. A confirmation that waits for its release never gets this second
 check. It has to hold with the current detectors.
-For an expanded class such as `file.remove`, the server cannot tell that older
-devices already recognized a particular command such as `rm -rf /srv/data`.
+
+This check is an approximation, because a record contains neither the command
+nor the classes that the device found. It can accept a decision that an older
+device would not have made. For an expanded class such as `file.remove`, the
+server cannot tell that older devices already recognized a particular command
+such as `rm -rf /srv/data`. It can also refuse a genuine record, for example for
+a rule on `setsid -fw git status` from v0.5.0a7, or a PowerShell review if the
+same team denies an alias that was not used. A refused record gets HTTP 422 and
+stops the delivery of all later records of that device.
 
 On installations with the decision vault, check capacity before migration.
 

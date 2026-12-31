@@ -217,15 +217,20 @@ _NEW_SWITCHES = {
 }
 
 
-def older(step: str) -> str:
-    """Make an option unreadable if older releases could not find the command behind it."""
+def older(step: str, sudo: bool) -> str:
+    """Make an option unreadable if older releases could not find the command behind it.
+
+    With `sudo` this includes the sudo options that v0.5.0a8 added.
+    """
     words = step.split()
     if not (command := effective(words)):
         return step
     prefix = range(len(words) - len(command[1]) + 1)
     new = [i for i in prefix if "=" in words[i] and words[i].partition("=")[0] in _NEW_SWITCHES]
     start = 0
-    while (found := effective(words[start:], frozenset({"sudo"}))) and found[1][0] == "sudo":
+    while (
+        sudo and (found := effective(words[start:], frozenset({"sudo"}))) and found[1][0] == "sudo"
+    ):
         start += found[0]
         match = _OLD_SUDO.match(" ".join(found[1]))
         if not match:
@@ -233,5 +238,5 @@ def older(step: str) -> str:
             break
         start += len(match[0].split())
     for i in new:
-        words[i] = "-" + "_" * (len(words[i]) - 1)
+        words[i] = "-_" + words[i].lstrip("-")
     return " ".join(words)

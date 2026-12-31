@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 
 from fastapi import HTTPException
 
@@ -16,6 +17,7 @@ from ..event import Event
 from ..literal_tools import older
 from ..patterns import Pattern
 from ..policy import Decision, Mode, Policy, Rule, Verdict
+from ..powershell import _bare
 from ..simulation import compact
 
 # Classes whose detectors gained matches since the 0.5.0a4 release.
@@ -99,7 +101,7 @@ def matches(event: Event, team: Policy, baseline: Policy | None, release: bool =
     The device read the action with the detectors of its own release. An answer that
     still waits for its release has to hold with the current ones.
     """
-    for earlier in (False,) if release else (False, True):
+    for earlier in range(1 if release else 3):
         if _matches(event, team, baseline, earlier):
             break
         # A review can depend on what other teams say about the same command.
@@ -162,19 +164,21 @@ def _without_aliases(
     return _rewrite(team, change), baseline and _rewrite(baseline, change)
 
 
-def _older_rule(rule: Rule) -> Rule:
+def _older_rule(rule: Rule, sudo: bool) -> Rule:
     if not isinstance(rule.action, Bash) or not (chain := shell.parse(rule.action.command)):
         return rule
-    steps = tuple(map(older, chain.steps))
+    steps = tuple(older(step, sudo) for step in chain.steps)
     if steps == chain.steps:
         return rule
     command = shell.Chain(steps, chain.operators).render()
     return replace(rule, action=Bash(command, rule.action.cwd))
 
 
-def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: bool) -> bool:
+def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: int) -> bool:
+    """With `earlier`, read commands like v0.5.0a8 (1) or the releases before it (2)."""
     if earlier:
-        team, baseline = _rewrite(team, _older_rule), baseline and _rewrite(baseline, _older_rule)
+        older_rule = partial(_older_rule, sudo=earlier > 1)
+        team, baseline = _rewrite(team, older_rule), baseline and _rewrite(baseline, older_rule)
     # The rule supplies a representative action, including a denied fragment.
     # Re-evaluate it to account for precedence and overlapping rules in either layer.
     source = baseline if event.reason in ("organization_deny", "organization_class") else team
@@ -257,8 +261,18 @@ def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: bool)
         if other.effect is not Verdict.ALLOW or not isinstance(other.action, Bash):
             continue
         whole = shell.parse(other.action.command)
-        if whole and rule.action in whole.fragments() and evaluate(other.action) == expected:
-            return True
+        if not whole:
+            continue
+        # Codex also runs Bash commands, which need no other reading.
+        witnesses = [] if event.source == "claude_powershell" else [(policy, whole.fragments())]
+        if event.source in _POWERSHELL:
+            # The device also compares each program without its directory and extension.
+            bare = tuple(tuple(_bare(step.split())) for step in whole.steps)
+            fragments = (*whole.fragments(), *(Bash(" ".join(words)) for words in bare))
+            witnesses.append((replace(policy, recovered=bare), fragments))
+        for witness, fragments in witnesses:
+            if rule.action in fragments and evaluate(other.action, witness) == expected:
+                return True
     if expected.reason != "review_rule":
         return False
 
