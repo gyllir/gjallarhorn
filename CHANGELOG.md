@@ -29,7 +29,7 @@ device for an exact allow of a command that no longer has a class.
 - An explanation names the same class as the audit log for commands that are only partly read.
 - A device refuses changed rules of an additional team under a generation it already has,
   as it does for its own team and the organization.
-- `activate-hooks` refuses the audit log and other device files as output, and two hosts
+- `activate-hooks` refuses the audit log, sockets and other device files as output, and two hosts
   with the same file. It accepts an existing identical registration in a folder that only an
   administrator can write to.
 - Registration conflicts on Windows name a changed configuration path, and `login-sync`

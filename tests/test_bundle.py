@@ -224,11 +224,11 @@ def test_same_generation_of_another_team_cannot_change_policy(signed):
     key, config, data = signed
     text = 'version=3\nrevision="{}"\nrules=[{{id="x",effect="{}",argv=["pwd"]}}]'
 
-    def assign(generation, effect, revision="B1", home="A1"):
+    def assign(generation, effect, revision="B1", home="A1", comment=""):
         peer = {
             "generation": generation,
             "revision": revision,
-            "policy": text.format(revision, effect),
+            "policy": text.format(revision, effect) + comment,
         }
         policy = text.format(home, "allow")
         activate(config, bundle.issue(key, dict(data, policy=policy, peers={"B": peer})))
@@ -238,6 +238,8 @@ def test_same_generation_of_another_team_cannot_change_policy(signed):
     for effect, revision in (("allow", "B1"), ("deny", "B2")):
         with pytest.raises(ValueError, match="conflicting"):
             assign(7, effect, revision)
+    with pytest.raises(ValueError, match="conflicting"):
+        assign(7, "deny", comment="\n# restored")
     with pytest.raises(ValueError, match="conflicting"):
         assign(6, "deny")
     assign(8, "allow")
@@ -579,6 +581,21 @@ def register(root, output, *also):
 )
 def test_registration_never_takes_a_device_file(enrolled, name):
     (enrolled / "sub").mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="device configuration or its state"):
+        register(enrolled, enrolled / name)
+    assert not (enrolled / name).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+@pytest.mark.parametrize("name", ["review.sock", "parser.sock"])
+def test_registration_never_takes_a_socket(enrolled, name):
+    pytest.importorskip("pydantic")
+    path = enrolled / "device.toml"
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    path.write_text(
+        f'shell_parser_socket="{enrolled}/parser.sock"\n{path.read_text()}'
+        f'[reviewer]\nsocket_path="{enrolled}/review.sock"\npublic_key="{key}"\n'
+    )
     with pytest.raises(ValueError, match="device configuration or its state"):
         register(enrolled, enrolled / name)
     assert not (enrolled / name).exists()

@@ -49,7 +49,8 @@ def main() -> int:
     signing = sub.add_parser("sign-installation", help="Sign reviewed installation pins offline")
     for item in ("input", "output", "key"):
         signing.add_argument("--" + item, type=Path, required=True)
-    signing.add_argument("--registration", type=Path, action="append", required=True)
+    # A path on the device, which can run another system.
+    signing.add_argument("--registration", action="append", required=True)
     recovery = sub.add_parser(
         "restore-settings", help="Restore a private settings file matching a trusted manifest"
     )

@@ -352,16 +352,18 @@ def _validate(payload):
     return pins
 
 
-def sign_installation(source: Path, output: Path, registrations: list[Path], key_file: Path):
+def sign_installation(source: Path, output: Path, registrations: list[str], key_file: Path):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from .json_input import decode_json
     from .local import private_file, read_limited
 
+    files = decode_json(read_limited(source))
     payload = {
         "format": "gjallarhorn-installation-v1",
-        "files": decode_json(read_limited(source)),
-        "registrations": sorted(map(str, registrations)),
+        "files": files,
+        # A path of this system may be spelled differently, for example with a double slash.
+        "registrations": sorted(n if n in files else str(Path(n)) for n in map(str, registrations)),
     }
     _validate(payload)
     with private_file(key_file, os.O_RDONLY) as fd:

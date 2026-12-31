@@ -1328,6 +1328,38 @@ def test_manifest_can_be_signed_on_another_system(tmp_path, folder):
             sign(bad, "refused")
 
 
+@pytest.mark.parametrize("system", ["PurePosixPath", "PureWindowsPath"])
+def test_signing_keeps_the_path_of_the_device(tmp_path, monkeypatch, system):
+    import pathlib
+
+    from gjallarhorn import cli, integrity
+
+    seen = []
+    monkeypatch.setattr(cli, "Path", getattr(pathlib, system))
+    monkeypatch.setattr(integrity, "sign_installation", lambda *args: seen.extend(args[2]))
+    names = ["/home/me/hooks.json", "C:\\Users\\me\\hooks.json"]
+    options = ["--input", "a", "--output", "b", "--key", "c"]
+    for name in names:
+        options += ["--registration", name]
+    monkeypatch.setattr(sys, "argv", ["gjallarhorn", "sign-installation", *options])
+    assert cli.main() == 0
+    assert [str(name) for name in seen] == names
+
+
+def test_signing_accepts_another_spelling_on_the_same_system(tmp_path):
+    from gjallarhorn.integrity import sign_installation
+
+    (tmp_path / "key").write_text(Ed25519PrivateKey.generate().private_bytes_raw().hex())
+    (tmp_path / "key").chmod(0o600)
+    hooks = str(tmp_path / "hooks.json")
+    files = {str(tmp_path / "device.toml"): "ab" * 32, hooks: "cd" * 32}
+    (tmp_path / "pins").write_text(json.dumps(files))
+    spelled = f"{tmp_path}//hooks.json"
+    sign_installation(tmp_path / "pins", tmp_path / "signed", [spelled], tmp_path / "key")
+    signed = json.loads((tmp_path / "signed").read_text())
+    assert signed["payload"]["registrations"] == [hooks]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs POSIX")
 @pytest.mark.parametrize("change", ["link", "folder", "unreadable"])
 def test_replaced_registration_is_only_a_changed_registration(chain, change):

@@ -207,7 +207,14 @@ def activate(args):
         raise ValueError("Tool selection only applies to Claude Code")
     path = args.config.absolute()
     config = Config.load(path)
-    if destinations & {p.resolve() for p in (path, *config.files, *config.gateway_files)}:
+    reserved = [path, *config.files, *config.gateway_files]
+    if sys.platform != "win32":
+        # Windows uses named pipes instead of sockets in a folder.
+        if config.reviewer:
+            reserved.append(Path(config.reviewer.socket_path))
+        if config.shell_parser_socket:
+            reserved.append(config.shell_parser_socket)
+    if destinations & {p.resolve() for p in reserved}:
         raise RegistrationConflict(
             "The output path belongs to the device configuration or its state. "
             "Choose a dedicated settings file."
