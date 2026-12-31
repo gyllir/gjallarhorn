@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from .. import shell
 from ..actions import Bash, PowerShell
 from ..agent import Agent
-from ..catalog import forwarded_classes, later_classes
+from ..catalog import later_classes
 from ..event import Event
 from ..literal_tools import older
 from ..patterns import Pattern
@@ -230,7 +230,7 @@ def _matches(event: Event, team: Policy, baseline: Policy | None, earlier: int) 
         if earlier and actual.reason in ("organization_class", "class_rule"):
             widened = _WIDENED
             if isinstance(action, Bash):
-                widened |= forwarded_classes(action) | later_classes(action)
+                widened |= later_classes(action)
             if actual.rule_id in widened:
                 return read(action, _without(policy, widened))
         return actual

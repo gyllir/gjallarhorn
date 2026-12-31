@@ -139,6 +139,11 @@ _TASK = re.compile(
     r"|db:(?:schema:load|migrate:(?:reset|undo:all))|migrate:(?:fresh|reset|refresh)"
 )
 _DELETE_REQUEST = re.compile(r"(?:-[a-zA-Z]*X|--(?:request|method))[ =]?DELETE", re.IGNORECASE)
+_REQUEST_VALUE = re.compile(
+    r"-[a-zA-Z]*[oHduAbcFTweExKDmr]|--(?:output|header|user|user-agent|cookie|cookie-jar|form"
+    r"|upload-file|write-out|referer|proxy|cert|key|cacert|config|dump-header|resolve|json"
+    r"|connect-to|data(?:-[a-z]+)?)"
+)
 _HOST = re.compile(r"\w+://|(?:localhost|[\w-]+(?:[.][\w-]+)+)(?::\d+)?(?:[/?]|$)")
 _LOCAL = re.compile(
     r"(?:https?://)?(?:localhost|127(?:[.]\d+){3}|0[.]0[.]0[.]0|\[::1\])(?::[\w${}]+)?(?:[/?]|$)"
@@ -163,10 +168,10 @@ def _started(tool: str, args: list[str]) -> tuple[str, list[str]]:
         if tool.startswith("python") and word == "-m":
             words = None
         elif word.startswith("-"):
-            i += word in _STARTER_VALUES
+            i += word in _STARTER_VALUES and (tool, word) != ("pnpm", "-w")
         elif words and word in words:
             words = None
-        elif words and tool != "yarn":
+        elif words and tool not in {"yarn", "pnpm", "bun"}:
             break
         else:
             return word.rsplit("/", 1)[-1].partition("@")[0], args[i + 1 :]
@@ -181,7 +186,11 @@ def _sends_delete(tool: str, args: list[str]) -> bool:
         sends = bool(_DELETE_REQUEST.search(" ".join(args)))
     else:
         return False
-    targets = [w.removeprefix("--url=") for w in args]
+    targets = [
+        word.removeprefix("--url=")
+        for before, word in pairwise(["", *args])
+        if not _REQUEST_VALUE.fullmatch(before)
+    ]
     local = [bool(_LOCAL.match(w)) for w in targets if _HOST.match(w)]
     return sends and not (local and all(local))
 

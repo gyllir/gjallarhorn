@@ -1740,8 +1740,12 @@ def detect(
     reread: bool = False,
     query: bool = True,
     forwarded: set[str] | None = None,
+    older: bool = False,
 ) -> list[str]:
-    """Only exempt a literal step whose arguments and output stay under its control."""
+    """Only exempt a literal step whose arguments and output stay under its control.
+
+    `older` leaves out detectors added after v0.5.0b2 whose class `server.audit` does not widen.
+    """
     start, normalized = effective(words) or (1, None)
     prefix = [word.rsplit("/", 1)[-1] for word in words[:start]]
     dynamic = ["shell.dynamic"] if {"eval", "exec", "xargs"} & set(prefix) else []
@@ -1802,7 +1806,7 @@ def detect(
     preview = previewable and tool == "rsync" and _previews(tool, args)
     explains = exempt and _asks_for_help(tool, args)
     # From here on these count as the tool they imitate, without its exemption for a dry run.
-    tool = _SAME_AS.get(tool, tool)
+    tool = tool if older else _SAME_AS.get(tool, tool)
     flags = set(args)
     # Restrictive hints only. Keep operands, modes and attached values intact.
     options = args[: args.index("--")] if "--" in args else args
@@ -1918,6 +1922,7 @@ def detect(
             ("replace" in flags and abbreviates(args, "--force"))
             or ("apply" in flags and "--prune" in flags)
         )
+        and not older
         and not (exempt and _kubectl_preview(without_redirections(args), ("client", "server")))
     ):
         result.append("cluster.manifest")
@@ -1929,7 +1934,8 @@ def detect(
         result.append("helm.uninstall")
     if tool == "docker" and args[:2] in (["volume", "rm"], ["volume", "remove"]):
         result.append("docker.volume_remove")
-    result.extend(destroys(tool, without_redirections(args), previewable or exempt))
+    if not older:
+        result.extend(destroys(tool, without_redirections(args), previewable or exempt))
     if removal := _removal(tool, args, options, previewable):
         result.append(removal)
     if change := _macos(tool, args):
@@ -1956,7 +1962,7 @@ def detect(
                 (pushes or verb in {"branch", "tag"})
                 and ("-d" in flags or abbreviates(args, "--delete"))
             )
-            or (pushes and any(w == "--prune" for w in args))
+            or (pushes and "--prune" in args and not older)
             or (verb == "branch" and "-D" in flags)
             or (pushes and any(w.startswith(":") and len(w) > 1 for w in args))
         ):
@@ -1974,12 +1980,15 @@ def detect(
             result.append("git.clean")
         if verb == "reset" and abbreviates(args, "--hard", "--merge"):
             result.append("git.discard")
-        untouched = verb == "rm" and (
-            previewable and any(re.fullmatch(r"--dry-run|-[rfqn]*n[rfqn]*", w) for w in options)
+        untouched = (
+            verb == "rm"
+            and previewable
+            and any(re.fullmatch(r"--dry-run|-[rfqn]*n[rfqn]*", w) for w in options)
+            and not any(w.startswith("--no-") for w in args)
         )
         if _discards(verb, args, options) and not untouched:
             result.append("git.discard")
-        if _rewrites(verb, args):
+        if _rewrites(verb, args) and not (older and verb == "update-ref"):
             result.append("git.delete_ref")
         if verb in {"status", "log", "diff"}:
             result.append("git.inspect")
@@ -2246,39 +2255,21 @@ def detect(
     return [*result, *dynamic]
 
 
-def forwarded_classes(action: Bash) -> set[str]:
-    """Classes contributed only by commands forwarded from literal rule steps."""
-    from .shell import parse
-
-    inner: set[str] = set()
-    if chain := parse(action.command):
-        direct: set[str] = set()
-        for step in chain.steps:
-            direct.update(detect(step.split(), forwarded=inner))
-        inner.difference_update(direct)
-    return inner
-
-
 def later_classes(action: Bash) -> set[str]:
-    """Classes that only detectors added after v0.5.0b2 contribute to the literal steps."""
+    """Classes that v0.5.0b2 did not find in the literal steps themselves.
+
+    They come from newer detectors or from a command that a step forwards.
+    """
     from .shell import parse
 
-    later: set[str] = set()
+    found: set[str] = set()
     known: set[str] = set()
     if chain := parse(action.command):
         for step in chain.steps:
             words = step.split()
-            tool, *args = restrictive(words) or [""]
-            found = set(destroys(tool, args, False))
-            if tool in _SAME_AS or tool in {"k3s", "microk8s", "minikube"}:
-                found.update(detect(words))
-            if tool == "kubectl" and {"apply", "replace"} & set(args):
-                found.add("cluster.manifest")
-            if tool == "git" and ("update-ref" in args or "--prune" in args):
-                found.add("git.delete_ref")
-            later |= found
-            known.update(set(detect(words)) - found)
-    return later - known
+            found.update(detect(words, forwarded=found))
+            known.update(detect(words, forwarded=set(), older=True))
+    return found - known
 
 
 def _change_classes(path: str) -> set[str]:

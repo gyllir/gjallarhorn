@@ -2820,13 +2820,16 @@ def test_a_closed_window_frees_the_reviewer_socket(tmp_path, name):
                 stdout=slave,
                 stderr=slave,
             ) as terminal:
-                deadline = monotonic() + 10
-                while not path.exists():
-                    assert monotonic() < deadline and terminal.poll() is None
-                    time.sleep(0.01)
-                terminal.send_signal(getattr(signal, name))
-                assert terminal.wait(timeout=10) == 0
-                assert not path.exists()
+                try:
+                    deadline = monotonic() + 10
+                    while not path.exists():
+                        assert monotonic() < deadline and terminal.poll() is None
+                        time.sleep(0.01)
+                    terminal.send_signal(getattr(signal, name))
+                    assert terminal.wait(timeout=10) == 0
+                    assert not path.exists()
+                finally:
+                    terminal.kill()
         finally:
             os.close(master)
             os.close(slave)
