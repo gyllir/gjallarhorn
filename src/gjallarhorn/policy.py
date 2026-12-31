@@ -798,7 +798,12 @@ class Policy:
         if structured:
             if chain:
                 groups = tuple(same for _, same in chain.spellings())
-            groups += self._recovered_groups
+            # Recovered commands come in order, each with its aliases. Match them by position
+            # before the single steps, which do not know an alias.
+            single = next(
+                (i for i, same in enumerate(groups) if shell.is_step(same[0].command)), len(groups)
+            )
+            groups = (*groups[:single], *self._recovered_groups, *groups[single:])
         # An incomplete analysis over the limit must be rewritten, without an exception.
         incomplete = isinstance(action, Bash) and structured and shell.incomplete(action.command)
         blocked = incomplete and (

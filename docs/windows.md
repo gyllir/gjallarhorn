@@ -91,7 +91,8 @@ The result is a normalized reading. Rules and classes apply to it, while the
 audit and the confirmation window keep the original. The size limit counts
 the submitted characters. Structured policies also block a normalized reading
 over 4096 characters, even when aliases made the original shorter.
-Cmdlet parameter names are lowercased. Quoted values
+Cmdlet parameter names are lowercased. A cmdlet starts with a PowerShell verb such as
+`Get` or `Remove`. Options of other programs such as `ssh-keygen -F` and quoted values
 such as `'-Release'` keep their case.
 
 | In the command | In the reading |

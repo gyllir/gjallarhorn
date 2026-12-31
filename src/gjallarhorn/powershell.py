@@ -60,6 +60,11 @@ if ($literal) {
         }
     }
 }
+# Programs such as ssh-keygen look like cmdlets, but the case of their options matters.
+$verbs = @('ForEach', 'Sort', 'Tee', 'Where') + @(
+    foreach ($group in 'Common', 'Communications', 'Data', 'Diagnostic', 'Lifecycle', 'Other', 'Security') {
+        ([type]"System.Management.Automation.Verbs$group").GetFields().Name
+    })
 $pipes = [Collections.ArrayList]::new()
 $out = [Text.StringBuilder]::new()
 $wanted = { param($n) $n.GetType().Name -in 'CommandAst', 'InvokeMemberExpressionAst' -or
@@ -78,7 +83,7 @@ foreach ($node in $tree.FindAll($wanted, $true)) {
             if ($found) { $alias = $found.Definition }
         } else { $words[0] = 'invoke-dynamic' }
         $program = if ($alias) { $alias } else { $words[0] }
-        if ($program -match '(?:^|[\\/])[a-z]+-[a-z][a-z0-9]*$') {
+        if ($program -match '(?:^|[\\/])([a-z]+)-[a-z][a-z0-9]*$' -and $verbs -contains $Matches[1]) {
             for ($i = 1; $i -lt $node.CommandElements.Count; $i++) {
                 $part = $node.CommandElements[$i]
                 if ($part.GetType().Name -eq 'CommandParameterAst') {

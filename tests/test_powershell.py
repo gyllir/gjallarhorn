@@ -44,6 +44,9 @@ def classes(command):
         ("Remove-Item 'my docs'", "remove-item 'my docs'"),
         ("git log | Select-Object -First 5", "git log | select-object -first 5"),
         (".\\Get-Content a", "./get-content a"),
+        ("ssh-keygen -F github.com", "ssh-keygen -F github.com"),
+        ("report-tool -V", "report-tool -V"),
+        ("gc a | Where-Object -Property Name", "get-content a | where-object -property Name"),
     ],
 )
 def test_literal_reading(command, reading):
@@ -141,6 +144,8 @@ def test_classes(command, name):
         "Write-Output 'Remove-Item -Recurse C:\\'",
         "winget list",
         "sc query demo",
+        "rm -Recurse build -WhatIf",
+        "del C:\\Windows\\x.txt -WhatIf",
     ],
 )
 def test_near_misses(command):
@@ -262,6 +267,35 @@ def parser_output(monkeypatch, *rows):
 def test_quoted_parameter_value(monkeypatch):
     parser_output(monkeypatch, (1, 0, "", "Write-Output", "-Release"))
     assert powershell.read(Bash("Write-Output '-Release'"))[0].reading == "write-output -Release"
+
+
+def test_alias_of_a_preview(monkeypatch):
+    parser_output(monkeypatch, (1, 0, "Remove-Item", "rm", "-recurse", "build", "-whatif"))
+    assert "file.remove" not in classes("rm -Recurse build -WhatIf")
+    parser_output(monkeypatch, (1, 0, "Remove-Item", "rm", "-recurse", "build"))
+    assert "file.remove" in classes("rm -Recurse build")
+
+
+def test_leftmost_denial_with_an_alias(monkeypatch):
+    from gjallarhorn.policy import Policy, Rule, Verdict
+
+    rules = (
+        Rule("status", Bash("git status"), Verdict.DENY),
+        Rule("read", Bash("gc README.md"), Verdict.DENY),
+        Rule("both", Bash("git status ; git diff"), Verdict.DENY),
+    )
+    rows = [(1, 0, "Get-Content", "gc", "README.md"), (1, 1, "", "git", "status")]
+    diff = (1, 2, "", "git", "diff")
+    for source, output, expected in (
+        ("gc README.md; git status", rows, "read"),
+        ("git status; gc README.md", rows[::-1], "status"),
+        ("gc README.md; git status; git diff", [*rows, diff], "both"),
+        ("& gc README.md; git status", [(0, *row[1:]) for row in rows], "read"),
+    ):
+        parser_output(monkeypatch, *output)
+        action, recovered = powershell.read(Bash(source))
+        policy = Policy("p", rules, version=3, recovered=recovered)
+        assert policy.evaluate(action).rule_id == expected
 
 
 @pytest.mark.parametrize("target", ["$null", "out.txt"])
