@@ -6,6 +6,8 @@ Use synthetic data in an isolated pilot. Keep native host protections enabled.
 
 - [Get a release yourself](docs/install.md#get-a-release-yourself) describes every step for
   one person on Linux, and the [Windows guide](docs/windows.md#install) for PowerShell.
+- The [setup skill](skills/README.md) installs Gjallarhorn for one person on Linux, macOS or
+  Windows. It shows the plan first and leaves your global agent settings alone.
 - `verify_package.py` names the cause when it refuses a package, for example a missing
   GitHub CLI. `validate` names the rule, class or line that makes a policy invalid.
 - `validate` warns if `guard` has no reviewer. `gjallarhorn --version` prints the version.

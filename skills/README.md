@@ -1,7 +1,7 @@
 # Gjallarhorn agent skill
 
-Use [gjallarhorn-setup](gjallarhorn-setup/SKILL.md) for supervised Linux
-installation, routine operations and troubleshooting. The folder contains
+Use [gjallarhorn-setup](gjallarhorn-setup/SKILL.md) for installation on
+your own machine, supervised rollouts, routine operations and troubleshooting. The folder contains
 the instructions, [operations guide](gjallarhorn-setup/references/operations.md),
 a local check script and Codex metadata. Copy the whole folder.
 
@@ -35,6 +35,7 @@ service credentials and policy unchanged.
 
 | Goal | Example request |
 | --- | --- |
+| Your own machine | Install Gjallarhorn for me from the newest release. Show me the plan and wait for my yes. |
 | Solo setup | Preview a standalone installation. Identify existing files and show me the rollback steps before writing anything. |
 | Managed rollout | Check central readiness and my provisioned enrollment. Stop before changing host settings. |
 | Workstation support | Diagnose this client offline. Is the snapshot usable? Are uploads pending? Leave the queue untouched. |

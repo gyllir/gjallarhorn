@@ -21,7 +21,8 @@ before provisioning a managed client.
 
 ## Get a release yourself
 
-Skip this section if your organization gives you a package. You need Git,
+Skip this section if your organization gives you a package. Your coding agent can
+do these steps [with the setup skill](../README.md#install-and-operate-with-an-agent). You need Git,
 curl, Python 3 and the [GitHub CLI](https://cli.github.com/) with the
 `attestation` command. Version 2.46 from Debian 13 is too old, 2.107 works.
 You need no GitHub login. Take the newest tag from the

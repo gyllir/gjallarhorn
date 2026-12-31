@@ -113,7 +113,14 @@ Press Ctrl+C, then run `docker compose down -v` to clean up.
 
 The [Gjallarhorn skill](skills/README.md) helps a supervised assistant
 install a client, check a rollout or diagnose a failing workstation.
-Start from a reviewed checkout and give the assistant this request.
+
+**On your own machine** give Claude Code or Codex this request.
+
+> Clone the newest release tag of https://github.com/gyllir/gjallarhorn into a new
+> directory. Read `skills/gjallarhorn-setup/SKILL.md` there and install Gjallarhorn
+> for me. Show me the plan first and wait for my yes.
+
+**In an organization** start from a reviewed checkout.
 
 > Read `skills/gjallarhorn-setup/SKILL.md`. Check this machine for an existing
 > installation. Show me what would change and how to roll back. Stop before

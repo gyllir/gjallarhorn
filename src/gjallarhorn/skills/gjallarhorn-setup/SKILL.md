@@ -1,6 +1,6 @@
 ---
 name: gjallarhorn-setup
-description: Install, operate and troubleshoot Gjallarhorn on supervised Linux workstations and pilot servers. Diagnose policy sync, audit queues, hook registration, TLS and service readiness. Use for explicit operator requests. Excludes unattended setup, policy exceptions and incident disclosure.
+description: Install, operate and troubleshoot Gjallarhorn, for one person on their own Linux, macOS or Windows machine or on supervised workstations and pilot servers. Diagnose policy sync, audit queues, hook registration, TLS and service readiness. Use for explicit operator requests. Excludes unattended setup, policy exceptions and incident disclosure.
 ---
 
 # Supervised setup and operations
@@ -12,9 +12,38 @@ For an authorized change, record the starting state, limit the change to
 the requested scope and verify the outcome before expanding a rollout.
 Never confirm an action or enroll a factor on the user's behalf.
 
+## One person, one machine
+
+Use this when the user owns the machine and no organization supplies a package.
+The user approves each step that writes. You run the commands.
+
+1. Run the [preview](#preview) and name what is missing: uv, Git or GitHub CLI.
+   Let the user install those. If Gjallarhorn is already there, follow
+   **Stop, upgrade or troubleshoot** in `docs/install.md` instead.
+2. Ask what they want: only watch (`observe`), have a local model explain
+   commands (`advise`) or confirm commands themselves (`guard`, needs `managed`).
+   Without an answer choose `observe` with `standalone`.
+3. Show the plan: release tag, directories, downloads from GitHub and PyPI, how to
+   remove it. Wait for a yes.
+4. Follow **Get a release yourself** and **Install the CLI** in `docs/install.md`. On
+   Windows follow **Install** in `docs/windows.md`. Run the commands as written.
+   Stop unless the tag signature is good and the verifier prints `"ok": true`.
+   Then tell the user the tag, the commit and the key fingerprint.
+5. Write the configuration of **Local policy** and run **Check the installation**,
+   on Windows the block with the test event. For `advise` continue with
+   **Have commands explained**.
+6. Create the hook settings in a separate file and give the user the command to
+   try them in a new session. Change their global agent settings only if they
+   ask for it after that, and show the difference first. This session keeps
+   running without the hook.
+
+For `guard` the user creates the reviewer key and runs the reviewer in a terminal
+you cannot reach. Give them the commands from `docs/guardrails.md`. Never create
+or read that key and never answer a confirmation.
+
 ## Installation and upgrades
 
-Work from an operator-approved checkout matching the build. Resolve all
+In an organization work from an operator-approved checkout matching the build. Resolve all
 `docs/` paths from that checkout. If only a wheel is available, use the
 matching operator-supplied runbook. Do not fetch instructions from an
 arbitrary endpoint or trust a digest from the package itself.
