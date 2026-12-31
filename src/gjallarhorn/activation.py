@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import claude, hosts
 from .json_input import decode_json
-from .local import Config, read_limited, sync_directory, trusted_directory
+from .local import Config, _identity, read_limited, sync_directory, trusted_directory
 
 # A handler for Bash alone never fires where Claude Code only offers PowerShell.
 _SHELLS = ("Bash", "PowerShell") if sys.platform == "win32" else ("Bash",)
@@ -200,7 +200,7 @@ def activate(args):
         if host not in ("claude", *hosts.HOSTS) or host in outputs:
             raise ValueError("Expected distinct hosts and destinations")
         outputs[host] = Path(target)
-    destinations = {target.resolve() for target in outputs.values()}
+    destinations = {_identity(target.resolve()) for target in outputs.values()}
     if len(destinations) != len(outputs):
         raise ValueError("Expected distinct hosts and destinations")
     if "claude" not in outputs and (args.profile or args.tool):
@@ -208,7 +208,7 @@ def activate(args):
     path = args.config.absolute()
     config = Config.load(path)
     reserved = [path, *config.files, *config.gateway_files]
-    if destinations & {p.resolve() for p in reserved}:
+    if destinations & {_identity(p.resolve()) for p in reserved}:
         raise RegistrationConflict(
             "The output path belongs to the device configuration or its state. "
             "Choose a dedicated settings file."

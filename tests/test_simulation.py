@@ -314,6 +314,26 @@ def _policy(revision, *rules, **options):
     return Policy(revision, rules, version=3, **options)
 
 
+def test_a_migration_shows_spacing_that_only_the_new_version_allows():
+    from gjallarhorn.policy import Bash, Mode, Policy, Rule, Verdict
+    from gjallarhorn.simulation import Case, simulate
+
+    old = Policy("a", (Rule("chain", Bash("pwd&&git status"), Verdict.ALLOW),))
+    cases = [Case("short", Bash("pwd&&git status"), Verdict.ALLOW)]
+
+    def missing(limit):
+        new = _policy(
+            "b", Rule("chain", Bash("pwd && git status"), Verdict.ALLOW), max_command_chars=limit
+        )
+        return simulate(old, new, cases, Mode.ENFORCE)["coverage"]["uncovered_new_allows"]
+
+    assert missing(16) == ["chain"]
+    # The old rule already allowed the only spelling that fits here.
+    assert not missing(15)
+    cases.append(Case("space", Bash("pwd&& git status"), Verdict.ALLOW))
+    assert not missing(16)
+
+
 def test_coverage_includes_the_compact_spelling_near_the_length_limit():
     from gjallarhorn.policy import Bash, Mode, Rule, Verdict
     from gjallarhorn.simulation import Case, simulate

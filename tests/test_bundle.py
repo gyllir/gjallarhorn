@@ -622,6 +622,21 @@ def test_identical_registration_needs_no_write_access(enrolled):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_names_that_a_mac_does_not_distinguish(enrolled, monkeypatch):
+    from types import SimpleNamespace
+
+    from gjallarhorn import local
+
+    if sys.platform == "win32":
+        pytest.skip("Windows paths ignore case")
+    monkeypatch.setattr(local, "sys", SimpleNamespace(platform="darwin"))
+    with pytest.raises(ValueError, match="distinct"):
+        register(enrolled, enrolled / "Hooks.json", f"codex={enrolled}/hooks.json")
+    audit = local.Config.load(enrolled / "device.toml").audit
+    with pytest.raises(ValueError, match="device configuration or its state"):
+        register(enrolled, audit.with_name(audit.name.upper()))
+
+
 def test_an_unwritable_second_folder_leaves_nothing_behind(enrolled):
     if not os.getuid():
         pytest.skip("root writes everywhere")

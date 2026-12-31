@@ -10,6 +10,7 @@ from itertools import pairwise
 
 from . import shell
 from .catalog import (
+    _WEB_CMDLETS,
     _runs,
     changed_paths,
     detect,
@@ -150,6 +151,9 @@ def _saved(words: list[str], files: set[str]) -> set[str]:
         moved = {_name(w) for w in args if _among(w, files)}
         return moved | set(changed_paths("cp", args)) if moved else set()
     paths = changed_paths(tool, args)
+    if tool in _WEB_CMDLETS:
+        # Windows ignores the case of names. The PowerShell reader lowers that of programs.
+        paths += [path.lower() for path in paths]
     named = any(re.match(r"-[A-Za-z]*O|--(?:remote-name|output-document)", w) for w in args)
     # With `-O`, curl keeps the name in the address. Wget does so without it.
     if (tool == "curl" and named) or (tool == "wget" and not named):
@@ -164,7 +168,7 @@ def _runs_file(words: list[str], files: set[str]) -> bool:
         return True
     if tool in {"source", "."}:
         script = "".join(args[:1])
-    elif (script := script_operand(tool, args) or "") == "-":
+    elif (script := script_operand(tool.removesuffix(".exe"), args) or "") == "-":
         script = next((name for op, name in pairwise(args) if op == "<"), "")
     if "eval" in words[:start]:
         words = " ".join(words).split()

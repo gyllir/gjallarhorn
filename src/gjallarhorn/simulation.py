@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Offline regression checks for proposed policies. All commands are inert strings."""
 
+import re
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -77,6 +78,13 @@ def compact(action: Bash) -> Bash:
     return Bash(chain.steps[0] + "".join(op + step for op, step in steps), action.cwd)
 
 
+def _spaced(action: Action) -> Action:
+    """The shortest spelling of a chain that differs from the compact one."""
+    if not isinstance(action, Bash):
+        return action
+    return Bash(re.sub(r"&&|\|\||[|;]", r"\g<0> ", action.command, count=1), action.cwd)
+
+
 def _variants(action: Action | Pattern, version: int) -> tuple[Action, ...]:
     """Inputs of one rule that limits and classes can decide differently."""
     if isinstance(action, Pattern):
@@ -99,9 +107,16 @@ def subjects(*policies: Policy) -> dict[Action, tuple[Action, ...]]:
                 # Policies of both versions can contain the same command. Keep every spelling.
                 if len(variants) > len(found.get(variants[0], ())):
                     found[variants[0]] = variants
-    # A spelling with a rule of its own does not stand for another rule.
+    # A spelling with a rule of its own does not stand for another rule. One more space does.
     return {
-        action: (action, *(v for v in variants[1:] if v not in found))
+        action: (
+            action,
+            *(
+                v
+                for own in variants[1:]
+                if (v := _spaced(own) if own in found else own) not in found
+            ),
+        )
         for action, variants in found.items()
     }
 

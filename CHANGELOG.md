@@ -30,7 +30,8 @@ device for an exact allow of a command that no longer has a class.
 - On Windows, options of programs such as `ssh-keygen` keep their case. An allow for
   `ssh-keygen -F` no longer covers `ssh-keygen -f`. Draft rules for such programs, and for
   functions without a standard PowerShell verb, again.
-- An allow for `Set-Content -Value a/b` in PowerShell no longer covers the text `a\b`.
+- An allow for `Set-Content -Value a/b` in PowerShell no longer covers the text `a\b`,
+  also in `Set-Content FILE a/b`.
 - `gjallarhorn rule` writes a test case that fits the length limit your spelling fits,
   and names the class of a PowerShell program with its extension, such as `docker.exe`.
 - A Codex patch can name up to 1024 paths instead of 64. Upgrade the clients before you
@@ -40,21 +41,22 @@ device for an exact allow of a command that no longer has a class.
   the program and the configuration in a hook registration.
 - A policy preview names rules with a `confirmation` setting that now apply to another action,
   and shows a lost allow that another spelling of the same command used to hide. It also
-  shows a removed restriction of a whole server or folder if a case only covers a narrower rule.
+  shows a removed restriction of a whole server or folder if a case only covers a narrower rule,
+  and spacing near the length limit that only the new version of a rule allows.
 - A new or local policy with a number for `escalate` is refused, such as `escalate = 0.0`,
   also by `control git-check`.
   Policies that are already published keep working until you replace them.
 - An explanation names the same class as the audit log for commands that are only partly read,
   and the denied class if a personal rule stopped the action.
 - A model no longer gets the hint that `git clean -h` deletes files.
-- A canary rollback must keep the model escalation of a published policy with such a number.
-  It could switch escalation off.
-- An explanation names the same class as the audit log for commands that are only partly read.
+- A canary rollback must keep `escalate = 0.0` of a published policy. It could switch
+  escalation off.
 - A device refuses changed rules of an additional team under a generation it already has,
   as it does for its own team and the organization.
 - `activate-hooks` refuses the audit log, sockets and other device files as output, and two hosts
-  with the same file. It accepts an existing identical registration in a folder that only an
-  administrator can write to, and creates none of several files if one folder is not writable.
+  with the same file, on macOS also if the names differ only in case. It accepts an existing
+  identical registration in a folder that only an administrator can write to, and creates none
+  of several files if one folder is not writable.
 - Registration conflicts on Windows name a changed configuration path, and `login-sync`
   names the plan setting `claude_profile`.
 - A configuration is refused if a gateway credential, CA path or socket is also a state file, or
