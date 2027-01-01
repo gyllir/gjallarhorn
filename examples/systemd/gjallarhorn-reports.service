@@ -1,0 +1,21 @@
+# System service for one team on one host, see docs/single-server.md
+[Unit]
+Description=Gjallarhorn reports API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=gjallarhorn-reports
+UMask=0077
+# Contains GJALLARHORN_DATABASE_URL for the reports login and GJALLARHORN_PUBLIC_KEY
+EnvironmentFile=/etc/gjallarhorn/reports.env
+ExecStart=/opt/gjallarhorn/venv/bin/gjallarhorn control serve --service reports --port 8762 --verification-key ${GJALLARHORN_PUBLIC_KEY}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

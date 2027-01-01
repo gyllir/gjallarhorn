@@ -349,6 +349,25 @@ def test_only_own_notes_are_shown():
     assert validation_hint(error).endswith("required fields. See rule 1")
 
 
+def test_operator_errors_name_the_place_or_certificate_problem():
+    import ssl
+
+    from gjallarhorn.local import error_hint
+    from gjallarhorn.policy import at
+
+    error = ValueError("private-input")
+    assert error_hint(error) == ""
+    with pytest.raises(ValueError), at("rule 1"):
+        raise error
+    assert error_hint(error) == ". See rule 1"
+    refused = ssl.SSLCertVerificationError(1, "private-input")
+    assert error_hint(refused) == ""
+    refused.verify_message = "CA cert does not include key usage extension"
+    assert error_hint(refused) == ". CA cert does not include key usage extension"
+    refused.verify_message = "Hostname mismatch, certificate is not valid for 'private-input'."
+    assert error_hint(refused) == ". Hostname mismatch"
+
+
 def test_guard_without_reviewer_is_named(tmp_path, monkeypatch, capsys):
     cfg = setup_config(tmp_path, "guard")
     monkeypatch.setattr(sys, "argv", ["gjallarhorn", "validate", "--config", str(cfg)])

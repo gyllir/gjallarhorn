@@ -1224,6 +1224,8 @@ def main(argv):
         return 1
     except Exception as exc:  # noqa: BLE001 - redact sensitive errors at CLI boundary
         # Database exceptions and validation errors can contain credentials or raw input.
-        print(f"{args.cmd} failed ({type(exc).__name__})", file=sys.stderr)
+        from .local import error_hint
+
+        print(f"{args.cmd} failed ({type(exc).__name__}){error_hint(exc)}", file=sys.stderr)
         return 1
     return 0

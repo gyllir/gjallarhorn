@@ -34,6 +34,10 @@ class ExplanationRequired(ExceptionProhibited):
     """This exception needs a usable model explanation, and there is none."""
 
 
+class UnknownReviewer(ValueError):
+    """The organization has not approved the key of the configured reviewer for this device."""
+
+
 class MissingReviewFactor(ValueError):
     """The selected reviewer has no suitable enrolled factor."""
 

@@ -36,7 +36,7 @@ and check its first sync before you generate hook settings.
 ## Run it for a team
 
 - [Try the managed pilot](managed-pilot.md) and the [team console](team-console.md)
-- [Organization rollout](organization-rollout.md) and [container deployment](deployment.md)
+- [Organization rollout](organization-rollout.md), [one Linux host](single-server.md) and [container deployment](deployment.md)
 - [Database roles](database-roles.md) and [federated sign-in](federation.md)
 - [Teams and policies](team-operations.md), [canary releases](canary.md), [policy as code](git-policy.md) and [two signatures for organization rules](organization-review.md)
 - [Managed devices](devices.md) and [agent registrations](agent-identity.md)

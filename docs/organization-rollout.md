@@ -93,11 +93,21 @@ database. All replicas must share the same signer.
 
 Choose one deployment path.
 
-- **Private Linux host.** Use a supervisor to run the following command.
+- **Private Linux host.** For systemd and nginx follow [Run the service on one Linux host](single-server.md)
+  and skip the command below. With another supervisor run the following command.
   Set `GJALLARHORN_DATABASE_URL` to the **runtime** login. Set `listen_ip`
   to the host's private IPv4 address. Provide a TLS chain for the actual
   DNS name and the matching private key in the service account's private
-  directory. Limit access to authorized clients.
+  directory. Limit access to authorized clients. A CA of your own needs
+  the key usage extension, which `openssl req -x509` leaves out. `curl`
+  accepts such a CA, Gjallarhorn refuses it. Create it for example with:
+
+  ```sh
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \
+    -keyout ca.key -out ca.pem -days 825 -subj "/CN=Gjallarhorn CA" \
+    -addext keyUsage=critical,keyCertSign,cRLSign
+  ```
+
 - **Kubernetes.** Follow the [Helm deployment guide](deployment.md#prepare-a-pilot)
   for image digest, Secret keys, database CA, service DNS and ingress
   policy. The default Service is cluster-internal. Provide a private
