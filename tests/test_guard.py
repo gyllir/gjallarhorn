@@ -1899,7 +1899,8 @@ def test_reviewer_outside_the_organization_list_is_named(tmp_path, monkeypatch, 
         Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex() for _ in range(2)
     )
     keys = {None: None, "other": (other,), "own": (key,)}[approved]
-    path = config(tmp_path, extra=f'[reviewer]\nsocket_path="/unused.sock"\npublic_key="{key}"')
+    socket = r"\\.\pipe\unused" if sys.platform == "win32" else "/unused.sock"
+    path = config(tmp_path, extra=f"[reviewer]\nsocket_path='{socket}'\npublic_key='{key}'")
     policy = Policy.parse(POLICY.encode())
     baseline = replace(Policy("org", ()), reviewer_keys=keys)
     monkeypatch.setattr(Config, "load_policy", lambda _: replace(policy, baseline=baseline))
